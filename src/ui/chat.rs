@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction, TextViewLinks};
+use nsh_base::text_view::{
+    Block, CodeBlock, Document, MarkdownOptions, TextViewClasses, TextViewCodeAction, TextViewLinks,
+};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
@@ -108,9 +110,9 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
         ))
 }
 
-fn markdown_options() -> MarkdownOptions {
+fn markdown_options(streaming: bool) -> MarkdownOptions {
     let mut options = MarkdownOptions::default();
-    options.streaming = true;
+    options.streaming = streaming;
     options.math = false;
     options.html = false;
     options
@@ -235,6 +237,71 @@ fn streaming_caret_spec() -> MotionSpec {
     .values(MotionChannel::Opacity, [1.0, 0.25, 1.0])
 }
 
+/// A completed code block: a header with its language and a copy button
+/// over the syntax-highlighted body (the body reuses `TextView`'s built-in
+/// highlighter with its own frame removed).
+fn code_block_view(code: CodeBlock) -> impl IntoElement {
+    let language = code
+        .language
+        .clone()
+        .filter(|language| !language.trim().is_empty());
+    let language_fallback = language.clone();
+    let code_text = code.code.clone();
+    let block = CodeBlock::new(language.clone(), code.code);
+    let body = nsh_base::text_view()
+        .w_full()
+        .document(Document::new(vec![Block::CodeBlock(block)]))
+        .options({
+            let mut options = MarkdownOptions::default();
+            options.math = false;
+            options.html = false;
+            options
+        })
+        .selectable(true)
+        .classes(TextViewClasses {
+            code_block: Some(SharedString::from(
+                "border-0 rounded-none bg-transparent",
+            )),
+            code_block_scroll: Some(SharedString::from("bg-transparent")),
+            ..TextViewClasses::default()
+        });
+    view()
+        .w_full()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
+        .overflow_hidden()
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .pl(px(12.0))
+                .pr(px(6.0))
+                .py(px(4.0))
+                .bg(move || theme().card)
+                .border_b_1()
+                .border_b_color(move || theme().border)
+                .child(
+                    text(move || {
+                        language_fallback
+                            .clone()
+                            .unwrap_or_else(|| tr("Code", "代码"))
+                    })
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .font_family("monospace")
+                    .text_color(move || theme().muted_foreground),
+                )
+                .child(copy_action("Copy code", "复制代码", move || code_text.clone())),
+        )
+        .child(body)
+}
+
 fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> impl IntoElement {
     let base = nsh_base::text_view()
         .w_full()
@@ -244,22 +311,23 @@ fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> imp
                 _ => String::new(),
             })))
         })
-        .options(markdown_options())
+        .options(markdown_options(streaming))
         .selectable(true)
-        .links(TextViewLinks::Open)
-        .code_block_actions(vec![TextViewCodeAction::new("copy")]);
+        .links(TextViewLinks::Open);
     if streaming {
-        // Attach the caret only while streaming.
-        base.streaming_caret(
-            view()
-                .h(px(16.0))
-                .w(px(2.0))
-                .rounded(px(1.0))
-                .bg(move || theme().primary)
-                .bind_motion(&caret),
-        )
+        // While streaming, use the built-in incremental code blocks (and
+        // attach the caret only while the reply streams).
+        base.code_block_actions(vec![TextViewCodeAction::new("copy")])
+            .streaming_caret(
+                view()
+                    .h(px(16.0))
+                    .w(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(move || theme().primary)
+                    .bind_motion(&caret),
+            )
     } else {
-        base
+        base.render_code_block(|code| code_block_view(code.clone()))
     }
 }
 

@@ -292,7 +292,10 @@ def main():
         if "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1")
         else:
-            reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
+            if "codeblock" in text.lower():
+                reply = "Here is the code:\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\nDone."
+            else:
+                reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
             text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
         send(
             {

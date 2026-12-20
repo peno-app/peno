@@ -1325,6 +1325,34 @@ fn composer_shows_git_branch_and_context_usage() {
 }
 
 #[test]
+fn assistant_markdown_code_blocks_render_with_header() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("code-block");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "codeblock").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("Here is the code:").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "rust"),
+        "code block language label: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("main") || t.contains("println")),
+        "highlighted code content: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| *t == "Copy"),
+        "code block copy button: {texts:?}"
+    );
+}
+
+#[test]
 fn token_speed_is_shown_for_completed_turns() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("token-speed");

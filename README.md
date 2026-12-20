@@ -2,7 +2,7 @@
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI), inspired by Orca, with
 Claude Code, Pi, Codex, Qoder and CodeBuddy as agents. MVP goal: open a local folder, chat with the local agent CLI
-(streaming Markdown, tool-call cards, permission approval, stop, session resume, model switching)
+(streaming Markdown with syntax-highlighted code blocks, language headers and copy buttons, tool-call cards, permission approval, stop, session resume, model switching)
 — all rendered natively, with no Electron or WebView.
 
 ## Run and test
