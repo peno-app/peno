@@ -217,19 +217,33 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.press("打开文件夹").unwrap();
     app.wait_for("新会话").unwrap();
 
-    // Pick Pi for the new session.
-    app.press("id:provider-pi").unwrap();
-    app.press("+ 新建会话").unwrap();
+    // Pick Pi in the composer before the first message.
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("你好，我是 fake pi。").unwrap();
     app.wait_for("空闲 · $0.001").unwrap();
+    // The agent is locked once the first message is sent.
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
     assert!(first.contains("\"--mode\", \"rpc\""), "pi argv: {first}");
     assert!(!first.contains("--session"), "new session must not resume: {first}");
+
+    // Models of the agent can be picked (and switched mid-session).
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Pi Two").unwrap();
+    app.press("model-option-fake/fake-pi-two").unwrap();
+    app.wait_for("Model: Fake Pi Two").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_model\"") && logged.contains("\"fake-pi-two\""),
+        "pi set_model log: {logged}"
+    );
 
     // Tool call + result render as a card and the follow-up text arrives.
     app.type_text(input_selector(), "please write note.txt").unwrap();
@@ -288,8 +302,8 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.wait_for("打开文件夹").unwrap();
         app.press("打开文件夹").unwrap();
         app.wait_for("新会话").unwrap();
-        app.press("id:provider-pi").unwrap();
-        app.press("+ 新建会话").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-pi").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("你好，我是 fake pi。").unwrap();
@@ -314,4 +328,45 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         "resume argv: {first}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn model_selector_lists_and_switches_models_mid_session() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("models");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // The new session starts on Claude Code and offers no switch after the first message.
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Claude Code")));
+
+    // Open the model menu: loads the catalog from the CLI.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Sonnet").unwrap();
+    app.press("Sonnet").unwrap();
+    app.wait_for("Model: Sonnet").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("你好，我是 fake claude。").unwrap();
+    app.wait_for("空闲 · $0.001").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+
+    // Switch mid-session.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Haiku").unwrap();
+    app.press("Haiku").unwrap();
+    app.wait_for("Model: Haiku").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| line.contains("\"set_model\"") && line.contains("\"sonnet\"")),
+        "claude set_model sonnet log: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"set_model\"") && line.contains("\"haiku\"")),
+        "claude set_model haiku log: {logged}"
+    );
 }

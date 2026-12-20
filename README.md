@@ -16,9 +16,11 @@ nsh package --target macos   # package the app
 ```
 
 Requires `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`) and/or `pi` (Pi coding agent, or
-`NSH_PI_BIN`) installed and signed in. The sidebar has an Agent selector (Claude Code / Pi) for
-the next new session. Tests use `tests/fixtures/fake-claude.py` and `tests/fixtures/fake-pi.py`
-as stand-ins and never invoke the real CLIs.
+`NSH_PI_BIN`) installed and signed in. The composer has an Agent selector (Claude Code / Pi),
+shown only until the first message of a new session is sent, and a Model selector listing the
+current agent's models (switchable at any time, including mid-session). Tests use
+`tests/fixtures/fake-claude.py` and `tests/fixtures/fake-pi.py` as stand-ins and never invoke the
+real CLIs.
 
 ## Layout
 
@@ -47,11 +49,15 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
   --include-partial-messages --permission-prompt-tool stdio`. The last flag is what makes the CLI
   ask us for approval via `control_request(can_use_tool)` (it is undocumented in `--help`). See
   `docs/claude-stream-json.md`.
-- **Pi protocol**: `pi --mode rpc` with JSONL commands (`prompt` / `abort` / `get_state`) and
-  session events (`message_update` deltas, `message_end`, `tool_execution_*`, `agent_settled`).
-  Pi's built-in tools do not ask for per-call approval, so the approval bar is Claude-only.
-  Sessions live in `~/.pi/agent/sessions/--<encoded cwd>--/*.jsonl` and resume with
-  `--session <id>`.
+- **Pi protocol**: `pi --mode rpc` with JSONL commands (`prompt` / `abort` / `get_state` /
+  `get_available_models` / `set_model`) and session events (`message_update` deltas,
+  `message_end`, `tool_execution_*`, `agent_settled`). Pi's built-in tools do not ask for
+  per-call approval, so the approval bar is Claude-only. Sessions live in
+  `~/.pi/agent/sessions/--<encoded cwd>--/*.jsonl` and resume with `--session <id>`.
+- **Models**: opening the model selector requests the provider's catalog (Claude Code:
+  `control_request` `list_models`; Pi: `get_available_models`) and switching sends the matching
+  `set_model` request. The observed model is shown before a catalog is loaded; a model picked
+  before the process exists is applied right after spawn.
 - **Reactivity**: each timeline item owns a `Signal<ItemData>`; streaming tokens update only that
   one signal (`TextView` incremental markdown parsing) and never rebuild other rows. Only
   structural changes (appending an item) touch the item list.

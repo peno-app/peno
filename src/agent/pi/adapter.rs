@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::agent::events::{AgentEvent, TurnFinished, Usage};
+use crate::agent::events::{AgentEvent, ModelInfo, TurnFinished, Usage};
 use crate::agent::provider::SessionAdapter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +137,37 @@ impl PiAdapter {
                     model,
                     cwd: None,
                 }]
+            }
+            ("get_available_models", true) => {
+                let models: Vec<ModelInfo> = value
+                    .get("data")
+                    .and_then(|data| data.get("models"))
+                    .and_then(Value::as_array)
+                    .map(|models| {
+                        models
+                            .iter()
+                            .filter_map(|model| {
+                                let id = model.get("id").and_then(Value::as_str)?;
+                                let provider = model
+                                    .get("provider")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                let name = model
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .filter(|name| !name.is_empty())
+                                    .unwrap_or(id);
+                                Some(ModelInfo {
+                                    id: id.to_owned(),
+                                    provider,
+                                    name: name.to_owned(),
+                                    resolved: None,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                vec![AgentEvent::ModelsListed { models }]
             }
             ("prompt", false) => {
                 // The prompt was rejected before a run started (e.g. no model
@@ -678,6 +709,32 @@ mod tests {
             event,
             AgentEvent::TextComplete { text, .. } if text == "ok"
         )));
+    }
+
+    #[test]
+    fn available_models_response_becomes_catalog() {
+        let mut adapter = PiAdapter::new();
+        let events = feed(
+            &mut adapter,
+            &[json!({
+                "type": "response",
+                "command": "get_available_models",
+                "success": true,
+                "data": {"models": [
+                    {"id": "fake-pi-model", "name": "Fake Pi One", "provider": "fake"},
+                    {"id": "fake-pi-two", "provider": "fake"}
+                ]}
+            })],
+        );
+        match events.as_slice() {
+            [AgentEvent::ModelsListed { models }] => {
+                assert_eq!(models.len(), 2);
+                assert_eq!(models[0].key(), "fake/fake-pi-model");
+                assert_eq!(models[0].name, "Fake Pi One");
+                assert_eq!(models[1].name, "fake-pi-two");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

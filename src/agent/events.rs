@@ -17,6 +17,40 @@ pub struct Usage {
     pub cache_creation_input_tokens: u64,
 }
 
+/// A model offered by a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// Id passed to the provider when switching (Claude alias/value, Pi model id).
+    pub id: String,
+    /// Provider name for providers that address models as `(provider, id)` (Pi).
+    pub provider: Option<String>,
+    /// Display name.
+    pub name: String,
+    /// Resolved model id reported by the provider for this entry (Claude).
+    pub resolved: Option<String>,
+}
+
+impl ModelInfo {
+    /// A model observed in a session event, before any catalog is loaded.
+    pub fn from_observed(id: impl Into<String>) -> Self {
+        let id = id.into();
+        Self {
+            name: id.clone(),
+            id,
+            provider: None,
+            resolved: None,
+        }
+    }
+
+    /// Stable identifier for keys and selection comparisons.
+    pub fn key(&self) -> String {
+        match &self.provider {
+            Some(provider) => format!("{provider}/{}", self.id),
+            None => self.id.clone(),
+        }
+    }
+}
+
 /// End of a turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnFinished {
@@ -76,6 +110,8 @@ pub enum AgentEvent {
     },
     /// A system notice for the timeline.
     Notice { text: String, tone: NoticeTone },
+    /// The provider answered with its model catalog.
+    ModelsListed { models: Vec<ModelInfo> },
     /// The turn ended.
     TurnFinished(TurnFinished),
 }

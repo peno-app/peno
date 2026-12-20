@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::protocol::{
     self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
 };
-use crate::agent::events::{AgentEvent, TurnFinished};
+use crate::agent::events::{AgentEvent, ModelInfo, TurnFinished};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -96,7 +96,9 @@ impl ClaudeAdapter {
                 is_error,
             }],
             Event::CanUseTool(request) => vec![self.permission_event(request)],
-            Event::ControlResponse { .. } => Vec::new(),
+            Event::ControlResponse {
+                success, response, ..
+            } => models_from_control_response(success, &response),
             Event::Result(result) => vec![AgentEvent::TurnFinished(self.turn_finished(result))],
             Event::Unknown => Vec::new(),
         }
@@ -271,6 +273,48 @@ impl SessionAdapter for ClaudeAdapter {
     }
 }
 
+/// Models answered to `list_models`:
+/// `{"response": {"models": [{"value": "...", "displayName": "...", "resolvedModel": "..."}]}}`.
+fn models_from_control_response(success: bool, response: &Value) -> Vec<AgentEvent> {
+    if !success {
+        return Vec::new();
+    }
+    let Some(models) = response
+        .get("response")
+        .and_then(|inner| inner.get("models"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let models: Vec<ModelInfo> = models
+        .iter()
+        .filter_map(|model| {
+            let value = model.get("value").and_then(Value::as_str)?;
+            let resolved = model
+                .get("resolvedModel")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let name = model
+                .get("displayName")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .or_else(|| resolved.as_deref())
+                .unwrap_or(value);
+            Some(ModelInfo {
+                id: value.to_owned(),
+                provider: None,
+                name: name.to_owned(),
+                resolved,
+            })
+        })
+        .collect();
+    if models.is_empty() {
+        Vec::new()
+    } else {
+        vec![AgentEvent::ModelsListed { models }]
+    }
+}
+
 /// Decode a raw JSON value (for transcript rows, which may lack the wrapper
 /// shape of a stdout line).
 pub fn parse_value_events(adapter: &mut ClaudeAdapter, value: &Value) -> Vec<AgentEvent> {
@@ -310,6 +354,24 @@ mod tests {
             e,
             AgentEvent::TextComplete { key: Some(key), text } if key == starts[0] && text == "Hello!"
         )));
+    }
+
+    #[test]
+    fn list_models_control_response_becomes_catalog() {
+        let mut adapter = ClaudeAdapter::new();
+        let events = adapter.parse_line(
+            r#"{"type":"control_response","response":{"subtype":"success","request_id":"m1","response":{"models":[{"value":"default","resolvedModel":"claude-sonnet-4-5","displayName":"Default (recommended)"},{"value":"haiku","resolvedModel":"claude-haiku-4-5","displayName":"Haiku"}]}}}"#,
+        );
+        match events.as_slice() {
+            [AgentEvent::ModelsListed { models }] => {
+                assert_eq!(models.len(), 2);
+                assert_eq!(models[0].id, "default");
+                assert_eq!(models[0].name, "Default (recommended)");
+                assert_eq!(models[0].resolved.as_deref(), Some("claude-sonnet-4-5"));
+                assert_eq!(models[1].id, "haiku");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

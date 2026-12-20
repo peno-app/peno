@@ -181,30 +181,90 @@ def main():
         except Exception:
             continue
         if msg.get("type") == "control_request":
-            # interrupt request: acknowledge per protocol and end the turn
-            send(
-                {
-                    "type": "control_response",
-                    "response": {
-                        "subtype": "success",
-                        "request_id": msg.get("request_id", ""),
-                        "response": {"still_queued": []},
-                    },
-                }
-            )
-            send(
-                {
-                    "type": "result",
-                    "subtype": "error_during_execution",
-                    "is_error": True,
-                    "result": "",
-                    "session_id": SESSION_ID,
-                    "total_cost_usd": 0.001,
-                    "num_turns": 1,
-                    "duration_ms": 120,
-                    "usage": {"input_tokens": 10, "output_tokens": 2},
-                }
-            )
+            request = msg.get("request", {})
+            subtype = request.get("subtype")
+            if subtype == "interrupt":
+                # interrupt request: acknowledge per protocol and end the turn
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {"still_queued": []},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "type": "result",
+                        "subtype": "error_during_execution",
+                        "is_error": True,
+                        "result": "",
+                        "session_id": SESSION_ID,
+                        "total_cost_usd": 0.001,
+                        "num_turns": 1,
+                        "duration_ms": 120,
+                        "usage": {"input_tokens": 10, "output_tokens": 2},
+                    }
+                )
+            elif subtype == "list_models":
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {
+                                "models": [
+                                    {
+                                        "value": "default",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Default (recommended)",
+                                    },
+                                    {
+                                        "value": "sonnet",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Sonnet",
+                                    },
+                                    {
+                                        "value": "haiku",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Haiku",
+                                    },
+                                ]
+                            },
+                        },
+                    }
+                )
+            elif subtype == "set_model":
+                if log:
+                    with open(log, "a") as file:
+                        file.write(
+                            json.dumps({"control": "set_model", "model": request.get("model")})
+                            + "\n"
+                        )
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {"model": request.get("model")},
+                        },
+                    }
+                )
+            else:
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {},
+                        },
+                    }
+                )
             continue
         if msg.get("type") != "user":
             continue

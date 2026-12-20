@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::events::ModelInfo;
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::ClaudeAdapter;
@@ -85,6 +86,17 @@ impl Provider for ClaudeProvider {
 
     fn interrupt_line(&self) -> String {
         encode(&protocol::interrupt_request(&protocol::new_request_id()))
+    }
+
+    fn models_request_line(&self) -> String {
+        encode(&protocol::list_models_request(&protocol::new_request_id()))
+    }
+
+    fn set_model_line(&self, model: &ModelInfo) -> String {
+        encode(&protocol::set_model_request(
+            &protocol::new_request_id(),
+            &model.id,
+        ))
     }
 
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {

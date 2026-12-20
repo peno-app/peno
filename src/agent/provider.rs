@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::AgentEvent;
+use super::events::{AgentEvent, ModelInfo};
 use super::reducer::{Item, Reducer};
 
 /// Identifies a provider (stored on sessions and in persisted state).
@@ -87,6 +87,13 @@ pub trait Provider: Send + Sync {
 
     /// Wire line asking to interrupt the current turn.
     fn interrupt_line(&self) -> String;
+
+    /// Wire line asking for the provider's model catalog. The adapter answers
+    /// with [`AgentEvent::ModelsListed`].
+    fn models_request_line(&self) -> String;
+
+    /// Wire line switching the session's model.
+    fn set_model_line(&self, model: &ModelInfo) -> String;
 
     /// Session ids with saved history for `cwd`, most recent first.
     fn list_sessions(&self, cwd: &Path) -> Vec<String>;

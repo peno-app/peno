@@ -17,7 +17,7 @@ use nsh_core::notifications::Notification;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use crate::agent::events::AgentEvent;
+use crate::agent::events::{AgentEvent, ModelInfo};
 use crate::agent::provider::{self, Provider, ProviderKind, DEFAULT_PROVIDER};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
@@ -39,7 +39,10 @@ pub struct SessionMeta {
     pub status: SessionStatus,
     pub provider: ProviderKind,
     pub session_id: Option<String>,
-    pub model: Option<String>,
+    /// Whether the first message was sent; the agent is locked after that.
+    pub started: bool,
+    /// Current or selected model (None: provider default).
+    pub model: Option<ModelInfo>,
     pub cost_usd: Option<f64>,
 }
 
@@ -114,6 +117,10 @@ pub struct SessionModel {
     pub permission: Signal<Option<PendingPermission>>,
     /// Needs the user's attention (waiting for approval / turn finished while user is elsewhere).
     pub attention: Signal<bool>,
+    /// Model catalog of the session's provider (empty until loaded).
+    pub models: Signal<Vec<ModelInfo>>,
+    /// Whether the provider answered the model catalog request.
+    pub models_loaded: Signal<bool>,
 }
 
 impl PartialEq for SessionModel {
@@ -159,14 +166,14 @@ pub(crate) struct SessionRuntime {
     /// Generation of the current process event loop; events from older processes are dropped.
     pub generation: u64,
     pub history_loaded: bool,
+    /// Model selected before a process exists; applied right after spawn.
+    pub pending_model: Option<ModelInfo>,
 }
 
 pub(crate) struct StoreInner {
     pub workspaces: Signal<Vec<WorkspaceModel>>,
     pub active_workspace: Signal<Option<usize>>,
     pub composer: Signal<String>,
-    /// Provider chosen for the next new session.
-    pub new_session_provider: Signal<ProviderKind>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -207,7 +214,6 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
-                new_session_provider: signal(DEFAULT_PROVIDER),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -227,7 +233,6 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
-                new_session_provider: signal(DEFAULT_PROVIDER),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -315,15 +320,6 @@ impl Store {
         self.inner.with(|i| i.composer)
     }
 
-    /// Provider chosen for the next new session.
-    pub fn new_session_provider_signal(&self) -> Signal<ProviderKind> {
-        self.inner.with(|i| i.new_session_provider)
-    }
-
-    pub fn set_new_session_provider(&self, kind: ProviderKind) {
-        self.new_session_provider_signal().set(kind);
-    }
-
     // --- Workspaces -------------------------------------------------------
 
     /// Show the folder picker and add the chosen folder to the workspace list.
@@ -406,8 +402,7 @@ impl Store {
         self.active_workspace_signal().set(Some(index));
         // Create a session when there is none.
         if workspace.sessions.with_untracked(Vec::is_empty) {
-            let kind = self.new_session_provider_signal().get_untracked();
-            self.new_session_in(workspace, kind);
+            self.new_session_in(workspace, DEFAULT_PROVIDER);
         }
         self.select_session(workspace.active.get_untracked().or_else(|| {
             workspace
@@ -424,8 +419,7 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let kind = self.new_session_provider_signal().get_untracked();
-        let entry = self.new_session_in(workspace, kind);
+        let entry = self.new_session_in(workspace, DEFAULT_PROVIDER);
         workspace.active.set(Some(entry.id));
         self.save_state();
     }
@@ -455,6 +449,7 @@ impl Store {
             Some(stored_id) => session_title(stored_id),
             None => "新会话".to_owned(),
         };
+        let started = session_id.is_some();
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {
@@ -462,12 +457,15 @@ impl Store {
                 status: SessionStatus::Idle,
                 provider: kind,
                 session_id: session_id.clone(),
+                started,
                 model: None,
                 cost_usd: None,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
             attention: signal(false),
+            models: signal(Vec::new()),
+            models_loaded: signal(false),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -485,6 +483,7 @@ impl Store {
                     allowed_tools: HashSet::new(),
                     generation,
                     history_loaded,
+                    pending_model: None,
                 },
             );
         });
@@ -613,8 +612,7 @@ impl Store {
             let next = workspace.sessions.with_untracked(|l| l.first().map(|e| e.id));
             workspace.active.set(next);
             if next.is_none() {
-                let kind = self.new_session_provider_signal().get_untracked();
-                let entry = self.new_session_in(workspace, kind);
+                let entry = self.new_session_in(workspace, DEFAULT_PROVIDER);
                 workspace.active.set(Some(entry.id));
             } else if let Some(next) = next {
                 self.ensure_history_loaded(next);
@@ -700,7 +698,10 @@ impl Store {
             }
         });
         if sent {
-            model.meta.update(|m| m.status = SessionStatus::Running);
+            model.meta.update(|m| {
+                m.status = SessionStatus::Running;
+                m.started = true;
+            });
             model.attention.set(false);
         }
         self.save_state();
@@ -760,6 +761,15 @@ impl Store {
         );
         for line in prov.initial_lines() {
             handle.send_line(line);
+        }
+        // A model picked before the process existed takes effect right away.
+        let pending = self.inner.with(|i| {
+            i.runtime
+                .get_mut(&session_id)
+                .and_then(|rt| rt.pending_model.take())
+        });
+        if let Some(model) = pending {
+            handle.send_line(prov.set_model_line(&model));
         }
         let stored = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
@@ -854,6 +864,85 @@ impl Store {
                 m.status = SessionStatus::Running;
             }
         });
+    }
+
+    /// Switch the provider of a session that has not started yet (the agent is
+    /// locked once the first message is sent).
+    pub fn set_session_provider(&self, session_id: SessionId, kind: ProviderKind) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let meta = model.meta.get_untracked();
+        if meta.started || meta.provider == kind {
+            return;
+        }
+        let switched = self.inner.with(|i| {
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return false;
+            };
+            rt.provider = provider::provider(kind);
+            // Dropping the old handle closes its stdin so the old process exits;
+            // bumping the generation makes its remaining events stale.
+            rt.process = None;
+            rt.reducer = Reducer::new();
+            rt.allowed_tools.clear();
+            rt.pending_model = None;
+            rt.generation = generation;
+            true
+        });
+        if !switched {
+            return;
+        }
+        model.meta.update(|m| {
+            m.provider = kind;
+            m.model = None;
+            // An idle process started for the model catalog may already have
+            // reported a session id of the previous provider; drop it.
+            m.session_id = None;
+        });
+        model.models.set(Vec::new());
+        model.models_loaded.set(false);
+        model.permission.set(None);
+    }
+
+    /// Make sure the session's provider model catalog has been requested.
+    /// Starts the session process when needed (it stays alive for the first message).
+    pub fn ensure_models_loaded(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        if model.models_loaded.get_untracked() {
+            return;
+        }
+        self.ensure_process(session_id);
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get(&session_id) {
+                if let Some(process) = &rt.process {
+                    process.send_line(rt.provider.models_request_line());
+                }
+            }
+        });
+    }
+
+    /// Select a model for the session (allowed at any time, including mid-turn).
+    pub fn set_session_model(&self, session_id: SessionId, chosen: ModelInfo) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return;
+            };
+            if let Some(process) = &rt.process {
+                process.send_line(rt.provider.set_model_line(&chosen));
+                rt.pending_model = None;
+            } else {
+                rt.pending_model = Some(chosen.clone());
+            }
+        });
+        model.meta.update(|m| m.model = Some(chosen));
     }
 
     // --- Process events ---------------------------------------------------
@@ -1011,8 +1100,16 @@ impl Store {
             AgentEvent::TurnFinished(finished) => Some(finished.clone()),
             _ => None,
         };
+        let listed_models = match &event {
+            AgentEvent::ModelsListed { models } => Some(models.clone()),
+            _ => None,
+        };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
+        if let Some(models) = listed_models {
+            model.models.set(models);
+            model.models_loaded.set(true);
+        }
         // A provider may learn its session id from any event (e.g. Pi's
         // get_state response); mirror it into the metadata when it changes.
         let learned_session_id = self.inner.with(|i| {
@@ -1023,6 +1120,18 @@ impl Store {
         });
         if let Some(id) = learned_session_id {
             model.meta.update(|m| m.session_id = Some(id));
+        }
+        // Likewise for the model the provider reports as current: only fill it
+        // in while the user has not picked one.
+        let observed_model = self
+            .inner
+            .with(|i| i.runtime.get(&session_id).and_then(|rt| rt.reducer.model().map(str::to_owned)));
+        if let Some(observed) = observed_model {
+            if model.meta.get_untracked().model.is_none() {
+                model
+                    .meta
+                    .update(|m| m.model = Some(ModelInfo::from_observed(observed)));
+            }
         }
 
         if let Some(finished) = turn {

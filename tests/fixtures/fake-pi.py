@@ -281,10 +281,50 @@ def main():
             respond(
                 cmd,
                 data={
-                    "model": {"id": MODEL, "name": MODEL},
+                    "model": {"id": MODEL, "name": "Fake Pi One", "provider": "fake"},
                     "sessionId": SESSION_ID,
                     "isStreaming": False,
                     "messageCount": 0,
+                },
+            )
+        elif kind == "get_available_models":
+            respond(
+                cmd,
+                data={
+                    "models": [
+                        {
+                            "id": "fake-pi-model",
+                            "name": "Fake Pi One",
+                            "provider": "fake",
+                        },
+                        {
+                            "id": "fake-pi-two",
+                            "name": "Fake Pi Two",
+                            "provider": "fake",
+                        },
+                    ]
+                },
+            )
+        elif kind == "set_model":
+            log_path = os.environ.get("NSH_FAKE_PI_LOG")
+            if log_path:
+                with open(log_path, "a") as file:
+                    file.write(
+                        json.dumps(
+                            {
+                                "control": "set_model",
+                                "provider": cmd.get("provider"),
+                                "modelId": cmd.get("modelId"),
+                            }
+                        )
+                        + "\n"
+                    )
+            respond(
+                cmd,
+                data={
+                    "id": cmd.get("modelId"),
+                    "name": cmd.get("modelId"),
+                    "provider": cmd.get("provider"),
                 },
             )
         elif kind == "prompt":

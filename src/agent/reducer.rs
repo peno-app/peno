@@ -355,6 +355,7 @@ impl Reducer {
                 is_error,
             } => self.tool_result(tool_use_id, content, is_error),
             AgentEvent::Notice { text, tone } => self.notice(text, tone),
+            AgentEvent::ModelsListed { .. } => Vec::new(),
             AgentEvent::TurnFinished(info) => self.turn_finished(info),
         }
     }

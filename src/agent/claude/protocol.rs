@@ -445,6 +445,24 @@ pub fn interrupt_request(request_id: &str) -> Value {
     })
 }
 
+/// Ask the CLI for its model catalog (`control_request` / `list_models`).
+pub fn list_models_request(request_id: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "list_models" }
+    })
+}
+
+/// Switch the session's model (`control_request` / `set_model`).
+pub fn set_model_request(request_id: &str, model: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "set_model", "model": model }
+    })
+}
+
 /// Generate a request id (no uuid crate needed: timestamp + counter is unique locally).
 pub fn new_request_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -599,6 +617,16 @@ mod tests {
         let interrupt = interrupt_request("req-3");
         assert_eq!(interrupt["type"], "control_request");
         assert_eq!(interrupt["request"]["subtype"], "interrupt");
+
+        let models = list_models_request("req-4");
+        assert_eq!(models["type"], "control_request");
+        assert_eq!(models["request"]["subtype"], "list_models");
+
+        let set_model = set_model_request("req-5", "sonnet");
+        assert_eq!(set_model["type"], "control_request");
+        assert_eq!(set_model["request"]["subtype"], "set_model");
+        assert_eq!(set_model["request"]["model"], "sonnet");
+
         assert!(serde_json::to_string(&allow).is_ok());
     }
 }

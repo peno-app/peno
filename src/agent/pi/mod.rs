@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::events::ModelInfo;
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::PiAdapter;
@@ -83,6 +84,18 @@ impl Provider for PiProvider {
         encode(&json!({ "type": "abort" }))
     }
 
+    fn models_request_line(&self) -> String {
+        encode(&json!({ "type": "get_available_models" }))
+    }
+
+    fn set_model_line(&self, model: &ModelInfo) -> String {
+        encode(&json!({
+            "type": "set_model",
+            "provider": model.provider.clone().unwrap_or_default(),
+            "modelId": model.id,
+        }))
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -120,5 +133,19 @@ mod tests {
         assert_eq!(initial.len(), 1);
         let state: Value = serde_json::from_str(&initial[0]).unwrap();
         assert_eq!(state["type"], "get_state");
+
+        let models: Value = serde_json::from_str(&INSTANCE.models_request_line()).unwrap();
+        assert_eq!(models["type"], "get_available_models");
+
+        let model = ModelInfo {
+            id: "m2".to_owned(),
+            provider: Some("p".to_owned()),
+            name: "M2".to_owned(),
+            resolved: None,
+        };
+        let set_model: Value = serde_json::from_str(&INSTANCE.set_model_line(&model)).unwrap();
+        assert_eq!(set_model["type"], "set_model");
+        assert_eq!(set_model["provider"], "p");
+        assert_eq!(set_model["modelId"], "m2");
     }
 }
