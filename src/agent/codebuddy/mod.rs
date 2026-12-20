@@ -1,0 +1,161 @@
+//! CodeBuddy provider: launches `codebuddy --acp` and speaks ACP over stdio.
+
+pub mod history;
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::acp::{AcpAdapter, AcpFlavor, protocol};
+use super::events::{ModelInfo, PermissionOption};
+use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::reducer::{Item, Reducer};
+
+pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
+
+pub struct CodeBuddyProvider;
+
+/// ACP server; default permission mode asks through the approval bar.
+pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
+
+/// Executable: `codebuddy` from PATH by default; tests override with `NSH_CODEBUDDY_BIN`.
+pub fn program() -> String {
+    std::env::var("NSH_CODEBUDDY_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "codebuddy".to_owned())
+}
+
+pub fn launch_args() -> Vec<String> {
+    BASE_ARGS.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+impl Provider for CodeBuddyProvider {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::CodeBuddy
+    }
+
+    fn program(&self) -> String {
+        program()
+    }
+
+    fn launch_args(&self, _resume: Option<&str>) -> Vec<String> {
+        launch_args()
+    }
+
+    fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
+        Box::new(AcpAdapter::new(AcpFlavor::CodeBuddy, resume.is_some()))
+    }
+
+    fn initial_lines(
+        &self,
+        cwd: &Path,
+        resume: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Vec<String> {
+        let _ = (cwd, resume);
+        vec![protocol::initialize_line()]
+    }
+
+    fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
+        Some(match resume {
+            Some(id) => protocol::session_load_line(cwd, id),
+            None => protocol::session_new_line(cwd),
+        })
+    }
+
+    fn user_message_line(
+        &self,
+        text: &str,
+        session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        Some(protocol::prompt_line(session_id?, text))
+    }
+
+    fn allow_line(
+        &self,
+        _request_id: &str,
+        _raw_id: Option<&Value>,
+        _input: &Value,
+    ) -> Option<String> {
+        None
+    }
+
+    fn deny_line(
+        &self,
+        _request_id: &str,
+        _raw_id: Option<&Value>,
+        _message: &str,
+    ) -> Option<String> {
+        None
+    }
+
+    fn permission_line(
+        &self,
+        _request_id: &str,
+        raw_id: Option<&Value>,
+        _input: &Value,
+        options: &[PermissionOption],
+        allow: bool,
+        always: bool,
+        _message: &str,
+    ) -> Option<String> {
+        let raw_id = raw_id?;
+        let option_id = protocol::select_option(options, allow, always);
+        Some(protocol::permission_response_line(raw_id, option_id.as_deref()))
+    }
+
+    fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
+        Some(protocol::cancel_line(session_id?))
+    }
+
+    fn models_request_line(&self) -> String {
+        String::new()
+    }
+
+    fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
+        Some(protocol::set_model_line(session_id?, &model.id))
+    }
+
+    fn defers_model_until_session(&self) -> bool {
+        true
+    }
+
+    fn defers_prompt_until_session_ready(&self) -> bool {
+        true
+    }
+
+    fn list_sessions(&self, cwd: &Path) -> Vec<String> {
+        history::list_sessions(cwd)
+    }
+
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+        history::load_session_history(cwd, session_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_args_use_acp_and_default_permission_mode() {
+        assert_eq!(
+            launch_args(),
+            vec!["--acp", "--permission-mode", "default"]
+        );
+    }
+
+    #[test]
+    fn handshake_splits_initialize_from_session_open() {
+        let cwd = Path::new("/tmp/project");
+        let initial = INSTANCE.initial_lines(cwd, None, None);
+        assert_eq!(initial.len(), 1);
+        assert!(initial[0].contains("\"method\":\"initialize\""));
+        let fresh = INSTANCE.session_open_line(cwd, None).unwrap();
+        assert!(fresh.contains("\"method\":\"session/new\""));
+        let resumed = INSTANCE.session_open_line(cwd, Some("cb-1")).unwrap();
+        assert!(resumed.contains("\"session/load\"") && resumed.contains("cb-1"));
+    }
+}

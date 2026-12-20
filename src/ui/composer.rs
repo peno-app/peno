@@ -261,6 +261,7 @@ fn agent_option(
             ProviderKind::Pi => "agent-option-pi",
             ProviderKind::Codex => "agent-option-codex",
             ProviderKind::Qoder => "agent-option-qoder",
+            ProviderKind::CodeBuddy => "agent-option-codebuddy",
         })
         .w_full()
         .flex_row()

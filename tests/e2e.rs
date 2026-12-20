@@ -35,6 +35,10 @@ fn fake_qoder() -> PathBuf {
     fixture("fake-qoder.py")
 }
 
+fn fake_codebuddy() -> PathBuf {
+    fixture("fake-codebuddy.py")
+}
+
 fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -44,6 +48,7 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -315,6 +320,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -525,6 +531,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -636,6 +643,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -691,6 +699,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -852,6 +861,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
@@ -896,6 +906,157 @@ fn qoder_session_resumes_with_acp_session_load() {
     assert!(
         logged.contains("\"method\": \"session/load\"") && logged.contains(QODER_SESSION_ID),
         "qoder resume log: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+
+// --- CodeBuddy provider (ACP) ----------------------------------------------
+
+const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+
+#[test]
+fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codebuddy");
+    let log = acp_log("codebuddy-log");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codebuddy").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: CodeBuddy")));
+
+    // Model catalog from ACP session/new (and out-of-order config_option_update).
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake CB Two").unwrap();
+    app.press("model-option-fake-cb-two").unwrap();
+    app.wait_for("Model: Fake CB Two").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("你好，我是 fake codebuddy。").unwrap();
+    app.wait_for("空闲").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("\"--acp\"") && first.contains("\"--permission-mode\"") && first.contains("\"default\""),
+        "codebuddy argv: {first}"
+    );
+    assert!(logged.contains("\"session/set_model\"") && logged.contains("fake-cb-two"), "codebuddy set_model log: {logged}");
+    assert!(!logged.contains("replayed old reply"), "history replay must not reach the timeline");
+
+    // Allow once with legacy CodeBuddy option kinds selects allow_once.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("允许一次").unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(after[before..].contains("\"permission_option\": \"allow_once\""), "legacy allow log: {after}");
+
+    // Always-allow uses allow_session when offered.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.press("本会话总是允许").unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(after[before..].contains("\"permission_option\": \"allow_session\""), "legacy always log: {after}");
+
+    // Deny selects the reject option.
+    app.press("+ 新建会话").unwrap();
+    app.wait_for("新会话").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codebuddy").unwrap();
+    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.press("拒绝").unwrap();
+    app.wait_for("好的，已取消写入。").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(logged.contains("\"permission_option\": \"deny\""), "legacy deny log: {logged}");
+
+    // Cancellation through ACP session/cancel.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("停止").unwrap();
+    app.press("停止").unwrap();
+    app.wait_for("已停止").unwrap();
+    app.wait_for("发送").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(logged.contains("\"method\": \"session/cancel\""), "cancel log: {logged}");
+}
+
+#[test]
+fn codebuddy_session_resumes_with_acp_session_load() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_ACP_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-codebuddy").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake codebuddy。").unwrap();
+        app.wait_for("空闲").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(CODEBUDDY_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"codebuddy\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("会话 77777777").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake codebuddy。").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged.contains("\"method\": \"session/load\"") && logged.contains(CODEBUDDY_SESSION_ID),
+        "codebuddy resume log: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }

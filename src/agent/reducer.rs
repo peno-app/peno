@@ -359,6 +359,7 @@ impl Reducer {
             } => self.tool_result(tool_use_id, content, is_error),
             AgentEvent::Notice { text, tone } => self.notice(text, tone),
             AgentEvent::ModelsListed { .. } => Vec::new(),
+            AgentEvent::ProviderReady => Vec::new(),
             AgentEvent::TurnFinished(info) => self.turn_finished(info),
         }
     }
@@ -534,11 +535,11 @@ impl Reducer {
             Some("已停止".to_owned())
         } else if result.is_error {
             let detail = result.result_text.trim();
-            Some(if detail.is_empty() {
-                "执行出错".to_owned()
+            if detail.is_empty() {
+                None
             } else {
-                truncate_chars(detail, 300)
-            })
+                Some(truncate_chars(detail, 300))
+            }
         } else {
             None
         };

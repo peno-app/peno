@@ -12,12 +12,21 @@ use crate::agent::reducer::NoticeTone;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpFlavor {
     Qoder,
+    CodeBuddy,
 }
 
 impl AcpFlavor {
     pub fn label(self) -> &'static str {
         match self {
             AcpFlavor::Qoder => "Qoder",
+            AcpFlavor::CodeBuddy => "CodeBuddy",
+        }
+    }
+
+    fn login_hint(self) -> &'static str {
+        match self {
+            AcpFlavor::Qoder => "请先在终端运行 qodercli login",
+            AcpFlavor::CodeBuddy => "请先在终端运行 codebuddy 并登录",
         }
     }
 }
@@ -65,20 +74,28 @@ impl AcpAdapter {
                 else {
                     return Vec::new();
                 };
+                let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+                let empty_input = update
+                    .get("rawInput")
+                    .map(|input| input.as_object().is_some_and(|map| map.is_empty()))
+                    .unwrap_or(true);
+                if status == "in_progress" && empty_input {
+                    // CodeBuddy streams placeholder tool_call frames before the
+                    // real pending/completed call with populated input.
+                    return Vec::new();
+                }
                 let (name, input) = tool_name_and_input(update);
                 let mut events = vec![AgentEvent::ToolCall {
                     tool_use_id: tool_use_id.to_owned(),
                     name,
                     input,
                 }];
-                if let Some(status) = update.get("status").and_then(Value::as_str) {
-                    if status == "completed" || status == "failed" {
-                        events.push(AgentEvent::ToolResult {
-                            tool_use_id: tool_use_id.to_owned(),
-                            content: content_text(update),
-                            is_error: status == "failed",
-                        });
-                    }
+                if status == "completed" || status == "failed" {
+                    events.push(AgentEvent::ToolResult {
+                        tool_use_id: tool_use_id.to_owned(),
+                        content: content_text(update),
+                        is_error: status == "failed",
+                    });
                 }
                 events
             }
@@ -234,31 +251,33 @@ impl AcpAdapter {
                 .and_then(Value::as_str)
                 .unwrap_or("ACP 请求失败")
                 .to_owned();
+            let formatted = if is_auth_error(&message) {
+                format!("{message}（{}）", self.flavor.login_hint())
+            } else {
+                message.clone()
+            };
             if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
                 || id.starts_with(protocol::SET_MODE_ID_PREFIX)
             {
                 return vec![AgentEvent::Notice {
-                    text: format!("{}: {message}", self.flavor.label()),
+                    text: format!("{}: {formatted}", self.flavor.label()),
                     tone: NoticeTone::Warning,
                 }];
             }
             if id.starts_with(protocol::SESSION_NEW_ID)
                 || id.starts_with(protocol::SESSION_LOAD_ID)
-                || id.starts_with(protocol::PROMPT_ID_PREFIX)
             {
                 self.loading_history = false;
-                self.started_text.clear();
-                self.started_thinking.clear();
-                let text = format!("{}: {message}", self.flavor.label());
+                let text = format!("{}: {formatted}", self.flavor.label());
                 return vec![
                     AgentEvent::Notice {
-                        text: text.clone(),
+                        text,
                         tone: NoticeTone::Error,
                     },
                     AgentEvent::TurnFinished(TurnFinished {
                         subtype: "error".to_owned(),
                         is_error: true,
-                        result_text: message,
+                        result_text: String::new(),
                         session_id: None,
                         total_cost_usd: None,
                         num_turns: None,
@@ -267,15 +286,32 @@ impl AcpAdapter {
                     }),
                 ];
             }
+            if id.starts_with(protocol::PROMPT_ID_PREFIX) {
+                self.started_text.clear();
+                self.started_thinking.clear();
+                return vec![AgentEvent::TurnFinished(TurnFinished {
+                    subtype: "error".to_owned(),
+                    is_error: true,
+                    result_text: formatted,
+                    session_id: None,
+                    total_cost_usd: None,
+                    num_turns: None,
+                    duration_ms: None,
+                    usage: Usage::default(),
+                })];
+            }
             if id == protocol::INIT_ID {
                 return vec![AgentEvent::Notice {
-                    text: format!("{}: {message}", self.flavor.label()),
+                    text: format!("{}: {formatted}", self.flavor.label()),
                     tone: NoticeTone::Error,
                 }];
             }
             return Vec::new();
         }
         let result = value.get("result").cloned().unwrap_or(Value::Null);
+        if id == protocol::INIT_ID {
+            return vec![AgentEvent::ProviderReady];
+        }
         if id == protocol::SESSION_NEW_ID || id == protocol::SESSION_LOAD_ID {
             self.loading_history = false;
             let mut events = Vec::new();
@@ -399,8 +435,12 @@ fn block_text(content: Option<&Value>) -> Option<String> {
 
 fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
     let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
-    let meta_name = tool_call
-        .pointer("/_meta/qoder/toolName")
+    let meta = tool_call.get("_meta");
+    let meta_name = meta
+        .and_then(|meta| meta.get("qoder"))
+        .and_then(|qoder| qoder.get("toolName"))
+        .or_else(|| meta.and_then(|meta| meta.get("codebuddy/toolName")))
+        .or_else(|| meta.and_then(|meta| meta.get("codebuddy.ai/toolName")))
         .and_then(Value::as_str)
         .map(str::to_owned);
     let wrapped_name = raw_input
@@ -485,7 +525,13 @@ fn content_text(update: &Value) -> String {
     if parts.is_empty() {
         match update.get("rawOutput") {
             Some(Value::String(text)) => parts.push(text.clone()),
-            Some(other) if !other.is_null() => parts.push(other.to_string()),
+            Some(other) if !other.is_null() => {
+                if let Some(text) = block_text(Some(other)) {
+                    parts.push(text);
+                } else {
+                    parts.push(other.to_string());
+                }
+            }
             _ => {}
         }
     }
@@ -495,6 +541,15 @@ fn content_text(update: &Value) -> String {
         }
     }
     parts.join("\n")
+}
+
+fn is_auth_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("authentication")
+        || lower.contains("unauthorized")
+        || lower.contains("login")
+        || lower.contains("sign in")
+        || lower.contains("401")
 }
 
 fn models_from_result(result: &Value) -> Vec<ModelInfo> {
@@ -698,6 +753,40 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "new"))
         );
+    }
+
+    #[test]
+    fn initialize_response_requests_session_open() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+        let events = parse_all(
+            &mut adapter,
+            &[r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1}}"#],
+        );
+        assert!(matches!(events.as_slice(), [AgentEvent::ProviderReady]), "{events:#?}");
+    }
+
+    #[test]
+    fn decodes_codebuddy_tool_names_and_raw_output() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"in_progress","title":"Bash","kind":"other","input":{},"rawInput":{},"_meta":{"codebuddy.ai/toolName":"Bash"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"`echo hi`","kind":"execute","rawInput":{"command":"echo hi","description":"Echo hi"},"_meta":{"codebuddy.ai/toolName":"Bash"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"type":"text","text":"Stdout: hi\r\n\nExit Code: 0"}}}}"#,
+            ],
+        );
+        let calls: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolCall { name, input, .. } => Some((name.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls.len(), 1, "{events:#?}");
+        assert_eq!(calls[0].0, "Bash");
+        assert_eq!(calls[0].1, serde_json::json!({"command":"echo hi","description":"Echo hi"}));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolResult { content, .. } if content.contains("Stdout: hi"))), "{events:#?}");
     }
 
     #[test]

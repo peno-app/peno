@@ -29,9 +29,9 @@ SESSION_ID = "77777777-1111-4222-8333-444444444444"
 MODEL_ONE = "fake-qoder-one"
 MODEL_TWO = "fake-qoder-two"
 
-FLAVOR = "qoder"
-if "codebuddy" in os.path.basename(sys.argv[0]).lower():
-    FLAVOR = "codebuddy"
+FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
+    "codebuddy" if "codebuddy" in os.path.basename(sys.argv[0]).lower() else "qoder"
+)
 
 LOG_PATH = os.environ.get("NSH_FAKE_ACP_LOG")
 _stdout_lock = threading.Lock()
@@ -54,7 +54,10 @@ def notify_session_update(session_id, update):
 
 
 def models_payload():
-    names = [("fake-qoder-one", "Fake Qoder One"), ("fake-qoder-two", "Fake Qoder Two")]
+    if FLAVOR == "codebuddy":
+        names = [("fake-cb-model", "Fake CB Model"), ("fake-cb-two", "Fake CB Two")]
+    else:
+        names = [("fake-qoder-one", "Fake Qoder One"), ("fake-qoder-two", "Fake Qoder Two")]
     return {
         "availableModels": [
             {"modelId": model_id, "name": name, "description": "fake model"}
@@ -168,9 +171,11 @@ class Agent:
         self.pending_permission = None
         self.cancel_event = None
         self.active_prompt_id = None
+        self.initialized = False
 
     def start_permission_turn(self, prompt_id, text):
         tool_use_id = "call_fake_write_1"
+        meta = {"qoder": {"toolName": "Write"}} if FLAVOR == "qoder" else {"codebuddy.ai/toolName": "Write"}
         notify_session_update(
             self.session_id,
             {
@@ -180,7 +185,7 @@ class Agent:
                 "title": "Write note.txt",
                 "kind": "edit",
                 "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
-                "_meta": {"qoder": {"toolName": "Write"}},
+                "_meta": meta,
             },
         )
         request_id = f"perm-{self.next_request_id}"
@@ -199,7 +204,7 @@ class Agent:
                         "title": "Write note.txt",
                         "kind": "edit",
                         "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
-                        "_meta": {"qoder": {"toolName": "Write"}},
+                        "_meta": meta,
                     },
                 },
             }
@@ -299,6 +304,7 @@ class Agent:
             req_id = msg.get("id")
             params = msg.get("params", {})
             if method == "initialize":
+                self.initialized = True
                 send(
                     {
                         "jsonrpc": "2.0",
@@ -312,6 +318,9 @@ class Agent:
                     }
                 )
             elif method == "session/new":
+                if not self.initialized:
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/new'"}})
+                    continue
                 session_id = SESSION_ID
                 # Out-of-order notifications before the response (like CodeBuddy).
                 payload = session_payload(session_id)
@@ -325,6 +334,9 @@ class Agent:
                 )
                 send({"jsonrpc": "2.0", "id": req_id, "result": payload})
             elif method == "session/load":
+                if not self.initialized:
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/load'"}})
+                    continue
                 session_id = params.get("sessionId") or SESSION_ID
                 # Replayed history: the client already painted it, so it ignores these.
                 notify_session_update(

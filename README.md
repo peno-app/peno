@@ -1,7 +1,7 @@
 # Native Agent IDE
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI), inspired by Orca, with
-Claude Code, Pi, Codex and Qoder as agents. MVP goal: open a local folder, chat with the local agent CLI
+Claude Code, Pi, Codex, Qoder and CodeBuddy as agents. MVP goal: open a local folder, chat with the local agent CLI
 (streaming Markdown, tool-call cards, permission approval, stop, session resume, model switching)
 — all rendered natively, with no Electron or WebView.
 
@@ -17,17 +17,18 @@ nsh package --target macos   # package the app
 
 Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding agent, or
 `NSH_PI_BIN`), `codex` (Codex CLI, or `NSH_CODEX_BIN`) and `qodercli` (Qoder CLI, or
-`NSH_QODER_BIN`) installed and signed in. The composer
-has an Agent selector (Claude Code / Pi / Codex / Qoder), shown only until the first message of a new
+`NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
+The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, and a Model selector listing the current agent's models (switchable at any time,
 including mid-session). The Settings panel (title bar "设置") probes the local machine for installed
-agent CLIs (`claude`, `pi`, `codex`, `qodercli`, honoring the `NSH_*_BIN` overrides), shows the detected list
+agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent
 for new sessions (falling back to an available agent if it is disabled or undetected); these
 choices are saved in `state.json`. Tests
 use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py`, `tests/fixtures/fake-codex.py`
-and `tests/fixtures/fake-qoder.py` as stand-ins and never invoke the real CLIs.
+`tests/fixtures/fake-qoder.py` and `tests/fixtures/fake-codebuddy.py` as stand-ins and never invoke
+the real CLIs.
 
 ## Layout
 
@@ -43,6 +44,7 @@ src/agent/claude/          Claude Code provider: stream-json protocol, adapter, 
 src/agent/pi/              Pi provider: RPC JSONL protocol adapter, session history loader
 src/agent/codex/           Codex provider: app-server JSON-RPC adapter, rollout history loader
 src/agent/qoder/           Qoder provider: `qodercli --acp`, ACP adapter, ~/.qoder history loader
+src/agent/codebuddy/       CodeBuddy provider: `codebuddy --acp`, ACP adapter, ~/.codebuddy history loader
 src/state/mod.rs           Store: workspace/session/item signals, process management, permissions, notifications
 src/state/persist.rs       state.json (workspaces and their Claude session ids)
 src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar, settings
@@ -77,9 +79,14 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
   `session/set_model`, `session/request_permission`). `session/new` returns the model catalog
   and permission modes; tool approvals use ACP permission options. History lives in
   `~/.qoder/projects/<encoded cwd>/*.jsonl`; `--acp` resumes via `session/load`.
+- **CodeBuddy protocol**: `codebuddy --acp --permission-mode default` over stdio ACP; `session/new`
+  returns models/modes/configOptions and may emit `config_option_update`/`available_commands_update`
+  before the response (the adapter buffers by session id); tool approvals use ACP
+  `session/request_permission` with legacy option-kind normalization (`allow`/`reject`); history
+  lives in `~/.codebuddy/projects/<encoded cwd>/*.jsonl` (encoding strips the leading `/`).
 - **Models**: opening the model selector requests the provider's catalog (Claude Code:
-  `control_request` `list_models`; Pi: `get_available_models`; Codex: `model/list`; Qoder: the
-  `session/new` response) and switching sends the matching `set_model` request (Codex carries the
+  `control_request` `list_models`; Pi: `get_available_models`; Codex: `model/list`; Qoder/CodeBuddy:
+  the `session/new` response) and switching sends the matching `set_model` request (Codex carries the
   model on the next `turn/start`). The
   observed model is shown before a catalog is loaded; a model picked before the process exists is
   applied right after spawn.

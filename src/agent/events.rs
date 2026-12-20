@@ -129,6 +129,9 @@ pub enum AgentEvent {
     Notice { text: String, tone: NoticeTone },
     /// The provider answered with its model catalog.
     ModelsListed { models: Vec<ModelInfo> },
+    /// The provider finished its session-independent handshake (ACP
+    /// `initialize`); the caller may now open or load a session.
+    ProviderReady,
     /// The turn ended.
     TurnFinished(TurnFinished),
 }

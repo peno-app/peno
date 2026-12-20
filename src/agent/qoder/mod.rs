@@ -53,11 +53,15 @@ impl Provider for QoderProvider {
         resume: Option<&str>,
         _model: Option<&ModelInfo>,
     ) -> Vec<String> {
-        let session_line = match resume {
+        let _ = (cwd, resume);
+        vec![protocol::initialize_line()]
+    }
+
+    fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
+        Some(match resume {
             Some(id) => protocol::session_load_line(cwd, id),
             None => protocol::session_new_line(cwd),
-        };
-        vec![protocol::initialize_line(), session_line]
+        })
     }
 
     fn user_message_line(
@@ -121,6 +125,10 @@ impl Provider for QoderProvider {
         true
     }
 
+    fn defers_prompt_until_session_ready(&self) -> bool {
+        true
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -143,16 +151,16 @@ mod tests {
     }
 
     #[test]
-    fn initial_lines_initialize_then_new_or_load() {
+    fn handshake_splits_initialize_from_session_open() {
         let cwd = Path::new("/tmp/project");
-        let fresh = INSTANCE.initial_lines(cwd, None, None);
-        assert_eq!(fresh.len(), 2);
-        assert!(fresh[0].contains("\"method\":\"initialize\""));
-        assert!(fresh[1].contains("\"method\":\"session/new\""));
-        assert!(fresh[1].contains("/tmp/project"));
-
-        let resumed = INSTANCE.initial_lines(cwd, Some("sid-1"), None);
-        assert!(resumed[1].contains("\"method\":\"session/load\""));
-        assert!(resumed[1].contains("sid-1"));
+        let initial = INSTANCE.initial_lines(cwd, None, None);
+        assert_eq!(initial.len(), 1);
+        assert!(initial[0].contains("\"method\":\"initialize\""));
+        let fresh = INSTANCE.session_open_line(cwd, None).unwrap();
+        assert!(fresh.contains("\"method\":\"session/new\""));
+        assert!(fresh.contains("/tmp/project"));
+        let resumed = INSTANCE.session_open_line(cwd, Some("sid-1")).unwrap();
+        assert!(resumed.contains("\"method\":\"session/load\""));
+        assert!(resumed.contains("sid-1"));
     }
 }

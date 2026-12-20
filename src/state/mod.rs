@@ -184,6 +184,8 @@ pub(crate) struct SessionRuntime {
     pub pending_texts: Vec<String>,
     /// Current turn id when the provider addresses interrupts by turn (Codex).
     pub current_turn_id: Option<String>,
+    /// Whether the ACP session handshake completed for this process.
+    pub session_ready: bool,
 }
 
 pub(crate) struct StoreInner {
@@ -722,6 +724,7 @@ impl Store {
                     pending_model: None,
                     pending_texts: Vec::new(),
                     current_turn_id: None,
+                    session_ready: false,
                 },
             );
         });
@@ -942,13 +945,17 @@ impl Store {
                 .map(str::to_owned)
                 .or_else(|| rt.model.meta.get_untracked().session_id);
             let model_choice = rt.model.meta.get_untracked().model;
-            match rt
-                .provider
-                .user_message_line(text, stored_id.as_deref(), model_choice.as_ref())
-            {
-                Some(line) => process.send_line(line),
-                // Not ready yet (no session id): queue and send once known.
-                None => rt.pending_texts.push(text.to_owned()),
+            if rt.provider.defers_prompt_until_session_ready() && !rt.session_ready {
+                rt.pending_texts.push(text.to_owned());
+            } else {
+                match rt
+                    .provider
+                    .user_message_line(text, stored_id.as_deref(), model_choice.as_ref())
+                {
+                    Some(line) => process.send_line(line),
+                    // Not ready yet (no session id): queue and send once known.
+                    None => rt.pending_texts.push(text.to_owned()),
+                }
             }
             true
         });
@@ -1044,6 +1051,7 @@ impl Store {
                 return false;
             };
             rt.process = Some(handle);
+            rt.session_ready = false;
             true
         });
         if !stored {
@@ -1183,6 +1191,7 @@ impl Store {
             rt.pending_model = None;
             rt.pending_texts.clear();
             rt.current_turn_id = None;
+            rt.session_ready = false;
             rt.generation = generation;
             true
         });
@@ -1337,6 +1346,27 @@ impl Store {
         if current != Some(generation) {
             return false;
         }
+        // ACP providers open/load their session only after `initialize`
+        // has completed; sending `session/new` too early is rejected.
+        if matches!(&event, AgentEvent::ProviderReady) {
+            let (process, line) = self.inner.with(|i| {
+                let Some(rt) = i.runtime.get_mut(&session_id) else {
+                    return (None, None);
+                };
+                let resume = rt
+                    .model
+                    .meta
+                    .get_untracked()
+                    .session_id
+                    .or_else(|| rt.reducer.session_id().map(str::to_owned));
+                let line = rt.provider.session_open_line(&rt.cwd, resume.as_deref());
+                (rt.process.clone(), line)
+            });
+            if let (Some(process), Some(line)) = (process, line) {
+                process.send_line(line);
+            }
+            return true;
+        }
         // Permission request: may be auto-allowed.
         let permission_request = match &event {
             AgentEvent::PermissionRequest {
@@ -1430,6 +1460,7 @@ impl Store {
             AgentEvent::TurnStarted { turn_id } => Some(turn_id.clone()),
             _ => None,
         };
+        let session_started = matches!(&event, AgentEvent::SessionStarted { .. });
         let listed_models = match &event {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
@@ -1449,9 +1480,18 @@ impl Store {
             (current.as_deref() != Some(id.as_str())).then_some(id)
         });
         if let Some(id) = learned_session_id {
-            model.meta.update(|m| m.session_id = Some(id.clone()));
+            model.meta.update(|m| m.session_id = Some(id));
+        }
+        if session_started {
             let apply_pending = self.inner.with(|i| {
                 let rt = i.runtime.get_mut(&session_id)?;
+                rt.session_ready = true;
+                let id = rt
+                    .model
+                    .meta
+                    .get_untracked()
+                    .session_id
+                    .or_else(|| rt.reducer.session_id().map(str::to_owned))?;
                 let pending = rt.pending_model.take()?;
                 let line = rt.provider.set_model_line(Some(&id), &pending);
                 Some((rt.process.clone(), line))
@@ -1472,7 +1512,7 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return (None, Vec::new());
             };
-            if rt.pending_texts.is_empty() {
+            if rt.pending_texts.is_empty() || !rt.session_ready {
                 return (None, Vec::new());
             }
             let stored_id = rt

@@ -1,0 +1,280 @@
+//! Read CodeBuddy session history from
+//! `~/.codebuddy/projects/<encoded cwd>/<session>.jsonl`.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::agent::events::AgentEvent;
+use crate::agent::reducer::{self, Item, Reducer};
+
+/// CodeBuddy's workspace directory name: canonicalize the cwd, strip the
+/// leading separator and replace separators/colons with `-`
+/// (`/private/tmp` -> `private-tmp`, unlike Claude's `-private-tmp`).
+pub fn encode_project_dir(cwd: &Path) -> String {
+    let canonical = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let text = canonical.to_string_lossy();
+    let trimmed = text.trim_start_matches(['/', '\\']);
+    trimmed
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .collect()
+}
+
+pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join(".codebuddy")
+            .join("projects")
+            .join(encode_project_dir(cwd)),
+    )
+}
+
+pub fn transcript_path(cwd: &Path, session_id: &str) -> Option<PathBuf> {
+    Some(project_dir(cwd)?.join(format!("{session_id}.jsonl")))
+}
+
+/// Session ids with saved transcripts for `cwd`, newest first.
+pub fn list_sessions(cwd: &Path) -> Vec<String> {
+    let Some(dir) = project_dir(cwd) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::time::SystemTime, String)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((modified, stem))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Decode CodeBuddy transcript JSONL into provider-neutral events.
+pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    let mut events = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "message" => message_events(&value, &mut events),
+            "reasoning" => {
+                let text = reasoning_text(&value);
+                if !text.trim().is_empty() {
+                    events.push(AgentEvent::ThinkingComplete { key: None, text });
+                }
+            }
+            "function_call" => function_call_event(&value, &mut events),
+            "function_call_result" => function_call_result_event(&value, &mut events),
+            _ => {}
+        }
+    }
+    events
+}
+
+fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
+    let role = value.get("role").and_then(Value::as_str).unwrap_or("");
+    let content = value.get("content");
+    let text = content_blocks_text(content);
+    if text.trim().is_empty() {
+        return;
+    }
+    match role {
+        "user" => {
+            let text = strip_system_reminders(&text);
+            if !text.trim().is_empty() {
+                events.push(AgentEvent::UserMessage { text });
+            }
+        }
+        "assistant" => events.push(AgentEvent::TextComplete { key: None, text }),
+        _ => {}
+    }
+}
+
+fn content_blocks_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|block| {
+                let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
+                if matches!(kind, "input_text" | "output_text" | "text") {
+                    block.get("text").and_then(Value::as_str)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn strip_system_reminders(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<system-reminder") {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start..];
+        if let Some(end) = after_start.find("</system-reminder>") {
+            rest = &after_start[end + "</system-reminder>".len()..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+fn reasoning_text(value: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(items) = value.get("rawContent").and_then(Value::as_array) {
+        for item in items {
+            if let Some(text) = item.get("text").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    parts.push(text);
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        if let Some(items) = value.get("content").and_then(Value::as_array) {
+            for item in items {
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    if !text.is_empty() {
+                        parts.push(text);
+                    }
+                }
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn function_call_event(value: &Value, events: &mut Vec<AgentEvent>) {
+    let Some(call_id) = value.get("callId").and_then(Value::as_str) else {
+        return;
+    };
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_owned();
+    let input = match value.get("arguments") {
+        Some(Value::String(text)) => {
+            serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.clone()))
+        }
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        Some(Value::Null) | None => json!({}),
+        Some(other) => other.clone(),
+    };
+    events.push(AgentEvent::ToolCall {
+        tool_use_id: call_id.to_owned(),
+        name,
+        input,
+    });
+}
+
+fn function_call_result_event(value: &Value, events: &mut Vec<AgentEvent>) {
+    let Some(call_id) = value.get("callId").and_then(Value::as_str) else {
+        return;
+    };
+    let status = value.get("status").and_then(Value::as_str).unwrap_or("");
+    let is_error = matches!(status, "failed" | "error" | "cancelled" | "denied");
+    let content = output_text(value.get("output"));
+    events.push(AgentEvent::ToolResult {
+        tool_use_id: call_id.to_owned(),
+        content,
+        is_error,
+    });
+}
+
+fn output_text(output: Option<&Value>) -> String {
+    match output {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| output_text(Some(item)))
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Value::Object(map)) => {
+            if let Some(text) = map.get("text").and_then(Value::as_str) {
+                text.to_owned()
+            } else {
+                serde_json::to_string(output.unwrap_or(&Value::Null)).unwrap_or_default()
+            }
+        }
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
+    reducer::replay(transcript_events(text))
+}
+
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+    let path = transcript_path(cwd, session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(replay_transcript(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::reducer::{Item, ToolStatus};
+
+    #[test]
+    fn encodes_project_dir_without_leading_dash() {
+        assert_eq!(encode_project_dir(Path::new("/private/tmp")), "private-tmp");
+        let dir = std::env::temp_dir().join(format!("nsh-codebuddy-enc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let encoded = encode_project_dir(&dir);
+        assert!(!encoded.starts_with('-'), "{encoded}");
+        assert!(!encoded.contains('/'), "{encoded}");
+        assert!(encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())), "{encoded}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folds_codebuddy_records_and_strips_injected_context() {
+        let lines = [
+            r#"{"type":"session-meta","sessionId":"s1"}"#,
+            r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"<system-reminder data-role=\"user-context\">ctx</system-reminder>\nCreate note.txt"}]}"#,
+            r#"{"type":"reasoning","rawContent":[{"type":"reasoning_text","text":"think"}]}"#,
+            r#"{"type":"function_call","callId":"c1","name":"Write","arguments":"{\"file_path\":\"/tmp/note.txt\",\"content\":\"x\"}"}"#,
+            r#"{"type":"function_call_result","callId":"c1","name":"Write","status":"completed","output":{"type":"text","text":"ok"}}"#,
+            r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}"#,
+            r#"{"type":"function_call","callId":"c2","name":"Bash","arguments":"not json"}"#,
+            r#"{"type":"function_call_result","callId":"c2","status":"failed","output":"boom"}"#,
+        ]
+        .join("\n");
+        let items = replay_transcript(&lines).1;
+        assert!(matches!(&items[0], Item::User { text, .. } if text == "Create note.txt"), "{items:#?}");
+        assert!(matches!(&items[1], Item::Thinking { text, .. } if text == "think"));
+        assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("ok")));
+        assert!(matches!(&items[3], Item::Assistant { text, .. } if text == "Done."));
+        assert!(matches!(&items[4], Item::Tool { tool, .. } if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.is_error));
+    }
+}

@@ -19,6 +19,7 @@ pub enum ProviderKind {
     Pi,
     Codex,
     Qoder,
+    CodeBuddy,
 }
 
 /// Every provider the app knows about.
@@ -27,6 +28,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::Pi,
     ProviderKind::Codex,
     ProviderKind::Qoder,
+    ProviderKind::CodeBuddy,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -39,6 +41,7 @@ impl ProviderKind {
             ProviderKind::Pi => "pi",
             ProviderKind::Codex => "codex",
             ProviderKind::Qoder => "qoder",
+            ProviderKind::CodeBuddy => "codebuddy",
         }
     }
 
@@ -48,6 +51,7 @@ impl ProviderKind {
             ProviderKind::Pi => "Pi",
             ProviderKind::Codex => "Codex",
             ProviderKind::Qoder => "Qoder",
+            ProviderKind::CodeBuddy => "CodeBuddy",
         }
     }
 
@@ -58,6 +62,7 @@ impl ProviderKind {
             ProviderKind::Pi => "pi",
             ProviderKind::Codex => "codex",
             ProviderKind::Qoder => "qodercli",
+            ProviderKind::CodeBuddy => "codebuddy",
         }
     }
 
@@ -100,6 +105,13 @@ pub trait Provider: Send + Sync {
     ) -> Vec<String> {
         let _ = (cwd, resume, model);
         Vec::new()
+    }
+
+    /// Wire line opening or loading a session after `initialize` completes
+    /// (ACP). Returning `None` (the default) means no follow-up is needed.
+    fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
+        let _ = (cwd, resume);
+        None
     }
 
     /// Wire line (without trailing newline) starting a turn with a user message.
@@ -162,6 +174,12 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether a user prompt must wait until the provider's session handshake
+    /// completed (`initialize` + `session/new|load` responded).
+    fn defers_prompt_until_session_ready(&self) -> bool {
+        false
+    }
+
     /// Session ids with saved history for `cwd`, most recent first.
     fn list_sessions(&self, cwd: &Path) -> Vec<String>;
 
@@ -177,5 +195,6 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Pi => &super::pi::INSTANCE,
         ProviderKind::Codex => &super::codex::INSTANCE,
         ProviderKind::Qoder => &super::qoder::INSTANCE,
+        ProviderKind::CodeBuddy => &super::codebuddy::INSTANCE,
     }
 }
