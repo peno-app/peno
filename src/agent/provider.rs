@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{AgentEvent, ModelInfo};
+use super::events::{AgentEvent, ModelInfo, PermissionOption};
 use super::reducer::{Item, Reducer};
 
 /// Identifies a provider (stored on sessions and in persisted state).
@@ -18,10 +18,16 @@ pub enum ProviderKind {
     Claude,
     Pi,
     Codex,
+    Qoder,
 }
 
 /// Every provider the app knows about.
-pub const ALL_PROVIDERS: &[ProviderKind] = &[ProviderKind::Claude, ProviderKind::Pi, ProviderKind::Codex];
+pub const ALL_PROVIDERS: &[ProviderKind] = &[
+    ProviderKind::Claude,
+    ProviderKind::Pi,
+    ProviderKind::Codex,
+    ProviderKind::Qoder,
+];
 
 /// The provider used for new sessions unless the user picks another.
 pub const DEFAULT_PROVIDER: ProviderKind = ProviderKind::Claude;
@@ -32,6 +38,7 @@ impl ProviderKind {
             ProviderKind::Claude => "claude",
             ProviderKind::Pi => "pi",
             ProviderKind::Codex => "codex",
+            ProviderKind::Qoder => "qoder",
         }
     }
 
@@ -40,6 +47,7 @@ impl ProviderKind {
             ProviderKind::Claude => "Claude Code",
             ProviderKind::Pi => "Pi",
             ProviderKind::Codex => "Codex",
+            ProviderKind::Qoder => "Qoder",
         }
     }
 
@@ -49,6 +57,7 @@ impl ProviderKind {
             ProviderKind::Claude => "claude",
             ProviderKind::Pi => "pi",
             ProviderKind::Codex => "codex",
+            ProviderKind::Qoder => "qodercli",
         }
     }
 
@@ -78,11 +87,17 @@ pub trait Provider: Send + Sync {
     /// Launch arguments, optionally resuming an existing session.
     fn launch_args(&self, resume: Option<&str>) -> Vec<String>;
 
-    /// A fresh stdout line decoder for one session.
-    fn adapter(&self) -> Box<dyn SessionAdapter>;
+    /// A fresh stdout line decoder for one session. `resume` lets ACP
+    /// providers suppress the history replay emitted by `session/load`.
+    fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter>;
 
     /// Lines to send right after spawning (handshake, thread creation, ...).
-    fn initial_lines(&self, cwd: &Path, resume: Option<&str>, model: Option<&ModelInfo>) -> Vec<String> {
+    fn initial_lines(
+        &self,
+        cwd: &Path,
+        resume: Option<&str>,
+        model: Option<&ModelInfo>,
+    ) -> Vec<String> {
         let _ = (cwd, resume, model);
         Vec::new()
     }
@@ -100,32 +115,52 @@ pub trait Provider: Send + Sync {
     /// Wire line allowing a tool call once. `raw_id` is the provider's original
     /// JSON-RPC id when it uses one (Codex). `None` when the provider has no
     /// interactive permission protocol.
-    fn allow_line(
+    fn allow_line(&self, request_id: &str, raw_id: Option<&Value>, input: &Value)
+    -> Option<String>;
+
+    /// Wire line denying a tool call with a message for the model.
+    fn deny_line(&self, request_id: &str, raw_id: Option<&Value>, message: &str) -> Option<String>;
+
+    /// Wire line answering a permission request. Providers with a fixed
+    /// allow/deny protocol can rely on the default implementation; ACP
+    /// providers choose one of the agent's offered `options` by `kind` and
+    /// echo its original `option_id`.
+    fn permission_line(
         &self,
         request_id: &str,
         raw_id: Option<&Value>,
         input: &Value,
-    ) -> Option<String>;
-
-    /// Wire line denying a tool call with a message for the model.
-    fn deny_line(
-        &self,
-        request_id: &str,
-        raw_id: Option<&Value>,
+        options: &[PermissionOption],
+        allow: bool,
+        always: bool,
         message: &str,
-    ) -> Option<String>;
+    ) -> Option<String> {
+        let _ = (options, always);
+        if allow {
+            self.allow_line(request_id, raw_id, input)
+        } else {
+            self.deny_line(request_id, raw_id, message)
+        }
+    }
 
     /// Wire line asking to interrupt the current turn.
     fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String>;
 
     /// Wire line asking for the provider's model catalog. The adapter answers
-    /// with [`AgentEvent::ModelsListed`].
+    /// with [`AgentEvent::ModelsListed`]. Empty when the catalog arrives with
+    /// session creation (ACP).
     fn models_request_line(&self) -> String;
 
     /// Wire line switching the session's model, when the provider has a live
     /// switch command. `None` when the model is carried by the next turn
-    /// instead (Codex).
-    fn set_model_line(&self, model: &ModelInfo) -> Option<String>;
+    /// instead (Codex) or before the session id is known.
+    fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String>;
+
+    /// Whether a selected model has to wait until the provider has created or
+    /// loaded its session id (ACP).
+    fn defers_model_until_session(&self) -> bool {
+        false
+    }
 
     /// Session ids with saved history for `cwd`, most recent first.
     fn list_sessions(&self, cwd: &Path) -> Vec<String>;
@@ -141,5 +176,6 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Claude => &super::claude::INSTANCE,
         ProviderKind::Pi => &super::pi::INSTANCE,
         ProviderKind::Codex => &super::codex::INSTANCE,
+        ProviderKind::Qoder => &super::qoder::INSTANCE,
     }
 }

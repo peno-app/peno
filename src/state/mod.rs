@@ -18,8 +18,8 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 use crate::agent::detect;
-use crate::agent::events::{AgentEvent, ModelInfo};
-use crate::agent::provider::{self, ALL_PROVIDERS, Provider, ProviderKind, DEFAULT_PROVIDER};
+use crate::agent::events::{AgentEvent, ModelInfo, PermissionOption};
+use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 
@@ -68,22 +68,11 @@ pub struct SessionMeta {
 /// Item data used for rendering (one signal per item).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemData {
-    User {
-        text: String,
-    },
-    Assistant {
-        text: String,
-        streaming: bool,
-    },
-    Thinking {
-        text: String,
-        streaming: bool,
-    },
+    User { text: String },
+    Assistant { text: String, streaming: bool },
+    Thinking { text: String, streaming: bool },
     Tool(ToolItem),
-    Notice {
-        text: String,
-        tone: NoticeTone,
-    },
+    Notice { text: String, tone: NoticeTone },
     TurnResult(TurnSummary),
 }
 
@@ -121,12 +110,14 @@ impl PartialEq for ItemSlot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingPermission {
     pub request_id: String,
-    /// Raw JSON-RPC id for providers that need it echoed back (Codex).
+    /// Raw JSON-RPC id for providers that need it echoed back (Codex/ACP).
     pub raw_id: Option<Value>,
     pub tool_name: String,
     pub summary: String,
     pub input: Value,
     pub tool_use_id: Option<String>,
+    /// Options offered by the provider (ACP); empty for fixed protocols.
+    pub options: Vec<PermissionOption>,
 }
 
 #[derive(Clone, Copy)]
@@ -350,7 +341,11 @@ impl Store {
                     .find(|entry| Some(entry.id) == active)
                     .map(|entry| entry.model)
             })
-            .or_else(|| workspace.sessions.with_untracked(|l| l.first().map(|e| e.model)))
+            .or_else(|| {
+                workspace
+                    .sessions
+                    .with_untracked(|l| l.first().map(|e| e.model))
+            })
     }
 
     /// Provider session id of the active session (None when there is no session).
@@ -509,7 +504,10 @@ impl Store {
 
     /// Move unstarted sessions off a provider that was just disabled.
     fn switch_unstarted_sessions_from(&self, kind: ProviderKind) {
-        let fallback = self.selectable_agents().into_iter().find(|available| *available != kind);
+        let fallback = self
+            .selectable_agents()
+            .into_iter()
+            .find(|available| *available != kind);
         let Some(fallback) = fallback else {
             return;
         };
@@ -578,7 +576,11 @@ impl Store {
                 // First open: include each provider's existing sessions for this directory.
                 let mut sessions: Vec<(ProviderKind, String)> = Vec::new();
                 for kind in provider::ALL_PROVIDERS {
-                    for id in provider::provider(*kind).list_sessions(&path).into_iter().take(20) {
+                    for id in provider::provider(*kind)
+                        .list_sessions(&path)
+                        .into_iter()
+                        .take(20)
+                    {
                         sessions.push((*kind, id));
                     }
                 }
@@ -590,13 +592,16 @@ impl Store {
         self.save_state();
     }
 
-    fn push_workspace(&self, path: PathBuf, session_ids: Vec<(ProviderKind, String)>, select: bool) {
+    fn push_workspace(
+        &self,
+        path: PathBuf,
+        session_ids: Vec<(ProviderKind, String)>,
+        select: bool,
+    ) {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
-            .map(|(kind, stored_id)| {
-                self.create_session_entry(&path, Some(stored_id), false, kind)
-            })
+            .map(|(kind, stored_id)| self.create_session_entry(&path, Some(stored_id), false, kind))
             .collect();
         let first = sessions.first().map(|entry| entry.id);
         let id = self.inner.with(|i| {
@@ -604,17 +609,16 @@ impl Store {
             i.next_workspace_id += 1;
             id
         });
-        let (path, sessions_signal, active) = self.owner.run(|| {
-            (signal(path_text), signal(sessions), signal(first))
-        });
+        let (path, sessions_signal, active) = self
+            .owner
+            .run(|| (signal(path_text), signal(sessions), signal(first)));
         let workspace = WorkspaceModel {
             id,
             path,
             sessions: sessions_signal,
             active,
         };
-        self.workspaces_signal()
-            .update(|list| list.push(workspace));
+        self.workspaces_signal().update(|list| list.push(workspace));
         if select {
             let index = self.workspaces_signal().with_untracked(Vec::len) - 1;
             self.active_workspace_signal().set(Some(index));
@@ -762,9 +766,11 @@ impl Store {
     fn ensure_history_loaded(&self, id: SessionId) {
         let Some((model, cwd, stored_id, needs_load, prov)) = self.inner.with(|i| {
             let rt = i.runtime.get(&id)?;
-            let stored_id = rt.reducer.session_id().map(str::to_owned).or_else(|| {
-                rt.model.meta.get_untracked().session_id.clone()
-            });
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id.clone());
             Some((
                 rt.model,
                 rt.cwd.clone(),
@@ -825,11 +831,10 @@ impl Store {
             self.active_workspace_signal().set(Some(index));
         }
         workspace.active.set(Some(session_id));
-        if let Some(entry) = workspace.sessions.with_untracked(|list| {
-            list.iter()
-                .find(|entry| entry.id == session_id)
-                .copied()
-        }) {
+        if let Some(entry) = workspace
+            .sessions
+            .with_untracked(|list| list.iter().find(|entry| entry.id == session_id).copied())
+        {
             self.clear_attention(entry.model);
         }
         self.ensure_history_loaded(session_id);
@@ -838,12 +843,16 @@ impl Store {
 
     /// Delete one session in a workspace.
     pub fn delete_session_in(&self, workspace: WorkspaceModel, id: SessionId) {
-        workspace.sessions.update(|list| list.retain(|e| e.id != id));
+        workspace
+            .sessions
+            .update(|list| list.retain(|e| e.id != id));
         self.inner.with(|i| {
             i.runtime.remove(&id);
         });
         if workspace.active.get_untracked() == Some(id) {
-            let next = workspace.sessions.with_untracked(|l| l.first().map(|e| e.id));
+            let next = workspace
+                .sessions
+                .with_untracked(|l| l.first().map(|e| e.id));
             workspace.active.set(next);
             if next.is_none() {
                 let kind = self.default_new_provider();
@@ -1002,24 +1011,32 @@ impl Store {
         let model_choice = self
             .session_model(session_id)
             .and_then(|session| session.meta.get_untracked().model);
+        let program = detect::detected_path(prov.kind())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| prov.program());
+        let adapter = prov.adapter(resume.as_deref());
         let (handle, events) = spawn_process(
-            prov.program(),
+            program,
             prov.launch_args(resume.as_deref()),
             cwd.clone(),
-            prov.adapter(),
+            adapter,
         );
         for line in prov.initial_lines(&cwd, resume.as_deref(), model_choice.as_ref()) {
             handle.send_line(line);
         }
-        // A model picked before the process existed takes effect right away.
-        let pending = self.inner.with(|i| {
-            i.runtime
-                .get_mut(&session_id)
-                .and_then(|rt| rt.pending_model.take())
-        });
-        if let Some(model) = pending {
-            if let Some(line) = prov.set_model_line(&model) {
-                handle.send_line(line);
+        // A model picked before the process existed takes effect right away for
+        // protocols that can switch before the session id is known. ACP waits
+        // for `SessionStarted` so `session/set_model` has a session id.
+        if !prov.defers_model_until_session() {
+            let pending = self.inner.with(|i| {
+                i.runtime
+                    .get_mut(&session_id)
+                    .and_then(|rt| rt.pending_model.take())
+            });
+            if let Some(model) = pending {
+                if let Some(line) = prov.set_model_line(resume.as_deref(), &model) {
+                    handle.send_line(line);
+                }
             }
         }
         let stored = self.inner.with(|i| {
@@ -1069,9 +1086,13 @@ impl Store {
             let process = rt.process.clone();
             if let Some(process) = process {
                 if let Some(pending) = &pending {
-                    if let Some(line) = rt.provider.deny_line(
+                    if let Some(line) = rt.provider.permission_line(
                         &pending.request_id,
                         pending.raw_id.as_ref(),
+                        &pending.input,
+                        &pending.options,
+                        false,
+                        false,
                         "The user stopped this turn.",
                     ) {
                         process.send_line(line);
@@ -1101,27 +1122,24 @@ impl Store {
             return;
         };
         let allow = !matches!(decision, PermissionDecision::Deny);
+        let always = decision == PermissionDecision::AllowAlways;
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
             };
-            if decision == PermissionDecision::AllowAlways {
+            if always {
                 rt.allowed_tools.insert(pending.tool_name.clone());
             }
             if let Some(process) = &rt.process {
-                let line = if allow {
-                    rt.provider.allow_line(
-                        &pending.request_id,
-                        pending.raw_id.as_ref(),
-                        &pending.input,
-                    )
-                } else {
-                    rt.provider.deny_line(
-                        &pending.request_id,
-                        pending.raw_id.as_ref(),
-                        "The user declined this action.",
-                    )
-                };
+                let line = rt.provider.permission_line(
+                    &pending.request_id,
+                    pending.raw_id.as_ref(),
+                    &pending.input,
+                    &pending.options,
+                    allow,
+                    always,
+                    "The user declined this action.",
+                );
                 if let Some(line) = line {
                     process.send_line(line);
                 }
@@ -1196,7 +1214,10 @@ impl Store {
         self.inner.with(|i| {
             if let Some(rt) = i.runtime.get(&session_id) {
                 if let Some(process) = &rt.process {
-                    process.send_line(rt.provider.models_request_line());
+                    let line = rt.provider.models_request_line();
+                    if !line.is_empty() {
+                        process.send_line(line);
+                    }
                 }
             }
         });
@@ -1211,11 +1232,20 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return;
             };
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
             if let Some(process) = rt.process.clone() {
-                if let Some(line) = rt.provider.set_model_line(&chosen) {
+                if let Some(line) = rt.provider.set_model_line(stored_id.as_deref(), &chosen) {
                     process.send_line(line);
+                    rt.pending_model = None;
+                } else if rt.provider.defers_model_until_session() {
+                    rt.pending_model = Some(chosen.clone());
+                } else {
+                    rt.pending_model = None;
                 }
-                rt.pending_model = None;
             } else {
                 rt.pending_model = Some(chosen.clone());
             }
@@ -1316,6 +1346,7 @@ impl Store {
                 input,
                 description,
                 tool_use_id,
+                options,
             } => Some((
                 request_id.clone(),
                 raw_id.clone(),
@@ -1323,10 +1354,11 @@ impl Store {
                 input.clone(),
                 description.clone(),
                 tool_use_id.clone(),
+                options.clone(),
             )),
             _ => None,
         };
-        if let Some((request_id, raw_id, tool_name, input, description, tool_use_id)) =
+        if let Some((request_id, raw_id, tool_name, input, description, tool_use_id, options)) =
             permission_request
         {
             let auto_allow = self.inner.with(|i| {
@@ -1338,9 +1370,15 @@ impl Store {
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get(&session_id) {
                         if let Some(process) = &rt.process {
-                            if let Some(line) =
-                                rt.provider.allow_line(&request_id, raw_id.as_ref(), &input)
-                            {
+                            if let Some(line) = rt.provider.permission_line(
+                                &request_id,
+                                raw_id.as_ref(),
+                                &input,
+                                &options,
+                                true,
+                                false,
+                                "",
+                            ) {
                                 process.send_line(line);
                             }
                         }
@@ -1356,6 +1394,7 @@ impl Store {
                 summary: summary.clone(),
                 input: input.clone(),
                 tool_use_id: tool_use_id.clone(),
+                options: options.clone(),
             };
             let changes = self.apply_to_reducer(
                 session_id,
@@ -1366,6 +1405,7 @@ impl Store {
                     input,
                     description,
                     tool_use_id,
+                    options,
                 },
             );
             self.apply_changes(model, changes);
@@ -1409,7 +1449,16 @@ impl Store {
             (current.as_deref() != Some(id.as_str())).then_some(id)
         });
         if let Some(id) = learned_session_id {
-            model.meta.update(|m| m.session_id = Some(id));
+            model.meta.update(|m| m.session_id = Some(id.clone()));
+            let apply_pending = self.inner.with(|i| {
+                let rt = i.runtime.get_mut(&session_id)?;
+                let pending = rt.pending_model.take()?;
+                let line = rt.provider.set_model_line(Some(&id), &pending);
+                Some((rt.process.clone(), line))
+            });
+            if let Some((Some(process), Some(line))) = apply_pending {
+                process.send_line(line);
+            }
         }
         if let Some(turn_id) = started_turn {
             self.inner.with(|i| {
@@ -1452,9 +1501,11 @@ impl Store {
         }
         // Likewise for the model the provider reports as current: only fill it
         // in while the user has not picked one.
-        let observed_model = self
-            .inner
-            .with(|i| i.runtime.get(&session_id).and_then(|rt| rt.reducer.model().map(str::to_owned)));
+        let observed_model = self.inner.with(|i| {
+            i.runtime
+                .get(&session_id)
+                .and_then(|rt| rt.reducer.model().map(str::to_owned))
+        });
         if let Some(observed) = observed_model {
             if model.meta.get_untracked().model.is_none() {
                 model
@@ -1521,11 +1572,7 @@ impl Store {
         self.apply_changes(model, changes);
     }
 
-    fn apply_to_reducer(
-        &self,
-        session_id: SessionId,
-        event: AgentEvent,
-    ) -> Vec<Change> {
+    fn apply_to_reducer(&self, session_id: SessionId, event: AgentEvent) -> Vec<Change> {
         self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
@@ -1543,11 +1590,12 @@ impl Store {
         let notification = Notification::new(id.to_owned(), title.to_owned(), body.to_owned());
         spawn(async move {
             let permission = notification_permission().await;
-            let permission = if permission == nsh_core::notifications::NotificationPermission::Default {
-                request_notification_permission().await
-            } else {
-                permission
-            };
+            let permission =
+                if permission == nsh_core::notifications::NotificationPermission::Default {
+                    request_notification_permission().await
+                } else {
+                    permission
+                };
             if permission == nsh_core::notifications::NotificationPermission::Granted {
                 let _ = show_notification(notification).await;
             }
@@ -1705,9 +1753,8 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
             Change::StopStreaming { id } => {
                 if let Some(slot) = slot_for(model, id) {
                     slot.data.update(|data| match data {
-                        ItemData::Assistant { streaming, .. } | ItemData::Thinking { streaming, .. } => {
-                            *streaming = false
-                        }
+                        ItemData::Assistant { streaming, .. }
+                        | ItemData::Thinking { streaming, .. } => *streaming = false,
                         _ => {}
                     });
                 }
@@ -1798,4 +1845,3 @@ pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
     let text = serde_json::to_string(input).unwrap_or_default();
     truncate_chars(&text, 160)
 }
-

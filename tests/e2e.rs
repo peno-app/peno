@@ -14,7 +14,9 @@ use nsh_app_native_agent_ide::App;
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
 }
 
 fn fake_claude() -> PathBuf {
@@ -29,6 +31,10 @@ fn fake_codex() -> PathBuf {
     fixture("fake-codex.py")
 }
 
+fn fake_qoder() -> PathBuf {
+    fixture("fake-qoder.py")
+}
+
 fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -37,13 +43,16 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
     }
-    let project = std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
+    let project =
+        std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(&project).unwrap();
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
@@ -75,7 +84,10 @@ fn opens_folder_and_streams_a_reply() {
     app.wait_for("你好，我是 fake claude。").unwrap();
     app.wait_for("空闲 · $0.001").unwrap();
     let texts = app.screen().texts();
-    assert!(texts.iter().any(|t| *t == "hello"), "user message: {texts:?}");
+    assert!(
+        texts.iter().any(|t| *t == "hello"),
+        "user message: {texts:?}"
+    );
     assert!(
         texts.iter().any(|t| t.contains("$0.001")),
         "turn footer: {texts:?}"
@@ -98,7 +110,8 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     app.wait_for("新会话").unwrap();
 
     // 1) Allow once
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("需要你批准").unwrap();
     app.wait_for("Write").unwrap();
@@ -112,7 +125,8 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     // 2) Deny: in a new session
     app.press("+ 新建会话").unwrap();
     app.wait_for("新会话").unwrap();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("需要你批准").unwrap();
     app.press("拒绝").unwrap();
@@ -143,8 +157,10 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-resume1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-resume2-{}.log", std::process::id()));
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-resume1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-resume2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let project = data_dir.join("project");
@@ -180,8 +196,14 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("空闲 · $0.001").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("11111111-2222-4333-8444-555555555555"), "{state}");
-    assert!(state.contains(project.to_string_lossy().as_ref()), "{state}");
+    assert!(
+        state.contains("11111111-2222-4333-8444-555555555555"),
+        "{state}"
+    );
+    assert!(
+        state.contains(project.to_string_lossy().as_ref()),
+        "{state}"
+    );
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
     {
@@ -233,12 +255,16 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.wait_for("你好，我是 fake pi。").unwrap();
     app.wait_for("空闲 · $0.001").unwrap();
     // The agent is locked once the first message is sent.
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
     assert!(first.contains("\"--mode\", \"rpc\""), "pi argv: {first}");
-    assert!(!first.contains("--session"), "new session must not resume: {first}");
+    assert!(
+        !first.contains("--session"),
+        "new session must not resume: {first}"
+    );
 
     // Models of the agent can be picked (and switched mid-session).
     app.press("id:model-select").unwrap();
@@ -252,7 +278,8 @@ fn pi_provider_chats_runs_tools_and_stops() {
     );
 
     // Tool call + result render as a card and the follow-up text arrives.
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("已创建 note.txt。").unwrap();
     assert!(
@@ -273,7 +300,8 @@ fn pi_provider_chats_runs_tools_and_stops() {
 #[test]
 fn pi_session_persists_and_resumes_with_session_flag() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-pi-data-{}", std::process::id()));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-pi-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -286,6 +314,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -348,7 +377,12 @@ fn model_selector_lists_and_switches_models_mid_session() {
     app.wait_for("新会话").unwrap();
 
     // The new session starts on Claude Code and offers no switch after the first message.
-    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Claude Code")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Claude Code"))
+    );
 
     // Open the model menu: loads the catalog from the CLI.
     app.press("id:model-select").unwrap();
@@ -360,7 +394,8 @@ fn model_selector_lists_and_switches_models_mid_session() {
     app.submit(input_selector()).unwrap();
     app.wait_for("你好，我是 fake claude。").unwrap();
     app.wait_for("空闲 · $0.001").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
 
     // Switch mid-session.
     app.press("id:model-select").unwrap();
@@ -370,11 +405,15 @@ fn model_selector_lists_and_switches_models_mid_session() {
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
-        logged.lines().any(|line| line.contains("\"set_model\"") && line.contains("\"sonnet\"")),
+        logged
+            .lines()
+            .any(|line| line.contains("\"set_model\"") && line.contains("\"sonnet\"")),
         "claude set_model sonnet log: {logged}"
     );
     assert!(
-        logged.lines().any(|line| line.contains("\"set_model\"") && line.contains("\"haiku\"")),
+        logged
+            .lines()
+            .any(|line| line.contains("\"set_model\"") && line.contains("\"haiku\"")),
         "claude set_model haiku log: {logged}"
     );
 }
@@ -405,7 +444,12 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     // Pick Codex in the composer before the first message.
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codex").unwrap();
-    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Codex")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Codex"))
+    );
 
     // Model catalog and switching before the first message.
     app.press("id:model-select").unwrap();
@@ -417,10 +461,12 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     app.submit(input_selector()).unwrap();
     app.wait_for("你好，我是 fake codex。").unwrap();
     app.wait_for("空闲").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
 
     // Approval flow: shell tool card + approval bar, then allow.
-    app.type_text(input_selector(), "please write note").unwrap();
+    app.type_text(input_selector(), "please write note")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("需要你批准").unwrap();
     app.wait_for("shell").unwrap();
@@ -439,9 +485,14 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
     assert!(first.contains("app-server"), "codex argv: {first}");
-    assert!(logged.contains("\"thread/start\""), "thread/start: {logged}");
     assert!(
-        logged.lines().any(|line| line.contains("\"turn/start\"") && line.contains("fake-codex-two")),
+        logged.contains("\"thread/start\""),
+        "thread/start: {logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"turn/start\"") && line.contains("fake-codex-two")),
         "turn/start with model: {logged}"
     );
     assert!(
@@ -457,19 +508,23 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 #[test]
 fn codex_session_persists_and_resumes_with_thread_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-codex-data-{}", std::process::id()));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-codex-r1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-codex-r2-{}.log", std::process::id()));
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -514,7 +569,9 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
-        logged.lines().any(|line| line.contains("\"thread/resume\"") && line.contains(CODEX_THREAD_ID)),
+        logged
+            .lines()
+            .any(|line| line.contains("\"thread/resume\"") && line.contains(CODEX_THREAD_ID)),
         "thread/resume: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -549,7 +606,8 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 
     app.press("id:agent-select").unwrap();
     app.wait_for("Codex").unwrap();
-    app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
+        .unwrap();
 
     // Re-enable Pi in Settings; it becomes selectable again.
     app.press("id:settings-open").unwrap();
@@ -565,7 +623,10 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 #[test]
 fn disabled_agent_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-settings-data-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-settings-data-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -574,6 +635,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -609,7 +671,8 @@ fn disabled_agent_persists_across_restarts() {
         app.wait_for("新会话").unwrap();
         app.press("id:agent-select").unwrap();
         app.wait_for("Codex").unwrap();
-        app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2)).unwrap();
+        app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
+            .unwrap();
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -617,7 +680,8 @@ fn disabled_agent_persists_across_restarts() {
 #[test]
 fn default_agent_for_new_sessions_can_be_set_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-default-data-{}", std::process::id()));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-default-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -626,6 +690,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -655,11 +720,12 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.wait_for("工作区").unwrap();
 
         // The existing session keeps its agent; only new sessions use the default.
-        assert!(app
-            .screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Agent: Claude Code")));
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .any(|t| t.contains("Agent: Claude Code"))
+        );
         app.press("+ 新建会话").unwrap();
         app.wait_for("Agent: Pi ▾").unwrap();
     }
@@ -671,5 +737,165 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         // A fresh session in the restored workspace starts on the saved default agent.
         app.wait_for("Agent: Pi ▾").unwrap();
     }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+// --- Qoder provider (ACP) ---------------------------------------------------
+
+const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+
+fn acp_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_ACP_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("qoder");
+    let log = acp_log("qoder-log");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Qoder"))
+    );
+
+    // Models come from ACP session/new; switching before the first message is
+    // applied with session/set_model once the session id exists.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder Two").unwrap();
+    app.press("model-option-fake-qoder-two").unwrap();
+    app.wait_for("Model: Fake Qoder Two").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("你好，我是 fake qoder。").unwrap();
+    app.wait_for("空闲").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("\"--acp\"")
+            && first.contains("\"--permission-mode\"")
+            && first.contains("\"auto\""),
+        "qoder argv: {first}"
+    );
+    assert!(
+        logged.contains("\"session/set_model\"") && logged.contains("fake-qoder-two"),
+        "qoder set_model log: {logged}"
+    );
+    assert!(
+        !logged.contains("replayed old reply"),
+        "history replay must not reach the timeline"
+    );
+
+    // Tool approval: allow once selects proceed_once and runs the tool.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("允许一次").unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"proceed_once\""),
+        "permission allow log: {after}"
+    );
+
+    // Stop a slow turn: ACP session/cancel ends with a cancelled prompt response.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("停止").unwrap();
+    app.press("停止").unwrap();
+    app.wait_for("已停止").unwrap();
+    app.wait_for("发送").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after.contains("\"method\": \"session/cancel\""),
+        "cancel log: {after}"
+    );
+}
+
+#[test]
+fn qoder_session_resumes_with_acp_session_load() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_ACP_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-qoder").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake qoder。").unwrap();
+        app.wait_for("空闲").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(QODER_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"qoder\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("会话 77777777").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake qoder。").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged.contains("\"method\": \"session/load\"") && logged.contains(QODER_SESSION_ID),
+        "qoder resume log: {logged}"
+    );
     let _ = std::fs::remove_dir_all(&data_dir);
 }

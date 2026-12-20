@@ -119,6 +119,7 @@ impl CodexAdapter {
                     input: params.clone(),
                     description,
                     tool_use_id,
+                    options: Vec::new(),
                 }]
             }
             "item/fileChange/requestApproval" => {
@@ -134,6 +135,7 @@ impl CodexAdapter {
                     input: params.clone(),
                     description,
                     tool_use_id,
+                    options: Vec::new(),
                 }]
             }
             _ => Vec::new(),

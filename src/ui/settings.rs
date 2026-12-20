@@ -153,6 +153,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
             ProviderKind::Claude => "default-agent-claude",
             ProviderKind::Pi => "default-agent-pi",
             ProviderKind::Codex => "default-agent-codex",
+            ProviderKind::Qoder => "default-agent-qoder",
         })
         .accessible(true)
         .label("设为新会话默认 Agent")
@@ -204,6 +205,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
             ProviderKind::Claude => "agent-row-claude",
             ProviderKind::Pi => "agent-row-pi",
             ProviderKind::Codex => "agent-row-codex",
+            ProviderKind::Qoder => "agent-row-qoder",
         })
         .w_full()
         .flex_row()
@@ -278,6 +280,7 @@ fn toggle_button(
             ProviderKind::Claude => "agent-toggle-claude",
             ProviderKind::Pi => "agent-toggle-pi",
             ProviderKind::Codex => "agent-toggle-codex",
+            ProviderKind::Qoder => "agent-toggle-qoder",
         })
         .accessible(true)
         .label("切换 Agent 启用状态")

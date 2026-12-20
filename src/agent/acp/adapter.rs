@@ -1,0 +1,712 @@
+//! ACP stdout frames -> provider-neutral [`AgentEvent`]s.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use super::protocol;
+use crate::agent::events::{AgentEvent, ModelInfo, PermissionOption, TurnFinished, Usage};
+use crate::agent::provider::SessionAdapter;
+use crate::agent::reducer::NoticeTone;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpFlavor {
+    Qoder,
+}
+
+impl AcpFlavor {
+    pub fn label(self) -> &'static str {
+        match self {
+            AcpFlavor::Qoder => "Qoder",
+        }
+    }
+}
+
+/// Stateful decoder for one ACP session process.
+#[derive(Debug)]
+pub struct AcpAdapter {
+    flavor: AcpFlavor,
+    /// `session/load` replays old history as session updates; the app already
+    /// paints history from the transcript, so those updates are ignored until
+    /// the load response arrives.
+    loading_history: bool,
+    started_text: HashSet<String>,
+    started_thinking: HashSet<String>,
+}
+
+impl AcpAdapter {
+    pub fn new(flavor: AcpFlavor, resume: bool) -> Self {
+        Self {
+            flavor,
+            loading_history: resume,
+            started_text: HashSet::new(),
+            started_thinking: HashSet::new(),
+        }
+    }
+
+    fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
+        if self.loading_history {
+            return Vec::new();
+        }
+        let Some(update) = params.get("update") else {
+            return Vec::new();
+        };
+        let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
+            return Vec::new();
+        };
+        match kind {
+            "agent_message_chunk" => self.text_chunk(update, true),
+            "agent_thought_chunk" => self.text_chunk(update, false),
+            "tool_call" => {
+                let Some(tool_use_id) = update
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                else {
+                    return Vec::new();
+                };
+                let (name, input) = tool_name_and_input(update);
+                let mut events = vec![AgentEvent::ToolCall {
+                    tool_use_id: tool_use_id.to_owned(),
+                    name,
+                    input,
+                }];
+                if let Some(status) = update.get("status").and_then(Value::as_str) {
+                    if status == "completed" || status == "failed" {
+                        events.push(AgentEvent::ToolResult {
+                            tool_use_id: tool_use_id.to_owned(),
+                            content: content_text(update),
+                            is_error: status == "failed",
+                        });
+                    }
+                }
+                events
+            }
+            "tool_call_update" => {
+                let Some(tool_use_id) = update
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                else {
+                    return Vec::new();
+                };
+                let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+                if status == "completed" || status == "failed" {
+                    vec![AgentEvent::ToolResult {
+                        tool_use_id: tool_use_id.to_owned(),
+                        content: content_text(update),
+                        is_error: status == "failed",
+                    }]
+                } else {
+                    Vec::new()
+                }
+            }
+            "config_option_update" => {
+                let Some(options) = update.get("configOptions").and_then(Value::as_array) else {
+                    return Vec::new();
+                };
+                let mut events = Vec::new();
+                if let Some(model) = current_model_from_config(options) {
+                    events.push(AgentEvent::SessionStarted {
+                        session_id: None,
+                        model: Some(model),
+                        cwd: None,
+                    });
+                }
+                let models = models_from_config_options(options);
+                if !models.is_empty() {
+                    events.push(AgentEvent::ModelsListed { models });
+                }
+                events
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn text_chunk(&mut self, update: &Value, assistant: bool) -> Vec<AgentEvent> {
+        let Some(text) = block_text(update.get("content")) else {
+            return Vec::new();
+        };
+        let message_id = update
+            .get("messageId")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                update
+                    .pointer("/_meta/codebuddy.ai/messageId")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("default");
+        let prefix = if assistant { "acp-text" } else { "acp-thought" };
+        let key = format!("{prefix}:{message_id}");
+        let (started, start, delta) = if assistant {
+            (
+                &mut self.started_text,
+                AgentEvent::TextStart { key: key.clone() },
+                AgentEvent::TextDelta {
+                    key: key.clone(),
+                    text,
+                },
+            )
+        } else {
+            (
+                &mut self.started_thinking,
+                AgentEvent::ThinkingStart { key: key.clone() },
+                AgentEvent::ThinkingDelta {
+                    key: key.clone(),
+                    text,
+                },
+            )
+        };
+        if started.insert(key) {
+            vec![start, delta]
+        } else {
+            vec![delta]
+        }
+    }
+
+    fn handle_permission_request(&mut self, value: &Value) -> Vec<AgentEvent> {
+        let Some(raw_id) = value.get("id").cloned() else {
+            return Vec::new();
+        };
+        let Some(params) = value.get("params") else {
+            return Vec::new();
+        };
+        let request_id = match &raw_id {
+            Value::String(id) => id.clone(),
+            other => other.to_string(),
+        };
+        let options = params
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|option| {
+                        let option_id = option.get("optionId").and_then(Value::as_str)?;
+                        Some(PermissionOption {
+                            option_id: option_id.to_owned(),
+                            name: option
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or(option_id)
+                                .to_owned(),
+                            kind: option
+                                .get("kind")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+        let (tool_name, input) = tool_name_and_input(&tool_call);
+        let description = tool_call
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let tool_use_id = tool_call
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        vec![AgentEvent::PermissionRequest {
+            request_id,
+            raw_id: Some(raw_id),
+            tool_name,
+            input,
+            description,
+            tool_use_id,
+            options,
+        }]
+    }
+
+    fn handle_response(&mut self, value: &Value) -> Vec<AgentEvent> {
+        let id = value
+            .get("id")
+            .map(|id| match id {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .unwrap_or_default();
+        if let Some(error) = value.get("error") {
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("ACP 请求失败")
+                .to_owned();
+            if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
+                || id.starts_with(protocol::SET_MODE_ID_PREFIX)
+            {
+                return vec![AgentEvent::Notice {
+                    text: format!("{}: {message}", self.flavor.label()),
+                    tone: NoticeTone::Warning,
+                }];
+            }
+            if id.starts_with(protocol::SESSION_NEW_ID)
+                || id.starts_with(protocol::SESSION_LOAD_ID)
+                || id.starts_with(protocol::PROMPT_ID_PREFIX)
+            {
+                self.loading_history = false;
+                self.started_text.clear();
+                self.started_thinking.clear();
+                let text = format!("{}: {message}", self.flavor.label());
+                return vec![
+                    AgentEvent::Notice {
+                        text: text.clone(),
+                        tone: NoticeTone::Error,
+                    },
+                    AgentEvent::TurnFinished(TurnFinished {
+                        subtype: "error".to_owned(),
+                        is_error: true,
+                        result_text: message,
+                        session_id: None,
+                        total_cost_usd: None,
+                        num_turns: None,
+                        duration_ms: None,
+                        usage: Usage::default(),
+                    }),
+                ];
+            }
+            if id == protocol::INIT_ID {
+                return vec![AgentEvent::Notice {
+                    text: format!("{}: {message}", self.flavor.label()),
+                    tone: NoticeTone::Error,
+                }];
+            }
+            return Vec::new();
+        }
+        let result = value.get("result").cloned().unwrap_or(Value::Null);
+        if id == protocol::SESSION_NEW_ID || id == protocol::SESSION_LOAD_ID {
+            self.loading_history = false;
+            let mut events = Vec::new();
+            let session_id = result
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let model = result
+                .get("configOptions")
+                .and_then(Value::as_array)
+                .and_then(|options| current_model_from_config(options))
+                .or_else(|| {
+                    result
+                        .get("currentModelId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                });
+            if session_id.is_some() || model.is_some() {
+                events.push(AgentEvent::SessionStarted {
+                    session_id,
+                    model,
+                    cwd: None,
+                });
+            }
+            let models = models_from_result(&result);
+            if !models.is_empty() {
+                events.push(AgentEvent::ModelsListed { models });
+            }
+            return events;
+        }
+        if id.starts_with(protocol::PROMPT_ID_PREFIX) {
+            self.started_text.clear();
+            self.started_thinking.clear();
+            let stop_reason = result
+                .get("stopReason")
+                .and_then(Value::as_str)
+                .unwrap_or("end_turn");
+            let cancelled = stop_reason == "cancelled";
+            let usage = parse_usage(result.get("usage"));
+            return vec![AgentEvent::TurnFinished(TurnFinished {
+                subtype: if cancelled {
+                    "error_during_execution".to_owned()
+                } else {
+                    stop_reason.to_owned()
+                },
+                is_error: cancelled,
+                result_text: if cancelled {
+                    "已停止".to_owned()
+                } else {
+                    String::new()
+                },
+                session_id: None,
+                total_cost_usd: None,
+                num_turns: None,
+                duration_ms: None,
+                usage,
+            })];
+        }
+        Vec::new()
+    }
+}
+
+impl SessionAdapter for AcpAdapter {
+    fn parse_line(&mut self, line: &str) -> Vec<AgentEvent> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            // Qoder prints plain-text cleanup lines when shutting down.
+            return Vec::new();
+        };
+        if let Some(method) = value.get("method").and_then(Value::as_str) {
+            return match method {
+                "session/update" => self.handle_update(value.get("params").unwrap_or(&Value::Null)),
+                "session/request_permission" => self.handle_permission_request(&value),
+                _ => Vec::new(),
+            };
+        }
+        if value.get("id").is_some() {
+            return self.handle_response(&value);
+        }
+        Vec::new()
+    }
+}
+
+fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn block_text(content: Option<&Value>) -> Option<String> {
+    match content {
+        Some(Value::String(text)) => (!text.is_empty()).then(|| text.clone()),
+        Some(Value::Array(blocks)) => {
+            let parts: Vec<&str> = blocks
+                .iter()
+                .filter_map(|block| {
+                    if block.get("type").and_then(Value::as_str) == Some("text") {
+                        block.get("text").and_then(Value::as_str)
+                    } else {
+                        None
+                    }
+                })
+                .filter(|text| !text.is_empty())
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(""))
+        }
+        Some(Value::Object(map)) => {
+            if map.get("type").and_then(Value::as_str) == Some("text") {
+                map.get("text")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
+    let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let meta_name = tool_call
+        .pointer("/_meta/qoder/toolName")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let wrapped_name = raw_input
+        .get("toolName")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let Some(wrapped) = &wrapped_name {
+        if let Some(rest) = wrapped.strip_prefix("mcp__") {
+            if let Some(real) = rest.rsplit("__").next() {
+                let input = raw_input
+                    .get("arguments")
+                    .cloned()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| raw_input.clone());
+                return (real.to_owned(), input);
+            }
+        }
+    }
+    let name = meta_name
+        .or_else(|| wrapped_name.clone())
+        .or_else(|| {
+            tool_call
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            tool_call
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            tool_call
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "tool".to_owned());
+    let input = if raw_input.is_object() {
+        raw_input
+    } else if raw_input.is_null() {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({ "input": raw_input })
+    };
+    (name, input)
+}
+
+fn content_text(update: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(items) = update.get("content").and_then(Value::as_array) {
+        for item in items {
+            let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
+            match kind {
+                "content" => {
+                    if let Some(text) = block_text(item.get("content")) {
+                        parts.push(text);
+                    } else if let Some(text) = item.get("content").and_then(Value::as_str) {
+                        parts.push(text.to_owned());
+                    }
+                }
+                "diff" => {
+                    let path = item.get("path").and_then(Value::as_str).unwrap_or("");
+                    let old = item.get("oldText").and_then(Value::as_str).unwrap_or("");
+                    let new = item.get("newText").and_then(Value::as_str).unwrap_or("");
+                    parts.push(format!("{path}\n-{old}\n+{new}"));
+                }
+                "terminal" => {
+                    if let Some(text) = item.get("text").and_then(Value::as_str) {
+                        parts.push(text.to_owned());
+                    }
+                }
+                _ => {
+                    if let Some(text) = item.get("text").and_then(Value::as_str) {
+                        parts.push(text.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        match update.get("rawOutput") {
+            Some(Value::String(text)) => parts.push(text.clone()),
+            Some(other) if !other.is_null() => parts.push(other.to_string()),
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        if let Some(text) = update.get("output").and_then(Value::as_str) {
+            parts.push(text.to_owned());
+        }
+    }
+    parts.join("\n")
+}
+
+fn models_from_result(result: &Value) -> Vec<ModelInfo> {
+    if let Some(list) = result
+        .pointer("/models/availableModels")
+        .and_then(Value::as_array)
+    {
+        let models = models_from_available(list);
+        if !models.is_empty() {
+            return models;
+        }
+    }
+    result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .map(|options| models_from_config_options(options))
+        .unwrap_or_default()
+}
+
+fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
+    let mut seen = HashSet::new();
+    let mut models = Vec::new();
+    for item in list {
+        let Some(id) = item.get("modelId").and_then(Value::as_str) else {
+            continue;
+        };
+        if id.is_empty() || !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        models.push(ModelInfo {
+            id: id.to_owned(),
+            provider: None,
+            name: name.to_owned(),
+            resolved: Some(id.to_owned()),
+        });
+    }
+    models
+}
+
+fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
+    let Some(model_option) = options.iter().find(|option| {
+        option.get("id").and_then(Value::as_str) == Some("model")
+            || option.get("category").and_then(Value::as_str) == Some("model")
+    }) else {
+        return Vec::new();
+    };
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    for option in model_option
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = option.get("value").and_then(Value::as_str) else {
+            continue;
+        };
+        if id.is_empty() || !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let name = option
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        models.push(ModelInfo {
+            id: id.to_owned(),
+            provider: None,
+            name: name.to_owned(),
+            resolved: Some(id.to_owned()),
+        });
+    }
+    models
+}
+
+fn current_model_from_config(options: &[Value]) -> Option<String> {
+    options
+        .iter()
+        .find(|option| {
+            option.get("id").and_then(Value::as_str) == Some("model")
+                || option.get("category").and_then(Value::as_str) == Some("model")
+        })
+        .and_then(|option| option.get("currentValue"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_usage(usage: Option<&Value>) -> Usage {
+    let usage = usage.cloned().unwrap_or(Value::Null);
+    let num = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    Usage {
+        input_tokens: num("inputTokens"),
+        output_tokens: num("outputTokens"),
+        cache_read_input_tokens: num("cachedReadTokens"),
+        cache_creation_input_tokens: num("cachedWriteTokens"),
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(value: &Value) -> Option<&str> {
+    string_field(value, "id")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_all(adapter: &mut AcpAdapter, lines: &[&str]) -> Vec<AgentEvent> {
+        lines
+            .iter()
+            .flat_map(|line| adapter.parse_line(line))
+            .collect()
+    }
+
+    #[test]
+    fn decodes_session_new_models_and_streams_text_and_tool() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"fast","options":[{"value":"auto","name":"Auto"},{"value":"fast","name":"Fast"}]}]}}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"availableModels":[{"modelId":"auto","name":"Auto"},{"modelId":"fast","name":"Fast"}]},"configOptions":[{"id":"model","category":"model","currentValue":"fast","options":[{"value":"fast","name":"Fast"}]}]}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"你"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"好"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"echo hi","kind":"execute","rawInput":{"command":"echo hi"},"_meta":{"qoder":{"toolName":"Bash"}}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":5,"outputTokens":3}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::SessionStarted { session_id: Some(id), .. } if id == "sid-1")), "{events:#?}");
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::ModelsListed { models } if models.len() == 2)
+        ));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "你"))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::ToolCall { name, .. } if name == "Bash"))
+        );
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::ToolResult { content, .. } if content == "hi")
+        ));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnFinished(finished) if !finished.is_error && finished.usage.input_tokens == 5)));
+    }
+
+    #[test]
+    fn decodes_permission_request_options_and_legacy_kinds() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"sid","options":[{"optionId":"proceed_once","name":"Allow","kind":"allow_once"},{"optionId":"cancel","name":"Reject","kind":"reject_once"}],"toolCall":{"toolCallId":"c1","title":"Write note.txt","kind":"edit","rawInput":{"file_path":"/tmp/note.txt","content":"x"},"_meta":{"qoder":{"toolName":"Write"}}}}}"#,
+            ],
+        );
+        let Some(AgentEvent::PermissionRequest {
+            raw_id,
+            tool_name,
+            options,
+            tool_use_id,
+            ..
+        }) = events.first()
+        else {
+            panic!("expected permission request: {events:#?}");
+        };
+        assert_eq!(raw_id.as_ref(), Some(&serde_json::json!(7)));
+        assert_eq!(tool_name, "Write");
+        assert_eq!(tool_use_id.as_deref(), Some("c1"));
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0].option_id, "proceed_once");
+    }
+
+    #[test]
+    fn ignores_qoder_cleanup_lines_and_replay_until_load_response() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, true);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                "Received interrupt signal. Cleaning up resources...",
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old"}}}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-session-load","result":{"sessionId":"sid","models":{"availableModels":[{"modelId":"auto","name":"Auto"}]}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"new"}}}}"#,
+            ],
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "old"))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "new"))
+        );
+    }
+
+    #[test]
+    fn restores_mcp_wrapped_tool_names() {
+        let (name, input) = tool_name_and_input(&serde_json::json!({
+            "rawInput": { "toolName": "mcp__docs__search", "arguments": { "q": "acp" } },
+            "_meta": { "qoder": { "toolName": "mcp_call" } }
+        }));
+        assert_eq!(name, "search");
+        assert_eq!(input, serde_json::json!({ "q": "acp" }));
+    }
+}

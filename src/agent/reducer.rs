@@ -350,6 +350,7 @@ impl Reducer {
                 input,
                 description: _,
                 tool_use_id,
+                options: _,
             } => self.permission_request(request_id, tool_name, input, tool_use_id),
             AgentEvent::ToolResult {
                 tool_use_id,

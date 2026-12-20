@@ -57,7 +57,7 @@ impl Provider for PiProvider {
         launch_args(resume)
     }
 
-    fn adapter(&self) -> Box<dyn SessionAdapter> {
+    fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(PiAdapter::new())
     }
 
@@ -112,7 +112,7 @@ impl Provider for PiProvider {
         encode(&json!({ "type": "get_available_models" }))
     }
 
-    fn set_model_line(&self, model: &ModelInfo) -> Option<String> {
+    fn set_model_line(&self, _session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(encode(&json!({
             "type": "set_model",
             "provider": model.provider.clone().unwrap_or_default(),
@@ -170,7 +170,7 @@ mod tests {
             resolved: None,
         };
         let set_model: Value =
-            serde_json::from_str(&INSTANCE.set_model_line(&model).unwrap()).unwrap();
+            serde_json::from_str(&INSTANCE.set_model_line(None, &model).unwrap()).unwrap();
         assert_eq!(set_model["type"], "set_model");
         assert_eq!(set_model["provider"], "p");
         assert_eq!(set_model["modelId"], "m2");

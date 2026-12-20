@@ -1,11 +1,13 @@
 //! Agent integration: provider-neutral events and timeline, plus one module per
 //! provider (`claude` today; `codex`, `pi`, ... later).
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod detect;
 pub mod events;
 pub mod pi;
 pub mod provider;
+pub mod qoder;
 pub mod reducer;
 pub mod runtime;

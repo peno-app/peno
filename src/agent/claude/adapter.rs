@@ -251,6 +251,7 @@ impl ClaudeAdapter {
             input,
             description,
             tool_use_id,
+            options: Vec::new(),
         }
     }
 

@@ -68,7 +68,7 @@ impl Provider for ClaudeProvider {
         launch_args(resume)
     }
 
-    fn adapter(&self) -> Box<dyn SessionAdapter> {
+    fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(ClaudeAdapter::new())
     }
 
@@ -111,7 +111,7 @@ impl Provider for ClaudeProvider {
         encode(&protocol::list_models_request(&protocol::new_request_id()))
     }
 
-    fn set_model_line(&self, model: &ModelInfo) -> Option<String> {
+    fn set_model_line(&self, _session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(encode(&protocol::set_model_request(
             &protocol::new_request_id(),
             &model.id,

@@ -68,7 +68,7 @@ impl Provider for CodexProvider {
         launch_args()
     }
 
-    fn adapter(&self) -> Box<dyn SessionAdapter> {
+    fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(CodexAdapter::new())
     }
 
@@ -203,7 +203,7 @@ impl Provider for CodexProvider {
         }))
     }
 
-    fn set_model_line(&self, _model: &ModelInfo) -> Option<String> {
+    fn set_model_line(&self, _session_id: Option<&str>, _model: &ModelInfo) -> Option<String> {
         // Codex carries the model override on the next `turn/start` request.
         None
     }

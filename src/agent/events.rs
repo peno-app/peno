@@ -64,6 +64,14 @@ pub struct TurnFinished {
     pub usage: Usage,
 }
 
+/// One selectable option on a tool permission request (ACP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
 /// A provider-neutral event on the way to the timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
@@ -107,6 +115,9 @@ pub enum AgentEvent {
         input: Value,
         description: Option<String>,
         tool_use_id: Option<String>,
+        /// Options offered by the provider (ACP); empty for providers with a
+        /// fixed allow/deny protocol.
+        options: Vec<PermissionOption>,
     },
     /// A tool finished with a result.
     ToolResult {

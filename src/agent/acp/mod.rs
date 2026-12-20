@@ -1,0 +1,11 @@
+//! Shared Agent Client Protocol (ACP) support.
+//!
+//! Qoder and CodeBuddy both expose an ACP server over stdio
+//! (`qodercli --acp`, `codebuddy --acp`). This module holds the protocol
+//! lines and the stdout decoder; each provider only supplies command/args,
+//! session directory encoding and small quirks.
+
+pub mod adapter;
+pub mod protocol;
+
+pub use adapter::{AcpAdapter, AcpFlavor};

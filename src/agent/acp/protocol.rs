@@ -1,0 +1,210 @@
+//! ACP JSON-RPC wire lines (newline-delimited JSON over stdio).
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{Value, json};
+
+use super::super::events::PermissionOption;
+
+pub const INIT_ID: &str = "acp-init";
+pub const SESSION_NEW_ID: &str = "acp-session-new";
+pub const SESSION_LOAD_ID: &str = "acp-session-load";
+pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
+pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
+pub const SET_MODE_ID_PREFIX: &str = "acp-set-mode";
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn next_id(prefix: &str) -> String {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{n}")
+}
+
+fn encode(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+pub fn initialize_line() -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": INIT_ID,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false }
+            }
+        }
+    }))
+}
+
+pub fn session_new_line(cwd: &Path) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": SESSION_NEW_ID,
+        "method": "session/new",
+        "params": { "cwd": cwd.to_string_lossy(), "mcpServers": [] }
+    }))
+}
+
+pub fn session_load_line(cwd: &Path, session_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": SESSION_LOAD_ID,
+        "method": "session/load",
+        "params": {
+            "sessionId": session_id,
+            "cwd": cwd.to_string_lossy(),
+            "mcpServers": []
+        }
+    }))
+}
+
+pub fn prompt_line(session_id: &str, text: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(PROMPT_ID_PREFIX),
+        "method": "session/prompt",
+        "params": {
+            "sessionId": session_id,
+            "prompt": [{ "type": "text", "text": text }]
+        }
+    }))
+}
+
+pub fn set_model_line(session_id: &str, model_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(SET_MODEL_ID_PREFIX),
+        "method": "session/set_model",
+        "params": { "sessionId": session_id, "modelId": model_id }
+    }))
+}
+
+#[allow(dead_code)]
+pub fn set_mode_line(session_id: &str, mode_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(SET_MODE_ID_PREFIX),
+        "method": "session/set_mode",
+        "params": { "sessionId": session_id, "modeId": mode_id }
+    }))
+}
+
+/// `session/cancel` is an ACP notification (no response expected).
+pub fn cancel_line(session_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": session_id }
+    }))
+}
+
+/// Reply to an agent's `session/request_permission` request.
+pub fn permission_response_line(raw_id: &Value, option_id: Option<&str>) -> String {
+    let outcome = match option_id {
+        Some(option_id) => json!({
+            "outcome": { "outcome": "selected", "optionId": option_id }
+        }),
+        None => json!({ "outcome": { "outcome": "cancelled" } }),
+    };
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": raw_id,
+        "result": outcome
+    }))
+}
+
+/// Older CodeBuddy builds used `allow`/`reject` as the option kind and put the
+/// real semantics in the option id. Normalize known pairs for selection only;
+/// the original option id is still echoed back to the agent.
+fn normalized_kind(option: &PermissionOption) -> &str {
+    match (option.kind.as_str(), option.option_id.as_str()) {
+        ("allow", "allow_once") => "allow_once",
+        ("allow", "allow_session") => "allow_always",
+        ("reject", "deny") => "reject_once",
+        _ => option.kind.as_str(),
+    }
+}
+
+/// Pick one of the agent's offered options for the user's decision.
+pub fn select_option(options: &[PermissionOption], allow: bool, always: bool) -> Option<String> {
+    let preferences: &[&str] = if !allow {
+        &["reject_once", "reject_always"]
+    } else if always {
+        &["allow_always", "allow_once"]
+    } else {
+        &["allow_once"]
+    };
+    for wanted in preferences {
+        if let Some(option) = options
+            .iter()
+            .find(|option| normalized_kind(option) == *wanted)
+        {
+            return Some(option.option_id.clone());
+        }
+    }
+    if !allow {
+        if let Some(option) = options
+            .iter()
+            .find(|option| normalized_kind(option).starts_with("reject"))
+        {
+            return Some(option.option_id.clone());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn option(option_id: &str, kind: &str) -> PermissionOption {
+        PermissionOption {
+            option_id: option_id.to_owned(),
+            name: option_id.to_owned(),
+            kind: kind.to_owned(),
+        }
+    }
+
+    #[test]
+    fn selects_fixed_and_legacy_permission_options() {
+        let qoder = vec![
+            option("proceed_always", "allow_always"),
+            option("proceed_once", "allow_once"),
+            option("cancel", "reject_once"),
+        ];
+        assert_eq!(
+            select_option(&qoder, true, false).as_deref(),
+            Some("proceed_once")
+        );
+        assert_eq!(
+            select_option(&qoder, true, true).as_deref(),
+            Some("proceed_always")
+        );
+        assert_eq!(
+            select_option(&qoder, false, false).as_deref(),
+            Some("cancel")
+        );
+
+        let legacy = vec![
+            option("allow_session", "allow"),
+            option("allow_once", "allow"),
+            option("deny", "reject"),
+        ];
+        assert_eq!(
+            select_option(&legacy, true, false).as_deref(),
+            Some("allow_once")
+        );
+        assert_eq!(
+            select_option(&legacy, true, true).as_deref(),
+            Some("allow_session")
+        );
+        assert_eq!(
+            select_option(&legacy, false, false).as_deref(),
+            Some("deny")
+        );
+        assert_eq!(select_option(&[], true, false), None);
+    }
+}

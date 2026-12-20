@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Fake ACP agent CLI for tests (Qoder / CodeBuddy share this script).
+
+Launched through `fake-qoder.py` or `fake-codebuddy.py`, which preserves the
+wrapper's argv[0] so the flavor (and quirks) can be detected.
+
+Behavior:
+- initialize -> capabilities/auth methods;
+- session/new -> sends config_option_update/available_commands_update BEFORE
+  the response (tests out-of-order notification handling), then returns a
+  session id, models and modes;
+- session/load -> replays an old message (must be ignored by the client) then
+  returns the same session info;
+- session/prompt -> streams thought/message chunks; prompts containing "write"
+  emit a tool call + session/request_permission and wait for the client's
+  selection; prompts containing "slow" stream slowly and honor session/cancel;
+- session/set_model / session/set_mode -> acknowledge and log.
+
+Environment variables:
+  NSH_FAKE_ACP_LOG  append argv/cwd/inbound JSON lines to this file
+"""
+import json
+import os
+import sys
+import threading
+import time
+
+SESSION_ID = "77777777-1111-4222-8333-444444444444"
+MODEL_ONE = "fake-qoder-one"
+MODEL_TWO = "fake-qoder-two"
+
+FLAVOR = "qoder"
+if "codebuddy" in os.path.basename(sys.argv[0]).lower():
+    FLAVOR = "codebuddy"
+
+LOG_PATH = os.environ.get("NSH_FAKE_ACP_LOG")
+_stdout_lock = threading.Lock()
+
+
+def log(entry):
+    if LOG_PATH:
+        with open(LOG_PATH, "a") as file:
+            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def send(obj):
+    with _stdout_lock:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def notify_session_update(session_id, update):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}})
+
+
+def models_payload():
+    names = [("fake-qoder-one", "Fake Qoder One"), ("fake-qoder-two", "Fake Qoder Two")]
+    return {
+        "availableModels": [
+            {"modelId": model_id, "name": name, "description": "fake model"}
+            for model_id, name in names
+        ]
+    }
+
+
+def session_payload(session_id):
+    modes = {
+        "availableModes": [
+            {"id": "default", "name": "Default", "description": "Prompts for approval"},
+            {"id": "auto", "name": "Auto", "description": "Auto-approves"},
+            {"id": "yolo", "name": "Bypass Permissions", "description": "Auto-approves all tools"},
+        ],
+        "currentModeId": "auto" if FLAVOR == "qoder" and "--permission-mode" in sys.argv else "default",
+    }
+    config_options = [
+        {
+            "type": "select",
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "currentValue": modes["currentModeId"],
+            "options": [
+                {"value": "default", "name": "Default"},
+                {"value": "auto", "name": "Auto"},
+                {"value": "yolo", "name": "Bypass Permissions"},
+            ],
+        }
+    ]
+    if FLAVOR == "codebuddy":
+        config_options.append(
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "fake-cb-model",
+                "options": [
+                    {"value": "fake-cb-model", "name": "Fake CB Model"},
+                    {"value": "fake-cb-two", "name": "Fake CB Two"},
+                ],
+            }
+        )
+        modes["availableModes"].append({"id": "fullAccess", "name": "Full Access", "description": "skips all checks"})
+    return {
+        "sessionId": session_id,
+        "models": models_payload(),
+        "modes": modes,
+        "configOptions": config_options,
+    }
+
+
+def send_text(session_id, text, slow=False, cancel_event=None, prompt_id=None):
+    message_id = "msg_fake_acp"
+    chunks = [text[i : i + 2] for i in range(0, len(text), 2)]
+    for chunk in chunks:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        notify_session_update(
+            session_id,
+            {"sessionUpdate": "agent_message_chunk", "messageId": message_id, "content": {"type": "text", "text": chunk}},
+        )
+        if slow:
+            time.sleep(0.12)
+    if cancel_event is not None and cancel_event.is_set():
+        if prompt_id is not None:
+            send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "cancelled"}})
+        return False
+    return True
+
+
+def send_thought(session_id, text):
+    for i in range(0, len(text), 3):
+        notify_session_update(
+            session_id,
+            {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text[i : i + 3]}},
+        )
+
+
+def option_for(allow, always):
+    if FLAVOR == "qoder":
+        if not allow:
+            return ("proceed_always", "proceed_once", "cancel")
+        return ("proceed_once", "proceed_always")
+    # CodeBuddy legacy option kinds used by older builds.
+    if not allow:
+        return ("deny",)
+    return ("allow_once",) if not always else ("allow_session", "allow_once")
+
+
+def permission_options():
+    if FLAVOR == "qoder":
+        return [
+            {"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"},
+            {"optionId": "proceed_once", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "cancel", "name": "Reject", "kind": "reject_once"},
+        ]
+    return [
+        {"optionId": "allow_session", "name": "Allow for this session", "kind": "allow"},
+        {"optionId": "allow_once", "name": "Allow", "kind": "allow"},
+        {"optionId": "deny", "name": "Reject", "kind": "reject"},
+    ]
+
+
+class Agent:
+    def __init__(self):
+        self.session_id = SESSION_ID
+        self.next_request_id = 100
+        self.pending_permission = None
+        self.cancel_event = None
+        self.active_prompt_id = None
+
+    def start_permission_turn(self, prompt_id, text):
+        tool_use_id = "call_fake_write_1"
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_use_id,
+                "status": "pending",
+                "title": "Write note.txt",
+                "kind": "edit",
+                "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "_meta": {"qoder": {"toolName": "Write"}},
+            },
+        )
+        request_id = f"perm-{self.next_request_id}"
+        self.next_request_id += 1
+        options = permission_options()
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": self.session_id,
+                    "options": options,
+                    "toolCall": {
+                        "toolCallId": tool_use_id,
+                        "title": "Write note.txt",
+                        "kind": "edit",
+                        "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                        "_meta": {"qoder": {"toolName": "Write"}},
+                    },
+                },
+            }
+        )
+        self.pending_permission = {
+            "request_id": request_id,
+            "prompt_id": prompt_id,
+            "tool_use_id": tool_use_id,
+        }
+
+    def resolve_permission(self, msg):
+        result = msg.get("result", {})
+        outcome = result.get("outcome", {})
+        option_id = outcome.get("optionId") if isinstance(outcome, dict) else None
+        state = self.pending_permission
+        if not state or msg.get("id") != state["request_id"]:
+            return
+        self.pending_permission = None
+        log({"permission_option": option_id, "outcome": outcome})
+        allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_session")
+        tool_use_id = state["tool_use_id"]
+        if allow:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "File created successfully at: /example/project/note.txt"}}],
+                },
+            )
+            text = "已创建 note.txt。"
+        else:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "failed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "The user declined this action."}}],
+                },
+            )
+            text = "好的，已取消写入。"
+        send_text(self.session_id, text)
+        send({"jsonrpc": "2.0", "id": state["prompt_id"], "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
+
+    def handle_prompt(self, msg):
+        prompt_id = msg.get("id")
+        blocks = msg.get("params", {}).get("prompt", [])
+        text = " ".join(block.get("text", "") for block in blocks if isinstance(block, dict))
+        lower = text.lower()
+        send_thought(self.session_id, "thinking about the request")
+        if "write" in lower and "noperm" not in lower:
+            self.start_permission_turn(prompt_id, text)
+            return
+        if "slow" in lower:
+            cancel_event = threading.Event()
+            self.cancel_event = cancel_event
+            self.active_prompt_id = prompt_id
+
+            def worker():
+                send_text(self.session_id, "正在处理慢请求……", slow=True, cancel_event=cancel_event, prompt_id=prompt_id)
+                self.cancel_event = None
+                self.active_prompt_id = None
+
+            threading.Thread(target=worker, daemon=True).start()
+            return
+        reply = (
+            "你好，我是 fake qoder。"
+            if FLAVOR == "qoder" and "hello" in lower
+            else "你好，我是 fake codebuddy。"
+            if "hello" in lower
+            else f"收到：{text}"
+        )
+        send_text(self.session_id, reply)
+        send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
+
+    def cancel(self):
+        if self.cancel_event is not None:
+            self.cancel_event.set()
+
+    def main(self):
+        log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except Exception:
+                continue
+            log({"inbound": msg})
+            if "method" not in msg:
+                self.resolve_permission(msg)
+                continue
+            method = msg.get("method")
+            req_id = msg.get("id")
+            params = msg.get("params", {})
+            if method == "initialize":
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": 1,
+                            "authMethods": [{"id": "fake-login", "name": "Fake login"}],
+                            "agentInfo": {"name": FLAVOR, "title": FLAVOR.title(), "version": "fake"},
+                            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": False, "embeddedContext": False}},
+                        },
+                    }
+                )
+            elif method == "session/new":
+                session_id = SESSION_ID
+                # Out-of-order notifications before the response (like CodeBuddy).
+                payload = session_payload(session_id)
+                notify_session_update(
+                    session_id,
+                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                )
+                notify_session_update(
+                    session_id,
+                    {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "init", "description": "init"}]},
+                )
+                send({"jsonrpc": "2.0", "id": req_id, "result": payload})
+            elif method == "session/load":
+                session_id = params.get("sessionId") or SESSION_ID
+                # Replayed history: the client already painted it, so it ignores these.
+                notify_session_update(
+                    session_id,
+                    {"sessionUpdate": "user_message_chunk", "messageId": "old-user", "content": {"type": "text", "text": "old prompt"}},
+                )
+                notify_session_update(
+                    session_id,
+                    {"sessionUpdate": "agent_message_chunk", "messageId": "old-agent", "content": {"type": "text", "text": "replayed old reply"}},
+                )
+                send({"jsonrpc": "2.0", "id": req_id, "result": session_payload(session_id)})
+            elif method == "session/prompt":
+                self.handle_prompt(msg)
+            elif method == "session/set_model":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"modelId": params.get("modelId")}})
+            elif method == "session/set_mode":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            elif method == "session/cancel":
+                self.cancel()
+            elif method == "session/close":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            else:
+                if req_id is not None:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        if FLAVOR == "qoder":
+            # Qoder prints plain-text cleanup lines to stdout on shutdown.
+            sys.stdout.write("Received interrupt signal. Cleaning up resources...\n")
+            sys.stdout.write("Cleanup completed. Exiting...\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    Agent().main()
