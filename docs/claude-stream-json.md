@@ -37,6 +37,15 @@ Send a user message:
 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}
 ```
 
+With attached images, `content` carries text plus image blocks:
+
+```json
+{"type":"user","message":{"role":"user","content":[
+  {"type":"text","text":"..."},
+  {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}
+]}}
+```
+
 Answer a permission request (the `response` value is the Agent SDK's `PermissionResult`):
 
 ```json
@@ -70,7 +79,7 @@ real captures.
 
 | type | Meaning |
 | --- | --- |
-| `system` / `subtype: init` | Session start: `session_id`, `cwd`, `model`, `permissionMode`, `tools`, etc. |
+| `system` / `subtype: init` | Session start: `session_id`, `cwd`, `model`, `permissionMode`, `tools`, `slash_commands` (command names rendered in the composer `/` menu), etc. |
 | `system` / `subtype: status` | Status changes such as `status: "requesting"` (ignorable) |
 | `system` / `subtype: thinking_tokens` | Thinking progress heartbeat (ignorable) |
 | `system` / `subtype: hook_started` / `hook_response` | User-configured hook output (ignorable) |

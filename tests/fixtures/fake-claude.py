@@ -269,6 +269,9 @@ def main():
         if msg.get("type") != "user":
             continue
         content = msg.get("message", {}).get("content", [])
+        if log:
+            with open(log, "a") as file:
+                file.write(json.dumps({"user": msg.get("message")}) + "\n")
         text = " ".join(
             block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
         )
@@ -281,6 +284,7 @@ def main():
                 "model": model,
                 "permissionMode": "default",
                 "tools": ["Read", "Write", "Bash"],
+                "slash_commands": ["review"],
             }
         )
         send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})

@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::protocol::{
     self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
 };
-use crate::agent::events::{AgentEvent, ModelInfo, TurnFinished};
+use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, TurnFinished};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -56,12 +56,27 @@ impl ClaudeAdapter {
                 session_id,
                 model,
                 cwd,
+                slash_commands,
                 ..
-            } => vec![AgentEvent::SessionStarted {
-                session_id,
-                model,
-                cwd,
-            }],
+            } => {
+                let mut events = vec![AgentEvent::SessionStarted {
+                    session_id,
+                    model,
+                    cwd,
+                }];
+                if !slash_commands.is_empty() {
+                    events.push(AgentEvent::SlashCommandsListed {
+                        commands: slash_commands
+                            .into_iter()
+                            .map(|name| SlashCommand {
+                                name,
+                                description: String::new(),
+                            })
+                            .collect(),
+                    });
+                }
+                events
+            }
             Event::Status { .. } | Event::SystemOther { .. } => Vec::new(),
             Event::PermissionDenied {
                 tool_name,

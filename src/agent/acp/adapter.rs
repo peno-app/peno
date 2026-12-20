@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::protocol;
-use crate::agent::events::{AgentEvent, ModelInfo, PermissionOption, TurnFinished, Usage};
+use crate::agent::events::{
+    AgentEvent, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
+};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -54,15 +56,17 @@ impl AcpAdapter {
     }
 
     fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
-        if self.loading_history {
-            return Vec::new();
-        }
         let Some(update) = params.get("update") else {
             return Vec::new();
         };
         let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
             return Vec::new();
         };
+        // Command catalogs are session metadata, not replayed history; keep
+        // them even while session/load is replaying earlier transcript rows.
+        if self.loading_history && kind != "available_commands_update" {
+            return Vec::new();
+        }
         match kind {
             "agent_message_chunk" => self.text_chunk(update, true),
             "agent_thought_chunk" => self.text_chunk(update, false),
@@ -117,6 +121,33 @@ impl AcpAdapter {
                 } else {
                     Vec::new()
                 }
+            }
+            "available_commands_update" => {
+                let commands = update
+                    .get("availableCommands")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let name = item.get("name").and_then(Value::as_str)?;
+                                if name.is_empty() {
+                                    return None;
+                                }
+                                let description = item
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                Some(SlashCommand {
+                                    name: name.to_owned(),
+                                    description,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                vec![AgentEvent::SlashCommandsListed { commands }]
             }
             "config_option_update" => {
                 let Some(options) = update.get("configOptions").and_then(Value::as_array) else {

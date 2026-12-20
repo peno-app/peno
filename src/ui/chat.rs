@@ -67,9 +67,39 @@ fn user_view(slot: ItemSlot) -> impl IntoElement {
                 .py(px(9.0))
                 .rounded(px(14.0))
                 .bg(move || theme().secondary)
+                .flex_col()
+                .gap(px(6.0))
+                .child(when(
+                    move || match data.get() {
+                        ItemData::User { attachments, .. } => !attachments.is_empty(),
+                        _ => false,
+                    },
+                    move || {
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(each(
+                                move || match data.get() {
+                                    ItemData::User { attachments, .. } => attachments,
+                                    _ => Vec::new(),
+                                },
+                                |attachment: &crate::agent::events::MessageAttachment| {
+                                    format!(
+                                        "{}:{}:{}",
+                                        attachment.name, attachment.size, attachment.mime
+                                    )
+                                },
+                                move |attachment, _| {
+                                    user_attachment_view(attachment.get())
+                                },
+                            ))
+                    },
+                ))
                 .child(
                     text(move || match data.get() {
-                        ItemData::User { text } => text,
+                        ItemData::User { text, .. } => text,
                         _ => String::new(),
                     })
                     .text_size(px(14.0))
@@ -77,6 +107,46 @@ fn user_view(slot: ItemSlot) -> impl IntoElement {
                     .select_text(),
                 ),
         )
+}
+
+fn user_attachment_view(attachment: crate::agent::events::MessageAttachment) -> impl IntoElement {
+    use crate::agent::events::AttachmentKind;
+    if attachment.kind == AttachmentKind::Image {
+        if let Some(preview) = attachment.preview.clone() {
+            return view()
+                .w(px(52.0))
+                .h(px(52.0))
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .child(
+                    image(preview)
+                        .w(px(52.0))
+                        .h(px(52.0))
+                        .accessible(true)
+                        .label(attachment.name.clone()),
+                )
+                .into_element();
+        }
+    }
+    let label = format!(
+        "{} · {}",
+        attachment.name,
+        crate::state::composer::format_size(attachment.size)
+    );
+    view()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().background)
+        .child(
+            text(label)
+                .text_size(px(11.0))
+                .text_color(move || theme().secondary_foreground)
+                .truncate(),
+        )
+        .into_element()
 }
 
 fn assistant_view(slot: ItemSlot) -> impl IntoElement {

@@ -32,6 +32,46 @@ impl Usage {
     }
 }
 
+/// The kind of a user-supplied attachment (shared by composer, provider input
+/// and timeline rendering).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    Image,
+    Text,
+    File,
+}
+
+/// One attachment handed to a provider when starting a user turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputAttachment {
+    pub name: String,
+    pub mime: String,
+    pub kind: AttachmentKind,
+    /// Path shown to the model / used to read the file (relative to the
+    /// workspace when inside it).
+    pub path: Option<String>,
+    /// Raw bytes for images (base64-encoded by the provider adapter).
+    pub data: Option<Vec<u8>>,
+}
+
+/// Metadata kept on the user timeline item for rendering attachments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageAttachment {
+    pub name: String,
+    pub mime: String,
+    pub kind: AttachmentKind,
+    pub size: u64,
+    /// Local image path (or cached pasted-image path) for the thumbnail.
+    pub preview: Option<String>,
+}
+
+/// A slash command advertised by a provider (or a local composer command).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: String,
+    pub description: String,
+}
+
 /// A model offered by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -150,6 +190,8 @@ pub enum AgentEvent {
     Notice { text: String, tone: NoticeTone },
     /// The provider answered with its model catalog.
     ModelsListed { models: Vec<ModelInfo> },
+    /// The provider advertised its slash commands / skills.
+    SlashCommandsListed { commands: Vec<SlashCommand> },
     /// The provider finished its session-independent handshake (ACP
     /// `initialize`); the caller may now open or load a session.
     ProviderReady,

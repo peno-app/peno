@@ -1088,3 +1088,122 @@ fn composer_shows_git_branch_and_context_usage() {
     );
     assert!(texts.iter().any(|t| *t == "6%"), "context percent: {texts:?}");
 }
+
+#[test]
+fn composer_local_slash_commands_and_model_menu() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("slash-local");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // `/help` executes locally without starting a turn.
+    app.type_text(input_selector(), "/help").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for(
+        "Available commands:\n/help — Show available commands\n/context — Show current context usage\n/clear — Start a fresh session\n/model — Choose the model\nType @ to mention a workspace file.",
+    )
+    .unwrap();
+
+    // `/context` answers locally.
+    app.type_text(input_selector(), "/context").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("No context data yet — send a message first.").unwrap();
+
+    // `/model` opens the model menu instead of sending.
+    app.type_text(input_selector(), "/model").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Default (recommended)").unwrap();
+}
+
+#[test]
+fn composer_mention_menu_inserts_workspace_path() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, log) = start_app("mention");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(project.join("README.md"), "# Demo\n").unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.type_text(input_selector(), "look at @main").unwrap();
+    app.wait_for("trigger-option-0").ok();
+    // The custom menu rows render as pressable views; select the first match.
+    app.press("id:trigger-option-0").unwrap();
+    app.wait_for("look at @src/main.rs").ok();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: look at @src/main.rs").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("@src/main.rs"),
+        "prompt should include mentioned path: {logged}"
+    );
+}
+
+#[test]
+fn composer_attachments_send_paths_and_images() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, log) = start_app("attach");
+    let notes = project.join("notes.txt");
+    let image = project.join("shot.png");
+    std::fs::write(&notes, "remember the milk\n").unwrap();
+    // 1x1 transparent PNG.
+    std::fs::write(
+        &image,
+        [
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, b'I', b'D', b'A', b'T', 0x78,
+            0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+            0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ],
+    )
+    .unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.on_pick_paths(vec![notes.clone(), image.clone()]).unwrap();
+    app.press("id:composer-attach").unwrap();
+    app.wait_for("notes.txt").unwrap();
+    app.wait_for("shot.png").unwrap();
+
+    app.type_text(input_selector(), "check these").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: check these").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(logged.contains("@notes.txt"), "file path attached: {logged}");
+    assert!(
+        logged.contains("\"type\": \"image\"") && logged.contains("\"media_type\": \"image/png\""),
+        "image content block sent: {logged}"
+    );
+}
+
+#[test]
+fn composer_provider_slash_commands_come_from_claude_init() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("slash-provider");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // First turn starts the process; init advertises the `review` command.
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    app.type_text(input_selector(), "/rev").unwrap();
+    app.wait_for("trigger-option-0").ok();
+    app.press("id:trigger-option-0").unwrap();
+    app.wait_for("/review").ok();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /review").unwrap();
+}

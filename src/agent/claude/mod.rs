@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::ModelInfo;
+use super::events::{AttachmentKind, InputAttachment, ModelInfo};
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::ClaudeAdapter;
@@ -79,6 +79,41 @@ impl Provider for ClaudeProvider {
         _model: Option<&ModelInfo>,
     ) -> Option<String> {
         Some(encode(&protocol::user_message(text)))
+    }
+
+    fn user_message_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        _session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        let images: Vec<(String, String)> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
+            })
+            .filter_map(|attachment| {
+                attachment
+                    .data
+                    .as_ref()
+                    .map(|data| (attachment.mime.clone(), super::provider::base64_encode(data)))
+            })
+            .collect();
+        if images.is_empty() {
+            return Some(encode(&protocol::user_message(
+                &super::provider::prompt_with_attachment_paths(text, attachments),
+            )));
+        }
+        let path_only: Vec<InputAttachment> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
+            })
+            .cloned()
+            .collect();
+        let prompt = super::provider::prompt_with_attachment_paths(text, &path_only);
+        Some(encode(&protocol::user_message_with_images(&prompt, &images)))
     }
 
     fn allow_line(

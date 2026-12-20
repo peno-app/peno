@@ -84,6 +84,7 @@ pub enum Event {
         model: Option<String>,
         cwd: Option<String>,
         permission_mode: Option<String>,
+        slash_commands: Vec<String>,
     },
     /// `system/status` (e.g. `requesting`).
     Status {
@@ -178,6 +179,18 @@ fn parse_system(value: &Value) -> Event {
             model: str_of(value.get("model")),
             cwd: str_of(value.get("cwd")),
             permission_mode: str_of(value.get("permissionMode")),
+            slash_commands: value
+                .get("slash_commands")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         },
         "status" => Event::Status {
             status: value
@@ -424,11 +437,28 @@ fn content_text(content: Option<&Value>) -> String {
 
 /// A user message (stdin).
 pub fn user_message(text: &str) -> Value {
+    user_message_with_images(text, &[])
+}
+
+/// A user message with optional base64 images:
+/// `images` entries are `(mime_type, base64_data)`.
+pub fn user_message_with_images(text: &str, images: &[(String, String)]) -> Value {
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    for (mime, data) in images {
+        content.push(json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": mime,
+                "data": data,
+            }
+        }));
+    }
     json!({
         "type": "user",
         "message": {
             "role": "user",
-            "content": [{ "type": "text", "text": text }]
+            "content": content
         }
     })
 }
@@ -649,6 +679,28 @@ mod tests {
         assert_eq!(set_model["request"]["model"], "sonnet");
 
         assert!(serde_json::to_string(&allow).is_ok());
+    }
+
+    #[test]
+    fn init_parses_slash_commands_and_user_message_carries_images() {
+        let ev = parse_line(
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/tmp","slash_commands":["review","deploy"]}"#,
+        );
+        match ev {
+            Event::Init { slash_commands, .. } => {
+                assert_eq!(slash_commands, vec!["review", "deploy"]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let msg = user_message_with_images(
+            "look",
+            &[("image/png".to_owned(), "AAAA".to_owned())],
+        );
+        let content = msg["message"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["media_type"], "image/png");
+        assert_eq!(content[1]["source"]["data"], "AAAA");
     }
 
     #[test]

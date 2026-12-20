@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::events::{AgentEvent, TurnFinished};
+use super::events::{AgentEvent, MessageAttachment, TurnFinished};
 
 pub type ItemId = u64;
 
@@ -66,6 +66,7 @@ pub enum Item {
     User {
         id: ItemId,
         text: String,
+        attachments: Vec<MessageAttachment>,
     },
     Assistant {
         id: ItemId,
@@ -256,10 +257,20 @@ impl Reducer {
 
     /// The user sent a message: show it immediately.
     pub fn user_message(&mut self, text: &str) -> Vec<Change> {
+        self.user_message_with_attachments(text, Vec::new())
+    }
+
+    /// The user sent a message with attachments: show it immediately.
+    pub fn user_message_with_attachments(
+        &mut self,
+        text: &str,
+        attachments: Vec<MessageAttachment>,
+    ) -> Vec<Change> {
         let id = self.alloc();
         vec![Change::Append(Item::User {
             id,
             text: text.to_owned(),
+            attachments,
         })]
     }
 
@@ -361,6 +372,7 @@ impl Reducer {
             AgentEvent::ModelsListed { .. } => Vec::new(),
             AgentEvent::ProviderReady => Vec::new(),
             AgentEvent::TurnFinished(info) => self.turn_finished(info),
+            AgentEvent::SlashCommandsListed { .. } => Vec::new(),
         }
     }
 

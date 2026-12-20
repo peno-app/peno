@@ -20,9 +20,15 @@ Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding
 `NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, and a Model selector listing the current agent's models (switchable at any time,
-including mid-session). The composer's bottom status strip shows the workspace Git branch (or
-detached commit) on the left — click to copy — and current context usage as a ring plus percentage
-on the right when the provider reports a token count and context window. The Settings panel (title bar "Settings") probes the local machine for installed
+including mid-session). Each session keeps its own draft; files can be attached with the paperclip
+button, drag-and-drop or paste (image previews, size/type limits and duplicate checks), `@` opens a
+workspace file mention menu, and `/` opens a slash-command menu merging local commands (`/help`,
+`/context`, `/clear`, `/model`) with commands advertised by the provider. Local commands run in the
+composer without starting a turn; attached text/file paths are added to the prompt and images are
+sent as image blocks where the provider protocol supports them. The composer's bottom status strip
+shows the workspace Git branch (or detached commit) on the left — click to copy — and current
+context usage as a ring plus percentage on the right when the provider reports a token count and
+context window. The Settings panel (title bar "Settings") probes the local machine for installed
 agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent
@@ -48,6 +54,7 @@ src/agent/codex/           Codex provider: app-server JSON-RPC adapter, rollout 
 src/agent/qoder/           Qoder provider: `qodercli --acp`, ACP adapter, ~/.qoder history loader
 src/agent/codebuddy/       CodeBuddy provider: `codebuddy --acp`, ACP adapter, ~/.codebuddy history loader
 src/state/mod.rs           Store: workspace/session/item signals, context usage, process management, permissions, notifications
+src/state/composer.rs      Per-session draft, attachments, / and @ triggers, workspace file index
 src/state/git.rs           Read the workspace's Git branch / detached commit from .git/HEAD
 src/state/persist.rs       state.json (workspaces and their provider session ids)
 src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar, settings

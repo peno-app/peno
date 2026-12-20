@@ -287,6 +287,16 @@ def main():
                     "messageCount": 0,
                 },
             )
+        elif kind == "get_commands":
+            respond(
+                cmd,
+                data={
+                    "commands": [
+                        {"name": "review", "description": "Review the changes"},
+                        {"name": "fix-tests", "description": "Fix failing tests"},
+                    ]
+                },
+            )
         elif kind == "get_available_models":
             respond(
                 cmd,
@@ -328,6 +338,10 @@ def main():
                 },
             )
         elif kind == "prompt":
+            log_path = os.environ.get("NSH_FAKE_PI_LOG")
+            if log_path:
+                with open(log_path, "a") as file:
+                    file.write(json.dumps({"prompt": cmd}) + "\n")
             respond(cmd, data={"disposition": "started"})
             if run_turn(cmd.get("message", "")) == "done":
                 send({"type": "agent_end", "messages": [], "willRetry": False})

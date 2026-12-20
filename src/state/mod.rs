@@ -8,9 +8,12 @@
 
 pub mod persist;
 
+pub mod composer;
 mod git;
+pub use composer::{Attachment, ComposerDraft};
 pub use git::GitCheckout;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -21,7 +24,9 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 use crate::agent::detect;
-use crate::agent::events::{AgentEvent, ModelInfo, PermissionOption};
+use crate::agent::events::{
+    AgentEvent, InputAttachment, MessageAttachment, ModelInfo, PermissionOption, SlashCommand,
+};
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
@@ -75,7 +80,10 @@ pub struct SessionMeta {
 /// Item data used for rendering (one signal per item).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemData {
-    User { text: String },
+    User {
+        text: String,
+        attachments: Vec<crate::agent::events::MessageAttachment>,
+    },
     Assistant { text: String, streaming: bool },
     Thinking { text: String, streaming: bool },
     Tool(ToolItem),
@@ -86,7 +94,7 @@ pub enum ItemData {
 impl ItemData {
     fn from_item(item: Item) -> Self {
         match item {
-            Item::User { text, .. } => ItemData::User { text },
+            Item::User { text, attachments, .. } => ItemData::User { text, attachments },
             Item::Assistant {
                 text, streaming, ..
             } => ItemData::Assistant { text, streaming },
@@ -140,6 +148,10 @@ pub struct SessionModel {
     pub models: Signal<Vec<ModelInfo>>,
     /// Whether the provider answered the model catalog request.
     pub models_loaded: Signal<bool>,
+    /// Per-session composer draft (text, caret and attachments).
+    pub draft: Signal<ComposerDraft>,
+    /// Slash commands advertised by the provider.
+    pub slash_commands: Signal<Vec<SlashCommand>>,
 }
 
 impl PartialEq for SessionModel {
@@ -176,6 +188,13 @@ pub struct WorkspaceModel {
     pub git: Signal<Option<GitCheckout>>,
 }
 
+/// A message queued until the provider's session is ready.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingPrompt {
+    pub text: String,
+    pub attachments: Vec<InputAttachment>,
+}
+
 /// Non-reactive session runtime data.
 pub(crate) struct SessionRuntime {
     pub model: SessionModel,
@@ -190,7 +209,7 @@ pub(crate) struct SessionRuntime {
     /// Model selected before a process exists; applied right after spawn.
     pub pending_model: Option<ModelInfo>,
     /// User messages waiting for a session id before they can be sent (Codex).
-    pub pending_texts: Vec<String>,
+    pub pending_texts: Vec<PendingPrompt>,
     /// Current turn id when the provider addresses interrupts by turn (Codex).
     pub current_turn_id: Option<String>,
     /// Whether the ACP session handshake completed for this process.
@@ -200,7 +219,8 @@ pub(crate) struct SessionRuntime {
 pub(crate) struct StoreInner {
     pub workspaces: Signal<Vec<WorkspaceModel>>,
     pub active_workspace: Signal<Option<usize>>,
-    pub composer: Signal<String>,
+    /// Cached workspace file lists for `@file` mentions.
+    pub file_index: RefCell<HashMap<PathBuf, Vec<String>>>,
     /// Known providers with local detection and enabled state.
     pub agents: Signal<Vec<AgentStatus>>,
     /// Whether the settings panel is shown instead of the workspace.
@@ -255,7 +275,7 @@ impl Store {
             inner: stored(StoreInner {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
-                composer: signal(String::new()),
+                file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
                 default_agent: signal(default_agent),
@@ -277,7 +297,7 @@ impl Store {
             inner: stored(StoreInner {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
-                composer: signal(String::new()),
+                file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
                 default_agent: signal(None),
@@ -365,8 +385,21 @@ impl Store {
             .and_then(|model| model.meta.get().session_id)
     }
 
-    pub fn composer_signal(&self) -> Signal<String> {
-        self.inner.with(|i| i.composer)
+    /// Cached file list for a workspace, walking it on first use.
+    pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        if let Some(files) = self.inner.with(|i| i.file_index.borrow().get(&path).cloned()) {
+            return files;
+        }
+        let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+        self.inner
+            .with(|i| i.file_index.borrow_mut().insert(path, files.clone()));
+        files
+    }
+
+    /// Ranked `@file` mention candidates for the active workspace.
+    pub fn search_workspace_files(&self, workspace: WorkspaceModel, query: &str) -> Vec<String> {
+        composer::mention_candidates(&self.workspace_files(workspace), query)
     }
 
     pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
@@ -723,6 +756,8 @@ impl Store {
             attention: signal(false),
             models: signal(Vec::new()),
             models_loaded: signal(false),
+            draft: signal(ComposerDraft::default()),
+            slash_commands: signal(Vec::new()),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -898,32 +933,106 @@ impl Store {
 
     // --- Session actions --------------------------------------------------
 
-    /// Send what is in the composer.
+    /// Send what is in the active session's composer draft.
     pub fn send_composer(&self) {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let text = self
-            .inner
-            .with(|i| i.composer.with_untracked(|s| s.clone()));
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
         let Some(session) = self.active_session() else {
             self.new_session();
             return;
         };
+        let draft = session.draft.get_untracked();
+        if draft.is_empty() {
+            return;
+        }
+        let text = draft.text.trim().to_owned();
+        if draft.attachments.is_empty() {
+            if let Some((name, _args)) = composer::parse_leading_slash(&text) {
+                if let Some(command) = composer::local_command(name) {
+                    match command.name {
+                        "help" => {
+                            let mut lines = vec!["Available commands:".to_owned()];
+                            for command in composer::LOCAL_COMMANDS {
+                                lines.push(format!("/{} — {}", command.name, command.description));
+                            }
+                            for command in session.slash_commands.get_untracked() {
+                                let description = if command.description.is_empty() {
+                                    "Agent command".to_owned()
+                                } else {
+                                    command.description.clone()
+                                };
+                                lines.push(format!("/{} — {description}", command.name));
+                            }
+                            lines.push(
+                                "Type @ to mention a workspace file.".to_owned(),
+                            );
+                            self.push_notice(
+                                session.id,
+                                session,
+                                lines.join("\n"),
+                                NoticeTone::Info,
+                            );
+                        }
+                        "context" => {
+                            let meta = session.meta.get_untracked();
+                            let message = match (meta.context_tokens, meta.context_window) {
+                                (Some(tokens), Some(window)) if window > 0 => {
+                                    let pct =
+                                        ((tokens as f64 / window as f64) * 100.0).round() as u64;
+                                    format!(
+                                        "Context: {tokens} / {window} tokens ({pct}%)"
+                                    )
+                                }
+                                (Some(tokens), _) => format!("Context: {tokens} tokens"),
+                                _ => "No context data yet — send a message first.".to_owned(),
+                            };
+                            self.push_notice(
+                                session.id,
+                                session,
+                                message,
+                                NoticeTone::Info,
+                            );
+                        }
+                        "clear" => {
+                            self.new_session();
+                        }
+                        "model" => {
+                            self.push_notice(
+                                session.id,
+                                session,
+                                "Choose a model from the Model selector.".to_owned(),
+                                NoticeTone::Info,
+                            );
+                        }
+                        _ => {}
+                    }
+                    session.draft.update(ComposerDraft::clear);
+                    return;
+                }
+            }
+        }
         let _ = workspace;
-        if self.send_message(session.id, text) {
-            self.composer_signal().set(String::new());
+        let attachments = draft.attachments.clone();
+        if self.send_message_with_attachments(session.id, &text, attachments) {
+            session.draft.update(ComposerDraft::clear);
         }
     }
 
     /// Send a user message to a session. Returns whether it was sent.
     pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.send_message_with_attachments(session_id, text, Vec::new())
+    }
+
+    /// Send a user message with attachments to a session.
+    pub fn send_message_with_attachments(
+        &self,
+        session_id: SessionId,
+        text: &str,
+        attachments: Vec<Attachment>,
+    ) -> bool {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && attachments.is_empty() {
             return false;
         }
         let Some(model) = self.session_model(session_id) else {
@@ -933,18 +1042,74 @@ impl Store {
         if meta.status != SessionStatus::Idle {
             return false;
         }
+        // Convert attachments into the provider-neutral input form, resolving
+        // relative paths against the session's workspace and reading image
+        // bytes up front.
+        let input_attachments: Vec<InputAttachment> = {
+            let workspace = self
+                .inner
+                .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
+                .unwrap_or_default();
+            attachments
+                .iter()
+                .map(|attachment| {
+                    let path = attachment
+                        .path
+                        .as_ref()
+                        .or(attachment.preview.as_ref())
+                        .map(|path| composer::prompt_path(&workspace, path));
+                    let data = if attachment.kind == crate::agent::events::AttachmentKind::Image {
+                        attachment.data.clone().or_else(|| {
+                            attachment
+                                .path
+                                .as_ref()
+                                .and_then(|path| std::fs::read(path).ok())
+                        })
+                    } else {
+                        attachment.data.clone()
+                    };
+                    InputAttachment {
+                        name: attachment.name.clone(),
+                        mime: attachment.mime.clone(),
+                        kind: attachment.kind,
+                        path,
+                        data,
+                    }
+                })
+                .collect()
+        };
+        let message_attachments: Vec<MessageAttachment> = attachments
+            .iter()
+            .map(|attachment| MessageAttachment {
+                name: attachment.name.clone(),
+                mime: attachment.mime.clone(),
+                kind: attachment.kind,
+                size: attachment.size,
+                preview: attachment.preview_uri(),
+            })
+            .collect();
         // Record the user message in the reducer and show it immediately.
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return None;
             };
-            Some(rt.reducer.user_message(text))
+            Some(
+                rt.reducer
+                    .user_message_with_attachments(text, message_attachments),
+            )
         });
         if let Some(changes) = changes {
             self.apply_changes(model, changes);
         }
         if meta.title == "New Session" || meta.title.is_empty() {
-            let title = truncate_chars(text, 28);
+            let title = if text.is_empty() {
+                attachments
+                    .first()
+                    .map(|attachment| attachment.name.clone())
+                    .unwrap_or_else(|| "New Session".to_owned())
+            } else {
+                truncate_chars(text, 28)
+            };
             model.meta.update(|m| m.title = title);
         }
         // Start a process if none is running (passing --resume for restored sessions).
@@ -966,15 +1131,23 @@ impl Store {
                 .or_else(|| rt.model.meta.get_untracked().session_id);
             let model_choice = rt.model.meta.get_untracked().model;
             if rt.provider.defers_prompt_until_session_ready() && !rt.session_ready {
-                rt.pending_texts.push(text.to_owned());
+                rt.pending_texts.push(PendingPrompt {
+                    text: text.to_owned(),
+                    attachments: input_attachments,
+                });
             } else {
-                match rt
-                    .provider
-                    .user_message_line(text, stored_id.as_deref(), model_choice.as_ref())
-                {
+                match rt.provider.user_message_line_with_attachments(
+                    text,
+                    &input_attachments,
+                    stored_id.as_deref(),
+                    model_choice.as_ref(),
+                ) {
                     Some(line) => process.send_line(line),
                     // Not ready yet (no session id): queue and send once known.
-                    None => rt.pending_texts.push(text.to_owned()),
+                    None => rt.pending_texts.push(PendingPrompt {
+                        text: text.to_owned(),
+                        attachments: input_attachments,
+                    }),
                 }
             }
             true
@@ -1049,6 +1222,9 @@ impl Store {
             adapter,
         );
         for line in prov.initial_lines(&cwd, resume.as_deref(), model_choice.as_ref()) {
+            handle.send_line(line);
+        }
+        if let Some(line) = prov.commands_request_line() {
             handle.send_line(line);
         }
         // A model picked before the process existed takes effect right away for
@@ -1493,11 +1669,18 @@ impl Store {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
         };
+        let listed_commands = match &event {
+            AgentEvent::SlashCommandsListed { commands } => Some(commands.clone()),
+            _ => None,
+        };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
         if let Some(models) = listed_models {
             model.models.set(models);
             model.models_loaded.set(true);
+        }
+        if let Some(commands) = listed_commands {
+            model.slash_commands.set(commands);
         }
         // A provider may learn its session id from any event (e.g. Pi's
         // get_state response); mirror it into the metadata when it changes.
@@ -1555,9 +1738,13 @@ impl Store {
             let model_choice = rt.model.meta.get_untracked().model;
             let lines: Vec<String> = texts
                 .into_iter()
-                .filter_map(|text| {
-                    rt.provider
-                        .user_message_line(&text, Some(&stored_id), model_choice.as_ref())
+                .filter_map(|pending| {
+                    rt.provider.user_message_line_with_attachments(
+                        &pending.text,
+                        &pending.attachments,
+                        Some(&stored_id),
+                        model_choice.as_ref(),
+                    )
                 })
                 .collect();
             (rt.process.clone(), lines)
@@ -1693,6 +1880,7 @@ impl Store {
             return;
         }
         self.refresh_active_git_checkout();
+        self.inner.with(|i| i.file_index.borrow_mut().clear());
         if let Some(session) = self.active_session() {
             if session.attention.get_untracked() {
                 session.attention.set(false);
@@ -1925,7 +2113,7 @@ fn slot_for(model: SessionModel, id: u64) -> Option<ItemSlot> {
 fn items_title(slots: &[ItemSlot], claude_id: &str) -> String {
     for slot in slots {
         let data = slot.data.get_untracked();
-        if let ItemData::User { text } = data {
+        if let ItemData::User { text, .. } = data {
             let line = text.lines().next().unwrap_or("").trim();
             if !line.is_empty() {
                 return truncate_chars(line, 28);

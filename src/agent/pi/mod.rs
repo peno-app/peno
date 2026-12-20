@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::events::ModelInfo;
+use super::events::{AttachmentKind, InputAttachment, ModelInfo};
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::PiAdapter;
@@ -79,6 +79,53 @@ impl Provider for PiProvider {
         _model: Option<&ModelInfo>,
     ) -> Option<String> {
         Some(encode(&json!({ "type": "prompt", "message": text })))
+    }
+
+    fn user_message_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        _session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        let images: Vec<Value> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
+            })
+            .filter_map(|attachment| {
+                attachment.data.as_ref().map(|data| {
+                    json!({
+                        "type": "image",
+                        "data": super::provider::base64_encode(data),
+                        "mimeType": attachment.mime,
+                    })
+                })
+            })
+            .collect();
+        if images.is_empty() {
+            return Some(encode(&json!({
+                "type": "prompt",
+                "message": super::provider::prompt_with_attachment_paths(text, attachments)
+            })));
+        }
+        let path_only: Vec<InputAttachment> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
+            })
+            .cloned()
+            .collect();
+        let message = super::provider::prompt_with_attachment_paths(text, &path_only);
+        Some(encode(&json!({
+            "type": "prompt",
+            "message": message,
+            "images": images,
+        })))
+    }
+
+    fn commands_request_line(&self) -> Option<String> {
+        Some(encode(&json!({ "type": "get_commands" })))
     }
 
     fn allow_line(

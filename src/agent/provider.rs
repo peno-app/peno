@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{AgentEvent, ModelInfo, PermissionOption};
+use super::events::{AgentEvent, AttachmentKind, InputAttachment, ModelInfo, PermissionOption};
 use super::reducer::{Item, Reducer};
 
 /// Identifies a provider (stored on sessions and in persisted state).
@@ -124,6 +124,25 @@ pub trait Provider: Send + Sync {
         model: Option<&ModelInfo>,
     ) -> Option<String>;
 
+    /// Wire line starting a turn with attached files/images. Providers that
+    /// support image blocks override this; the default appends attachable
+    /// file paths to the prompt text so the agent can read them.
+    fn user_message_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        session_id: Option<&str>,
+        model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        let prompt = prompt_with_attachment_paths(text, attachments);
+        self.user_message_line(&prompt, session_id, model)
+    }
+
+    /// Optional wire line asking for the provider's slash command catalog.
+    fn commands_request_line(&self) -> Option<String> {
+        None
+    }
+
     /// Wire line allowing a tool call once. `raw_id` is the provider's original
     /// JSON-RPC id when it uses one (Codex). `None` when the provider has no
     /// interactive permission protocol.
@@ -196,5 +215,99 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Codex => &super::codex::INSTANCE,
         ProviderKind::Qoder => &super::qoder::INSTANCE,
         ProviderKind::CodeBuddy => &super::codebuddy::INSTANCE,
+    }
+}
+
+/// Append `@path` references for attachments to the text prompt. Providers
+/// with native image blocks use their own override instead.
+pub fn prompt_with_attachment_paths(text: &str, attachments: &[InputAttachment]) -> String {
+    let lines: Vec<String> = attachments
+        .iter()
+        .filter_map(|attachment| {
+            attachment.path.as_ref().map(|path| {
+                if attachment.kind == AttachmentKind::Image {
+                    format!("[image: {}] @{}", attachment.name, path)
+                } else {
+                    format!("@{}", path)
+                }
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        return text.to_owned();
+    }
+    let mut prompt = text.to_owned();
+    if !prompt.trim().is_empty() {
+        prompt.push_str("\n\n");
+    }
+    prompt.push_str("Attached files:\n");
+    for line in lines {
+        prompt.push_str("- ");
+        prompt.push_str(&line);
+        prompt.push('\n');
+    }
+    prompt.trim_end().to_owned()
+}
+
+/// Minimal standard base64 encoder (no external dependency).
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::events::AttachmentKind;
+
+    #[test]
+    fn base64_encodes_padded_and_unpadded_inputs() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
+    }
+
+    #[test]
+    fn attachment_paths_are_appended_to_prompt() {
+        let attachments = vec![
+            InputAttachment {
+                name: "notes.txt".to_owned(),
+                mime: "text/plain".to_owned(),
+                kind: AttachmentKind::Text,
+                path: Some("notes.txt".to_owned()),
+                data: None,
+            },
+            InputAttachment {
+                name: "shot.png".to_owned(),
+                mime: "image/png".to_owned(),
+                kind: AttachmentKind::Image,
+                path: Some("shot.png".to_owned()),
+                data: None,
+            },
+        ];
+        let prompt = prompt_with_attachment_paths("check these", &attachments);
+        assert!(prompt.starts_with("check these\n\nAttached files:\n- @notes.txt"));
+        assert!(prompt.contains("[image: shot.png] @shot.png"));
     }
 }

@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::agent::events::{AgentEvent, ModelInfo, TurnFinished, Usage};
+use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, TurnFinished, Usage};
 use crate::agent::provider::SessionAdapter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +173,34 @@ impl PiAdapter {
                     })
                     .unwrap_or_default();
                 vec![AgentEvent::ModelsListed { models }]
+            }
+            ("get_commands", true) => {
+                let commands = value
+                    .get("data")
+                    .and_then(|data| data.get("commands"))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let name = item.get("name").and_then(Value::as_str)?;
+                                if name.is_empty() {
+                                    return None;
+                                }
+                                let description = item
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                Some(SlashCommand {
+                                    name: name.to_owned(),
+                                    description,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                vec![AgentEvent::SlashCommandsListed { commands }]
             }
             ("prompt", false) => {
                 // The prompt was rejected before a run started (e.g. no model
@@ -716,6 +744,31 @@ mod tests {
             event,
             AgentEvent::TextComplete { text, .. } if text == "ok"
         )));
+    }
+
+    #[test]
+    fn get_commands_response_becomes_slash_command_catalog() {
+        let mut adapter = PiAdapter::new();
+        let events = adapter.parse_value(&json!({
+            "type": "response",
+            "command": "get_commands",
+            "success": true,
+            "data": {
+                "commands": [
+                    {"name": "review", "description": "Review the changes", "source": "prompt"},
+                    {"name": "fix-tests", "description": "Fix failing tests"}
+                ]
+            }
+        }));
+        match events.as_slice() {
+            [AgentEvent::SlashCommandsListed { commands }] => {
+                assert_eq!(commands.len(), 2);
+                assert_eq!(commands[0].name, "review");
+                assert_eq!(commands[0].description, "Review the changes");
+                assert_eq!(commands[1].name, "fix-tests");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]
