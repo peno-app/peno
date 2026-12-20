@@ -22,7 +22,9 @@ session is sent, and a Model selector listing the current agent's models (switch
 including mid-session). The Settings panel (title bar "设置") probes the local machine for installed
 agent CLIs (`claude`, `pi`, `codex`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
-are filtered out of the composer's Agent selector, and the choice is saved in `state.json`. Tests
+are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent
+for new sessions (falling back to an available agent if it is disabled or undetected); these
+choices are saved in `state.json`. Tests
 use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py` and `tests/fixtures/fake-codex.py`
 as stand-ins and never invoke the real CLIs.
 

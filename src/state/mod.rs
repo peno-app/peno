@@ -203,6 +203,8 @@ pub(crate) struct StoreInner {
     pub agents: Signal<Vec<AgentStatus>>,
     /// Whether the settings panel is shown instead of the workspace.
     pub settings_open: Signal<bool>,
+    /// Preferred provider for new sessions (None: automatic choice).
+    pub default_agent: Signal<Option<ProviderKind>>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -241,6 +243,10 @@ impl Store {
             .map(|dir| persist::load_from(dir))
             .unwrap_or_default();
         let disabled: HashSet<String> = persisted.disabled_agents.iter().cloned().collect();
+        let default_agent = persisted
+            .default_agent
+            .as_deref()
+            .and_then(ProviderKind::from_name);
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -250,6 +256,7 @@ impl Store {
                 composer: signal(String::new()),
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
+                default_agent: signal(default_agent),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -271,6 +278,7 @@ impl Store {
                 composer: signal(String::new()),
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
+                default_agent: signal(None),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -363,6 +371,38 @@ impl Store {
         self.inner.with(|i| i.settings_open)
     }
 
+    pub fn default_agent_signal(&self) -> Signal<Option<ProviderKind>> {
+        self.inner.with(|i| i.default_agent)
+    }
+
+    /// Effective default provider for new sessions, accounting for the saved
+    /// preference only when that agent is currently selectable. Reads signals
+    /// tracked so UI bindings update when the preference or availability changes.
+    pub fn effective_default_agent(&self) -> ProviderKind {
+        let available: Vec<ProviderKind> = self
+            .agents_signal()
+            .get()
+            .into_iter()
+            .filter(|status| status.selectable())
+            .map(|status| status.kind)
+            .collect();
+        let preferred = self.default_agent_signal().get();
+        resolve_default_agent(available, preferred)
+    }
+
+    /// Set the default provider for new sessions (must be currently selectable).
+    pub fn set_default_agent(&self, kind: ProviderKind) {
+        if !self.is_agent_available(kind) {
+            return;
+        }
+        let current = self.default_agent_signal().with_untracked(|value| *value);
+        if current == Some(kind) {
+            return;
+        }
+        self.default_agent_signal().set(Some(kind));
+        self.save_state();
+    }
+
     pub fn open_settings(&self) {
         self.settings_open_signal().set(true);
     }
@@ -375,6 +415,7 @@ impl Store {
     pub fn refresh_agents(&self) {
         let disabled = self.disabled_agent_names();
         self.agents_signal().set(detect_agent_statuses(&disabled));
+        self.normalize_default_agent();
         self.ensure_unstarted_sessions_available();
         self.save_state();
     }
@@ -396,6 +437,7 @@ impl Store {
             return;
         }
         if !enabled {
+            self.normalize_default_agent();
             self.switch_unstarted_sessions_from(kind);
         }
         self.save_state();
@@ -438,15 +480,31 @@ impl Store {
         })
     }
 
-    /// Default provider for a new session: Claude Code when available, else
-    /// the first available provider, else Claude Code as a stable fallback.
+    /// Default provider for a new session: the saved preference when available,
+    /// else Claude Code when available, else the first available provider, else
+    /// Claude Code as a stable fallback.
     fn default_new_provider(&self) -> ProviderKind {
         let available = self.selectable_agents();
-        if available.contains(&DEFAULT_PROVIDER) {
-            DEFAULT_PROVIDER
-        } else {
-            available.first().copied().unwrap_or(DEFAULT_PROVIDER)
+        let preferred = self.default_agent_signal().with_untracked(|value| *value);
+        resolve_default_agent(available, preferred)
+    }
+
+    /// Keep the saved default pointing at an available provider after an agent
+    /// is disabled or disappears from detection.
+    fn normalize_default_agent(&self) {
+        let Some(stored) = self.default_agent_signal().with_untracked(|value| *value) else {
+            return;
+        };
+        if self.is_agent_available(stored) {
+            return;
         }
+        let available = self.selectable_agents();
+        let next = if available.contains(&DEFAULT_PROVIDER) {
+            Some(DEFAULT_PROVIDER)
+        } else {
+            available.first().copied()
+        };
+        self.default_agent_signal().set(next);
     }
 
     /// Move unstarted sessions off a provider that was just disabled.
@@ -1550,10 +1608,14 @@ impl Store {
                     .map(|status| status.kind.as_str().to_owned())
                     .collect()
             });
+            let default_agent = i
+                .default_agent
+                .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
             persist::PersistedState {
                 workspaces,
                 active_workspace,
                 disabled_agents,
+                default_agent,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
@@ -1563,6 +1625,22 @@ impl Store {
 }
 
 // --- Free helper functions ----------------------------------------------
+
+fn resolve_default_agent(
+    available: Vec<ProviderKind>,
+    preferred: Option<ProviderKind>,
+) -> ProviderKind {
+    if let Some(preferred) = preferred {
+        if available.contains(&preferred) {
+            return preferred;
+        }
+    }
+    if available.contains(&DEFAULT_PROVIDER) {
+        DEFAULT_PROVIDER
+    } else {
+        available.first().copied().unwrap_or(DEFAULT_PROVIDER)
+    }
+}
 
 fn detect_agent_statuses(disabled: &HashSet<String>) -> Vec<AgentStatus> {
     ALL_PROVIDERS

@@ -45,6 +45,7 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                     .py(px(22.0))
                     .flex_col()
                     .gap(px(14.0))
+                    .child(default_agent_section(store))
                     .child(
                         view()
                             .w_full()
@@ -81,6 +82,118 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                         move |status, _| agent_row(store, status),
                     )),
             ),
+        )
+}
+
+fn default_agent_section(store: Store) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    text("新会话默认 Agent")
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    text("新建会话时会预先选中该 Agent；已有会话不受影响。")
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(each(
+                    move || {
+                        store
+                            .agents_signal()
+                            .get()
+                            .into_iter()
+                            .filter(|status| status.selectable())
+                            .map(|status| status.kind)
+                            .collect::<Vec<_>>()
+                    },
+                    |kind: &ProviderKind| kind.as_str(),
+                    move |kind, _| default_agent_option(store, kind.get()),
+                ))
+                .child(when(
+                    move || {
+                        store
+                            .agents_signal()
+                            .with(|list| !list.iter().any(|status| status.selectable()))
+                    },
+                    move || {
+                        text("没有可用的 Agent，请先启用一个已检测到的 Agent。")
+                            .text_size(px(12.0))
+                            .text_color(move || theme().muted_foreground)
+                    },
+                )),
+        )
+}
+
+fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
+    let selected = move || store.effective_default_agent() == kind;
+    view()
+        .test_id(match kind {
+            ProviderKind::Claude => "default-agent-claude",
+            ProviderKind::Pi => "default-agent-pi",
+            ProviderKind::Codex => "default-agent-codex",
+        })
+        .accessible(true)
+        .label("设为新会话默认 Agent")
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || {
+            if selected() {
+                theme().primary
+            } else {
+                theme().border
+            }
+        })
+        .bg(move || {
+            if selected() {
+                theme().accent
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .active(|s| s.opacity(0.75))
+        .cursor_pointer()
+        .on_press(move || store.set_default_agent(kind))
+        .child(
+            text(move || {
+                if selected() {
+                    format!("✓ {}", kind.display_name())
+                } else {
+                    kind.display_name().to_owned()
+                }
+            })
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+                if selected() {
+                    theme().primary
+                } else {
+                    theme().foreground
+                }
+            }),
         )
 }
 

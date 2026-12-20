@@ -613,3 +613,63 @@ fn disabled_agent_persists_across_restarts() {
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn default_agent_for_new_sessions_can_be_set_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-default-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.wait_for("新会话默认 Agent").unwrap();
+        app.press("id:default-agent-pi").unwrap();
+        app.press("id:settings-close").unwrap();
+        app.wait_for("工作区").unwrap();
+
+        // The existing session keeps its agent; only new sessions use the default.
+        assert!(app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Claude Code")));
+        app.press("+ 新建会话").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
+
+    {
+        let mut app = start();
+        // A fresh session in the restored workspace starts on the saved default agent.
+        app.wait_for("Agent: Pi ▾").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

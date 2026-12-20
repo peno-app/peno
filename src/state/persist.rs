@@ -15,6 +15,9 @@ pub struct PersistedState {
     /// Agent provider names disabled in Settings (e.g. `["pi"]`).
     #[serde(default)]
     pub disabled_agents: Vec<String>,
+    /// Preferred agent provider for new sessions (e.g. `"pi"`).
+    #[serde(default)]
+    pub default_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -104,6 +107,7 @@ mod tests {
             }],
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],
+            default_agent: Some("codex".into()),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
@@ -118,6 +122,7 @@ mod tests {
         assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
+        assert_eq!(legacy.default_agent, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
