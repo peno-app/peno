@@ -1695,3 +1695,118 @@ fn composer_provider_slash_commands_come_from_claude_init() {
     app.submit(input_selector()).unwrap();
     app.wait_for("Received: /review").unwrap();
 }
+
+#[test]
+fn workspace_more_menu_renames_and_collapses() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-workspace-menu-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // More opens the workspace dropdown with rename and settings actions.
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Rename").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Rename").unwrap();
+    app.wait_for("Rename workspace").unwrap();
+    app.clear("id:workspace-rename-input").unwrap();
+    app.type_text("id:workspace-rename-input", "Demo Project").unwrap();
+    app.press("Save").unwrap();
+    app.wait_for("Demo Project").unwrap();
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"name\": \"Demo Project\""), "name saved: {state}");
+
+    // The dropdown collapses the workspace's session list and can expand all.
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Collapse sessions").unwrap();
+    app.press("Collapse sessions").unwrap();
+    app.wait_for("Expand Demo Project").unwrap();
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Expand sessions").unwrap();
+    app.press("Expand all workspaces").unwrap();
+    app.wait_for("Collapse Demo Project").unwrap();
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn sidebar_search_collapse_all_and_session_menu() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-sidebar-search-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Header collapse-all button folds every workspace and flips to expand-all.
+    app.press("id:collapse-all-workspaces").unwrap();
+    app.wait_for("Expand project").unwrap();
+    app.press("id:collapse-all-workspaces").unwrap();
+    app.wait_for("Collapse project").unwrap();
+
+    // Sidebar search filters workspaces/sessions and can be cleared.
+    app.type_text("id:sidebar-search", "zzz-no-match").unwrap();
+    app.wait_for("No matches").unwrap();
+    app.press("id:sidebar-search-clear").unwrap();
+    app.wait_for("Collapse project").unwrap();
+
+    // Session row More menu offers copy-ID (when saved) and delete.
+    app.press("Session actions for New Session").unwrap();
+    app.wait_for("Delete session").unwrap();
+    app.press("Delete session").unwrap();
+    app.wait_for("Session actions for New Session").unwrap();
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

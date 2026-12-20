@@ -20,7 +20,13 @@ Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding
 `NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
 Each workspace has a configurable icon: a built-in icon, a locally uploaded image copied into the
 app data directory, or the GitHub repository/owner avatar discovered from its `origin` remote
-(also refreshable from the workspace icon picker).
+(also refreshable from the workspace icon picker). The sidebar has a search box that filters
+workspaces and sessions, and a header button to collapse or expand all workspaces (collapsed state is
+saved in `state.json`). Each workspace row also has a `⋯` More button that opens a dropdown menu
+(rename the workspace, open its settings/icon picker, collapse or expand its sessions, or
+collapse/expand all workspaces); custom names are saved in `state.json`. Collapsed workspace rows
+show an attention/running badge when any session needs approval or is working, and each session row
+has a `⋯` actions menu (copy session ID when saved, delete session).
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, a Model selector listing the current agent's models (switchable at any time,
 including mid-session), and a Thinking effort selector for agents that expose reasoning levels
