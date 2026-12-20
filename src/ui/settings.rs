@@ -27,12 +27,12 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                 .border_b_1()
                 .border_b_color(move || theme().border)
                 .child(
-                    text("设置")
+                    text("Settings")
                         .flex_1()
                         .text_size(px(16.0))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(panel_button("返回", "settings-close", false, move || {
+                .child(panel_button("Back", "settings-close", false, move || {
                     store.close_settings();
                 })),
         )
@@ -59,18 +59,18 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                                     .flex_col()
                                     .gap(px(4.0))
                                     .child(
-                                        text("本机 Agent")
+                                        text("Local Agents")
                                             .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(
-                                        text("自动探测本机安装的 Agent CLI；禁用的 Agent 不会出现在对话的 Agent 选择器中。")
+                                        text("Automatically detect installed agent CLIs. Disabled agents won't appear in the composer's agent selector.")
                                             .text_size(px(12.0))
                                             .text_color(move || theme().muted_foreground),
                                     ),
                             )
                             .child(panel_button(
-                                "重新探测",
+                                "Rescan",
                                 "agents-refresh",
                                 false,
                                 move || store.refresh_agents(),
@@ -102,12 +102,12 @@ fn default_agent_section(store: Store) -> impl IntoElement {
                 .flex_col()
                 .gap(px(4.0))
                 .child(
-                    text("新会话默认 Agent")
+                    text("Default Agent for New Sessions")
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(
-                    text("新建会话时会预先选中该 Agent；已有会话不受影响。")
+                    text("New sessions start with this agent selected. Existing sessions are unchanged.")
                         .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground),
                 ),
@@ -138,7 +138,7 @@ fn default_agent_section(store: Store) -> impl IntoElement {
                             .with(|list| !list.iter().any(|status| status.selectable()))
                     },
                     move || {
-                        text("没有可用的 Agent，请先启用一个已检测到的 Agent。")
+                        text("No agents available. Enable a detected agent first.")
                             .text_size(px(12.0))
                             .text_color(move || theme().muted_foreground)
                     },
@@ -157,7 +157,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
             ProviderKind::CodeBuddy => "default-agent-codebuddy",
         })
         .accessible(true)
-        .label("设为新会话默认 Agent")
+        .label("Set as default agent for new sessions")
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -236,7 +236,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                         let snapshot = status.get();
                         snapshot
                             .path
-                            .unwrap_or_else(|| format!("未找到 {} 命令", kind.command()))
+                            .unwrap_or_else(|| format!("{} command not found", kind.command()))
                     })
                     .text_size(px(11.0))
                     .text_color(move || theme().muted_foreground)
@@ -246,9 +246,9 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .child(
             text(move || {
                 if status.get().installed {
-                    "已检测到"
+                    "Detected"
                 } else {
-                    "未检测到"
+                    "Not detected"
                 }
             })
             .text_size(px(12.0))
@@ -264,7 +264,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
             if status.get().installed {
                 toggle_button(store, kind, status).into_element()
             } else {
-                text("不可用")
+                text("Unavailable")
                     .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground)
                     .into_element()
@@ -286,7 +286,7 @@ fn toggle_button(
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
         })
         .accessible(true)
-        .label("切换 Agent 启用状态")
+        .label("Toggle agent enabled state")
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -311,9 +311,9 @@ fn toggle_button(
         .child(
             text(move || {
                 if status.get().enabled {
-                    "已启用"
+                    "Enabled"
                 } else {
-                    "已禁用"
+                    "Disabled"
                 }
             })
             .text_size(px(12.0))

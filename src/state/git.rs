@@ -31,8 +31,8 @@ impl GitCheckout {
     /// Human-readable description for the tooltip.
     pub fn description(&self) -> String {
         match self {
-            GitCheckout::Branch(name) => format!("Git 分支 {name}"),
-            GitCheckout::Detached(short) => format!("分离 HEAD · 提交 {short}"),
+            GitCheckout::Branch(name) => format!("Git branch {name}"),
+            GitCheckout::Detached(short) => format!("Detached HEAD · commit {short}"),
         }
     }
 

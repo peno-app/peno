@@ -8,7 +8,7 @@ test("mounts the workspace shell", async () => {
   const app = await open(".");
   const texts = app.texts();
   expect(texts).toContain("Native Agent IDE");
-  expect(texts).toContain("工作区");
-  expect(texts).toContain("打开文件夹");
-  expect(texts).toContain("+ 新建会话");
+  expect(texts).toContain("Workspaces");
+  expect(texts).toContain("Open Folder");
+  expect(texts).toContain("+ New Session");
 });

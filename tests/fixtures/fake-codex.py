@@ -110,9 +110,9 @@ def tool_turn(turn_id, cwd):
             break
     if decision in ("accept", "acceptForSession"):
         notify("item/completed", {"item": {"type": "commandExecution", "id": item_id, "command": command, "cwd": cwd, "status": "completed", "aggregatedOutput": "note.txt created\n", "exitCode": 0}, "threadId": THREAD_ID, "turnId": turn_id, "completedAtMs": now_ms()})
-        return stream_text("已创建 note.txt。", turn_id)
+        return stream_text("Created note.txt.", turn_id)
     notify("item/completed", {"item": {"type": "commandExecution", "id": item_id, "command": command, "cwd": cwd, "status": "declined", "aggregatedOutput": "", "exitCode": None}, "threadId": THREAD_ID, "turnId": turn_id, "completedAtMs": now_ms()})
-    return stream_text("好的，已取消。", turn_id)
+    return stream_text("Okay, cancelled.", turn_id)
 
 
 def run_turn(turn_id, text, cwd):
@@ -121,7 +121,7 @@ def run_turn(turn_id, text, cwd):
     if "write" in lower:
         status = tool_turn(turn_id, cwd)
     else:
-        reply = "你好，我是 fake codex。" if "hello" in lower else f"收到：{text}"
+        reply = "Hello, I'm fake codex." if "hello" in lower else f"Received: {text}"
         status = stream_text(reply, turn_id, slow="slow" in lower)
     if status == "completed":
         notify("turn/completed", {"threadId": THREAD_ID, "turn": {"id": turn_id, "status": "completed", "error": None, "durationMs": 120}})

@@ -67,12 +67,12 @@ impl ClaudeAdapter {
                 tool_name,
                 message,
             } => {
-                let name = tool_name.unwrap_or_else(|| "工具".to_owned());
+                let name = tool_name.unwrap_or_else(|| "tool".to_owned());
                 let text = match message {
                     Some(message) if !message.is_empty() => {
-                        format!("{name} 未获授权，已被 Claude Code 拒绝：{message}")
+                        format!("{name} was not allowed and was denied by Claude Code: {message}")
                     }
-                    _ => format!("{name} 未获授权，已被 Claude Code 拒绝"),
+                    _ => format!("{name} was not allowed and was denied by Claude Code"),
                 };
                 vec![AgentEvent::Notice {
                     text,

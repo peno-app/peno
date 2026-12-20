@@ -295,7 +295,7 @@ impl Reducer {
             changes.push(Change::Tool {
                 id,
                 status: ToolStatus::Denied,
-                result: Some("已停止".to_owned()),
+                result: Some("Stopped".to_owned()),
                 is_error: true,
             });
         }
@@ -303,7 +303,7 @@ impl Reducer {
             changes.push(Change::Tool {
                 id,
                 status: ToolStatus::Denied,
-                result: Some("已停止".to_owned()),
+                result: Some("Stopped".to_owned()),
                 is_error: true,
             });
         }
@@ -521,7 +521,7 @@ impl Reducer {
             changes.push(Change::Tool {
                 id,
                 status: ToolStatus::Denied,
-                result: Some("回合已结束".to_owned()),
+                result: Some("Turn ended".to_owned()),
                 is_error: true,
             });
         }
@@ -532,7 +532,7 @@ impl Reducer {
         }
         self.usage = result.usage;
         let note = if result.subtype == "error_during_execution" {
-            Some("已停止".to_owned())
+            Some("Stopped".to_owned())
         } else if result.is_error {
             let detail = result.result_text.trim();
             if detail.is_empty() {
@@ -759,7 +759,7 @@ mod tests {
         match timeline.items.last() {
             Some(Item::TurnResult { summary, .. }) => {
                 assert!(summary.is_error);
-                assert_eq!(summary.note.as_deref(), Some("已停止"));
+                assert_eq!(summary.note.as_deref(), Some("Stopped"));
             }
             other => panic!("unexpected {:?}", other),
         }

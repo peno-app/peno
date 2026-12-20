@@ -235,7 +235,7 @@ def tool_turn():
             "durationMs": 12,
         }
     )
-    return stream_text("已创建 note.txt。", slow=False)
+    return stream_text("Created note.txt.", slow=False)
 
 
 def run_turn(prompt):
@@ -248,7 +248,7 @@ def run_turn(prompt):
     if "write" in lower:
         status = tool_turn()
     else:
-        reply = "你好，我是 fake pi。" if "hello" in lower else f"收到：{prompt}"
+        reply = "Hello, I'm fake pi." if "hello" in lower else f"Received: {prompt}"
         status = stream_text(reply, slow="slow" in lower)
     return status
 

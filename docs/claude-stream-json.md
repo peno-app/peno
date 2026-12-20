@@ -79,7 +79,7 @@ real captures.
 | `assistant` | A complete assistant message (`message.content` is an array of blocks: `text` / `thinking` / `tool_use`). **The same `message.id` can appear in multiple frames**, each carrying the newly completed block(s); reconcile against the last frame. A non-null `parent_tool_use_id` marks a sub-agent message. |
 | `user` | Tool result callback: `message.content` is an array of `tool_result` blocks matched by `tool_use_id`; also carries `tool_use_result` (structured result). |
 | `control_request` | `request.subtype == "can_use_tool"`: `request_id`, `tool_name`, `display_name`, `input`, `description`, `tool_use_id`, `permission_suggestions` |
-| `result` | End of turn: `subtype` (`success` / `error_during_execution` / ...), `is_error`, `result` (final text), `session_id`, `total_cost_usd`, `usage`, `num_turns`, `duration_ms`, `permission_denials` |
+| `result` | End of turn: `subtype` (`success` / `error_during_execution` / ...), `is_error`, `result` (final text), `session_id`, `total_cost_usd`, `usage`, `num_turns`, `duration_ms`, `permission_denials`, `modelUsage` (per-model token counts and `contextWindow`, used for the composer's context usage ring) |
 
 ### Streaming assembly rules
 

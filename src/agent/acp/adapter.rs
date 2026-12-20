@@ -25,8 +25,8 @@ impl AcpFlavor {
 
     fn login_hint(self) -> &'static str {
         match self {
-            AcpFlavor::Qoder => "请先在终端运行 qodercli login",
-            AcpFlavor::CodeBuddy => "请先在终端运行 codebuddy 并登录",
+            AcpFlavor::Qoder => "Run `qodercli login` in your terminal first",
+            AcpFlavor::CodeBuddy => "Run `codebuddy` in your terminal and sign in first",
         }
     }
 }
@@ -249,7 +249,7 @@ impl AcpAdapter {
             let message = error
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or("ACP 请求失败")
+                .unwrap_or("ACP request failed")
                 .to_owned();
             let formatted = if is_auth_error(&message) {
                 format!("{message}（{}）", self.flavor.login_hint())
@@ -361,7 +361,7 @@ impl AcpAdapter {
                 },
                 is_error: cancelled,
                 result_text: if cancelled {
-                    "已停止".to_owned()
+                    "Stopped".to_owned()
                 } else {
                     String::new()
                 },
@@ -691,8 +691,8 @@ mod tests {
             &[
                 r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"fast","options":[{"value":"auto","name":"Auto"},{"value":"fast","name":"Fast"}]}]}}}"#,
                 r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"availableModels":[{"modelId":"auto","name":"Auto"},{"modelId":"fast","name":"Fast"}]},"configOptions":[{"id":"model","category":"model","currentValue":"fast","options":[{"value":"fast","name":"Fast"}]}]}}"#,
-                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"你"}}}}"#,
-                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"好"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Hel"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"lo"}}}}"#,
                 r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"echo hi","kind":"execute","rawInput":{"command":"echo hi"},"_meta":{"qoder":{"toolName":"Bash"}}}}}"#,
                 r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}}}"#,
                 r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":5,"outputTokens":3}}}"#,
@@ -705,7 +705,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "你"))
+                .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "Hel"))
         );
         assert!(
             events

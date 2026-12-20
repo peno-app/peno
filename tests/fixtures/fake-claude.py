@@ -160,9 +160,9 @@ def tool_turn(tool_use_id):
         }
     )
     if allowed:
-        text_turn("已创建 note.txt。")
+        text_turn("Created note.txt.")
     else:
-        text_turn("好的，已取消写入。")
+        text_turn("Okay, cancelled the write.")
 
 
 def main():
@@ -284,18 +284,18 @@ def main():
             }
         )
         send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
-        reply = "完成"
+        reply = "Done"
         if "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1")
         else:
-            reply = "你好，我是 fake claude。" if "hello" in text.lower() else f"收到：{text}"
+            reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
             text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
         send(
             {
                 "type": "result",
                 "subtype": "success",
                 "is_error": False,
-                "result": reply if "write" not in text.lower() else "完成",
+                "result": reply if "write" not in text.lower() else "Done",
                 "session_id": SESSION_ID,
                 "total_cost_usd": 0.0012,
                 "num_turns": 1,

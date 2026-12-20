@@ -122,8 +122,8 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                 )
                 .child(
                     text(move || match data.get() {
-                        ItemData::Thinking { streaming, .. } if streaming => "思考中…".to_owned(),
-                        _ => "思考过程".to_owned(),
+                        ItemData::Thinking { streaming, .. } if streaming => "Thinking…".to_owned(),
+                        _ => "Thought process".to_owned(),
                     })
                     .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground),
@@ -299,7 +299,7 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
         parts.push(format!("{:.1}s", duration as f64 / 1000.0));
     }
     if let Some(turns) = summary.num_turns {
-        parts.push(format!("{turns} 轮"));
+        parts.push(if turns == 1 { "1 turn".to_owned() } else { format!("{turns} turns") });
     }
     if let Some(cost) = summary.cost_usd {
         parts.push(format!("${cost:.3}"));
@@ -317,7 +317,7 @@ fn tool_summary(tool: &crate::agent::reducer::ToolItem) -> String {
 
 fn tool_input_detail(name: &str, input: &serde_json::Value) -> String {
     let pretty = serde_json::to_string_pretty(input).unwrap_or_default();
-    clip_text(&format!("{name} 参数：\n{pretty}"), 4000)
+    clip_text(&format!("{name} input:\n{pretty}"), 4000)
 }
 
 fn clip_text(text: &str, max: usize) -> String {
@@ -325,18 +325,18 @@ fn clip_text(text: &str, max: usize) -> String {
         text.to_owned()
     } else {
         let mut clipped: String = text.chars().take(max).collect();
-        clipped.push_str("\n…（已截断）");
+        clipped.push_str("\n… (truncated)");
         clipped
     }
 }
 
 fn tool_status_label(status: ToolStatus) -> &'static str {
     match status {
-        ToolStatus::Running => "运行中",
-        ToolStatus::AwaitingPermission => "等待批准",
-        ToolStatus::Denied => "已拒绝",
-        ToolStatus::Done => "完成",
-        ToolStatus::Failed => "失败",
+        ToolStatus::Running => "Running",
+        ToolStatus::AwaitingPermission => "Awaiting approval",
+        ToolStatus::Denied => "Denied",
+        ToolStatus::Done => "Done",
+        ToolStatus::Failed => "Failed",
     }
 }
 

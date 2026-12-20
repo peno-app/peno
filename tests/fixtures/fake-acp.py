@@ -236,7 +236,7 @@ class Agent:
                     "content": [{"type": "content", "content": {"type": "text", "text": "File created successfully at: /example/project/note.txt"}}],
                 },
             )
-            text = "已创建 note.txt。"
+            text = "Created note.txt."
         else:
             notify_session_update(
                 self.session_id,
@@ -247,7 +247,7 @@ class Agent:
                     "content": [{"type": "content", "content": {"type": "text", "text": "The user declined this action."}}],
                 },
             )
-            text = "好的，已取消写入。"
+            text = "Okay, cancelled the write."
         send_text(self.session_id, text)
         send({"jsonrpc": "2.0", "id": state["prompt_id"], "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
 
@@ -266,18 +266,18 @@ class Agent:
             self.active_prompt_id = prompt_id
 
             def worker():
-                send_text(self.session_id, "正在处理慢请求……", slow=True, cancel_event=cancel_event, prompt_id=prompt_id)
+                send_text(self.session_id, "Processing the slow request…", slow=True, cancel_event=cancel_event, prompt_id=prompt_id)
                 self.cancel_event = None
                 self.active_prompt_id = None
 
             threading.Thread(target=worker, daemon=True).start()
             return
         reply = (
-            "你好，我是 fake qoder。"
+            "Hello, I'm fake qoder."
             if FLAVOR == "qoder" and "hello" in lower
-            else "你好，我是 fake codebuddy。"
+            else "Hello, I'm fake codebuddy."
             if "hello" in lower
-            else f"收到：{text}"
+            else f"Received: {text}"
         )
         send_text(self.session_id, reply)
         send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})

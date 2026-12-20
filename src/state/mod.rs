@@ -565,7 +565,7 @@ impl Store {
     pub fn open_folder_dialog(&self) {
         let store = *self;
         spawn(async move {
-            let dialog = OpenDialog::folders().title("选择项目文件夹");
+            let dialog = OpenDialog::folders().title("Choose Project Folder");
             if let Ok(Some(paths)) = pick_paths(dialog).await {
                 if let Some(path) = paths.into_iter().next() {
                     store.add_workspace(path);
@@ -702,7 +702,7 @@ impl Store {
         });
         let title = match &session_id {
             Some(stored_id) => session_title(stored_id),
-            None => "新会话".to_owned(),
+            None => "New Session".to_owned(),
         };
         let started = session_id.is_some();
         let model = self.owner.run(|| SessionModel {
@@ -943,7 +943,7 @@ impl Store {
         if let Some(changes) = changes {
             self.apply_changes(model, changes);
         }
-        if meta.title == "新会话" || meta.title.is_empty() {
+        if meta.title == "New Session" || meta.title.is_empty() {
             let title = truncate_chars(text, 28);
             model.meta.update(|m| m.title = title);
         }
@@ -1327,7 +1327,7 @@ impl Store {
                 self.push_notice(
                     session_id,
                     model,
-                    format!("无法启动 {name}：{message}"),
+                    format!("Failed to start {name}: {message}"),
                     NoticeTone::Error,
                 );
                 model.meta.update(|m| m.status = SessionStatus::Idle);
@@ -1350,8 +1350,8 @@ impl Store {
                 if was_busy {
                     let name = model.meta.get_untracked().provider.display_name();
                     let text = match code {
-                        Some(code) => format!("{name} 进程已退出（退出码 {code}）"),
-                        None => format!("{name} 进程已退出"),
+                        Some(code) => format!("{name} process exited (code {code})"),
+                        None => format!("{name} process exited"),
                     };
                     self.push_notice(session_id, model, text, NoticeTone::Warning);
                 }
@@ -1475,7 +1475,7 @@ impl Store {
             self.maybe_notify(
                 session_id,
                 &format!("agent-need-{session_id}"),
-                "需要你批准",
+                "Approval required",
                 &format!("{tool_name} · {summary}"),
             );
             return true;
@@ -1634,7 +1634,7 @@ impl Store {
             self.maybe_notify(
                 session_id,
                 &format!("agent-done-{session_id}"),
-                &format!("{name} 完成了一轮"),
+                &format!("{name} finished a turn"),
                 &model.meta.get_untracked().title,
             );
         }
@@ -1801,7 +1801,7 @@ impl Store {
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
-            log::warn!("保存 state.json 失败: {error}");
+            log::warn!("Failed to save state.json: {error}");
         }
     }
 }
@@ -1937,7 +1937,7 @@ fn items_title(slots: &[ItemSlot], claude_id: &str) -> String {
 
 fn session_title(claude_id: &str) -> String {
     let short: String = claude_id.chars().take(8).collect();
-    format!("会话 {short}")
+    format!("Session {short}")
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

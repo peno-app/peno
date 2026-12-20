@@ -92,7 +92,7 @@ fn titlebar(store: Store) -> impl IntoElement {
                 .cursor_pointer()
                 .on_press(move || store.open_settings())
                 .child(
-                    text("设置")
+                    text("Settings")
                         .text_size(px(12.0))
                         .text_color(move || theme().foreground),
                 ),
@@ -108,7 +108,7 @@ fn titlebar(store: Store) -> impl IntoElement {
                     }
                 }
                 if waiting > 0 {
-                    format!("● {waiting} 个会话需要你")
+                    format!("● {waiting} waiting for you")
                 } else {
                     String::new()
                 }
@@ -147,17 +147,17 @@ fn empty_state(store: Store) -> impl IntoElement {
         .gap(px(14.0))
         .px(px(32.0))
         .child(
-            text("用原生体验，与 Claude Code 一起写代码")
+            text("Code with Claude Code, natively")
                 .text_size(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            text("打开一个本地文件夹开始。会话在项目目录里运行本机的 claude，流式回复与权限审批都在这里。")
+            text("Open a local folder to get started. Sessions run the local claude in the project directory, with streaming replies and permission approvals right here.")
                 .text_size(px(14.0))
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
         )
-        .child(primary_button("打开文件夹", move || {
+        .child(primary_button("Open Folder", move || {
             store.open_folder_dialog();
         }))
 }
@@ -213,9 +213,9 @@ fn status_label(meta: &SessionMeta) -> String {
         .map(|cost| format!(" · ${cost:.3}"))
         .unwrap_or_default();
     match meta.status {
-        SessionStatus::Idle => format!("空闲{cost}"),
-        SessionStatus::Running => "运行中…".to_owned(),
-        SessionStatus::WaitingPermission => "等待批准".to_owned(),
+        SessionStatus::Idle => format!("Idle{cost}"),
+        SessionStatus::Running => "Working…".to_owned(),
+        SessionStatus::WaitingPermission => "Waiting for approval".to_owned(),
     }
 }
 

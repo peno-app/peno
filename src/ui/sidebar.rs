@@ -25,7 +25,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .items_center()
                 .justify_between()
                 .child(
-                    text("工作区")
+                    text("Workspaces")
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().muted_foreground),
@@ -39,7 +39,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .cursor_pointer()
                         .on_press(move || store.open_folder_dialog())
                         .child(
-                            text("打开文件夹")
+                            text("Open Folder")
                                 .text_size(px(12.0))
                                 .text_color(move || theme().sidebar_foreground),
                         ),
@@ -76,7 +76,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
 
 fn sidebar_hint() -> impl IntoElement {
     view().px(px(14.0)).py(px(10.0)).child(
-        text("还没有工作区。打开一个项目文件夹，开始第一个会话。")
+        text("No workspaces yet. Open a project folder to start your first session.")
             .text_size(px(12.0))
             .text_color(move || theme().muted_foreground),
     )
@@ -98,7 +98,7 @@ fn ghost_button_for_session(store: Store) -> impl IntoElement {
         .opacity(move || if enabled() { 1.0_f32 } else { 0.4_f32 })
         .on_press(move || store.new_session())
         .child(
-            text("+ 新建会话")
+            text("+ New Session")
                 .text_size(px(13.0))
                 .text_color(move || theme().sidebar_foreground),
         )

@@ -328,7 +328,7 @@ impl CodexAdapter {
                     .unwrap_or("")
                     .to_owned();
                 if output.is_empty() && status == "declined" {
-                    output = "已拒绝".to_owned();
+                    output = "Denied".to_owned();
                 }
                 vec![AgentEvent::ToolResult {
                     tool_use_id: id.to_owned(),

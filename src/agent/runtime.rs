@@ -82,13 +82,13 @@ async fn supervise(
         Ok(child) => child,
         Err(error) => {
             let _ = events_tx.send(RuntimeEvent::SpawnFailed(format!(
-                "无法启动 {program}：{error}"
+                "Failed to start {program}: {error}"
             )));
             return;
         }
     };
     let Some(mut stdin) = child.stdin.take() else {
-        let _ = events_tx.send(RuntimeEvent::SpawnFailed("无法打开 stdin".to_owned()));
+        let _ = events_tx.send(RuntimeEvent::SpawnFailed("Failed to open stdin".to_owned()));
         return;
     };
     let stdout = child.stdout.take();
@@ -103,7 +103,7 @@ async fn supervise(
                 || stdin.flush().await.is_err()
             {
                 let _ = writer_events.send(RuntimeEvent::Stderr(
-                    "向 Claude Code 写入失败（进程可能已退出）".to_owned(),
+                    "Failed to write to the agent process (it may have exited)".to_owned(),
                 ));
                 break;
             }
@@ -137,7 +137,7 @@ async fn supervise(
                 Ok(None) => break,
                 Err(error) => {
                     let _ = stdout_events.send(RuntimeEvent::Stderr(format!(
-                        "读取 Claude Code 输出失败：{error}"
+                        "Failed to read agent output: {error}"
                     )));
                     break;
                 }

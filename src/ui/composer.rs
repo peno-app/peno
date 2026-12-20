@@ -82,7 +82,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .child(icon(SHIELD_ICON)),
                 )
                 .child(
-                    text("需要你批准")
+                    text("Approval required")
                         .flex_none()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -118,13 +118,13 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(ghost_button("拒绝", move || {
+                .child(ghost_button("Deny", move || {
                     store.respond_permission(session_id, PermissionDecision::Deny)
                 }))
-                .child(ghost_button("本会话总是允许", move || {
+                .child(ghost_button("Always Allow for Session", move || {
                     store.respond_permission(session_id, PermissionDecision::AllowAlways)
                 }))
-                .child(primary_button("允许一次", move || {
+                .child(primary_button("Allow Once", move || {
                     store.respond_permission(session_id, PermissionDecision::AllowOnce)
                 })),
         )
@@ -188,7 +188,7 @@ fn input_card(
                         .on_change(move |text: &str| draft.set(text.to_owned()))
                         .placeholder(move || {
                             let name = session.meta.with(|meta| meta.provider.display_name());
-                            format!("给 {name} 发消息…（Enter 发送，Shift+Enter 换行）")
+                            format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
                         })
                         .multiline(true)
                         .submit_behavior(SubmitBehavior::Submit)
@@ -309,7 +309,7 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                             .child(
                                 text(move || match signal.get() {
                                     Some(checkout) => {
-                                        format!("{} · 点击复制", checkout.description())
+                                        format!("{} · Click to copy", checkout.description())
                                     }
                                     None => String::new(),
                                 })
@@ -356,7 +356,7 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                     .child(
                         text(move || {
                             if copied.get() {
-                                "已复制".to_owned()
+                                "Copied".to_owned()
                             } else {
                                 signal
                                     .get()
@@ -439,13 +439,13 @@ fn context_tooltip(meta: &SessionMeta) -> String {
         (Some(tokens), Some(window)) => {
             let pct = context_percent(meta).unwrap_or(0);
             format!(
-                "上下文 {} / {} tokens（{pct}%）",
+                "Context {} / {} tokens ({pct}%)",
                 format_tokens(tokens),
                 format_tokens(window)
             )
         }
-        (Some(tokens), None) => format!("上下文约 {} tokens · 窗口大小未知", format_tokens(tokens)),
-        _ => "尚无上下文数据，发送一条消息后显示".to_owned(),
+        (Some(tokens), None) => format!("Context ~{} tokens · window size unknown", format_tokens(tokens)),
+        _ => "No context data yet — send a message to see it".to_owned(),
     }
 }
 
@@ -526,7 +526,7 @@ fn agent_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
                     .agents_signal()
                     .with(|list| !list.iter().any(|status| status.selectable()))
             },
-            move || menu_hint("没有可用的 Agent，请在设置中检查"),
+            move || menu_hint("No agents available. Check Settings."),
         ))
 }
 
@@ -613,13 +613,13 @@ fn model_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
         .child(
             when(
                 move || !loaded.get(),
-                move || menu_hint("正在加载模型列表…"),
+                move || menu_hint("Loading models…"),
             ),
         )
         .child(
             when(
                 move || loaded.get() && models.with(Vec::is_empty),
-                move || menu_hint("没有可用模型"),
+                move || menu_hint("No models available"),
             ),
         )
         .child(each(
@@ -720,7 +720,7 @@ fn current_model_label(session: SessionModel) -> String {
             .find(|option| same_model(current, option))
             .map(|option| option.name.clone())
             .unwrap_or_else(|| current.name.clone()),
-        None => "默认".to_owned(),
+        None => "Default".to_owned(),
     }
 }
 
@@ -745,7 +745,7 @@ fn send_button(store: Store, draft: Signal<String>) -> impl IntoElement {
             store.send_composer();
         })
         .child(
-            text("发送")
+            text("Send")
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
@@ -771,7 +771,7 @@ fn stop_button(store: Store) -> impl IntoElement {
         .cursor_pointer()
         .on_press(move || store.stop_active())
         .child(
-            text("停止")
+            text("Stop")
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),

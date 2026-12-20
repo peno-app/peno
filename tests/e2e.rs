@@ -79,15 +79,15 @@ fn opens_folder_and_streams_a_reply() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, log) = start_app("basic");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
 
-    app.wait_for("你好，我是 fake claude。").unwrap();
-    app.wait_for("空闲 · $0.001").unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
     let texts = app.screen().texts();
     assert!(
         texts.iter().any(|t| *t == "hello"),
@@ -110,32 +110,32 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("permission");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // 1) Allow once
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Approval required").unwrap();
     app.wait_for("Write").unwrap();
-    app.press("允许一次").unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "需要你批准"),
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
         "permission bar should be gone"
     );
 
     // 2) Deny: in a new session
-    app.press("+ 新建会话").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.press("+ New Session").unwrap();
+    app.wait_for("New Session").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
-    app.press("拒绝").unwrap();
-    app.wait_for("好的，已取消写入。").unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Okay, cancelled the write.").unwrap();
 }
 
 #[test]
@@ -143,17 +143,17 @@ fn stop_button_interrupts_a_running_turn() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("stop");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // While running, the stop button shows up; pressing it sends interrupt and ends the turn.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("停止").unwrap();
-    app.press("停止").unwrap();
-    app.wait_for("已停止").unwrap();
-    app.wait_for("发送").unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
 }
 
 #[test]
@@ -192,13 +192,13 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     {
         let mut app = start(&log1);
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake claude。").unwrap();
-        app.wait_for("空闲 · $0.001").unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(
@@ -213,10 +213,10 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     // Second run: same data directory, workspace and session still there; next send uses --resume.
     {
         let mut app = start(&log2);
-        app.wait_for("会话 11111111").unwrap();
+        app.wait_for("Session 11111111").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake claude。").unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -246,9 +246,9 @@ fn pi_provider_chats_runs_tools_and_stops() {
     let (mut app, _project, _claude_log) = start_app("pi");
     let log = pi_log("pi-log");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // Pick Pi in the composer before the first message.
     app.press("id:agent-select").unwrap();
@@ -257,8 +257,8 @@ fn pi_provider_chats_runs_tools_and_stops() {
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("你好，我是 fake pi。").unwrap();
-    app.wait_for("空闲 · $0.001").unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
     // The agent is locked once the first message is sent.
     app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
         .unwrap();
@@ -286,7 +286,7 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
     assert!(
         app.screen().texts().iter().any(|t| *t == "write"),
         "tool card: {:?}",
@@ -296,10 +296,10 @@ fn pi_provider_chats_runs_tools_and_stops() {
     // Stop a slow turn: Pi receives `abort` and the turn settles as interrupted.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("停止").unwrap();
-    app.press("停止").unwrap();
-    app.wait_for("已停止").unwrap();
-    app.wait_for("发送").unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
 }
 
 #[test]
@@ -342,15 +342,15 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     {
         let mut app = start(&log1);
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-pi").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake pi。").unwrap();
-        app.wait_for("空闲 · $0.001").unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(PI_SESSION_ID), "{state}");
@@ -359,10 +359,10 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     // Second run: same data dir restores the Pi session; next send uses --session <id>.
     {
         let mut app = start(&log2);
-        app.wait_for("会话 22222222").unwrap();
+        app.wait_for("Session 22222222").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake pi。").unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -378,9 +378,9 @@ fn model_selector_lists_and_switches_models_mid_session() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, log) = start_app("models");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // The new session starts on Claude Code and offers no switch after the first message.
     assert!(
@@ -398,8 +398,8 @@ fn model_selector_lists_and_switches_models_mid_session() {
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("你好，我是 fake claude。").unwrap();
-    app.wait_for("空闲 · $0.001").unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
     app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -443,9 +443,9 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     let (mut app, _project, _claude_log) = start_app("codex");
     let log = codex_log("codex-log");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // Pick Codex in the composer before the first message.
     app.press("id:agent-select").unwrap();
@@ -465,8 +465,8 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("你好，我是 fake codex。").unwrap();
-    app.wait_for("空闲").unwrap();
+    app.wait_for("Hello, I'm fake codex.").unwrap();
+    app.wait_for("Idle").unwrap();
     app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -474,19 +474,19 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     app.type_text(input_selector(), "please write note")
         .unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Approval required").unwrap();
     app.wait_for("shell").unwrap();
-    app.press("允许一次").unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
-    app.wait_for("发送").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
 
     // Stop a slow turn: Codex receives turn/interrupt and settles as interrupted.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("停止").unwrap();
-    app.press("停止").unwrap();
-    app.wait_for("已停止").unwrap();
-    app.wait_for("发送").unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -552,15 +552,15 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     {
         let mut app = start(&log1);
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-codex").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake codex。").unwrap();
-        app.wait_for("空闲").unwrap();
+        app.wait_for("Hello, I'm fake codex.").unwrap();
+        app.wait_for("Idle").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(CODEX_THREAD_ID), "{state}");
@@ -568,11 +568,11 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
 
     {
         let mut app = start(&log2);
-        app.wait_for("会话 33333333").unwrap();
+        app.wait_for("Session 33333333").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake codex。").unwrap();
-        app.wait_for("空闲").unwrap();
+        app.wait_for("Hello, I'm fake codex.").unwrap();
+        app.wait_for("Idle").unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
@@ -591,25 +591,25 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("settings");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     // Open Settings: all three fake CLIs are detected locally.
     app.press("id:settings-open").unwrap();
-    app.wait_for("本机 Agent").unwrap();
-    app.wait_for("已检测到").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.wait_for("Detected").unwrap();
     let texts = app.screen().texts();
     assert!(texts.iter().any(|t| *t == "Claude Code"), "{texts:?}");
     assert!(texts.iter().any(|t| *t == "Pi"), "{texts:?}");
     assert!(texts.iter().any(|t| *t == "Codex"), "{texts:?}");
-    assert!(texts.iter().all(|t| *t != "未检测到"), "{texts:?}");
+    assert!(texts.iter().all(|t| *t != "Not detected"), "{texts:?}");
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
-    app.wait_for("已禁用").unwrap();
+    app.wait_for("Disabled").unwrap();
     app.press("id:settings-close").unwrap();
-    app.wait_for("工作区").unwrap();
+    app.wait_for("Workspaces").unwrap();
 
     app.press("id:agent-select").unwrap();
     app.wait_for("Codex").unwrap();
@@ -618,10 +618,10 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 
     // Re-enable Pi in Settings; it becomes selectable again.
     app.press("id:settings-open").unwrap();
-    app.wait_for("本机 Agent").unwrap();
+    app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
     app.press("id:settings-close").unwrap();
-    app.wait_for("工作区").unwrap();
+    app.wait_for("Workspaces").unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-pi").unwrap();
     assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
@@ -662,13 +662,13 @@ fn disabled_agent_persists_across_restarts() {
     {
         let mut app = start();
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:settings-open").unwrap();
-        app.wait_for("本机 Agent").unwrap();
+        app.wait_for("Local Agents").unwrap();
         app.press("id:agent-toggle-pi").unwrap();
-        app.wait_for("已禁用").unwrap();
+        app.wait_for("Disabled").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"disabled_agents\""), "{state}");
@@ -676,7 +676,7 @@ fn disabled_agent_persists_across_restarts() {
 
     {
         let mut app = start();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.wait_for("Codex").unwrap();
         app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
@@ -718,15 +718,15 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
     {
         let mut app = start();
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
 
         app.press("id:settings-open").unwrap();
-        app.wait_for("新会话默认 Agent").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:default-agent-pi").unwrap();
         app.press("id:settings-close").unwrap();
-        app.wait_for("工作区").unwrap();
+        app.wait_for("Workspaces").unwrap();
 
         // The existing session keeps its agent; only new sessions use the default.
         assert!(
@@ -735,7 +735,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
                 .iter()
                 .any(|t| t.contains("Agent: Claude Code"))
         );
-        app.press("+ 新建会话").unwrap();
+        app.press("+ New Session").unwrap();
         app.wait_for("Agent: Pi ▾").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
@@ -768,9 +768,9 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     let (mut app, _project, _claude_log) = start_app("qoder");
     let log = acp_log("qoder-log");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-qoder").unwrap();
@@ -790,8 +790,8 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("你好，我是 fake qoder。").unwrap();
-    app.wait_for("空闲").unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Idle").unwrap();
     app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -817,10 +817,10 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Approval required").unwrap();
     app.wait_for("Write").unwrap();
-    app.press("允许一次").unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         after[before..].contains("\"permission_option\": \"proceed_once\""),
@@ -830,10 +830,10 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     // Stop a slow turn: ACP session/cancel ends with a cancelled prompt response.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("停止").unwrap();
-    app.press("停止").unwrap();
-    app.wait_for("已停止").unwrap();
-    app.wait_for("发送").unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         after.contains("\"method\": \"session/cancel\""),
@@ -881,15 +881,15 @@ fn qoder_session_resumes_with_acp_session_load() {
     {
         let mut app = start(&log1);
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-qoder").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake qoder。").unwrap();
-        app.wait_for("空闲").unwrap();
+        app.wait_for("Hello, I'm fake qoder.").unwrap();
+        app.wait_for("Idle").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(QODER_SESSION_ID), "{state}");
@@ -897,10 +897,10 @@ fn qoder_session_resumes_with_acp_session_load() {
 
     {
         let mut app = start(&log2);
-        app.wait_for("会话 77777777").unwrap();
+        app.wait_for("Session 77777777").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake qoder。").unwrap();
+        app.wait_for("Hello, I'm fake qoder.").unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
@@ -921,9 +921,9 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     let (mut app, _project, _claude_log) = start_app("codebuddy");
     let log = acp_log("codebuddy-log");
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
 
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
@@ -937,8 +937,8 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("你好，我是 fake codebuddy。").unwrap();
-    app.wait_for("空闲").unwrap();
+    app.wait_for("Hello, I'm fake codebuddy.").unwrap();
+    app.wait_for("Idle").unwrap();
     app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
@@ -954,10 +954,10 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "please write note.txt").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Approval required").unwrap();
     app.wait_for("Write").unwrap();
-    app.press("允许一次").unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(after[before..].contains("\"permission_option\": \"allow_once\""), "legacy allow log: {after}");
 
@@ -965,32 +965,32 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "please write note.txt again").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
-    app.press("本会话总是允许").unwrap();
-    app.wait_for("已创建 note.txt。").unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Always Allow for Session").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(after[before..].contains("\"permission_option\": \"allow_session\""), "legacy always log: {after}");
 
     // Deny selects the reject option.
-    app.press("+ 新建会话").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.press("+ New Session").unwrap();
+    app.wait_for("New Session").unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
     app.type_text(input_selector(), "please write note.txt").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("需要你批准").unwrap();
-    app.press("拒绝").unwrap();
-    app.wait_for("好的，已取消写入。").unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Okay, cancelled the write.").unwrap();
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(logged.contains("\"permission_option\": \"deny\""), "legacy deny log: {logged}");
 
     // Cancellation through ACP session/cancel.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("停止").unwrap();
-    app.press("停止").unwrap();
-    app.wait_for("已停止").unwrap();
-    app.wait_for("发送").unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(logged.contains("\"method\": \"session/cancel\""), "cancel log: {logged}");
 }
@@ -1032,15 +1032,15 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     {
         let mut app = start(&log1);
         app.on_pick_paths(vec![project.clone()]).unwrap();
-        app.wait_for("打开文件夹").unwrap();
-        app.press("打开文件夹").unwrap();
-        app.wait_for("新会话").unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-codebuddy").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake codebuddy。").unwrap();
-        app.wait_for("空闲").unwrap();
+        app.wait_for("Hello, I'm fake codebuddy.").unwrap();
+        app.wait_for("Idle").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(CODEBUDDY_SESSION_ID), "{state}");
@@ -1048,10 +1048,10 @@ fn codebuddy_session_resumes_with_acp_session_load() {
 
     {
         let mut app = start(&log2);
-        app.wait_for("会话 77777777").unwrap();
+        app.wait_for("Session 77777777").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("你好，我是 fake codebuddy。").unwrap();
+        app.wait_for("Hello, I'm fake codebuddy.").unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
@@ -1071,13 +1071,13 @@ fn composer_shows_git_branch_and_context_usage() {
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/feat/composer\n").unwrap();
 
-    app.wait_for("打开文件夹").unwrap();
-    app.press("打开文件夹").unwrap();
-    app.wait_for("新会话").unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
 
-    app.wait_for("你好，我是 fake claude。").unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
     app.wait_for("feat/composer").unwrap();
     // fake-claude reports 12,500 context tokens of a 200,000 window -> 6%.
     app.wait_for("6%").unwrap();

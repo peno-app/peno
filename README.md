@@ -22,15 +22,15 @@ The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy
 session is sent, and a Model selector listing the current agent's models (switchable at any time,
 including mid-session). The composer's bottom status strip shows the workspace Git branch (or
 detached commit) on the left — click to copy — and current context usage as a ring plus percentage
-on the right when the provider reports a token count and context window. The Settings panel (title bar "设置") probes the local machine for installed
+on the right when the provider reports a token count and context window. The Settings panel (title bar "Settings") probes the local machine for installed
 agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent
 for new sessions (falling back to an available agent if it is disabled or undetected); these
 choices are saved in `state.json`. Tests
-use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py`, `tests/fixtures/fake-codex.py`
-`tests/fixtures/fake-qoder.py` and `tests/fixtures/fake-codebuddy.py` as stand-ins and never invoke
-the real CLIs.
+use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py`, `tests/fixtures/fake-codex.py`,
+`tests/fixtures/fake-qoder.py` and `tests/fixtures/fake-codebuddy.py` (both ACP wrappers run the
+shared `tests/fixtures/fake-acp.py`) as stand-ins and never invoke the real CLIs.
 
 ## Layout
 
@@ -47,8 +47,9 @@ src/agent/pi/              Pi provider: RPC JSONL protocol adapter, session hist
 src/agent/codex/           Codex provider: app-server JSON-RPC adapter, rollout history loader
 src/agent/qoder/           Qoder provider: `qodercli --acp`, ACP adapter, ~/.qoder history loader
 src/agent/codebuddy/       CodeBuddy provider: `codebuddy --acp`, ACP adapter, ~/.codebuddy history loader
-src/state/mod.rs           Store: workspace/session/item signals, process management, permissions, notifications
-src/state/persist.rs       state.json (workspaces and their Claude session ids)
+src/state/mod.rs           Store: workspace/session/item signals, context usage, process management, permissions, notifications
+src/state/git.rs           Read the workspace's Git branch / detached commit from .git/HEAD
+src/state/persist.rs       state.json (workspaces and their provider session ids)
 src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar, settings
 docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
 tests/fixtures/            Sanitized real JSONL captures + fake CLI
@@ -58,8 +59,8 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
 
 - **Providers**: everything above `agent/` speaks the provider-neutral `AgentEvent` stream and
   `Provider` trait; each provider module under `src/agent/` decodes its CLI output into
-  `AgentEvent`s, encodes outbound lines, and loads its own history. `provider.rs` registers them
-  (`Claude` today, `Pi` too).
+  `AgentEvent`s, encodes outbound lines, and loads its own history. `provider.rs` registers
+  Claude Code, Pi, Codex, Qoder and CodeBuddy.
 - **Claude Code protocol**: `claude --print --verbose --input-format stream-json --output-format stream-json
   --include-partial-messages --permission-prompt-tool stdio`. The last flag is what makes the CLI
   ask us for approval via `control_request(can_use_tool)` (it is undocumented in `--help`). See
@@ -67,7 +68,7 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
 - **Pi protocol**: `pi --mode rpc` with JSONL commands (`prompt` / `abort` / `get_state` /
   `get_available_models` / `set_model`) and session events (`message_update` deltas,
   `message_end`, `tool_execution_*`, `agent_settled`). Pi's built-in tools do not ask for
-  per-call approval, so the approval bar is Claude-only. Sessions live in
+  per-call approval, so no approval bar appears for Pi. Sessions live in
   `~/.pi/agent/sessions/--<encoded cwd>--/*.jsonl` and resume with `--session <id>`.
 - **Codex protocol**: `codex app-server` over stdio JSONL (initialize / initialized, then
   `thread/start` or `thread/resume`, `turn/start` carrying the model override, `turn/interrupt`,
@@ -91,7 +92,9 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
   the `session/new` response) and switching sends the matching `set_model` request (Codex carries the
   model on the next `turn/start`). The
   observed model is shown before a catalog is loaded; a model picked before the process exists is
-  applied right after spawn.
+  applied right after spawn. Model entries and turn results may carry a `context_window`
+  (Claude's `modelUsage.*.contextWindow`, Pi/Codex/ACP catalog fields), which powers the
+  composer's context usage ring alongside the latest turn's token usage.
 - **Reactivity**: each timeline item owns a `Signal<ItemData>`; streaming tokens update only that
   one signal (`TextView` incremental markdown parsing) and never rebuild other rows. Only
   structural changes (appending an item) touch the item list.
