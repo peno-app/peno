@@ -1060,3 +1060,31 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn composer_shows_git_branch_and_context_usage() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("status-strip");
+
+    // Create the repo metadata after opening; the branch is refreshed when
+    // the next turn finishes (and whenever the window regains focus).
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/feat/composer\n").unwrap();
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("你好，我是 fake claude。").unwrap();
+    app.wait_for("feat/composer").unwrap();
+    // fake-claude reports 12,500 context tokens of a 200,000 window -> 6%.
+    app.wait_for("6%").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "feat/composer"),
+        "branch chip: {texts:?}"
+    );
+    assert!(texts.iter().any(|t| *t == "6%"), "context percent: {texts:?}");
+}

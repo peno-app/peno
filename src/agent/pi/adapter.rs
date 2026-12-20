@@ -162,6 +162,11 @@ impl PiAdapter {
                                     provider,
                                     name: name.to_owned(),
                                     resolved: None,
+                                    context_window: model
+                                        .get("contextWindow")
+                                        .or_else(|| model.get("context_window"))
+                                        .and_then(Value::as_u64)
+                                        .filter(|window| *window > 0),
                                 })
                             })
                             .collect()
@@ -188,6 +193,7 @@ impl PiAdapter {
                     num_turns: None,
                     duration_ms: None,
                     usage: Usage::default(),
+                    context_window: None,
                 })]
             }
             _ => Vec::new(),
@@ -544,6 +550,7 @@ impl PiAdapter {
             num_turns,
             duration_ms: None,
             usage: turn.usage,
+            context_window: None,
         }
     }
 }

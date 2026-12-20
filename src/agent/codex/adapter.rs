@@ -69,6 +69,7 @@ impl CodexAdapter {
                 num_turns: None,
                 duration_ms: None,
                 usage: Usage::default(),
+                context_window: None,
             })];
         }
         let Some(result) = value.get("result") else {
@@ -518,6 +519,11 @@ fn models_from_result(result: &Value) -> Option<AgentEvent> {
                 provider: None,
                 name: name.to_owned(),
                 resolved: None,
+                context_window: model
+                    .get("contextWindow")
+                    .or_else(|| model.get("context_window"))
+                    .and_then(Value::as_u64)
+                    .filter(|window| *window > 0),
             })
         })
         .collect();
@@ -555,6 +561,7 @@ fn turn_finished(turn: &Value) -> TurnFinished {
         num_turns: Some(1),
         duration_ms,
         usage: Usage::default(),
+        context_window: None,
     }
 }
 

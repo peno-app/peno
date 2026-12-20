@@ -245,6 +245,7 @@ mod tests {
             provider: None,
             name: "GPT X".to_owned(),
             resolved: None,
+            context_window: None,
         };
         let resumed = INSTANCE.initial_lines(
             Path::new("/example/project"),
@@ -266,6 +267,7 @@ mod tests {
             provider: None,
             name: "GPT Y".to_owned(),
             resolved: None,
+            context_window: None,
         };
         let line = INSTANCE
             .user_message_line("hello", Some("th-1"), Some(&model))

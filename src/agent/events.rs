@@ -17,6 +17,21 @@ pub struct Usage {
     pub cache_creation_input_tokens: u64,
 }
 
+impl Usage {
+    /// Tokens that make up the conversation context after this turn: the
+    /// prompt that was sent (uncached input plus both cache buckets) and the
+    /// reasoning/output produced for the reply. Returns `None` when every
+    /// counter is zero (providers that do not report usage).
+    pub fn context_tokens(&self) -> Option<u64> {
+        let total = self
+            .input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_input_tokens)
+            .saturating_add(self.cache_creation_input_tokens);
+        (total > 0).then_some(total)
+    }
+}
+
 /// A model offered by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -28,6 +43,8 @@ pub struct ModelInfo {
     pub name: String,
     /// Resolved model id reported by the provider for this entry (Claude).
     pub resolved: Option<String>,
+    /// Context window in tokens, when the provider reports it.
+    pub context_window: Option<u64>,
 }
 
 impl ModelInfo {
@@ -39,6 +56,7 @@ impl ModelInfo {
             id,
             provider: None,
             resolved: None,
+            context_window: None,
         }
     }
 
@@ -62,6 +80,9 @@ pub struct TurnFinished {
     pub num_turns: Option<u64>,
     pub duration_ms: Option<u64>,
     pub usage: Usage,
+    /// Context window of the model that served the turn, when reported with
+    /// the turn result (Claude's `modelUsage.*.contextWindow`).
+    pub context_window: Option<u64>,
 }
 
 /// One selectable option on a tool permission request (ACP).
@@ -134,4 +155,21 @@ pub enum AgentEvent {
     ProviderReady,
     /// The turn ended.
     TurnFinished(TurnFinished),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_tokens_sums_prompt_and_reply_but_ignores_empty_usage() {
+        assert_eq!(Usage::default().context_tokens(), None);
+        let usage = Usage {
+            input_tokens: 100,
+            output_tokens: 25,
+            cache_read_input_tokens: 1000,
+            cache_creation_input_tokens: 200,
+        };
+        assert_eq!(usage.context_tokens(), Some(1325));
+    }
 }

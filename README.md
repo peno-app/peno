@@ -20,7 +20,9 @@ Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding
 `NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, and a Model selector listing the current agent's models (switchable at any time,
-including mid-session). The Settings panel (title bar "设置") probes the local machine for installed
+including mid-session). The composer's bottom status strip shows the workspace Git branch (or
+detached commit) on the left — click to copy — and current context usage as a ring plus percentage
+on the right when the provider reports a token count and context window. The Settings panel (title bar "设置") probes the local machine for installed
 agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent

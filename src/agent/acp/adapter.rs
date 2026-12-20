@@ -283,6 +283,7 @@ impl AcpAdapter {
                         num_turns: None,
                         duration_ms: None,
                         usage: Usage::default(),
+                        context_window: None,
                     }),
                 ];
             }
@@ -298,6 +299,7 @@ impl AcpAdapter {
                     num_turns: None,
                     duration_ms: None,
                     usage: Usage::default(),
+                    context_window: None,
                 })];
             }
             if id == protocol::INIT_ID {
@@ -368,6 +370,7 @@ impl AcpAdapter {
                 num_turns: None,
                 duration_ms: None,
                 usage,
+                context_window: None,
             })];
         }
         Vec::new()
@@ -589,6 +592,11 @@ fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
             provider: None,
             name: name.to_owned(),
             resolved: Some(id.to_owned()),
+            context_window: item
+                .get("contextWindow")
+                .or_else(|| item.get("context_window"))
+                .and_then(Value::as_u64)
+                .filter(|window| *window > 0),
         });
     }
     models
@@ -625,6 +633,11 @@ fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
             provider: None,
             name: name.to_owned(),
             resolved: Some(id.to_owned()),
+            context_window: option
+                .get("contextWindow")
+                .or_else(|| option.get("context_window"))
+                .and_then(Value::as_u64)
+                .filter(|window| *window > 0),
         });
     }
     models

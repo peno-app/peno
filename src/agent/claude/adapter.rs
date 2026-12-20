@@ -265,6 +265,7 @@ impl ClaudeAdapter {
             num_turns: result.num_turns,
             duration_ms: result.duration_ms,
             usage: result.usage,
+            context_window: result.context_window,
         }
     }
 }
@@ -307,6 +308,7 @@ fn models_from_control_response(success: bool, response: &Value) -> Vec<AgentEve
                 provider: None,
                 name: name.to_owned(),
                 resolved,
+                context_window: None,
             })
         })
         .collect();

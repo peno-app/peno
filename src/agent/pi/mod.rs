@@ -168,6 +168,7 @@ mod tests {
             provider: Some("p".to_owned()),
             name: "M2".to_owned(),
             resolved: None,
+            context_window: None,
         };
         let set_model: Value =
             serde_json::from_str(&INSTANCE.set_model_line(None, &model).unwrap()).unwrap();

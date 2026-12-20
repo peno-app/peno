@@ -8,6 +8,9 @@
 
 pub mod persist;
 
+mod git;
+pub use git::GitCheckout;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -63,6 +66,10 @@ pub struct SessionMeta {
     /// Current or selected model (None: provider default).
     pub model: Option<ModelInfo>,
     pub cost_usd: Option<f64>,
+    /// Context size of the latest turn, when the provider reports usage.
+    pub context_tokens: Option<u64>,
+    /// Context window of the current model, when known.
+    pub context_window: Option<u64>,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -165,6 +172,8 @@ pub struct WorkspaceModel {
     pub path: Signal<SharedString>,
     pub sessions: Signal<Vec<SessionEntry>>,
     pub active: Signal<Option<SessionId>>,
+    /// Current Git branch or detached commit (None outside a repo).
+    pub git: Signal<Option<GitCheckout>>,
 }
 
 /// Non-reactive session runtime data.
@@ -611,14 +620,21 @@ impl Store {
             i.next_workspace_id += 1;
             id
         });
-        let (path, sessions_signal, active) = self
-            .owner
-            .run(|| (signal(path_text), signal(sessions), signal(first)));
+        let checkout = git::read_checkout(&path);
+        let (path, sessions_signal, active, git_branch) = self.owner.run(|| {
+            (
+                signal(path_text),
+                signal(sessions),
+                signal(first),
+                signal(checkout),
+            )
+        });
         let workspace = WorkspaceModel {
             id,
             path,
             sessions: sessions_signal,
             active,
+            git: git_branch,
         };
         self.workspaces_signal().update(|list| list.push(workspace));
         if select {
@@ -636,6 +652,7 @@ impl Store {
             return;
         };
         self.active_workspace_signal().set(Some(index));
+        self.refresh_git_checkout(workspace);
         // Create a session when there is none.
         if workspace.sessions.with_untracked(Vec::is_empty) {
             let kind = self.default_new_provider();
@@ -698,6 +715,8 @@ impl Store {
                 started,
                 model: None,
                 cost_usd: None,
+                context_tokens: None,
+                context_window: None,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -833,6 +852,7 @@ impl Store {
         if let Some(index) = index {
             self.active_workspace_signal().set(Some(index));
         }
+        self.refresh_git_checkout(workspace);
         workspace.active.set(Some(session_id));
         if let Some(entry) = workspace
             .sessions
@@ -1201,6 +1221,8 @@ impl Store {
         model.meta.update(|m| {
             m.provider = kind;
             m.model = None;
+            m.context_tokens = None;
+            m.context_window = None;
             // An idle process started for the model catalog may already have
             // reported a session id of the previous provider; drop it.
             m.session_id = None;
@@ -1259,7 +1281,13 @@ impl Store {
                 rt.pending_model = Some(chosen.clone());
             }
         });
-        model.meta.update(|m| m.model = Some(chosen));
+        let chosen_window = chosen.context_window;
+        model.meta.update(|m| {
+            m.model = Some(chosen);
+            if let Some(window) = chosen_window {
+                m.context_window = Some(window);
+            }
+        });
     }
 
     // --- Process events ---------------------------------------------------
@@ -1556,6 +1584,8 @@ impl Store {
 
         if let Some(finished) = turn {
             let cost = finished.total_cost_usd;
+            let context_tokens = finished.usage.context_tokens();
+            let context_window = self.resolve_context_window(model, finished.context_window);
             self.inner.with(|i| {
                 if let Some(rt) = i.runtime.get_mut(&session_id) {
                     rt.current_turn_id = None;
@@ -1566,7 +1596,22 @@ impl Store {
                 if let Some(cost) = cost {
                     m.cost_usd = Some(cost);
                 }
+                if let Some(tokens) = context_tokens {
+                    m.context_tokens = Some(tokens);
+                }
+                if let Some(window) = context_window {
+                    m.context_window = Some(window);
+                }
             });
+            if let Some(workspace) = self.workspaces_signal().with_untracked(|list| {
+                list.iter().copied().find(|workspace| {
+                    workspace
+                        .sessions
+                        .with_untracked(|sessions| sessions.iter().any(|entry| entry.id == session_id))
+                })
+            }) {
+                self.refresh_git_checkout(workspace);
+            }
             if let Some(stored_id) = finished.session_id.clone() {
                 let recorded = self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
@@ -1647,11 +1692,60 @@ impl Store {
         if !focused {
             return;
         }
+        self.refresh_active_git_checkout();
         if let Some(session) = self.active_session() {
             if session.attention.get_untracked() {
                 session.attention.set(false);
             }
         }
+    }
+
+    /// Re-read the active workspace's checkout (window focus regained).
+    fn refresh_active_git_checkout(&self) {
+        if let Some(workspace) = self.active_workspace() {
+            self.refresh_git_checkout(workspace);
+        }
+    }
+
+    /// Re-read `workspace`'s Git checkout and update its signal only on change.
+    fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let next = git::read_checkout(&path);
+        if workspace.git.with_untracked(|current| current != &next) {
+            workspace.git.set(next);
+        }
+    }
+
+    /// Context window precedence: the turn's own report (Claude's
+    /// `modelUsage.contextWindow`), the selected/observed model entry, the
+    /// provider catalog, then the model's catalog metadata.
+    fn resolve_context_window(&self, model: SessionModel, reported: Option<u64>) -> Option<u64> {
+        if let Some(window) = reported.filter(|window| *window > 0) {
+            return Some(window);
+        }
+        let meta = model.meta.get_untracked();
+        if let Some(window) = meta
+            .model
+            .as_ref()
+            .and_then(|selected| selected.context_window)
+            .filter(|window| *window > 0)
+        {
+            return Some(window);
+        }
+        let selected = meta.model.as_ref().map(ModelInfo::key);
+        let by_catalog = model.models.with_untracked(|catalog| {
+            catalog
+                .iter()
+                .find(|entry| {
+                    selected.as_deref() == Some(entry.key().as_str())
+                        || meta
+                            .model
+                            .as_ref()
+                            .is_some_and(|current| current.id == entry.id)
+                })
+                .and_then(|entry| entry.context_window)
+        });
+        by_catalog.filter(|window| *window > 0)
     }
 
     // --- Helpers ----------------------------------------------------------

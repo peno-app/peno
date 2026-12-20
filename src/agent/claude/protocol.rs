@@ -29,6 +29,7 @@ pub struct TurnResult {
     pub num_turns: Option<u64>,
     pub duration_ms: Option<u64>,
     pub usage: Usage,
+    pub context_window: Option<u64>,
 }
 
 /// An assistant content block.
@@ -256,6 +257,7 @@ fn parse_result(value: &Value) -> Event {
         num_turns: value.get("num_turns").and_then(Value::as_u64),
         duration_ms: value.get("duration_ms").and_then(Value::as_u64),
         usage: parse_usage(value.get("usage")),
+        context_window: parse_context_window(value),
     })
 }
 
@@ -356,6 +358,25 @@ fn parse_block(block: &Value) -> ContentBlock {
             kind: "unknown".to_owned(),
         },
     }
+}
+
+/// Context window reported on a result frame. Claude Code puts it on each
+/// entry of `modelUsage` (`{ "<model>": { "contextWindow": 200000, ... } }`);
+/// also accept a top-level field for forward/backward compatibility.
+fn parse_context_window(value: &Value) -> Option<u64> {
+    let field = |obj: &Value| {
+        obj.get("contextWindow")
+            .or_else(|| obj.get("context_window"))
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0)
+    };
+    if let Some(window) = field(value) {
+        return Some(window);
+    }
+    value
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(|usage| usage.values().filter_map(field).max())
 }
 
 fn parse_usage(usage: Option<&Value>) -> Usage {
@@ -628,5 +649,19 @@ mod tests {
         assert_eq!(set_model["request"]["model"], "sonnet");
 
         assert!(serde_json::to_string(&allow).is_ok());
+    }
+
+    #[test]
+    fn result_parses_context_window_from_model_usage() {
+        let ev = parse_line(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","usage":{"input_tokens":12,"output_tokens":8},"modelUsage":{"claude-sonnet":{"inputTokens":12,"contextWindow":200000}}}"#,
+        );
+        match ev {
+            Event::Result(result) => {
+                assert_eq!(result.context_window, Some(200_000));
+                assert_eq!(result.usage.context_tokens(), Some(20));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

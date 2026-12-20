@@ -300,7 +300,19 @@ def main():
                 "total_cost_usd": 0.0012,
                 "num_turns": 1,
                 "duration_ms": 250,
-                "usage": {"input_tokens": 12, "output_tokens": 8},
+                "usage": {
+                    "input_tokens": 12000,
+                    "output_tokens": 500,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                },
+                "modelUsage": {
+                    model: {
+                        "inputTokens": 12000,
+                        "outputTokens": 500,
+                        "contextWindow": 200000,
+                    }
+                },
             }
         )
 
