@@ -170,9 +170,52 @@ fn assistant_view(slot: ItemSlot) -> impl IntoElement {
         )
 }
 
+/// One dot of the three-dot thinking wave: fades down and back up on a
+/// loop, each dot a beat after the previous one.
+fn thinking_dot_spec(index: usize) -> MotionSpec {
+    MotionSpec::new(
+        KeyframeTiming::new(1100.0)
+            .easing(Easing::EaseInOut)
+            .delay(index as f32 * 160.0)
+            .infinite(),
+    )
+    .values(MotionChannel::Opacity, [0.25, 1.0, 0.25])
+}
+
+/// A short fade for the thought text when the block is expanded.
+fn thinking_body_spec() -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(180.0).easing(Easing::EaseOut))
+        .values(MotionChannel::Opacity, [0.0, 1.0])
+}
+
 fn thinking_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
+    let streaming = computed(move || {
+        matches!(
+            data.get(),
+            ItemData::Thinking {
+                streaming: true,
+                ..
+            }
+        )
+    });
+    // Decorative dots and the expand fade; native animation values, so they
+    // run on the UI thread without rebuilding this row. `play` honors the
+    // system's reduce-motion setting.
+    let dots = [motion(), motion(), motion()];
+    let body = motion();
+    effect(move || {
+        if streaming.get() {
+            for (index, dot) in dots.iter().enumerate() {
+                dot.entering(thinking_dot_spec(index));
+            }
+        } else {
+            for dot in &dots {
+                dot.reset();
+            }
+        }
+    });
     view()
         .w_full()
         .py(px(2.0))
@@ -202,26 +245,51 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                         .text_color(move || theme().muted_foreground),
                 )
                 .child(
-                    text(move || match data.get() {
-                        ItemData::Thinking { streaming, .. } if streaming => "Thinking…".to_owned(),
-                        _ => "Thought process".to_owned(),
+                    text(move || {
+                        if streaming.get() {
+                            "Thinking"
+                        } else {
+                            "Thought process"
+                        }
                     })
                     .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground),
-                ),
+                )
+                .child(when(
+                    move || streaming.get(),
+                    move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(3.0))
+                            .children(dots.iter().map(|dot| {
+                                view()
+                                    .w(px(4.0))
+                                    .h(px(4.0))
+                                    .rounded(px(2.0))
+                                    .bg(move || theme().primary)
+                                    .bind_motion(dot)
+                            }))
+                    },
+                )),
         )
         .child(when(
             move || open.get(),
             move || {
-                view().pl(px(16.0)).pb(px(4.0)).child(
-                    text(move || match data.get() {
-                        ItemData::Thinking { text, .. } => text,
-                        _ => String::new(),
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || theme().muted_foreground)
-                    .select_text(),
-                )
+                body.entering(thinking_body_spec());
+                view()
+                    .pl(px(16.0))
+                    .pb(px(4.0))
+                    .bind_motion(&body)
+                    .child(
+                        text(move || match data.get() {
+                            ItemData::Thinking { text, .. } => text,
+                            _ => String::new(),
+                        })
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground)
+                        .select_text(),
+                    )
             },
         ))
 }
