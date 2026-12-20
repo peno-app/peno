@@ -75,6 +75,63 @@ fn parse_head(head: &str) -> Option<GitCheckout> {
     is_hash.then(|| GitCheckout::Detached(head.chars().take(7).collect()))
 }
 
+/// The GitHub owner (user or organization) of a workspace's `origin`
+/// remote, when it points at github.com.
+pub fn read_github_owner(dir: &Path) -> Option<String> {
+    let git_dir = find_git_dir(dir)?;
+    let config = fs::read_to_string(git_dir.join("config")).ok()?;
+    github_owner_from_config(&config)
+}
+
+fn github_owner_from_config(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for raw in config.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') {
+            in_origin = line.eq_ignore_ascii_case("[remote \"origin\"]");
+            continue;
+        }
+        if !in_origin {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("url") {
+            let value = value.trim().trim_matches('"');
+            if let Some(owner) = github_owner_from_url(value) {
+                return Some(owner);
+            }
+        }
+    }
+    None
+}
+
+/// Extract the owner from a GitHub remote URL (`https://`, `ssh://`,
+/// `git@github.com:owner/repo.git`, ...). Other hosts give `None`.
+pub fn github_owner_from_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let (host, path) = if let Some((_, rest)) = url.split_once("://") {
+        let (authority, path) = rest.split_once('/')?;
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        let host = host.split(':').next().unwrap_or(host);
+        (host, path)
+    } else {
+        let (authority, path) = url.split_once(':')?;
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        (host, path)
+    };
+    if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+        return None;
+    }
+    let owner = path.split('/').find(|segment| !segment.is_empty())?;
+    let valid = owner
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    valid.then(|| owner.to_owned())
+}
+
 fn find_git_dir(dir: &Path) -> Option<PathBuf> {
     let mut current = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     loop {
@@ -147,6 +204,21 @@ mod tests {
             Some(GitCheckout::Detached("0123456".to_owned()))
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_github_remote_owners() {
+        assert_eq!(github_owner_from_url("https://github.com/makecindy/cindy.git").as_deref(), Some("makecindy"));
+        assert_eq!(github_owner_from_url("git@github.com:acme/widgets.git").as_deref(), Some("acme"));
+        assert_eq!(github_owner_from_url("ssh://git@github.com/org/repo").as_deref(), Some("org"));
+        assert_eq!(github_owner_from_url("https://gitlab.com/org/repo.git"), None);
+        assert_eq!(github_owner_from_url("https://github.com/bad%20owner/repo"), None);
+        let config = r#"[remote "upstream"]
+    url = https://github.com/other/repo.git
+[remote "origin"]
+    url = git@github.com:my-org/my-repo.git
+"#;
+        assert_eq!(github_owner_from_config(config).as_deref(), Some("my-org"));
     }
 
     #[test]

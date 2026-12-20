@@ -18,6 +18,9 @@ nsh package --target macos   # package the app
 Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding agent, or
 `NSH_PI_BIN`), `codex` (Codex CLI, or `NSH_CODEX_BIN`) and `qodercli` (Qoder CLI, or
 `NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
+Each workspace has a configurable icon: a built-in icon, a locally uploaded image copied into the
+app data directory, or the GitHub repository/owner avatar discovered from its `origin` remote
+(also refreshable from the workspace icon picker).
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, a Model selector listing the current agent's models (switchable at any time,
 including mid-session), and a Thinking effort selector for agents that expose reasoning levels

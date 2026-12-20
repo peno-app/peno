@@ -34,6 +34,10 @@ pub struct PersistedWorkspace {
     /// Saved sessions for this workspace, most recently opened first.
     #[serde(default)]
     pub sessions: Vec<PersistedSession>,
+    /// Workspace icon: `"builtin:<id>"` or `"file:<path>"`; absent for the
+    /// default folder icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// One saved session. Old state files stored bare ids (Claude Code);
@@ -112,6 +116,7 @@ mod tests {
                     PersistedSession::new("claude", "s1"),
                     PersistedSession::new("pi", "s2"),
                 ],
+                icon: Some("builtin:rocket".into()),
             }],
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],
