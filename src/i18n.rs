@@ -37,15 +37,11 @@ impl LanguagePreference {
     }
 }
 
-/// A type used only to ask whether a reactive runtime is available.
-#[derive(Default)]
-struct RuntimeProbe;
-
 /// Whether the interface is showing Simplified Chinese.
 pub fn chinese() -> bool {
     // Model-only code paths (unit tests) run without an engine environment;
-    // they keep English, the default.
-    if nsh_core::element::try_global::<RuntimeProbe>().is_none() {
+    // they keep English, the default. `try_os` is a cheap probe for it.
+    if try_os().is_none() {
         return false;
     }
     locale().as_str().starts_with("zh")

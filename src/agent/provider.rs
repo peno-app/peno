@@ -238,6 +238,14 @@ pub trait Provider: Send + Sync {
     /// Session ids with saved history for `cwd`, most recent first.
     fn list_sessions(&self, cwd: &Path) -> Vec<String>;
 
+    /// Up to `limit` newest session ids for `cwd`; providers with expensive
+    /// session lists can stop early instead of collecting every match.
+    fn recent_sessions(&self, cwd: &Path, limit: usize) -> Vec<String> {
+        let mut sessions = self.list_sessions(cwd);
+        sessions.truncate(limit);
+        sessions
+    }
+
     /// Load saved history for `session_id`: a replayed reducer and timeline.
     /// `None` when there is no saved history.
     fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)>;

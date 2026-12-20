@@ -48,7 +48,10 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
             .on_scroll(move |event: &ScrollEvent| {
                 let distance =
                     event.content_size.height.0 - (event.offset.y.0 + event.size.height.0);
-                at_end.set(distance <= FOLLOW_THRESHOLD);
+                let next = distance <= FOLLOW_THRESHOLD;
+                if at_end.get_untracked() != next {
+                    at_end.set(next);
+                }
             })
             .empty(
                 view().w_full().pt(px(96.0)).flex_col().items_center().child(

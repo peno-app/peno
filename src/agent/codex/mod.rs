@@ -223,6 +223,10 @@ impl Provider for CodexProvider {
         history::list_sessions(cwd)
     }
 
+    fn recent_sessions(&self, cwd: &Path, limit: usize) -> Vec<String> {
+        history::list_sessions_limited(cwd, limit)
+    }
+
     fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
         history::load_session_history(cwd, session_id)
     }

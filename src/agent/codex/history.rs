@@ -82,9 +82,21 @@ fn read_session_meta(path: &Path) -> Option<SessionMeta> {
 
 /// List thread ids that have saved rollouts for `cwd`, newest first.
 pub fn list_sessions(cwd: &Path) -> Vec<String> {
+    list_sessions_limited(cwd, usize::MAX)
+}
+
+/// Up to `limit` session ids for `cwd`, newest rollouts first; stops reading
+/// headers as soon as enough matches are found.
+pub fn list_sessions_limited(cwd: &Path, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let wanted = cwd.to_string_lossy();
     let mut ids = Vec::new();
     for (_, path) in rollout_files() {
+        if ids.len() >= limit {
+            break;
+        }
         let Some(meta) = read_session_meta(&path) else {
             continue;
         };

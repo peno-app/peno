@@ -541,9 +541,8 @@ fn collect_recursive(root: &Path, dir: &Path, limit: usize, out: &mut Vec<String
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut children: Vec<_> = entries.filter_map(Result::ok).collect();
-    children.sort_by_key(|entry| entry.file_name());
-    for entry in children {
+    // The final list is sorted once; directory order does not matter here.
+    for entry in entries.filter_map(Result::ok) {
         if out.len() >= limit {
             return;
         }
@@ -570,7 +569,8 @@ fn collect_recursive(root: &Path, dir: &Path, limit: usize, out: &mut Vec<String
     }
 }
 
-/// Filter and rank workspace files for an `@` query.
+/// Filter and rank workspace files for an `@` query (case-insensitive on
+/// ASCII without lowercasing every path on every keystroke).
 pub fn filter_workspace_files(files: &[String], query: &str, limit: usize) -> Vec<String> {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
@@ -579,28 +579,47 @@ pub fn filter_workspace_files(files: &[String], query: &str, limit: usize) -> Ve
     let mut ranked: Vec<(u8, usize, &String)> = files
         .iter()
         .filter_map(|path| {
-            let lower = path.to_ascii_lowercase();
-            let base = lower.rsplit('/').next().unwrap_or(lower.as_str());
-            let score = if base == q {
+            let base = path.rsplit('/').next().unwrap_or(path);
+            let score = if base.eq_ignore_ascii_case(&q) {
                 0
-            } else if base.starts_with(&q) {
+            } else if starts_with_ascii_ci(base, &q) {
                 1
-            } else if base.contains(&q) {
+            } else if contains_ascii_ci(base, &q) {
                 2
-            } else if lower.contains(&q) {
+            } else if contains_ascii_ci(path, &q) {
                 3
             } else {
                 return None;
             };
-            Some((score, lower.len(), path))
+            Some((score, path.len(), path))
         })
         .collect();
-    ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)));
+    ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)));
     ranked
         .into_iter()
         .take(limit)
         .map(|(_, _, path)| path.clone())
         .collect()
+}
+
+fn starts_with_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    h.len() >= n.len()
+        && h[..n.len()]
+            .iter()
+            .zip(n)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+}
+
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    h.windows(n.len())
+        .any(|window| window.iter().zip(n).all(|(a, b)| a.to_ascii_lowercase() == *b))
 }
 
 pub fn mention_candidates(files: &[String], query: &str) -> Vec<String> {

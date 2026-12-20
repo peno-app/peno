@@ -268,6 +268,8 @@ pub(crate) struct SessionRuntime {
     /// Generation of the current process event loop; events from older processes are dropped.
     pub generation: u64,
     pub history_loaded: bool,
+    /// Whether a background history load is in flight.
+    history_loading: bool,
     /// Model selected before a process exists; applied right after spawn.
     pub pending_model: Option<ModelInfo>,
     /// User messages waiting for a session id before they can be sent (Codex).
@@ -405,8 +407,13 @@ impl Store {
                 next_generation: 1,
             }),
         };
-        set_color_scheme(theme.appearance());
-        apply_language(language);
+        // Defaults already follow the system; avoid extra startup actions.
+        if theme != ThemePreference::System {
+            set_color_scheme(theme.appearance());
+        }
+        if language != LanguagePreference::Auto {
+            apply_language(language);
+        }
         store.bootstrap(persisted);
         store
     }
@@ -520,9 +527,25 @@ impl Store {
         files
     }
 
-    /// Ranked `@file` mention candidates for the active workspace.
+    /// Ranked `@file` mention candidates for the active workspace. The cached
+    /// index is queried in place, without cloning every path on each keystroke.
     pub fn search_workspace_files(&self, workspace: WorkspaceModel, query: &str) -> Vec<String> {
-        composer::mention_candidates(&self.workspace_files(workspace), query)
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let indexed = self
+            .inner
+            .with(|i| i.file_index.borrow().contains_key(&path));
+        if !indexed {
+            let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+            self.inner
+                .with(|i| i.file_index.borrow_mut().insert(path.clone(), files));
+        }
+        self.inner.with(|i| {
+            i.file_index
+                .borrow()
+                .get(&path)
+                .map(|files| composer::mention_candidates(files, query))
+                .unwrap_or_default()
+        })
     }
 
     pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
@@ -775,11 +798,7 @@ impl Store {
                 // First open: include each provider's existing sessions for this directory.
                 let mut sessions: Vec<(ProviderKind, String)> = Vec::new();
                 for kind in provider::ALL_PROVIDERS {
-                    for id in provider::provider(*kind)
-                        .list_sessions(&path)
-                        .into_iter()
-                        .take(20)
-                    {
+                    for id in provider::provider(*kind).recent_sessions(&path, 20) {
                         sessions.push((*kind, id));
                     }
                 }
@@ -788,7 +807,6 @@ impl Store {
             }
         };
         self.activate_workspace(index, true);
-        self.save_state();
     }
 
     fn push_workspace(
@@ -840,17 +858,21 @@ impl Store {
             return;
         };
         self.active_workspace_signal().set(Some(index));
-        self.refresh_git_checkout(workspace);
+        // Bootstrap already read the checkout while building the workspace.
+        if save {
+            self.refresh_git_checkout(workspace);
+        }
         // Create a session when there is none.
         if workspace.sessions.with_untracked(Vec::is_empty) {
             let kind = self.default_new_provider();
             self.new_session_in(workspace, kind);
         }
-        self.select_session(workspace.active.get_untracked().or_else(|| {
+        let selected = workspace.active.get_untracked().or_else(|| {
             workspace
                 .sessions
                 .with_untracked(|list| list.first().map(|e| e.id))
-        }));
+        });
+        self.select_session_with_save(selected, false);
         if save {
             self.save_state();
         }
@@ -949,6 +971,7 @@ impl Store {
                     allowed_tools: HashSet::new(),
                     generation,
                     history_loaded,
+                    history_loading: false,
                     pending_model: None,
                     pending_texts: Vec::new(),
                     current_turn_id: None,
@@ -964,6 +987,10 @@ impl Store {
 
     /// Select a session: clear its attention flag and load history if needed.
     pub fn select_session(&self, session: Option<SessionId>) {
+        self.select_session_with_save(session, true);
+    }
+
+    fn select_session_with_save(&self, session: Option<SessionId>, save: bool) {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
@@ -987,7 +1014,9 @@ impl Store {
         if let Some(id) = workspace.active.get_untracked() {
             self.ensure_history_loaded(id);
         }
-        self.save_state();
+        if save {
+            self.save_state();
+        }
     }
 
     fn clear_attention(&self, model: SessionModel) {
@@ -996,22 +1025,22 @@ impl Store {
         }
     }
 
-    /// Load the session transcript into the timeline (only once).
+    /// Load the session transcript into the timeline (only once), reading and
+    /// parsing the transcript off the UI thread so startup and session
+    /// switches stay responsive.
     fn ensure_history_loaded(&self, id: SessionId) {
-        let Some((model, cwd, stored_id, needs_load, prov)) = self.inner.with(|i| {
-            let rt = i.runtime.get(&id)?;
+        let Some((cwd, stored_id, needs_load, prov)) = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&id)?;
             let stored_id = rt
                 .reducer
                 .session_id()
                 .map(str::to_owned)
                 .or_else(|| rt.model.meta.get_untracked().session_id.clone());
-            Some((
-                rt.model,
-                rt.cwd.clone(),
-                stored_id,
-                !rt.history_loaded,
-                rt.provider,
-            ))
+            let needs_load = !rt.history_loaded && !rt.history_loading;
+            if needs_load && stored_id.is_some() {
+                rt.history_loading = true;
+            }
+            Some((rt.cwd.clone(), stored_id, needs_load, rt.provider))
         }) else {
             return;
         };
@@ -1019,11 +1048,49 @@ impl Store {
             return;
         }
         let Some(stored_id) = stored_id else {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&id) {
+                    rt.history_loaded = true;
+                }
+            });
             return;
         };
-        let (replayed, items) = prov
-            .load_history(&cwd, &stored_id)
-            .unwrap_or_else(|| (Reducer::new(), Vec::new()));
+        let store = *self;
+        spawn(async move {
+            let cwd_for_load = cwd;
+            let id_for_load = stored_id.clone();
+            let handle = background(async move {
+                prov.load_history(&cwd_for_load, &id_for_load)
+            });
+            let loaded = handle.await.ok().flatten();
+            store.apply_loaded_history(id, stored_id, loaded);
+        });
+    }
+
+    /// Apply a transcript loaded on a background thread.
+    fn apply_loaded_history(
+        &self,
+        id: SessionId,
+        stored_id: String,
+        loaded: Option<(Reducer, Vec<Item>)>,
+    ) {
+        let exists = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&id) else {
+                return false;
+            };
+            rt.history_loading = false;
+            rt.history_loaded = true;
+            true
+        });
+        if !exists {
+            return;
+        }
+        let Some((replayed, items)) = loaded else {
+            return;
+        };
+        let Some(model) = self.session_model(id) else {
+            return;
+        };
         let slots: Vec<ItemSlot> = self.owner.run(|| {
             items
                 .into_iter()
@@ -1033,16 +1100,42 @@ impl Store {
                 })
                 .collect()
         });
-        let title = items_title(&slots, &stored_id);
-        self.inner.with(|i| {
-            if let Some(rt) = i.runtime.get_mut(&id) {
-                rt.reducer = replayed;
-                rt.reducer.set_session_id(stored_id.clone());
-                rt.history_loaded = true;
+        let history_title = items_title(&slots, &stored_id);
+        let default_title = session_title(&stored_id);
+        let meta = model.meta.get_untracked();
+        let has_items = model.items.with_untracked(|list| !list.is_empty());
+        if !has_items && meta.status == SessionStatus::Idle {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&id) {
+                    rt.reducer = replayed;
+                    rt.reducer.set_session_id(stored_id.clone());
+                }
+            });
+            model.items.set(slots);
+            if meta.title == default_title || meta.title.is_empty() {
+                model.meta.update(|m| m.title = history_title);
             }
-        });
-        model.items.set(slots);
-        model.meta.update(|meta| meta.title = title);
+        } else {
+            // A live message arrived while the transcript was loading: keep
+            // the live reducer state and put history before it.
+            model.items.update(|list| {
+                let mut combined = slots;
+                combined.extend(list.iter().copied());
+                *list = combined;
+            });
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&id) {
+                    rt.reducer.set_session_id(stored_id.clone());
+                }
+            });
+            if meta.title == default_title
+                || meta.title.is_empty()
+                || meta.title == "New Session"
+                || meta.title == "新建会话"
+            {
+                model.meta.update(|m| m.title = history_title);
+            }
+        }
     }
 
     /// Sidebar workspace header click: make that workspace current.
@@ -2601,11 +2694,12 @@ fn resolve_default_agent(
 }
 
 fn detect_agent_statuses(disabled: &HashSet<String>) -> Vec<AgentStatus> {
+    let paths = detect::search_paths();
     ALL_PROVIDERS
         .iter()
         .copied()
         .map(|kind| {
-            let path = detect::detected_path(kind);
+            let path = detect::resolve_program(&provider::provider(kind).program(), &paths);
             AgentStatus {
                 kind,
                 installed: path.is_some(),
