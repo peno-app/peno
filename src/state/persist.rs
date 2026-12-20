@@ -38,6 +38,16 @@ pub struct PersistedWorkspace {
     /// default folder icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Custom workspace name; absent when the folder name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whether the workspace's session list is collapsed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One saved session. Old state files stored bare ids (Claude Code);
@@ -117,6 +127,8 @@ mod tests {
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),
+                name: Some("Project".into()),
+                collapsed: true,
             }],
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],

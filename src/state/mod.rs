@@ -300,6 +300,10 @@ pub struct WorkspaceModel {
     pub git: Signal<Option<GitCheckout>>,
     /// Workspace icon (built-in, uploaded image, or discovered repository avatar).
     pub icon: Signal<WorkspaceIcon>,
+    /// Custom display name; `None` shows the folder name.
+    pub name: Signal<Option<SharedString>>,
+    /// Whether the workspace's session list is collapsed.
+    pub collapsed: Signal<bool>,
 }
 
 /// A message queued until the provider's session is ready.
@@ -511,7 +515,14 @@ impl Store {
                 })
                 .collect();
             let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
-            self.push_workspace(path, sessions, false, icon);
+            self.push_workspace(
+                path,
+                sessions,
+                false,
+                icon,
+                workspace.name,
+                workspace.collapsed,
+            );
         }
         if let Some(index) = persisted.active_workspace {
             let count = self.workspaces_signal().with_untracked(Vec::len);
@@ -862,7 +873,7 @@ impl Store {
                         sessions.push((*kind, id));
                     }
                 }
-                self.push_workspace(path, sessions, true, WorkspaceIcon::None);
+                self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false);
                 self.workspaces_signal().with_untracked(Vec::len) - 1
             }
         };
@@ -881,6 +892,8 @@ impl Store {
         session_ids: Vec<(ProviderKind, String)>,
         select: bool,
         icon: WorkspaceIcon,
+        name: Option<String>,
+        collapsed: bool,
     ) {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
@@ -894,15 +907,21 @@ impl Store {
             id
         });
         let checkout = git::read_checkout(&path);
-        let (path, sessions_signal, active, git_branch, icon) = self.owner.run(|| {
+        let name: Option<SharedString> = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .map(SharedString::from);
+        let (path, sessions_signal, active, git_branch, icon, name) = self.owner.run(|| {
             (
                 signal(path_text),
                 signal(sessions),
                 signal(first),
                 signal(checkout),
                 signal(icon),
+                signal(name),
             )
         });
+        let collapsed = self.owner.run(|| signal(collapsed));
         let workspace = WorkspaceModel {
             id,
             path,
@@ -910,6 +929,8 @@ impl Store {
             active,
             git: git_branch,
             icon,
+            name,
+            collapsed,
         };
         self.workspaces_signal().update(|list| list.push(workspace));
         if select {
@@ -1299,6 +1320,47 @@ impl Store {
 
     pub fn clear_workspace_icon(&self, id: WorkspaceId) {
         self.set_workspace_icon(id, WorkspaceIcon::None);
+    }
+
+    // --- Workspace menu actions -------------------------------------------
+
+    /// Rename a workspace; an empty or whitespace-only name resets it to the
+    /// folder name. Persisted in `state.json`.
+    pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        let next: Option<SharedString> = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .map(SharedString::from);
+        if workspace.name.with_untracked(|current| current == &next) {
+            return;
+        }
+        workspace.name.set(next);
+        self.save_state();
+    }
+
+    /// Collapse or expand a workspace's session list; persisted in `state.json`.
+    pub fn set_workspace_collapsed(&self, id: WorkspaceId, collapsed: bool) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        if workspace.collapsed.get_untracked() == collapsed {
+            return;
+        }
+        workspace.collapsed.set(collapsed);
+        self.save_state();
+    }
+
+    /// Collapse or expand every workspace's session list; persisted in `state.json`.
+    pub fn set_all_workspaces_collapsed(&self, collapsed: bool) {
+        self.workspaces_signal().with_untracked(|list| {
+            for workspace in list {
+                workspace.collapsed.set(collapsed);
+            }
+        });
+        self.save_state();
     }
 
     fn workspace_icons_dir(&self) -> PathBuf {
@@ -2914,6 +2976,10 @@ impl Store {
                             path: workspace.path.with_untracked(|p| p.to_string()),
                             sessions,
                             icon: workspace.icon.with_untracked(|icon| icon.to_persisted()),
+                            name: workspace
+                                .name
+                                .with_untracked(|name| name.as_ref().map(|name| name.to_string())),
+                            collapsed: workspace.collapsed.with_untracked(|collapsed| *collapsed),
                         }
                     })
                     .collect()
