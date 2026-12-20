@@ -26,7 +26,9 @@ saved in `state.json`). Each workspace row also has a `⋯` More button that ope
 (rename the workspace, open its settings/icon picker, collapse or expand its sessions, or
 collapse/expand all workspaces); custom names are saved in `state.json`. Collapsed workspace rows
 show an attention/running badge when any session needs approval or is working, and each session row
-has a `⋯` actions menu (copy session ID when saved, delete session).
+has a `⋯` actions menu (rename the session inline, copy session ID when saved, delete session).
+Session rows show relative last-activity time; custom session titles and timestamps are saved in
+`state.json`.
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, a Model selector listing the current agent's models (switchable at any time,
 including mid-session), and a Thinking effort selector for agents that expose reasoning levels

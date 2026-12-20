@@ -56,7 +56,16 @@ fn is_false(value: &bool) -> bool {
 #[serde(untagged)]
 pub enum PersistedSession {
     Legacy(String),
-    Detailed { provider: Option<String>, id: String },
+    Detailed {
+        provider: Option<String>,
+        id: String,
+        /// Custom session title; absent when the provider-derived title is used.
+        #[serde(default)]
+        title: Option<String>,
+        /// Last activity time (Unix milliseconds); 0 when unknown.
+        #[serde(default)]
+        updated_at: u64,
+    },
 }
 
 impl PersistedSession {
@@ -64,6 +73,45 @@ impl PersistedSession {
         PersistedSession::Detailed {
             provider: Some(provider.to_owned()),
             id: id.into(),
+            title: None,
+            updated_at: 0,
+        }
+    }
+
+    /// The title the user gave this session, if any.
+    pub fn with_title(mut self, title: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            title: current, ..
+        } = &mut self
+        {
+            *current = title;
+        }
+        self
+    }
+
+    /// The custom title the user gave this session, if any.
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { title, .. } => title.as_deref(),
+        }
+    }
+
+    pub fn with_updated_at(mut self, updated_at: u64) -> Self {
+        if let PersistedSession::Detailed {
+            updated_at: current,
+            ..
+        } = &mut self
+        {
+            *current = updated_at;
+        }
+        self
+    }
+
+    pub fn updated_at(&self) -> u64 {
+        match self {
+            PersistedSession::Legacy(_) => 0,
+            PersistedSession::Detailed { updated_at, .. } => *updated_at,
         }
     }
 
@@ -123,7 +171,9 @@ mod tests {
             workspaces: vec![PersistedWorkspace {
                 path: "/example/project".into(),
                 sessions: vec![
-                    PersistedSession::new("claude", "s1"),
+                    PersistedSession::new("claude", "s1")
+                        .with_title(Some("Chat".into()))
+                        .with_updated_at(1234),
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),

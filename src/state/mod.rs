@@ -133,6 +133,8 @@ pub struct SessionMeta {
     pub context_tokens: Option<u64>,
     /// Context window of the current model, when known.
     pub context_window: Option<u64>,
+    /// Last activity time (Unix milliseconds) for the sidebar's relative time.
+    pub updated_at: u64,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -214,6 +216,8 @@ pub struct SessionModel {
     pub stats: Signal<SessionStats>,
     /// Reasoning/thinking effort choices and the active selection.
     pub effort: Signal<EffortState>,
+    /// Custom title set from the sidebar; `None` uses the provider-derived title.
+    pub custom_title: Signal<Option<SharedString>>,
 }
 
 impl PartialEq for SessionModel {
@@ -502,7 +506,7 @@ impl Store {
             if !path.is_dir() {
                 continue;
             }
-            let sessions: Vec<(ProviderKind, String)> = workspace
+            let sessions: Vec<(ProviderKind, String, Option<String>, u64)> = workspace
                 .sessions
                 .into_iter()
                 .filter(|session| !session.is_empty())
@@ -511,7 +515,12 @@ impl Store {
                         .provider_name()
                         .and_then(ProviderKind::from_name)
                         .unwrap_or(DEFAULT_PROVIDER);
-                    (kind, session.id().to_owned())
+                    (
+                        kind,
+                        session.id().to_owned(),
+                        session.title().map(str::to_owned),
+                        session.updated_at(),
+                    )
                 })
                 .collect();
             let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
@@ -867,10 +876,10 @@ impl Store {
             Some(index) => index,
             None => {
                 // First open: include each provider's existing sessions for this directory.
-                let mut sessions: Vec<(ProviderKind, String)> = Vec::new();
+                let mut sessions: Vec<(ProviderKind, String, Option<String>, u64)> = Vec::new();
                 for kind in provider::ALL_PROVIDERS {
                     for id in provider::provider(*kind).recent_sessions(&path, 20) {
-                        sessions.push((*kind, id));
+                        sessions.push((*kind, id, None, 0));
                     }
                 }
                 self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false);
@@ -889,7 +898,7 @@ impl Store {
     fn push_workspace(
         &self,
         path: PathBuf,
-        session_ids: Vec<(ProviderKind, String)>,
+        session_ids: Vec<(ProviderKind, String, Option<String>, u64)>,
         select: bool,
         icon: WorkspaceIcon,
         name: Option<String>,
@@ -898,7 +907,16 @@ impl Store {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
-            .map(|(kind, stored_id)| self.create_session_entry(&path, Some(stored_id), false, kind))
+            .map(|(kind, stored_id, title, updated_at)| {
+                self.create_session_entry(
+                    &path,
+                    Some(stored_id),
+                    false,
+                    kind,
+                    title,
+                    updated_at,
+                )
+            })
             .collect();
         let first = sessions.first().map(|entry| entry.id);
         let id = self.inner.with(|i| {
@@ -997,7 +1015,14 @@ impl Store {
 
     fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let entry = self.create_session_entry(&cwd, None, true, kind);
+        let entry = self.create_session_entry(
+            &cwd,
+            None,
+            true,
+            kind,
+            None,
+            now_unix_millis(),
+        );
         workspace.sessions.update(|list| list.push(entry));
         entry
     }
@@ -1008,6 +1033,8 @@ impl Store {
         session_id: Option<String>,
         history_loaded: bool,
         kind: ProviderKind,
+        custom_title: Option<String>,
+        updated_at: u64,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -1016,10 +1043,18 @@ impl Store {
             i.next_generation += 1;
             (id, generation)
         });
-        let title = match &session_id {
+        let default_title = match &session_id {
             Some(stored_id) => session_title(stored_id),
             None => tr("New Session", "新建会话"),
         };
+        let custom_title: Option<SharedString> = custom_title
+            .map(|title| title.trim().to_owned())
+            .filter(|title| !title.is_empty())
+            .map(SharedString::from);
+        let title = custom_title
+            .as_ref()
+            .map(|title| title.to_string())
+            .unwrap_or(default_title);
         let started = session_id.is_some();
         let default_effort = provider::provider(kind).default_effort_state();
         let model = self.owner.run(|| SessionModel {
@@ -1034,6 +1069,7 @@ impl Store {
                 cost_usd: None,
                 context_tokens: None,
                 context_window: None,
+                updated_at,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -1044,6 +1080,7 @@ impl Store {
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
             effort: signal(default_effort),
+            custom_title: signal(custom_title),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -1202,7 +1239,9 @@ impl Store {
                 }
             });
             model.items.set(slots);
-            if meta.title == default_title || meta.title.is_empty() {
+            if model.custom_title.with_untracked(|title| title.is_none())
+                && (meta.title == default_title || meta.title.is_empty())
+            {
                 model.meta.update(|m| m.title = history_title);
             }
         } else {
@@ -1218,10 +1257,11 @@ impl Store {
                     rt.reducer.set_session_id(stored_id.clone());
                 }
             });
-            if meta.title == default_title
-                || meta.title.is_empty()
-                || meta.title == "New Session"
-                || meta.title == "新建会话"
+            if model.custom_title.with_untracked(|title| title.is_none())
+                && (meta.title == default_title
+                    || meta.title.is_empty()
+                    || meta.title == "New Session"
+                    || meta.title == "新建会话")
             {
                 model.meta.update(|m| m.title = history_title);
             }
@@ -1338,6 +1378,33 @@ impl Store {
             return;
         }
         workspace.name.set(next);
+        self.save_state();
+    }
+
+    /// Rename a session from the sidebar; the custom title is persisted in
+    /// `state.json` and kept across history reloads.
+    pub fn rename_session(&self, workspace: WorkspaceModel, id: SessionId, title: String) {
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        let Some(entry) = workspace
+            .sessions
+            .with_untracked(|list| list.iter().copied().find(|entry| entry.id == id))
+        else {
+            return;
+        };
+        let unchanged = entry.model.custom_title.with_untracked(|current| {
+            current.as_ref().map(|current| current.to_string()).as_deref() == Some(title.as_str())
+        });
+        if unchanged {
+            return;
+        }
+        entry.model.custom_title.set(Some(title.clone().into()));
+        entry.model.meta.update(|meta| {
+            meta.title = title;
+            meta.updated_at = now_unix_millis();
+        });
         self.save_state();
     }
 
@@ -1722,7 +1789,14 @@ impl Store {
         if let Some(changes) = changes {
             self.apply_changes(model, changes);
         }
-        if meta.title == "New Session" || meta.title == "新建会话" || meta.title.is_empty() {
+        model
+            .meta
+            .update(|meta| meta.updated_at = now_unix_millis());
+        if model.custom_title.with_untracked(|title| title.is_none())
+            && (meta.title == "New Session"
+                || meta.title == "新建会话"
+                || meta.title.is_empty())
+        {
             let title = if text.is_empty() {
                 attachments
                     .first()
@@ -2634,6 +2708,7 @@ impl Store {
             });
             model.meta.update(|m| {
                 m.status = SessionStatus::Idle;
+                m.updated_at = now_unix_millis();
                 if let Some(cost) = cost {
                     m.cost_usd = Some(cost);
                 }
@@ -2967,6 +3042,14 @@ impl Store {
                                                 meta.provider.as_str(),
                                                 id,
                                             )
+                                            .with_title(entry.model.custom_title.with_untracked(
+                                                |title| {
+                                                    title
+                                                        .as_ref()
+                                                        .map(|title| title.to_string())
+                                                },
+                                            ))
+                                            .with_updated_at(meta.updated_at)
                                         })
                                     })
                                 })
@@ -3022,6 +3105,14 @@ impl Store {
 }
 
 // --- Free helper functions ----------------------------------------------
+
+/// Current Unix time in milliseconds.
+fn now_unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 fn resolve_default_agent(
     available: Vec<ProviderKind>,

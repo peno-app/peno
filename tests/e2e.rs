@@ -1810,3 +1810,62 @@ fn sidebar_search_collapse_all_and_session_menu() {
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn session_rename_from_menu_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-session-rename-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        // Send a turn so the session remembers its provider session id.
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+
+        app.press("id:session-more-1").unwrap();
+        app.wait_for("Rename session").unwrap();
+        app.press("Rename session").unwrap();
+        app.clear("id:session-rename-input-1").unwrap();
+        app.type_text("id:session-rename-input-1", "My Chat").unwrap();
+        app.press("id:session-rename-save-1").unwrap();
+        app.wait_for("My Chat").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        assert!(state.contains("\"title\": \"My Chat\""), "title saved: {state}");
+    }
+    {
+        let mut app = start();
+        app.wait_for("My Chat").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

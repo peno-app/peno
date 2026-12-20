@@ -1431,6 +1431,8 @@ fn session_row(
     let selected = move || workspace.active.get() == Some(entry.id);
     let menu_open = signal(false);
     let more_ref = element_ref();
+    let renaming = signal(false);
+    let rename_draft = signal(String::new());
     let spinning = computed(move || {
         !model.attention.get()
             && matches!(model.meta.get().status, SessionStatus::Running)
@@ -1483,102 +1485,265 @@ fn session_row(
         })
         .hover(|s| s.bg(move || theme().sidebar_accent.opacity(0.7)))
         .transition_colors()
-        .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || store.select_in_workspace(workspace, entry.id))
-        .child(
-            view().bind_motion(&spin).child(
-                text(move || {
-                    let meta = model.meta.get();
-                    if model.attention.get() {
-                        "●"
-                    } else {
-                        match meta.status {
-                            SessionStatus::Running => "◐",
-                            SessionStatus::WaitingPermission => "●",
-                            SessionStatus::Idle => "○",
-                        }
-                    }
-                })
-                .text_size(px(11.0))
-                .text_color(move || {
-                    let meta = model.meta.get();
-                    if model.attention.get() {
-                        theme().primary
-                    } else {
-                        match meta.status {
-                            SessionStatus::Running => theme().primary,
-                            SessionStatus::WaitingPermission => theme().destructive,
-                            SessionStatus::Idle => theme().muted_foreground,
-                        }
-                    }
-                }),
-            ),
-        )
-        .child(
-            text(move || model.meta.with(|meta| meta.title.clone()))
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(move || {
-                    if selected() {
-                        theme().sidebar_foreground
-                    } else {
-                        theme().sidebar_foreground.opacity(0.82)
-                    }
-                })
-                .truncate(),
-        )
-        .child(
+        .on_press(move || {
+            if !renaming.get_untracked() {
+                store.select_in_workspace(workspace, entry.id);
+            }
+        })
+        .child(when(move || renaming.get(), move || {
+            session_rename_editor(store, workspace, entry, renaming, rename_draft)
+        }))
+        .child(when(move || !renaming.get(), move || {
             view()
-                .test_id(&format!("session-more-{}", entry.id))
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || {
-                    format!(
-                        "{} {}",
-                        tr("Session actions for", "会话操作："),
-                        model.meta.with(|meta| meta.title.clone())
-                    )
-                })
-                .accessibility_state(move || AccessibilityState {
-                    expanded: Some(menu_open.get()),
-                    has_popup: true,
-                    ..AccessibilityState::default()
-                })
-                .element_ref(&more_ref)
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(4.0))
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .transition_opacity()
-                .bg(move || {
-                    if menu_open.get() {
-                        theme().muted
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .active(|s| s.opacity(0.5))
-                .hover(|s| s.bg(move || theme().muted))
-                .cursor_pointer()
-                .on_press(move || {
-                    let next = !menu_open.get_untracked();
-                    menu_open.set(next);
-                })
+                .gap(px(7.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    view().bind_motion(&spin).child(
+                        text(move || {
+                            let meta = model.meta.get();
+                            if model.attention.get() {
+                                "●"
+                            } else {
+                                match meta.status {
+                                    SessionStatus::Running => "◐",
+                                    SessionStatus::WaitingPermission => "●",
+                                    SessionStatus::Idle => "○",
+                                }
+                            }
+                        })
+                        .text_size(px(11.0))
+                        .text_color(move || {
+                            let meta = model.meta.get();
+                            if model.attention.get() {
+                                theme().primary
+                            } else {
+                                match meta.status {
+                                    SessionStatus::Running => theme().primary,
+                                    SessionStatus::WaitingPermission => theme().destructive,
+                                    SessionStatus::Idle => theme().muted_foreground,
+                                }
+                            }
+                        }),
+                    ),
+                )
+                .child(
+                    text(move || model.meta.with(|meta| meta.title.clone()))
+                        .flex_1()
+                        .text_size(px(12.5))
+                        .text_color(move || {
+                            if selected() {
+                                theme().sidebar_foreground
+                            } else {
+                                theme().sidebar_foreground.opacity(0.82)
+                            }
+                        })
+                        .truncate(),
+                )
+                .child(
+                    text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
+                        .flex_none()
+                        .text_size(px(9.5))
+                        .text_color(move || theme().muted_foreground),
+                )
                 .child(
                     view()
-                        .text_color(move || theme().muted_foreground)
-                        .child(icon_sized(MORE_ICON, 13.0)),
-                ),
+                        .test_id(&format!("session-more-{}", entry.id))
+                        .accessible(true)
+                        .role(AccessibilityRole::Button)
+                        .label(move || {
+                            format!(
+                                "{} {}",
+                                tr("Session actions for", "会话操作："),
+                                model.meta.with(|meta| meta.title.clone())
+                            )
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            expanded: Some(menu_open.get()),
+                            has_popup: true,
+                            ..AccessibilityState::default()
+                        })
+                        .element_ref(&more_ref)
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .rounded(px(4.0))
+                        .items_center()
+                        .justify_center()
+                        .opacity(0.0)
+                        .group_hover(|s| s.opacity(1.0))
+                        .group_focus_within(|s| s.opacity(1.0))
+                        .transition_opacity()
+                        .bg(move || {
+                            if menu_open.get() {
+                                theme().muted
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            }
+                        })
+                        .active(|s| s.opacity(0.5))
+                        .hover(|s| s.bg(move || theme().muted))
+                        .cursor_pointer()
+                        .on_press(move || {
+                            let next = !menu_open.get_untracked();
+                            menu_open.set(next);
+                        })
+                        .child(
+                            view()
+                                .text_color(move || theme().muted_foreground)
+                                .child(icon_sized(MORE_ICON, 13.0)),
+                        ),
+                )
+                .child(when(
+                    move || menu_open.get(),
+                    move || {
+                        session_menu(
+                            store,
+                            workspace,
+                            entry,
+                            menu_open,
+                            more_ref,
+                            renaming,
+                            rename_draft,
+                        )
+                    },
+                ))
+        }))
+}
+
+fn format_relative_time(timestamp_ms: u64) -> String {
+    if timestamp_ms == 0 {
+        return String::new();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    if now <= timestamp_ms {
+        return tr("now", "刚刚").to_string();
+    }
+    let seconds = (now - timestamp_ms) / 1000;
+    if seconds < 60 {
+        tr("now", "刚刚").to_string()
+    } else if seconds < 3600 {
+        format!("{}m", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{}h", seconds / 3600)
+    } else {
+        format!("{}d", seconds / 86_400)
+    }
+}
+
+fn session_rename_editor(
+    store: Store,
+    workspace: WorkspaceModel,
+    entry: SessionEntry,
+    renaming: Signal<bool>,
+    draft: Signal<String>,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            input()
+                .test_id(&format!("session-rename-input-{}", entry.id))
+                .accessible(true)
+                .role(AccessibilityRole::Textbox)
+                .label(move || tr("Session name", "会话名称"))
+                .value(move || draft.get())
+                .auto_focus(true)
+                .select_text_on_focus(true)
+                .max_length(80u32)
+                .auto_capitalize(AutoCapitalize::None)
+                .auto_correct(false)
+                .text_size(px(12.0))
+                .text_color(move || theme().foreground)
+                .bg(move || theme().background)
+                .flex_1()
+                .min_w(px(0.0))
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(move || theme().primary)
+                .on_change(move |text: &str| draft.set(text.to_owned()))
+                .on_submit(move |text: &str| {
+                    store.rename_session(workspace, entry.id, text.to_owned());
+                    renaming.set(false);
+                })
+                .on_key_press(move |key: &str| {
+                    if key == "Escape" {
+                        renaming.set(false);
+                    }
+                }),
         )
-        .child(when(
-            move || menu_open.get(),
-            move || session_menu(store, workspace, entry, menu_open, more_ref),
+        .child(session_rename_button(
+            format!("session-rename-save-{}", entry.id),
+            "Save session name",
+            "保存会话名称",
+            "✓",
+            true,
+            move || {
+                store.rename_session(workspace, entry.id, draft.get_untracked());
+                renaming.set(false);
+            },
         ))
+        .child(session_rename_button(
+            format!("session-rename-cancel-{}", entry.id),
+            "Cancel renaming",
+            "取消重命名",
+            "×",
+            false,
+            move || renaming.set(false),
+        ))
+}
+
+fn session_rename_button(
+    test_id: String,
+    label_en: &'static str,
+    label_zh: &'static str,
+    glyph: &'static str,
+    primary: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .test_id(&test_id)
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || tr(label_en, label_zh))
+        .w(px(20.0))
+        .h(px(20.0))
+        .rounded(px(5.0))
+        .items_center()
+        .justify_center()
+        .bg(move || {
+            if primary {
+                theme().primary
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.opacity(0.85))
+        .transition_colors()
+        .active(|s| s.opacity(0.6))
+        .cursor_pointer()
+        .on_press(move || on_press())
+        .child(
+            text(glyph)
+                .text_size(px(12.0))
+                .text_color(move || {
+                    if primary {
+                        theme().primary_foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
 }
 
 fn session_menu(
@@ -1587,6 +1752,8 @@ fn session_menu(
     entry: SessionEntry,
     menu_open: Signal<bool>,
     more_ref: ElementRef,
+    renaming: Signal<bool>,
+    rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let model = entry.model;
     let has_id = model.meta.with(|meta| meta.session_id.is_some());
@@ -1610,6 +1777,17 @@ fn session_menu(
                 .shadow_lg()
                 .flex_col()
                 .gap(px(1.0))
+                .child(session_menu_item(
+                    format!("session-menu-rename-{}", entry.id),
+                    "Rename session",
+                    "重命名会话",
+                    false,
+                    move || {
+                        menu_open.set(false);
+                        rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
+                        renaming.set(true);
+                    },
+                ))
                 .child(when(has_id, move || {
                     session_menu_item(
                         format!("session-menu-copy-id-{}", entry.id),
@@ -1618,7 +1796,8 @@ fn session_menu(
                         false,
                         move || {
                             menu_open.set(false);
-                            if let Some(id) = model.meta.with_untracked(|meta| meta.session_id.clone())
+                            if let Some(id) =
+                                model.meta.with_untracked(|meta| meta.session_id.clone())
                             {
                                 let _ = set_clipboard_text(id);
                             }
