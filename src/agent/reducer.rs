@@ -342,8 +342,10 @@ impl Reducer {
                 name,
                 input,
             } => self.tool_call(tool_use_id, name, input),
+            AgentEvent::TurnStarted { .. } => Vec::new(),
             AgentEvent::PermissionRequest {
                 request_id,
+                raw_id: _,
                 tool_name,
                 input,
                 description: _,

@@ -17,10 +17,11 @@ use super::reducer::{Item, Reducer};
 pub enum ProviderKind {
     Claude,
     Pi,
+    Codex,
 }
 
 /// Every provider the app knows about.
-pub const ALL_PROVIDERS: &[ProviderKind] = &[ProviderKind::Claude, ProviderKind::Pi];
+pub const ALL_PROVIDERS: &[ProviderKind] = &[ProviderKind::Claude, ProviderKind::Pi, ProviderKind::Codex];
 
 /// The provider used for new sessions unless the user picks another.
 pub const DEFAULT_PROVIDER: ProviderKind = ProviderKind::Claude;
@@ -30,6 +31,7 @@ impl ProviderKind {
         match self {
             ProviderKind::Claude => "claude",
             ProviderKind::Pi => "pi",
+            ProviderKind::Codex => "codex",
         }
     }
 
@@ -37,6 +39,7 @@ impl ProviderKind {
         match self {
             ProviderKind::Claude => "Claude Code",
             ProviderKind::Pi => "Pi",
+            ProviderKind::Codex => "Codex",
         }
     }
 
@@ -69,31 +72,51 @@ pub trait Provider: Send + Sync {
     /// A fresh stdout line decoder for one session.
     fn adapter(&self) -> Box<dyn SessionAdapter>;
 
-    /// Lines to send right after spawning (e.g. a state handshake). Empty by default.
-    fn initial_lines(&self) -> Vec<String> {
+    /// Lines to send right after spawning (handshake, thread creation, ...).
+    fn initial_lines(&self, cwd: &Path, resume: Option<&str>, model: Option<&ModelInfo>) -> Vec<String> {
+        let _ = (cwd, resume, model);
         Vec::new()
     }
 
-    /// Wire line (without trailing newline) for a user message.
-    fn user_message_line(&self, text: &str) -> String;
+    /// Wire line (without trailing newline) starting a turn with a user message.
+    /// `None` when the provider is not ready yet (e.g. its session id has not
+    /// arrived); the caller queues the text and retries once it is known.
+    fn user_message_line(
+        &self,
+        text: &str,
+        session_id: Option<&str>,
+        model: Option<&ModelInfo>,
+    ) -> Option<String>;
 
-    /// Wire line allowing a tool call once. `None` when the provider has no
+    /// Wire line allowing a tool call once. `raw_id` is the provider's original
+    /// JSON-RPC id when it uses one (Codex). `None` when the provider has no
     /// interactive permission protocol.
-    fn allow_line(&self, request_id: &str, input: &Value) -> Option<String>;
+    fn allow_line(
+        &self,
+        request_id: &str,
+        raw_id: Option<&Value>,
+        input: &Value,
+    ) -> Option<String>;
 
-    /// Wire line denying a tool call with a message for the model. `None` when
-    /// the provider has no interactive permission protocol.
-    fn deny_line(&self, request_id: &str, message: &str) -> Option<String>;
+    /// Wire line denying a tool call with a message for the model.
+    fn deny_line(
+        &self,
+        request_id: &str,
+        raw_id: Option<&Value>,
+        message: &str,
+    ) -> Option<String>;
 
     /// Wire line asking to interrupt the current turn.
-    fn interrupt_line(&self) -> String;
+    fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String>;
 
     /// Wire line asking for the provider's model catalog. The adapter answers
     /// with [`AgentEvent::ModelsListed`].
     fn models_request_line(&self) -> String;
 
-    /// Wire line switching the session's model.
-    fn set_model_line(&self, model: &ModelInfo) -> String;
+    /// Wire line switching the session's model, when the provider has a live
+    /// switch command. `None` when the model is carried by the next turn
+    /// instead (Codex).
+    fn set_model_line(&self, model: &ModelInfo) -> Option<String>;
 
     /// Session ids with saved history for `cwd`, most recent first.
     fn list_sessions(&self, cwd: &Path) -> Vec<String>;
@@ -108,5 +131,6 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
     match kind {
         ProviderKind::Claude => &super::claude::INSTANCE,
         ProviderKind::Pi => &super::pi::INSTANCE,
+        ProviderKind::Codex => &super::codex::INSTANCE,
     }
 }

@@ -232,6 +232,7 @@ fn agent_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
                 .test_id(match kind {
                     ProviderKind::Claude => "agent-option-claude",
                     ProviderKind::Pi => "agent-option-pi",
+                    ProviderKind::Codex => "agent-option-codex",
                 })
                 .w_full()
                 .flex_row()

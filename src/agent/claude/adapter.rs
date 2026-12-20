@@ -246,6 +246,7 @@ impl ClaudeAdapter {
         } = request;
         AgentEvent::PermissionRequest {
             request_id,
+            raw_id: None,
             tool_name,
             input,
             description,

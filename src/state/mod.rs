@@ -102,6 +102,8 @@ impl PartialEq for ItemSlot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingPermission {
     pub request_id: String,
+    /// Raw JSON-RPC id for providers that need it echoed back (Codex).
+    pub raw_id: Option<Value>,
     pub tool_name: String,
     pub summary: String,
     pub input: Value,
@@ -168,6 +170,10 @@ pub(crate) struct SessionRuntime {
     pub history_loaded: bool,
     /// Model selected before a process exists; applied right after spawn.
     pub pending_model: Option<ModelInfo>,
+    /// User messages waiting for a session id before they can be sent (Codex).
+    pub pending_texts: Vec<String>,
+    /// Current turn id when the provider addresses interrupts by turn (Codex).
+    pub current_turn_id: Option<String>,
 }
 
 pub(crate) struct StoreInner {
@@ -484,6 +490,8 @@ impl Store {
                     generation,
                     history_loaded,
                     pending_model: None,
+                    pending_texts: Vec::new(),
+                    current_turn_id: None,
                 },
             );
         });
@@ -689,13 +697,24 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return false;
             };
-            match &rt.process {
-                Some(process) => {
-                    process.send_line(rt.provider.user_message_line(text));
-                    true
-                }
-                None => false,
+            let Some(process) = rt.process.clone() else {
+                return false;
+            };
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let model_choice = rt.model.meta.get_untracked().model;
+            match rt
+                .provider
+                .user_message_line(text, stored_id.as_deref(), model_choice.as_ref())
+            {
+                Some(line) => process.send_line(line),
+                // Not ready yet (no session id): queue and send once known.
+                None => rt.pending_texts.push(text.to_owned()),
             }
+            true
         });
         if sent {
             model.meta.update(|m| {
@@ -753,13 +772,16 @@ impl Store {
                 provider,
             } => (cwd, resume, generation, provider),
         };
+        let model_choice = self
+            .session_model(session_id)
+            .and_then(|session| session.meta.get_untracked().model);
         let (handle, events) = spawn_process(
             prov.program(),
             prov.launch_args(resume.as_deref()),
-            cwd,
+            cwd.clone(),
             prov.adapter(),
         );
-        for line in prov.initial_lines() {
+        for line in prov.initial_lines(&cwd, resume.as_deref(), model_choice.as_ref()) {
             handle.send_line(line);
         }
         // A model picked before the process existed takes effect right away.
@@ -769,7 +791,9 @@ impl Store {
                 .and_then(|rt| rt.pending_model.take())
         });
         if let Some(model) = pending {
-            handle.send_line(prov.set_model_line(&model));
+            if let Some(line) = prov.set_model_line(&model) {
+                handle.send_line(line);
+            }
         }
         let stored = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
@@ -809,16 +833,29 @@ impl Store {
         // Deny any pending approval first to unblock the CLI, then interrupt.
         let changes = self.inner.with(|i| {
             let rt = i.runtime.get_mut(&session_id)?;
-            if let Some(process) = &rt.process {
+            let thread_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let turn_id = rt.current_turn_id.clone();
+            let process = rt.process.clone();
+            if let Some(process) = process {
                 if let Some(pending) = &pending {
-                    if let Some(line) = rt
-                        .provider
-                        .deny_line(&pending.request_id, "The user stopped this turn.")
-                    {
+                    if let Some(line) = rt.provider.deny_line(
+                        &pending.request_id,
+                        pending.raw_id.as_ref(),
+                        "The user stopped this turn.",
+                    ) {
                         process.send_line(line);
                     }
                 }
-                process.send_line(rt.provider.interrupt_line());
+                if let Some(line) = rt
+                    .provider
+                    .interrupt_line(thread_id.as_deref(), turn_id.as_deref())
+                {
+                    process.send_line(line);
+                }
             }
             Some(rt.reducer.stop())
         });
@@ -846,10 +883,17 @@ impl Store {
             }
             if let Some(process) = &rt.process {
                 let line = if allow {
-                    rt.provider.allow_line(&pending.request_id, &pending.input)
+                    rt.provider.allow_line(
+                        &pending.request_id,
+                        pending.raw_id.as_ref(),
+                        &pending.input,
+                    )
                 } else {
-                    rt.provider
-                        .deny_line(&pending.request_id, "The user declined this action.")
+                    rt.provider.deny_line(
+                        &pending.request_id,
+                        pending.raw_id.as_ref(),
+                        "The user declined this action.",
+                    )
                 };
                 if let Some(line) = line {
                     process.send_line(line);
@@ -889,6 +933,8 @@ impl Store {
             rt.reducer = Reducer::new();
             rt.allowed_tools.clear();
             rt.pending_model = None;
+            rt.pending_texts.clear();
+            rt.current_turn_id = None;
             rt.generation = generation;
             true
         });
@@ -935,8 +981,10 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return;
             };
-            if let Some(process) = &rt.process {
-                process.send_line(rt.provider.set_model_line(&chosen));
+            if let Some(process) = rt.process.clone() {
+                if let Some(line) = rt.provider.set_model_line(&chosen) {
+                    process.send_line(line);
+                }
                 rt.pending_model = None;
             } else {
                 rt.pending_model = Some(chosen.clone());
@@ -1033,12 +1081,14 @@ impl Store {
         let permission_request = match &event {
             AgentEvent::PermissionRequest {
                 request_id,
+                raw_id,
                 tool_name,
                 input,
                 description,
                 tool_use_id,
             } => Some((
                 request_id.clone(),
+                raw_id.clone(),
                 tool_name.clone(),
                 input.clone(),
                 description.clone(),
@@ -1046,7 +1096,9 @@ impl Store {
             )),
             _ => None,
         };
-        if let Some((request_id, tool_name, input, description, tool_use_id)) = permission_request {
+        if let Some((request_id, raw_id, tool_name, input, description, tool_use_id)) =
+            permission_request
+        {
             let auto_allow = self.inner.with(|i| {
                 i.runtime
                     .get(&session_id)
@@ -1056,7 +1108,9 @@ impl Store {
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get(&session_id) {
                         if let Some(process) = &rt.process {
-                            if let Some(line) = rt.provider.allow_line(&request_id, &input) {
+                            if let Some(line) =
+                                rt.provider.allow_line(&request_id, raw_id.as_ref(), &input)
+                            {
                                 process.send_line(line);
                             }
                         }
@@ -1067,6 +1121,7 @@ impl Store {
             let summary = permission_summary(&tool_name, &input, description.as_deref());
             let pending = PendingPermission {
                 request_id: request_id.clone(),
+                raw_id: raw_id.clone(),
                 tool_name: tool_name.clone(),
                 summary: summary.clone(),
                 input: input.clone(),
@@ -1076,6 +1131,7 @@ impl Store {
                 session_id,
                 AgentEvent::PermissionRequest {
                     request_id,
+                    raw_id,
                     tool_name: tool_name.clone(),
                     input,
                     description,
@@ -1100,6 +1156,10 @@ impl Store {
             AgentEvent::TurnFinished(finished) => Some(finished.clone()),
             _ => None,
         };
+        let started_turn = match &event {
+            AgentEvent::TurnStarted { turn_id } => Some(turn_id.clone()),
+            _ => None,
+        };
         let listed_models = match &event {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
@@ -1121,6 +1181,45 @@ impl Store {
         if let Some(id) = learned_session_id {
             model.meta.update(|m| m.session_id = Some(id));
         }
+        if let Some(turn_id) = started_turn {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&session_id) {
+                    rt.current_turn_id = Some(turn_id);
+                }
+            });
+        }
+        // Flush user messages queued while the session id was still unknown.
+        let (process, lines) = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return (None, Vec::new());
+            };
+            if rt.pending_texts.is_empty() {
+                return (None, Vec::new());
+            }
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let Some(stored_id) = stored_id else {
+                return (None, Vec::new());
+            };
+            let texts = std::mem::take(&mut rt.pending_texts);
+            let model_choice = rt.model.meta.get_untracked().model;
+            let lines: Vec<String> = texts
+                .into_iter()
+                .filter_map(|text| {
+                    rt.provider
+                        .user_message_line(&text, Some(&stored_id), model_choice.as_ref())
+                })
+                .collect();
+            (rt.process.clone(), lines)
+        });
+        if let Some(process) = process {
+            for line in lines {
+                process.send_line(line);
+            }
+        }
         // Likewise for the model the provider reports as current: only fill it
         // in while the user has not picked one.
         let observed_model = self
@@ -1136,6 +1235,11 @@ impl Store {
 
         if let Some(finished) = turn {
             let cost = finished.total_cost_usd;
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&session_id) {
+                    rt.current_turn_id = None;
+                }
+            });
             model.meta.update(|m| {
                 m.status = SessionStatus::Idle;
                 if let Some(cost) = cost {

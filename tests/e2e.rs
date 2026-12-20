@@ -25,6 +25,10 @@ fn fake_pi() -> PathBuf {
     fixture("fake-pi.py")
 }
 
+fn fake_codex() -> PathBuf {
+    fixture("fake-codex.py")
+}
+
 fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -32,9 +36,11 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
     }
     let project = std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
@@ -279,8 +285,10 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = |log: &PathBuf| {
         unsafe {
@@ -369,4 +377,145 @@ fn model_selector_lists_and_switches_models_mid_session() {
         logged.lines().any(|line| line.contains("\"set_model\"") && line.contains("\"haiku\"")),
         "claude set_model haiku log: {logged}"
     );
+}
+
+// --- Codex provider ---------------------------------------------------------
+
+static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
+
+fn codex_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_CODEX_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn codex_provider_chats_approves_switches_models_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codex");
+    let log = codex_log("codex-log");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // Pick Codex in the composer before the first message.
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codex").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Codex")));
+
+    // Model catalog and switching before the first message.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Codex Two").unwrap();
+    app.press("model-option-fake-codex-two").unwrap();
+    app.wait_for("Model: Fake Codex Two").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("你好，我是 fake codex。").unwrap();
+    app.wait_for("空闲").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+
+    // Approval flow: shell tool card + approval bar, then allow.
+    app.type_text(input_selector(), "please write note").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.wait_for("shell").unwrap();
+    app.press("允许一次").unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    app.wait_for("发送").unwrap();
+
+    // Stop a slow turn: Codex receives turn/interrupt and settles as interrupted.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("停止").unwrap();
+    app.press("停止").unwrap();
+    app.wait_for("已停止").unwrap();
+    app.wait_for("发送").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(first.contains("app-server"), "codex argv: {first}");
+    assert!(logged.contains("\"thread/start\""), "thread/start: {logged}");
+    assert!(
+        logged.lines().any(|line| line.contains("\"turn/start\"") && line.contains("fake-codex-two")),
+        "turn/start with model: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"accept\"")),
+        "approval accepted: {logged}"
+    );
+    assert!(
+        logged.contains("turn/interrupt"),
+        "interrupt request: {logged}"
+    );
+}
+
+#[test]
+fn codex_session_persists_and_resumes_with_thread_resume() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-codex-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-codex-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-codex-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CODEX_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-codex").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake codex。").unwrap();
+        app.wait_for("空闲").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(CODEX_THREAD_ID), "{state}");
+    assert!(state.contains("\"provider\": \"codex\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("会话 33333333").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake codex。").unwrap();
+        app.wait_for("空闲").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| line.contains("\"thread/resume\"") && line.contains(CODEX_THREAD_ID)),
+        "thread/resume: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
 }

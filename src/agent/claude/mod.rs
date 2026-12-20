@@ -72,31 +72,50 @@ impl Provider for ClaudeProvider {
         Box::new(ClaudeAdapter::new())
     }
 
-    fn user_message_line(&self, text: &str) -> String {
-        encode(&protocol::user_message(text))
+    fn user_message_line(
+        &self,
+        text: &str,
+        _session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        Some(encode(&protocol::user_message(text)))
     }
 
-    fn allow_line(&self, request_id: &str, input: &Value) -> Option<String> {
+    fn allow_line(
+        &self,
+        request_id: &str,
+        _raw_id: Option<&Value>,
+        input: &Value,
+    ) -> Option<String> {
         Some(encode(&protocol::allow_response(request_id, input)))
     }
 
-    fn deny_line(&self, request_id: &str, message: &str) -> Option<String> {
+    fn deny_line(
+        &self,
+        request_id: &str,
+        _raw_id: Option<&Value>,
+        message: &str,
+    ) -> Option<String> {
         Some(encode(&protocol::deny_response(request_id, message)))
     }
 
-    fn interrupt_line(&self) -> String {
-        encode(&protocol::interrupt_request(&protocol::new_request_id()))
+    fn interrupt_line(
+        &self,
+        _session_id: Option<&str>,
+        _turn_id: Option<&str>,
+    ) -> Option<String> {
+        Some(encode(&protocol::interrupt_request(&protocol::new_request_id())))
     }
 
     fn models_request_line(&self) -> String {
         encode(&protocol::list_models_request(&protocol::new_request_id()))
     }
 
-    fn set_model_line(&self, model: &ModelInfo) -> String {
-        encode(&protocol::set_model_request(
+    fn set_model_line(&self, model: &ModelInfo) -> Option<String> {
+        Some(encode(&protocol::set_model_request(
             &protocol::new_request_id(),
             &model.id,
-        ))
+        )))
     }
 
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {

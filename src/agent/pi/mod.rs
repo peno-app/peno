@@ -61,39 +61,63 @@ impl Provider for PiProvider {
         Box::new(PiAdapter::new())
     }
 
-    fn initial_lines(&self) -> Vec<String> {
+    fn initial_lines(
+        &self,
+        _cwd: &Path,
+        _resume: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Vec<String> {
         // RPC mode has no session header record; ask for the current state so
         // we learn the session id (and model) right after startup.
         vec![encode(&json!({ "type": "get_state" }))]
     }
 
-    fn user_message_line(&self, text: &str) -> String {
-        encode(&json!({ "type": "prompt", "message": text }))
+    fn user_message_line(
+        &self,
+        text: &str,
+        _session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+    ) -> Option<String> {
+        Some(encode(&json!({ "type": "prompt", "message": text })))
     }
 
-    fn allow_line(&self, _request_id: &str, _input: &Value) -> Option<String> {
+    fn allow_line(
+        &self,
+        _request_id: &str,
+        _raw_id: Option<&Value>,
+        _input: &Value,
+    ) -> Option<String> {
         // Pi's built-in tools do not ask for per-call approval.
         None
     }
 
-    fn deny_line(&self, _request_id: &str, _message: &str) -> Option<String> {
+    fn deny_line(
+        &self,
+        _request_id: &str,
+        _raw_id: Option<&Value>,
+        _message: &str,
+    ) -> Option<String> {
         None
     }
 
-    fn interrupt_line(&self) -> String {
-        encode(&json!({ "type": "abort" }))
+    fn interrupt_line(
+        &self,
+        _session_id: Option<&str>,
+        _turn_id: Option<&str>,
+    ) -> Option<String> {
+        Some(encode(&json!({ "type": "abort" })))
     }
 
     fn models_request_line(&self) -> String {
         encode(&json!({ "type": "get_available_models" }))
     }
 
-    fn set_model_line(&self, model: &ModelInfo) -> String {
-        encode(&json!({
+    fn set_model_line(&self, model: &ModelInfo) -> Option<String> {
+        Some(encode(&json!({
             "type": "set_model",
             "provider": model.provider.clone().unwrap_or_default(),
             "modelId": model.id,
-        }))
+        })))
     }
 
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
@@ -122,14 +146,16 @@ mod tests {
 
     #[test]
     fn wire_lines_match_rpc_protocol() {
-        let prompt: Value = serde_json::from_str(&INSTANCE.user_message_line("hello")).unwrap();
+        let prompt: Value =
+            serde_json::from_str(&INSTANCE.user_message_line("hello", None, None).unwrap()).unwrap();
         assert_eq!(prompt["type"], "prompt");
         assert_eq!(prompt["message"], "hello");
 
-        let abort: Value = serde_json::from_str(&INSTANCE.interrupt_line()).unwrap();
+        let abort: Value =
+            serde_json::from_str(&INSTANCE.interrupt_line(None, None).unwrap()).unwrap();
         assert_eq!(abort["type"], "abort");
 
-        let initial = INSTANCE.initial_lines();
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None);
         assert_eq!(initial.len(), 1);
         let state: Value = serde_json::from_str(&initial[0]).unwrap();
         assert_eq!(state["type"], "get_state");
@@ -143,7 +169,8 @@ mod tests {
             name: "M2".to_owned(),
             resolved: None,
         };
-        let set_model: Value = serde_json::from_str(&INSTANCE.set_model_line(&model)).unwrap();
+        let set_model: Value =
+            serde_json::from_str(&INSTANCE.set_model_line(&model).unwrap()).unwrap();
         assert_eq!(set_model["type"], "set_model");
         assert_eq!(set_model["provider"], "p");
         assert_eq!(set_model["modelId"], "m2");

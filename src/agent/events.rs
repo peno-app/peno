@@ -94,9 +94,15 @@ pub enum AgentEvent {
         name: String,
         input: Value,
     },
+    /// The session learned the id of the turn now running (for providers that
+    /// address interrupts by turn id, such as Codex).
+    TurnStarted { turn_id: String },
     /// The provider asks the user to approve a tool call.
     PermissionRequest {
         request_id: String,
+        /// Raw JSON-RPC id when the provider's approval protocol needs the
+        /// original id value echoed back (Codex).
+        raw_id: Option<Value>,
         tool_name: String,
         input: Value,
         description: Option<String>,

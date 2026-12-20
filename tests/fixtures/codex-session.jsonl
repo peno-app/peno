@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-20T15:20:47.464Z","ordinal":0,"type":"session_meta","payload":{"id":"33333333-4444-4555-8666-777777777777","timestamp":"2026-12-20T15:20:45.957Z","cwd":"/example/project"}}
+{"timestamp":"2026-12-20T15:20:47.576Z","ordinal":1,"type":"response_item","payload":{"type":"message","id":"msg_env","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/example/project</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-12-20T15:20:47.600Z","ordinal":2,"type":"response_item","payload":{"type":"message","id":"msg_user","role":"user","content":[{"type":"input_text","text":"run echo"}]}}
+{"timestamp":"2026-12-20T15:20:47.700Z","ordinal":3,"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking about it"}]}}
+{"timestamp":"2026-12-20T15:20:47.800Z","ordinal":4,"type":"response_item","payload":{"type":"function_call","status":"completed","id":"fc_1","name":"exec_command","arguments":"{\"cmd\":\"echo hi\"}","call_id":"call_codex_1"}}
+{"timestamp":"2026-12-20T15:20:47.900Z","ordinal":5,"type":"response_item","payload":{"type":"function_call_output","id":"fco_1","call_id":"call_codex_1","output":"hi\n"}}
+{"timestamp":"2026-12-20T15:20:48.000Z","ordinal":6,"type":"response_item","payload":{"type":"message","id":"msg_assistant","role":"assistant","content":[{"type":"output_text","text":"Done."}]}}

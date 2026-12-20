@@ -2,6 +2,7 @@
 //! provider (`claude` today; `codex`, `pi`, ... later).
 
 pub mod claude;
+pub mod codex;
 pub mod events;
 pub mod pi;
 pub mod provider;
