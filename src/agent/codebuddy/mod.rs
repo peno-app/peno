@@ -39,7 +39,7 @@ impl Provider for CodeBuddyProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>) -> Vec<String> {
+    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
         launch_args()
     }
 
@@ -69,6 +69,7 @@ impl Provider for CodeBuddyProvider {
         text: &str,
         session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         Some(protocol::prompt_line(session_id?, text))
     }
@@ -114,6 +115,22 @@ impl Provider for CodeBuddyProvider {
         String::new()
     }
 
+    fn set_reasoning_effort_line(
+        &self,
+        session_id: Option<&str>,
+        effort: &str,
+    ) -> Option<String> {
+        Some(protocol::set_config_option_line(
+            session_id?,
+            "thought_level",
+            effort,
+        ))
+    }
+
+    fn defers_effort_until_session(&self) -> bool {
+        true
+    }
+
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(protocol::set_model_line(session_id?, &model.id))
     }
@@ -157,5 +174,15 @@ mod tests {
         assert!(fresh.contains("\"method\":\"session/new\""));
         let resumed = INSTANCE.session_open_line(cwd, Some("cb-1")).unwrap();
         assert!(resumed.contains("\"session/load\"") && resumed.contains("cb-1"));
+    }
+
+    #[test]
+    fn effort_uses_thought_level_config_option() {
+        let line = INSTANCE
+            .set_reasoning_effort_line(Some("cb-1"), "high")
+            .unwrap();
+        assert!(line.contains("\"session/set_config_option\""));
+        assert!(line.contains("\"thought_level\""));
+        assert!(line.contains("\"high\""));
     }
 }

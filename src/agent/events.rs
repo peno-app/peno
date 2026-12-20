@@ -72,6 +72,32 @@ pub struct SlashCommand {
     pub description: String,
 }
 
+/// One selectable reasoning/thinking effort level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffortOption {
+    /// Wire value sent to the provider (`low`, `high`, `off`, `enabled`, ...).
+    pub id: String,
+    /// Display name reported by the provider (may be localized again in the UI).
+    pub label: String,
+}
+
+/// The reasoning effort choices of a session and the active one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EffortState {
+    pub options: Vec<EffortOption>,
+    /// The selected wire value; `None` means the provider/model default.
+    pub selected: Option<String>,
+    /// Whether a `Default` (leave the provider/model default in charge) choice
+    /// is offered alongside the options.
+    pub allow_default: bool,
+}
+
+impl EffortState {
+    pub fn supports(&self, id: &str) -> bool {
+        self.options.iter().any(|option| option.id == id)
+    }
+}
+
 /// A model offered by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -85,6 +111,11 @@ pub struct ModelInfo {
     pub resolved: Option<String>,
     /// Context window in tokens, when the provider reports it.
     pub context_window: Option<u64>,
+    /// Reasoning effort levels this model supports (Codex's
+    /// `supportedReasoningEfforts`).
+    pub reasoning_efforts: Vec<EffortOption>,
+    /// The model's default reasoning effort, when it reports one.
+    pub default_effort: Option<String>,
 }
 
 impl ModelInfo {
@@ -97,6 +128,8 @@ impl ModelInfo {
             provider: None,
             resolved: None,
             context_window: None,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         }
     }
 
@@ -190,6 +223,14 @@ pub enum AgentEvent {
     Notice { text: String, tone: NoticeTone },
     /// The provider answered with its model catalog.
     ModelsListed { models: Vec<ModelInfo> },
+    /// The provider reported the reasoning effort choices for the current model.
+    ReasoningEffortsListed {
+        options: Vec<EffortOption>,
+        selected: Option<String>,
+        allow_default: bool,
+    },
+    /// The provider reported a new active reasoning effort level.
+    ReasoningEffortChanged { selected: Option<String> },
     /// The provider advertised its slash commands / skills.
     SlashCommandsListed { commands: Vec<SlashCommand> },
     /// The provider finished its session-independent handshake (ACP

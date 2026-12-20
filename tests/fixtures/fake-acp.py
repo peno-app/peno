@@ -26,6 +26,7 @@ import threading
 import time
 
 SESSION_ID = "77777777-1111-4222-8333-444444444444"
+CURRENT_CONFIG = {}
 MODEL_ONE = "fake-qoder-one"
 MODEL_TWO = "fake-qoder-two"
 
@@ -103,7 +104,38 @@ def session_payload(session_id):
                 ],
             }
         )
+        config_options.append(
+            {
+                "type": "select",
+                "id": "thought_level",
+                "name": "Deep Thinking",
+                "category": "thought_level",
+                "currentValue": CURRENT_CONFIG.get("thought_level", "medium"),
+                "options": [
+                    {"value": "disabled", "name": "Off"},
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                    {"value": "enabled", "name": "On (default)"},
+                ],
+            }
+        )
         modes["availableModes"].append({"id": "fullAccess", "name": "Full Access", "description": "skips all checks"})
+    else:
+        config_options.append(
+            {
+                "type": "select",
+                "id": "reasoning_effort",
+                "name": "Reasoning Effort",
+                "category": "thought_level",
+                "currentValue": CURRENT_CONFIG.get("reasoning_effort", "medium"),
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            }
+        )
     return {
         "sessionId": session_id,
         "models": models_payload(),
@@ -354,6 +386,21 @@ class Agent:
                 send({"jsonrpc": "2.0", "id": req_id, "result": {"modelId": params.get("modelId")}})
             elif method == "session/set_mode":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            elif method == "session/set_config_option":
+                config_id = params.get("configId")
+                value = params.get("value")
+                CURRENT_CONFIG[config_id] = value
+                log({
+                    "control": "set_config_option",
+                    "configId": config_id,
+                    "value": value,
+                })
+                payload = session_payload(self.session_id)
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": payload["configOptions"]}})
+                notify_session_update(
+                    self.session_id,
+                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                )
             elif method == "session/cancel":
                 self.cancel()
             elif method == "session/close":

@@ -26,6 +26,8 @@ MODEL = "fake-pi-model"
 COST_PER_MESSAGE = 0.001
 
 commands = queue.Queue()
+THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"]
+thinking_level = "medium"
 
 
 def send(obj):
@@ -254,6 +256,7 @@ def run_turn(prompt):
 
 
 def main():
+    global thinking_level
     log = os.environ.get("NSH_FAKE_PI_LOG")
     if log:
         with open(log, "a") as file:
@@ -285,6 +288,7 @@ def main():
                     "sessionId": SESSION_ID,
                     "isStreaming": False,
                     "messageCount": 0,
+                    "thinkingLevel": thinking_level,
                 },
             )
         elif kind == "get_commands":
@@ -315,6 +319,22 @@ def main():
                     ]
                 },
             )
+        elif kind == "get_available_thinking_levels":
+            respond(cmd, data={"levels": THINKING_LEVELS})
+        elif kind == "set_thinking_level":
+            level = cmd.get("level")
+            log_path = os.environ.get("NSH_FAKE_PI_LOG")
+            if log_path:
+                with open(log_path, "a") as file:
+                    file.write(
+                        json.dumps({"control": "set_thinking_level", "level": level}) + "\n"
+                    )
+            if level in THINKING_LEVELS:
+                thinking_level = level
+                respond(cmd, data={"level": level})
+                send({"type": "thinking_level_changed", "level": level})
+            else:
+                respond(cmd, ok=False, error=f"unknown thinking level {level}")
         elif kind == "set_model":
             log_path = os.environ.get("NSH_FAKE_PI_LOG")
             if log_path:

@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{AgentEvent, AttachmentKind, InputAttachment, ModelInfo, PermissionOption};
+use super::events::{
+    AgentEvent, AttachmentKind, EffortState, InputAttachment, ModelInfo, PermissionOption,
+};
 use super::reducer::{Item, Reducer};
 
 /// Identifies a provider (stored on sessions and in persisted state).
@@ -89,8 +91,9 @@ pub trait Provider: Send + Sync {
     /// Executable to spawn (tests may override it via an env var).
     fn program(&self) -> String;
 
-    /// Launch arguments, optionally resuming an existing session.
-    fn launch_args(&self, resume: Option<&str>) -> Vec<String>;
+    /// Launch arguments, optionally resuming an existing session and
+    /// carrying a reasoning effort chosen at launch.
+    fn launch_args(&self, resume: Option<&str>, effort: Option<&str>) -> Vec<String>;
 
     /// A fresh stdout line decoder for one session. `resume` lets ACP
     /// providers suppress the history replay emitted by `session/load`.
@@ -122,6 +125,7 @@ pub trait Provider: Send + Sync {
         text: &str,
         session_id: Option<&str>,
         model: Option<&ModelInfo>,
+        effort: Option<&str>,
     ) -> Option<String>;
 
     /// Wire line starting a turn with attached files/images. Providers that
@@ -133,9 +137,10 @@ pub trait Provider: Send + Sync {
         attachments: &[InputAttachment],
         session_id: Option<&str>,
         model: Option<&ModelInfo>,
+        effort: Option<&str>,
     ) -> Option<String> {
         let prompt = prompt_with_attachment_paths(text, attachments);
-        self.user_message_line(&prompt, session_id, model)
+        self.user_message_line(&prompt, session_id, model, effort)
     }
 
     /// Optional wire line asking for the provider's slash command catalog.
@@ -186,6 +191,37 @@ pub trait Provider: Send + Sync {
     /// switch command. `None` when the model is carried by the next turn
     /// instead (Codex) or before the session id is known.
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String>;
+
+    /// Wire line switching the reasoning effort for subsequent turns, when
+    /// the provider supports changing it live. `None` for providers whose
+    /// effort is carried by launch args or the next turn.
+    fn set_reasoning_effort_line(
+        &self,
+        _session_id: Option<&str>,
+        _effort: &str,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Wire line asking the provider for its available reasoning effort levels.
+    fn efforts_request_line(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether the reasoning effort is fixed by process launch arguments.
+    fn effort_in_launch_args(&self) -> bool {
+        false
+    }
+
+    /// Whether a live effort command must wait for the session handshake (ACP).
+    fn defers_effort_until_session(&self) -> bool {
+        false
+    }
+
+    /// The effort choices known before the provider reports any.
+    fn default_effort_state(&self) -> EffortState {
+        EffortState::default()
+    }
 
     /// Whether a selected model has to wait until the provider has created or
     /// loaded its session id (ACP).

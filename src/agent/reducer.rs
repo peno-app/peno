@@ -375,6 +375,8 @@ impl Reducer {
             } => self.tool_result(tool_use_id, content, is_error),
             AgentEvent::Notice { text, tone } => self.notice(text, tone),
             AgentEvent::ModelsListed { .. } => Vec::new(),
+            AgentEvent::ReasoningEffortsListed { .. } => Vec::new(),
+            AgentEvent::ReasoningEffortChanged { .. } => Vec::new(),
             AgentEvent::ProviderReady => Vec::new(),
             AgentEvent::TurnFinished(info) => self.turn_finished(info),
             AgentEvent::SlashCommandsListed { .. } => Vec::new(),

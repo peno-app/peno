@@ -26,8 +26,8 @@ use serde_json::Value;
 
 use crate::agent::detect;
 use crate::agent::events::{
-    AgentEvent, InputAttachment, MessageAttachment, ModelInfo, PermissionOption, SlashCommand,
-    TurnFinished,
+    AgentEvent, EffortState, InputAttachment, MessageAttachment, ModelInfo, PermissionOption,
+    SlashCommand, TurnFinished,
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
@@ -212,6 +212,8 @@ pub struct SessionModel {
     pub slash_commands: Signal<Vec<SlashCommand>>,
     /// Token speed and usage statistics for this session.
     pub stats: Signal<SessionStats>,
+    /// Reasoning/thinking effort choices and the active selection.
+    pub effort: Signal<EffortState>,
 }
 
 impl PartialEq for SessionModel {
@@ -278,6 +280,8 @@ pub(crate) struct SessionRuntime {
     turn_metrics: TurnMetrics,
     /// When the current turn was sent (fallback for providers without deltas).
     turn_started_at: Option<Instant>,
+    /// Effort passed when the current process was launched (launch-arg providers).
+    spawned_effort: Option<String>,
 }
 
 pub(crate) struct StoreInner {
@@ -905,6 +909,7 @@ impl Store {
             None => tr("New Session", "新建会话"),
         };
         let started = session_id.is_some();
+        let default_effort = provider::provider(kind).default_effort_state();
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {
@@ -926,6 +931,7 @@ impl Store {
             draft: signal(ComposerDraft::default()),
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
+            effort: signal(default_effort),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -949,6 +955,7 @@ impl Store {
                     session_ready: false,
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
+                    spawned_effort: None,
                 },
             );
         });
@@ -1297,6 +1304,7 @@ impl Store {
         if !started {
             return true;
         }
+        let effort_choice = self.effective_effort(model);
         let sent = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return false;
@@ -1321,6 +1329,7 @@ impl Store {
                     &input_attachments,
                     stored_id.as_deref(),
                     model_choice.as_ref(),
+                    effort_choice.as_deref(),
                 ) {
                     Some(line) => process.send_line(line),
                     // Not ready yet (no session id): queue and send once known.
@@ -1363,6 +1372,7 @@ impl Store {
                 resume: Option<String>,
                 generation: u64,
                 provider: &'static dyn Provider,
+                launch_effort: Option<String>,
             },
             Missing,
         }
@@ -1370,8 +1380,21 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Action::Missing;
             };
+            let desired_effort = if rt.provider.effort_in_launch_args() {
+                rt.model.effort.get_untracked().selected.clone()
+            } else {
+                None
+            };
             if rt.process.is_some() {
-                return Action::Ready;
+                if rt.provider.effort_in_launch_args() && rt.spawned_effort != desired_effort {
+                    // The launch-arg provider (Claude) needs a fresh process to
+                    // carry the new effort; the next spawn resumes its session.
+                    rt.process = None;
+                    rt.session_ready = false;
+                    rt.spawned_effort = None;
+                } else {
+                    return Action::Ready;
+                }
             }
             let generation = i.next_generation;
             i.next_generation += 1;
@@ -1387,9 +1410,10 @@ impl Store {
                 resume,
                 generation,
                 provider: rt.provider,
+                launch_effort: desired_effort,
             }
         });
-        let (cwd, resume, generation, prov) = match action {
+        let (cwd, resume, generation, prov, launch_effort) = match action {
             Action::Ready => return true,
             Action::Missing => return false,
             Action::Spawn {
@@ -1397,7 +1421,8 @@ impl Store {
                 resume,
                 generation,
                 provider,
-            } => (cwd, resume, generation, provider),
+                launch_effort,
+            } => (cwd, resume, generation, provider, launch_effort),
         };
         let model_choice = self
             .session_model(session_id)
@@ -1408,7 +1433,7 @@ impl Store {
         let adapter = prov.adapter(resume.as_deref());
         let (handle, events) = spawn_process(
             program,
-            prov.launch_args(resume.as_deref()),
+            prov.launch_args(resume.as_deref(), launch_effort.as_deref()),
             cwd.clone(),
             adapter,
         );
@@ -1433,12 +1458,27 @@ impl Store {
                 }
             }
         }
+        // A live effort command that does not need a session id (Pi) can be
+        // sent right after startup; ACP waits for SessionStarted.
+        if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
+            let selected = self.inner.with(|i| {
+                i.runtime
+                    .get(&session_id)
+                    .and_then(|rt| rt.model.effort.get_untracked().selected.clone())
+            });
+            if let Some(effort) = selected {
+                if let Some(line) = prov.set_reasoning_effort_line(resume.as_deref(), &effort) {
+                    handle.send_line(line);
+                }
+            }
+        }
         let stored = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return false;
             };
             rt.process = Some(handle);
             rt.session_ready = false;
+            rt.spawned_effort = launch_effort;
             true
         });
         if !stored {
@@ -1580,6 +1620,7 @@ impl Store {
             rt.pending_texts.clear();
             rt.current_turn_id = None;
             rt.session_ready = false;
+            rt.spawned_effort = None;
             rt.generation = generation;
             true
         });
@@ -1597,6 +1638,9 @@ impl Store {
         });
         model.models.set(Vec::new());
         model.models_loaded.set(false);
+        model
+            .effort
+            .set(provider::provider(kind).default_effort_state());
         model.permission.set(None);
     }
 
@@ -1622,6 +1666,45 @@ impl Store {
         });
     }
 
+    /// Select a reasoning/thinking effort level for the session. `None` means
+    /// the provider/model default (when the provider offers that choice).
+    pub fn set_session_effort(&self, session_id: SessionId, effort: Option<String>) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let state = model.effort.get_untracked();
+        match &effort {
+            Some(id) if !state.supports(id) => return,
+            None if !state.allow_default => return,
+            _ => {}
+        }
+        if state.selected == effort {
+            return;
+        }
+        model.effort.update(|state| state.selected = effort.clone());
+        let Some(effort) = effort else { return };
+        let send = self.inner.with(|i| {
+            let rt = i.runtime.get(&session_id)?;
+            let process = rt.process.clone()?;
+            if rt.provider.defers_effort_until_session() && !rt.session_ready {
+                return None;
+            }
+            let stored_id = rt
+                .model
+                .meta
+                .get_untracked()
+                .session_id
+                .or_else(|| rt.reducer.session_id().map(str::to_owned));
+            let line = rt
+                .provider
+                .set_reasoning_effort_line(stored_id.as_deref(), &effort)?;
+            Some((process, line))
+        });
+        if let Some((process, line)) = send {
+            process.send_line(line);
+        }
+    }
+
     /// Select a model for the session (allowed at any time, including mid-turn).
     pub fn set_session_model(&self, session_id: SessionId, chosen: ModelInfo) {
         let Some(model) = self.session_model(session_id) else {
@@ -1639,6 +1722,9 @@ impl Store {
             if let Some(process) = rt.process.clone() {
                 if let Some(line) = rt.provider.set_model_line(stored_id.as_deref(), &chosen) {
                     process.send_line(line);
+                    if let Some(efforts_line) = rt.provider.efforts_request_line() {
+                        process.send_line(efforts_line);
+                    }
                     rt.pending_model = None;
                 } else if rt.provider.defers_model_until_session() {
                     rt.pending_model = Some(chosen.clone());
@@ -1656,6 +1742,7 @@ impl Store {
                 m.context_window = Some(window);
             }
         });
+        self.sync_effort_state(model);
     }
 
     // --- Process events ---------------------------------------------------
@@ -1689,6 +1776,7 @@ impl Store {
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
                         rt.process = None;
+                        rt.spawned_effort = None;
                     }
                 });
                 let name = model.meta.get_untracked().provider.display_name();
@@ -1717,6 +1805,7 @@ impl Store {
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
                         rt.process = None;
+                        rt.spawned_effort = None;
                     }
                 });
                 model.permission.set(None);
@@ -1893,14 +1982,46 @@ impl Store {
             AgentEvent::SlashCommandsListed { commands } => Some(commands.clone()),
             _ => None,
         };
+        let listed_efforts = match &event {
+            AgentEvent::ReasoningEffortsListed {
+                options,
+                selected,
+                allow_default,
+            } => Some((options.clone(), selected.clone(), *allow_default)),
+            _ => None,
+        };
+        let changed_effort = match &event {
+            AgentEvent::ReasoningEffortChanged { selected } => Some(selected.clone()),
+            _ => None,
+        };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
         if let Some(models) = listed_models {
             model.models.set(models);
             model.models_loaded.set(true);
+            self.sync_effort_state(model);
         }
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);
+        }
+        if let Some((options, selected, allow_default)) = listed_efforts {
+            let existing = model.effort.with_untracked(|state| state.selected.clone());
+            let selected = match existing {
+                Some(current) if options.iter().any(|option| option.id == current) => {
+                    Some(current)
+                }
+                _ => selected,
+            };
+            model.effort.set(EffortState {
+                options,
+                selected,
+                allow_default,
+            });
+        }
+        if let Some(selected) = changed_effort {
+            model
+                .effort
+                .update(|state| state.selected = selected);
         }
         // A provider may learn its session id from any event (e.g. Pi's
         // get_state response); mirror it into the metadata when it changes.
@@ -1915,20 +2036,48 @@ impl Store {
         }
         if session_started {
             let apply_pending = self.inner.with(|i| {
-                let rt = i.runtime.get_mut(&session_id)?;
+                let Some(rt) = i.runtime.get_mut(&session_id) else {
+                    return None;
+                };
                 rt.session_ready = true;
                 let id = rt
                     .model
                     .meta
                     .get_untracked()
                     .session_id
-                    .or_else(|| rt.reducer.session_id().map(str::to_owned))?;
-                let pending = rt.pending_model.take()?;
-                let line = rt.provider.set_model_line(Some(&id), &pending);
-                Some((rt.process.clone(), line))
+                    .or_else(|| rt.reducer.session_id().map(str::to_owned));
+                let model_line = match (rt.pending_model.take(), id.as_deref()) {
+                    (Some(pending), Some(id)) => rt.provider.set_model_line(Some(id), &pending),
+                    (Some(pending), None) => {
+                        rt.pending_model = Some(pending);
+                        None
+                    }
+                    _ => None,
+                };
+                let effort_line = if rt.provider.defers_effort_until_session() {
+                    match (
+                        rt.model.effort.get_untracked().selected.clone(),
+                        id.as_deref(),
+                    ) {
+                        (Some(effort), Some(id)) => {
+                            rt.provider.set_reasoning_effort_line(Some(id), &effort)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                Some((rt.process.clone(), model_line, effort_line))
             });
-            if let Some((Some(process), Some(line))) = apply_pending {
-                process.send_line(line);
+            if let Some((process, model_line, effort_line)) = apply_pending {
+                if let Some(process) = process {
+                    if let Some(line) = model_line {
+                        process.send_line(line);
+                    }
+                    if let Some(line) = effort_line {
+                        process.send_line(line);
+                    }
+                }
             }
         }
         if let Some(turn_id) = started_turn {
@@ -1939,6 +2088,7 @@ impl Store {
             });
         }
         // Flush user messages queued while the session id was still unknown.
+        let effort_choice = self.effective_effort(model);
         let (process, lines) = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return (None, Vec::new());
@@ -1964,6 +2114,7 @@ impl Store {
                         &pending.attachments,
                         Some(&stored_id),
                         model_choice.as_ref(),
+                        effort_choice.as_deref(),
                     )
                 })
                 .collect();
@@ -1987,6 +2138,7 @@ impl Store {
                     .meta
                     .update(|m| m.model = Some(ModelInfo::from_observed(observed)));
             }
+            self.sync_effort_state(model);
         }
 
         if let Some(finished) = turn {
@@ -2285,6 +2437,65 @@ impl Store {
             generation_ms,
             speed_tps,
         })
+    }
+
+    /// Effort passed to a provider for the next turn. Codex reverts to the
+    /// model's default explicitly when the user picks Default, because its
+    /// thread keeps earlier per-turn overrides.
+    fn effective_effort(&self, session: SessionModel) -> Option<String> {
+        let state = session.effort.get_untracked();
+        if let Some(selected) = state.selected {
+            return Some(selected);
+        }
+        if session.meta.get_untracked().provider != ProviderKind::Codex {
+            return None;
+        }
+        let meta = session.meta.get_untracked();
+        let current = meta.model.as_ref()?;
+        session.models.with_untracked(|models| {
+            models
+                .iter()
+                .find(|model| {
+                    model.id == current.id || model.key() == current.key()
+                })
+                .and_then(|model| model.default_effort.clone())
+        })
+    }
+
+    /// Keep Codex's effort choices in sync with the active model catalog.
+    fn sync_effort_state(&self, model: SessionModel) {
+        if model.meta.get_untracked().provider != ProviderKind::Codex {
+            return;
+        }
+        let meta = model.meta.get_untracked();
+        let Some(current) = meta.model.as_ref() else {
+            return;
+        };
+        let found = model.models.with_untracked(|models| {
+            models
+                .iter()
+                .find(|model| model.id == current.id || model.key() == current.key())
+                .cloned()
+        });
+        let Some(found) = found else {
+            return;
+        };
+        if found.reasoning_efforts.is_empty() {
+            model.effort.set(EffortState::default());
+            return;
+        }
+        let options = found.reasoning_efforts;
+        let selected = model.effort.with_untracked(|state| {
+            state
+                .selected
+                .clone()
+                .filter(|id| options.iter().any(|option| option.id == *id))
+        });
+        model.effort.set(EffortState {
+            options,
+            selected,
+            allow_default: true,
+        });
     }
 
     fn clear_live_speed(&self, session_id: SessionId, model: SessionModel) {

@@ -13,6 +13,7 @@ pub const SESSION_LOAD_ID: &str = "acp-session-load";
 pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
 pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
 pub const SET_MODE_ID_PREFIX: &str = "acp-set-mode";
+pub const SET_CONFIG_ID_PREFIX: &str = "acp-set-config";
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -79,6 +80,20 @@ pub fn set_model_line(session_id: &str, model_id: &str) -> String {
         "id": next_id(SET_MODEL_ID_PREFIX),
         "method": "session/set_model",
         "params": { "sessionId": session_id, "modelId": model_id }
+    }))
+}
+
+/// ACP `session/set_config_option` (e.g. reasoning effort / thought level).
+pub fn set_config_option_line(session_id: &str, config_id: &str, value: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(SET_CONFIG_ID_PREFIX),
+        "method": "session/set_config_option",
+        "params": {
+            "sessionId": session_id,
+            "configId": config_id,
+            "value": value
+        }
     }))
 }
 

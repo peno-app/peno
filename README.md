@@ -19,8 +19,10 @@ Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding
 `NSH_PI_BIN`), `codex` (Codex CLI, or `NSH_CODEX_BIN`) and `qodercli` (Qoder CLI, or
 `NSH_QODER_BIN`) and `codebuddy` (CodeBuddy CLI, or `NSH_CODEBUDDY_BIN`) installed and signed in.
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
-session is sent, and a Model selector listing the current agent's models (switchable at any time,
-including mid-session). Each session keeps its own draft; files can be attached with the paperclip
+session is sent, a Model selector listing the current agent's models (switchable at any time,
+including mid-session), and a Thinking effort selector for agents that expose reasoning levels
+(Claude Code `--effort`, Pi `set_thinking_level`, Codex per-turn `effort`, Qoder `reasoning_effort`
+and CodeBuddy `thought_level` ACP config options). Each session keeps its own draft; files can be attached with the paperclip
 button, drag-and-drop or paste (image previews, size/type limits and duplicate checks), `@` opens a
 workspace file mention menu, and `/` opens a slash-command menu merging local commands (`/help`,
 `/context`, `/clear`, `/model`) with commands advertised by the provider. Local commands run in the

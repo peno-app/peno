@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::events::{AttachmentKind, InputAttachment, ModelInfo};
+use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::PiAdapter;
@@ -40,6 +40,10 @@ pub fn launch_args(resume: Option<&str>) -> Vec<String> {
     args
 }
 
+pub fn efforts_request_line() -> String {
+    encode(&json!({ "type": "get_available_thinking_levels" }))
+}
+
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
@@ -53,7 +57,7 @@ impl Provider for PiProvider {
         program()
     }
 
-    fn launch_args(&self, resume: Option<&str>) -> Vec<String> {
+    fn launch_args(&self, resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
         launch_args(resume)
     }
 
@@ -69,7 +73,10 @@ impl Provider for PiProvider {
     ) -> Vec<String> {
         // RPC mode has no session header record; ask for the current state so
         // we learn the session id (and model) right after startup.
-        vec![encode(&json!({ "type": "get_state" }))]
+        vec![
+            encode(&json!({ "type": "get_state" })),
+            efforts_request_line(),
+        ]
     }
 
     fn user_message_line(
@@ -77,6 +84,7 @@ impl Provider for PiProvider {
         text: &str,
         _session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         Some(encode(&json!({ "type": "prompt", "message": text })))
     }
@@ -87,6 +95,7 @@ impl Provider for PiProvider {
         attachments: &[InputAttachment],
         _session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         let images: Vec<Value> = attachments
             .iter()
@@ -167,6 +176,35 @@ impl Provider for PiProvider {
         })))
     }
 
+    fn set_reasoning_effort_line(
+        &self,
+        _session_id: Option<&str>,
+        effort: &str,
+    ) -> Option<String> {
+        Some(encode(&json!({
+            "type": "set_thinking_level",
+            "level": effort,
+        })))
+    }
+
+    fn efforts_request_line(&self) -> Option<String> {
+        Some(efforts_request_line())
+    }
+
+    fn default_effort_state(&self) -> EffortState {
+        EffortState {
+            options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(|id| EffortOption {
+                    id: id.to_owned(),
+                    label: id.to_owned(),
+                })
+                .collect(),
+            selected: None,
+            allow_default: false,
+        }
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -194,7 +232,7 @@ mod tests {
     #[test]
     fn wire_lines_match_rpc_protocol() {
         let prompt: Value =
-            serde_json::from_str(&INSTANCE.user_message_line("hello", None, None).unwrap()).unwrap();
+            serde_json::from_str(&INSTANCE.user_message_line("hello", None, None, None).unwrap()).unwrap();
         assert_eq!(prompt["type"], "prompt");
         assert_eq!(prompt["message"], "hello");
 
@@ -203,9 +241,11 @@ mod tests {
         assert_eq!(abort["type"], "abort");
 
         let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None);
-        assert_eq!(initial.len(), 1);
+        assert_eq!(initial.len(), 2);
         let state: Value = serde_json::from_str(&initial[0]).unwrap();
         assert_eq!(state["type"], "get_state");
+        let levels: Value = serde_json::from_str(&initial[1]).unwrap();
+        assert_eq!(levels["type"], "get_available_thinking_levels");
 
         let models: Value = serde_json::from_str(&INSTANCE.models_request_line()).unwrap();
         assert_eq!(models["type"], "get_available_models");
@@ -216,11 +256,20 @@ mod tests {
             name: "M2".to_owned(),
             resolved: None,
             context_window: None,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         };
         let set_model: Value =
             serde_json::from_str(&INSTANCE.set_model_line(None, &model).unwrap()).unwrap();
         assert_eq!(set_model["type"], "set_model");
         assert_eq!(set_model["provider"], "p");
         assert_eq!(set_model["modelId"], "m2");
+
+        let effort: Value = serde_json::from_str(
+            &INSTANCE.set_reasoning_effort_line(None, "high").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(effort["type"], "set_thinking_level");
+        assert_eq!(effort["level"], "high");
     }
 }

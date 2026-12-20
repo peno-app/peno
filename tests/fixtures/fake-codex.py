@@ -170,9 +170,14 @@ def main():
         elif method == "thread/resume":
             respond(msg, result={"thread": {"id": params.get("threadId", THREAD_ID)}, "model": current_model})
         elif method == "model/list":
+            efforts = [
+                {"reasoningEffort": "low", "description": "Fast responses with lighter reasoning"},
+                {"reasoningEffort": "medium", "description": "Balanced reasoning"},
+                {"reasoningEffort": "high", "description": "Deeper reasoning"},
+            ]
             respond(msg, result={"data": [
-                {"id": "fake-codex-one", "model": "fake-codex-one", "displayName": "Fake Codex One", "hidden": False},
-                {"id": "fake-codex-two", "model": "fake-codex-two", "displayName": "Fake Codex Two", "hidden": False},
+                {"id": "fake-codex-one", "model": "fake-codex-one", "displayName": "Fake Codex One", "hidden": False, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": efforts},
+                {"id": "fake-codex-two", "model": "fake-codex-two", "displayName": "Fake Codex Two", "hidden": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": efforts},
             ]})
         elif method == "turn/start":
             if params.get("model"):

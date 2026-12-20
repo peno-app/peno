@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{AttachmentKind, InputAttachment, ModelInfo};
+use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
 use super::provider::{Provider, ProviderKind, SessionAdapter};
 use super::reducer::{Item, Reducer};
 use adapter::ClaudeAdapter;
@@ -41,12 +41,17 @@ pub fn program() -> String {
         .unwrap_or_else(|| "claude".to_owned())
 }
 
-/// Launch arguments, with `--resume <session-id>` when resuming.
-pub fn launch_args(resume: Option<&str>) -> Vec<String> {
+/// Launch arguments, with `--resume <session-id>` when resuming and
+/// `--effort <level>` when a reasoning effort was chosen.
+pub fn launch_args(resume: Option<&str>, effort: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
     if let Some(id) = resume {
         args.push("--resume".to_owned());
         args.push(id.to_owned());
+    }
+    if let Some(level) = effort.filter(|level| !level.is_empty()) {
+        args.push("--effort".to_owned());
+        args.push(level.to_owned());
     }
     args
 }
@@ -64,8 +69,8 @@ impl Provider for ClaudeProvider {
         program()
     }
 
-    fn launch_args(&self, resume: Option<&str>) -> Vec<String> {
-        launch_args(resume)
+    fn launch_args(&self, resume: Option<&str>, effort: Option<&str>) -> Vec<String> {
+        launch_args(resume, effort)
     }
 
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -77,6 +82,7 @@ impl Provider for ClaudeProvider {
         text: &str,
         _session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         Some(encode(&protocol::user_message(text)))
     }
@@ -87,6 +93,7 @@ impl Provider for ClaudeProvider {
         attachments: &[InputAttachment],
         _session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         let images: Vec<(String, String)> = attachments
             .iter()
@@ -153,6 +160,28 @@ impl Provider for ClaudeProvider {
         )))
     }
 
+    fn effort_in_launch_args(&self) -> bool {
+        true
+    }
+
+    fn default_effort_state(&self) -> EffortState {
+        let level = |id: &str| EffortOption {
+            id: id.to_owned(),
+            label: id.to_owned(),
+        };
+        EffortState {
+            options: vec![
+                level("low"),
+                level("medium"),
+                level("high"),
+                level("xhigh"),
+                level("max"),
+            ],
+            selected: None,
+            allow_default: true,
+        }
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -168,7 +197,7 @@ mod tests {
 
     #[test]
     fn launch_args_include_required_flags_and_optional_resume() {
-        let args = launch_args(None);
+        let args = launch_args(None, None);
         for flag in [
             "--print",
             "--input-format",
@@ -182,8 +211,10 @@ mod tests {
         }
         assert!(!args.contains(&"--resume".to_owned()));
 
-        let resumed = launch_args(Some("abc-123"));
+        let resumed = launch_args(Some("abc-123"), Some("high"));
         let pos = resumed.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(resumed[pos + 1], "abc-123");
+        let effort = resumed.iter().position(|a| a == "--effort").unwrap();
+        assert_eq!(resumed[effort + 1], "high");
     }
 }

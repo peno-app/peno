@@ -39,7 +39,7 @@ impl Provider for QoderProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>) -> Vec<String> {
+    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
         launch_args()
     }
 
@@ -69,6 +69,7 @@ impl Provider for QoderProvider {
         text: &str,
         session_id: Option<&str>,
         _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
     ) -> Option<String> {
         Some(protocol::prompt_line(session_id?, text))
     }
@@ -115,6 +116,22 @@ impl Provider for QoderProvider {
 
     fn models_request_line(&self) -> String {
         String::new()
+    }
+
+    fn set_reasoning_effort_line(
+        &self,
+        session_id: Option<&str>,
+        effort: &str,
+    ) -> Option<String> {
+        Some(protocol::set_config_option_line(
+            session_id?,
+            "reasoning_effort",
+            effort,
+        ))
+    }
+
+    fn defers_effort_until_session(&self) -> bool {
+        true
     }
 
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {

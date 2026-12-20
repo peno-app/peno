@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, TurnFinished, Usage};
+use crate::agent::events::{
+    AgentEvent, EffortOption, ModelInfo, SlashCommand, TurnFinished, Usage,
+};
 use crate::agent::provider::SessionAdapter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub struct PiAdapter {
     blocks: HashMap<u64, PiBlock>,
     emitted_tools: HashSet<String>,
     turn: TurnAcc,
+    thinking_level: Option<String>,
 }
 
 impl PiAdapter {
@@ -103,6 +106,20 @@ impl PiAdapter {
                     .unwrap_or(false);
                 vec![AgentEvent::TurnFinished(self.settle(aborted))]
             }
+            "thinking_level_changed" => {
+                let Some(level) = value
+                    .get("level")
+                    .and_then(Value::as_str)
+                    .filter(|level| !level.is_empty())
+                    .map(str::to_owned)
+                else {
+                    return Vec::new();
+                };
+                self.thinking_level = Some(level.clone());
+                vec![AgentEvent::ReasoningEffortChanged {
+                    selected: Some(level),
+                }]
+            }
             _ => Vec::new(),
         }
     }
@@ -129,13 +146,51 @@ impl PiAdapter {
                     })
                     .filter(|model| !model.is_empty() && *model != "unknown")
                     .map(str::to_owned);
-                if session_id.is_none() && model.is_none() {
+                let mut events = Vec::new();
+                if let Some(level) = data
+                    .get("thinkingLevel")
+                    .and_then(Value::as_str)
+                    .filter(|level| !level.is_empty())
+                    .map(str::to_owned)
+                {
+                    self.thinking_level = Some(level.clone());
+                    events.push(AgentEvent::ReasoningEffortChanged {
+                        selected: Some(level),
+                    });
+                }
+                if session_id.is_some() || model.is_some() {
+                    events.push(AgentEvent::SessionStarted {
+                        session_id,
+                        model,
+                        cwd: None,
+                    });
+                }
+                events
+            }
+            ("get_available_thinking_levels", true) => {
+                let levels: Vec<EffortOption> = value
+                    .get("data")
+                    .and_then(|data| data.get("levels"))
+                    .and_then(Value::as_array)
+                    .map(|levels| {
+                        levels
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|level| !level.is_empty())
+                            .map(|level| EffortOption {
+                                id: level.to_owned(),
+                                label: level.to_owned(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if levels.is_empty() {
                     return Vec::new();
                 }
-                vec![AgentEvent::SessionStarted {
-                    session_id,
-                    model,
-                    cwd: None,
+                vec![AgentEvent::ReasoningEffortsListed {
+                    options: levels,
+                    selected: self.thinking_level.clone(),
+                    allow_default: false,
                 }]
             }
             ("get_available_models", true) => {
@@ -167,6 +222,8 @@ impl PiAdapter {
                                         .or_else(|| model.get("context_window"))
                                         .and_then(Value::as_u64)
                                         .filter(|window| *window > 0),
+                                    reasoning_efforts: Vec::new(),
+                                    default_effort: None,
                                 })
                             })
                             .collect()
@@ -744,6 +801,28 @@ mod tests {
             event,
             AgentEvent::TextComplete { text, .. } if text == "ok"
         )));
+    }
+
+    #[test]
+    fn thinking_levels_and_changes_become_events() {
+        let mut adapter = PiAdapter::new();
+        let events = feed(
+            &mut adapter,
+            &[
+                json!({"type":"response","command":"get_state","success":true,"data":{"sessionId":"sess-1","model":{"id":"m1"},"thinkingLevel":"medium"}}),
+                json!({"type":"response","command":"get_available_thinking_levels","success":true,"data":{"levels":["off","low","medium","high"]}}),
+                json!({"type":"thinking_level_changed","level":"high"}),
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ReasoningEffortsListed { options, selected, allow_default }
+                if options.len() == 4 && selected.as_deref() == Some("medium") && !allow_default
+        )));
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::ReasoningEffortChanged { selected: Some(level) }) if level == "high"
+        ));
     }
 
     #[test]

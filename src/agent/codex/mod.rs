@@ -48,9 +48,16 @@ fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
-fn params_with_model(mut params: Value, model: Option<&ModelInfo>) -> Value {
+fn params_with_model(
+    mut params: Value,
+    model: Option<&ModelInfo>,
+    effort: Option<&str>,
+) -> Value {
     if let Some(model) = model {
         params["model"] = json!(model.id);
+    }
+    if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
+        params["effort"] = json!(effort);
     }
     params
 }
@@ -64,7 +71,7 @@ impl Provider for CodexProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>) -> Vec<String> {
+    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
         launch_args()
     }
 
@@ -103,6 +110,7 @@ impl Provider for CodexProvider {
                 "params": params_with_model(
                     json!({ "threadId": thread_id }),
                     model,
+                    None,
                 ),
             }),
             None => json!({
@@ -116,6 +124,7 @@ impl Provider for CodexProvider {
                         "sandbox": "workspace-write",
                     }),
                     model,
+                    None,
                 ),
             }),
         };
@@ -131,6 +140,7 @@ impl Provider for CodexProvider {
         text: &str,
         session_id: Option<&str>,
         model: Option<&ModelInfo>,
+        effort: Option<&str>,
     ) -> Option<String> {
         let thread_id = session_id?;
         let params = params_with_model(
@@ -139,6 +149,7 @@ impl Provider for CodexProvider {
                 "input": [{ "type": "text", "text": text }],
             }),
             model,
+            effort,
         );
         Some(encode(&json!({
             "jsonrpc": "2.0",
@@ -246,6 +257,8 @@ mod tests {
             name: "GPT X".to_owned(),
             resolved: None,
             context_window: None,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         };
         let resumed = INSTANCE.initial_lines(
             Path::new("/example/project"),
@@ -260,7 +273,7 @@ mod tests {
 
     #[test]
     fn turn_start_waits_for_thread_and_carries_model() {
-        assert!(INSTANCE.user_message_line("hello", None, None).is_none());
+        assert!(INSTANCE.user_message_line("hello", None, None, None).is_none());
 
         let model = ModelInfo {
             id: "gpt-y".to_owned(),
@@ -268,15 +281,22 @@ mod tests {
             name: "GPT Y".to_owned(),
             resolved: None,
             context_window: None,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         };
         let line = INSTANCE
-            .user_message_line("hello", Some("th-1"), Some(&model))
+            .user_message_line("hello", Some("th-1"), Some(&model), None)
             .unwrap();
         let request = parse(&line);
         assert_eq!(request["method"], "turn/start");
         assert_eq!(request["params"]["threadId"], "th-1");
         assert_eq!(request["params"]["model"], "gpt-y");
         assert_eq!(request["params"]["input"][0]["text"], "hello");
+        let with_effort = INSTANCE
+            .user_message_line("hello", Some("th-1"), Some(&model), Some("high"))
+            .unwrap();
+        let request = parse(&with_effort);
+        assert_eq!(request["params"]["effort"], "high");
     }
 
     #[test]

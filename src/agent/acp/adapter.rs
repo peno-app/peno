@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::protocol;
 use crate::agent::events::{
-    AgentEvent, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
+    AgentEvent, EffortOption, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
@@ -165,6 +165,9 @@ impl AcpAdapter {
                 if !models.is_empty() {
                     events.push(AgentEvent::ModelsListed { models });
                 }
+                if let Some(effort) = effort_event_from_config(options) {
+                    events.push(effort);
+                }
                 events
             }
             _ => Vec::new(),
@@ -289,6 +292,7 @@ impl AcpAdapter {
             };
             if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
                 || id.starts_with(protocol::SET_MODE_ID_PREFIX)
+                || id.starts_with(protocol::SET_CONFIG_ID_PREFIX)
             {
                 return vec![AgentEvent::Notice {
                     text: format!("{}: {formatted}", self.flavor.label()),
@@ -372,6 +376,11 @@ impl AcpAdapter {
             let models = models_from_result(&result);
             if !models.is_empty() {
                 events.push(AgentEvent::ModelsListed { models });
+            }
+            if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
+                if let Some(effort) = effort_event_from_config(options) {
+                    events.push(effort);
+                }
             }
             return events;
         }
@@ -628,6 +637,8 @@ fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
                 .or_else(|| item.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         });
     }
     models
@@ -669,9 +680,60 @@ fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
                 .or_else(|| option.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
         });
     }
     models
+}
+
+/// A `thought_level` / `reasoning_effort` select option as an
+/// `AgentEvent::ReasoningEffortsListed`.
+fn effort_event_from_config(options: &[Value]) -> Option<AgentEvent> {
+    let option = options.iter().find(|option| {
+        option.get("category").and_then(Value::as_str) == Some("thought_level")
+            || matches!(
+                option.get("id").and_then(Value::as_str),
+                Some("reasoning_effort") | Some("thought_level")
+            )
+    })?;
+    let choices: Vec<EffortOption> = option
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("value").and_then(Value::as_str)?;
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let label = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(id);
+                    Some(EffortOption {
+                        id: id.to_owned(),
+                        label: label.to_owned(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if choices.is_empty() {
+        return None;
+    }
+    let selected = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Some(AgentEvent::ReasoningEffortsListed {
+        options: choices,
+        selected,
+        allow_default: false,
+    })
 }
 
 fn current_model_from_config(options: &[Value]) -> Option<String> {
@@ -747,6 +809,19 @@ mod tests {
             |event| matches!(event, AgentEvent::ToolResult { content, .. } if content == "hi")
         ));
         assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnFinished(finished) if !finished.is_error && finished.usage.input_tokens == 5)));
+    }
+
+    #[test]
+    fn thought_level_config_option_becomes_effort_state() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = adapter.parse_line(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"reasoning_effort","name":"Reasoning Effort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}}"#,
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ReasoningEffortsListed { options, selected, allow_default }
+                if options.len() == 3 && selected.as_deref() == Some("high") && !allow_default
+        )));
     }
 
     #[test]

@@ -865,6 +865,125 @@ fn language_switching_and_auto_persist() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn claude_effort_selection_launches_with_effort() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("effort-claude");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("Thinking: Default ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"--effort\"") && line.contains("\"high\"")),
+        "claude effort argv: {logged}"
+    );
+}
+
+#[test]
+fn pi_thinking_level_switches_live() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-pi");
+    let log = pi_log("effort-pi-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_thinking_level\"") && logged.contains("\"high\""),
+        "pi thinking level log: {logged}"
+    );
+}
+
+#[test]
+fn codex_effort_is_sent_with_turn_start() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-codex");
+    let log = codex_log("effort-codex-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codex").unwrap();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Codex Two").unwrap();
+    app.press("model-option-fake-codex-two").unwrap();
+    app.wait_for("Model: Fake Codex Two").unwrap();
+    app.wait_for("Thinking: Default ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake codex.").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| line.contains("\"turn/start\"")
+            && line.contains("\"effort\"")
+            && line.contains("\"high\"")),
+        "codex turn/start effort: {logged}"
+    );
+}
+
+#[test]
+fn qoder_effort_uses_set_config_option() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-qoder");
+    let log = acp_log("effort-qoder-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_config_option\"")
+            && logged.contains("\"reasoning_effort\"")
+            && logged.contains("\"high\""),
+        "qoder effort config log: {logged}"
+    );
+}
+
 // --- Qoder provider (ACP) ---------------------------------------------------
 
 const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";

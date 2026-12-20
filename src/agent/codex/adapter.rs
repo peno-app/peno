@@ -524,6 +524,35 @@ fn models_from_result(result: &Value) -> Option<AgentEvent> {
                     .or_else(|| model.get("context_window"))
                     .and_then(Value::as_u64)
                     .filter(|window| *window > 0),
+                reasoning_efforts: model
+                    .get("supportedReasoningEfforts")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let id = item
+                                    .get("reasoningEffort")
+                                    .and_then(Value::as_str)
+                                    .filter(|value| !value.is_empty())?;
+                                let label = item
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .filter(|value| !value.is_empty())
+                                    .unwrap_or(id);
+                                Some(crate::agent::events::EffortOption {
+                                    id: id.to_owned(),
+                                    label: label.to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                default_effort: model
+                    .get("defaultReasoningEffort")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned),
             })
         })
         .collect();

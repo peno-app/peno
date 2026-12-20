@@ -13,7 +13,7 @@ use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
-use crate::agent::events::{AttachmentKind, ModelInfo};
+use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -30,6 +30,7 @@ enum Menu {
     None,
     Agent,
     Model,
+    Effort,
 }
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
@@ -406,6 +407,10 @@ fn input_card(
                     move || menu.get() == Menu::Model,
                     move || menu_panel(model_menu(store, session, menu)),
                 ))
+                .child(when(
+                    move || menu.get() == Menu::Effort,
+                    move || menu_panel(effort_menu(store, session, menu)),
+                ))
                 .child(trigger_menu(
                     store,
                     session,
@@ -602,7 +607,14 @@ fn input_card(
                             move || !session.meta.with(|meta| meta.started),
                             move || agent_button(session, menu),
                         ))
-                        .child(model_button(store, session, menu)),
+                        .child(model_button(store, session, menu))
+                        .child(when(
+                            move || {
+                                session.effort.with(|state| !state.options.is_empty())
+                                    || !session.models_loaded.get()
+                            },
+                            move || effort_button(store, session, menu),
+                        )),
                 )
                 .child(
                     when(
@@ -1439,6 +1451,187 @@ fn agent_option(
             text(move || if is_current() { "✓" } else { "" })
                 .text_size(px(12.0))
                 .text_color(move || theme().primary),
+        )
+}
+
+fn effort_label(id: &str, fallback: &str) -> String {
+    match id {
+        "off" | "none" | "disabled" => tr("Off", "关闭"),
+        "enabled" => tr("Default", "默认"),
+        "minimal" => tr("Minimal", "极简"),
+        "low" => tr("Low", "低"),
+        "medium" => tr("Medium", "中"),
+        "high" => tr("High", "高"),
+        "xhigh" => tr("Extra high", "超高"),
+        "max" => tr("Max", "最高"),
+        _ if !fallback.is_empty() => fallback.to_owned(),
+        _ => id.to_owned(),
+    }
+}
+
+fn selected_effort_label(state: &EffortState) -> String {
+    match &state.selected {
+        Some(id) => state
+            .options
+            .iter()
+            .find(|option| option.id == *id)
+            .map(|option| effort_label(&option.id, &option.label))
+            .unwrap_or_else(|| effort_label(id, id)),
+        None => tr("Default", "默认"),
+    }
+}
+
+fn effort_button(
+    store: Store,
+    session: SessionModel,
+    menu: Signal<Menu>,
+) -> impl IntoElement {
+    let effort = session.effort;
+    view()
+        .test_id("effort-select")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || {
+            let label = selected_effort_label(&effort.get());
+            format!("{}: {label}", tr("Thinking", "思考程度"))
+        })
+        .accessibility_state(move || AccessibilityState {
+            expanded: Some(menu.get() == Menu::Effort),
+            has_popup: true,
+            ..AccessibilityState::default()
+        })
+        .min_w(px(0.0))
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .active(|s| s.opacity(0.7))
+        .cursor_pointer()
+        .on_press(move || {
+            if menu.get() == Menu::Effort {
+                menu.set(Menu::None);
+            } else {
+                if effort.with(|state| state.options.is_empty()) {
+                    store.ensure_models_loaded(session.id);
+                }
+                menu.set(Menu::Effort);
+            }
+        })
+        .child(
+            text(move || {
+                format!(
+                    "{}: {} ▾",
+                    tr("Thinking", "思考程度"),
+                    selected_effort_label(&effort.get())
+                )
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().foreground)
+            .truncate(),
+        )
+}
+
+fn effort_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
+    let state = session.effort;
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(2.0))
+        .child(when(
+            move || state.with(|state| state.options.is_empty()),
+            move || {
+                if session.models_loaded.get() {
+                    menu_hint(
+                        "No thinking effort options for this model",
+                        "当前模型没有思考程度选项",
+                    )
+                } else {
+                    menu_hint("Loading effort levels…", "正在加载思考程度…")
+                }
+            },
+        ))
+        .child(when(
+            move || state.with(|state| state.allow_default),
+            move || {
+                effort_option(store, session, menu, None, tr("Default", "默认"))
+            },
+        ))
+        .child(each(
+            move || state.with(|state| state.options.clone()),
+            |option: &crate::agent::events::EffortOption| option.id.clone(),
+            move |option, _| {
+                let option = option.get();
+                effort_option(
+                    store,
+                    session,
+                    menu,
+                    Some(option.id.clone()),
+                    effort_label(&option.id, &option.label),
+                )
+            },
+        ))
+}
+
+fn effort_option(
+    store: Store,
+    session: SessionModel,
+    menu: Signal<Menu>,
+    value: Option<String>,
+    label: String,
+) -> impl IntoElement {
+    let value_press = value.clone();
+    let value_bg = value.clone();
+    let value_check = value.clone();
+    let value_state = value.clone();
+    let test_id = match &value {
+        Some(id) => format!("effort-option-{id}"),
+        None => "effort-option-default".to_owned(),
+    };
+    view()
+        .test_id(&test_id)
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(format!("{} {label}", tr("Select effort", "选择思考程度")))
+        .accessibility_state(move || AccessibilityState {
+            selected: session.effort.with(|state| state.selected == value_state),
+            ..AccessibilityState::default()
+        })
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(move || {
+            if session.effort.with(|state| state.selected == value_bg) {
+                theme().accent
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .active(|s| s.opacity(0.7))
+        .cursor_pointer()
+        .on_press(move || {
+            store.set_session_effort(session.id, value_press.clone());
+            menu.set(Menu::None);
+        })
+        .child(
+            text(label)
+                .text_size(px(13.0))
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(move || {
+                if session.effort.with(|state| state.selected == value_check) {
+                    "✓"
+                } else {
+                    ""
+                }
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().primary),
         )
 }
 
