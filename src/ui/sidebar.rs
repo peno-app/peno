@@ -268,14 +268,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         let (workspace, index) = item.get();
                         workspace_block(store, workspace, index, query)
                     },
-                ))
-                .child(
-                    view()
-                        .px(px(10.0))
-                        .pt(px(8.0))
-                        .pb(px(14.0))
-                        .child(ghost_button_for_session(store)),
-                ),
+                )),
         )
 }
 
@@ -395,42 +388,6 @@ fn sidebar_hint() -> impl IntoElement {
                 .text_size(px(12.0))
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
-        )
-}
-
-/// Bottom "New session" control: greyed out when there is no workspace.
-fn ghost_button_for_session(store: Store) -> impl IntoElement {
-    let enabled = move || store.active_workspace().is_some();
-    view()
-        .test_id("new-session")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr("New Session", "新建会话"))
-        .disabled(move || !enabled())
-        .accessibility_state(move || AccessibilityState {
-            disabled: !enabled(),
-            ..AccessibilityState::default()
-        })
-        .w_full()
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(move || theme().sidebar_border)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .hover(|s| s.bg(move || theme().sidebar_accent))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .opacity(move || if enabled() { 1.0_f32 } else { 0.4_f32 })
-        .on_press(move || store.new_session())
-        .child(
-            text(move || tr("+ New Session", "+ 新建会话"))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().sidebar_foreground),
         )
 }
 
@@ -804,6 +761,7 @@ fn workspace_block(
                 )
                 .child(
                     view()
+                        .test_id(&format!("workspace-new-session-{index}"))
                         .accessible(true)
                         .role(AccessibilityRole::Button)
                         .label(move || format!("{} {}", tr("New session in", "在此项目中新建会话："), name()))

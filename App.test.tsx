@@ -10,5 +10,4 @@ test("mounts the workspace shell", async () => {
   expect(texts).toContain("Native Agent IDE");
   expect(texts).toContain("Workspaces");
   expect(texts).toContain("Open Folder");
-  expect(texts).toContain("+ New Session");
 });

@@ -128,7 +128,7 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     );
 
     // 2) Deny: in a new session
-    app.press("+ New Session").unwrap();
+    app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
@@ -738,7 +738,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
                 .iter()
                 .any(|t| t.contains("Agent: Claude Code"))
         );
-        app.press("+ New Session").unwrap();
+        app.press("id:workspace-new-session-0").unwrap();
         app.wait_for("Agent: Pi ▾").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
@@ -838,7 +838,7 @@ fn language_switching_and_auto_persist() {
         assert!(app.screen().texts().iter().any(|t| *t == "设置"));
         app.press("id:settings-close").unwrap();
         app.wait_for("工作区").unwrap();
-        app.wait_for("+ 新建会话").unwrap();
+        app.wait_for("打开文件夹").unwrap();
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-en").unwrap();
@@ -1404,7 +1404,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     assert!(after[before..].contains("\"permission_option\": \"allow_session\""), "legacy always log: {after}");
 
     // Deny selects the reject option.
-    app.press("+ New Session").unwrap();
+    app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
