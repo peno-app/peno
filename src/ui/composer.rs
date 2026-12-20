@@ -11,6 +11,7 @@ use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
+use nsh_core::LiveRegion;
 
 use crate::agent::events::{AttachmentKind, ModelInfo};
 use crate::agent::provider::ProviderKind;
@@ -68,6 +69,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
     let session_id = session.id;
     view()
         .test_id("permission-bar")
+        .role(AccessibilityRole::Alert)
         .w_full()
         .rounded(px(14.0))
         .border_1()
@@ -428,6 +430,8 @@ fn input_card(
                     move || {
                         text(move || notice.get().unwrap_or_default())
                             .w_full()
+                            .role(AccessibilityRole::Alert)
+                            .accessibility_live_region(|| LiveRegion::Assertive)
                             .text_size(px(11.0))
                             .text_color(move || theme().destructive)
                     },
@@ -524,6 +528,11 @@ fn input_card(
                             let name = session.meta.with(|meta| meta.provider.display_name());
                             format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
                         })
+                        .label(move || {
+                            let name = session.meta.with(|meta| meta.provider.display_name());
+                            SharedString::from(format!("Message {name}"))
+                        })
+                        .role(AccessibilityRole::Textbox)
                         .multiline(true)
                         .submit_behavior(SubmitBehavior::Submit)
                         .auto_capitalize(AutoCapitalize::None)
@@ -614,6 +623,9 @@ fn attach_button(
     let draft_sig = session.draft;
     view()
         .test_id("composer-attach")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("Attach files")
         .flex_none()
         .w(px(26.0))
         .h(px(26.0))
@@ -703,9 +715,21 @@ fn trigger_menu(
             };
             let replacement = item.replacement();
             let trigger_for_press = trigger.clone();
+            let option_label = if detail.is_empty() {
+                label.clone()
+            } else {
+                format!("{label} — {detail}")
+            };
             list = list.child(
                 view()
                     .test_id(&test_id)
+                    .accessible(true)
+                    .role(AccessibilityRole::Button)
+                    .label(option_label)
+                    .accessibility_state(move || AccessibilityState {
+                        selected: is_selected,
+                        ..AccessibilityState::default()
+                    })
                     .w_full()
                     .flex_row()
                     .items_center()
@@ -812,6 +836,7 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
             .into_element()
     };
     let name = attachment.name;
+    let name_for_label = name.clone();
     let size = draft_model::format_size(attachment.size);
     view()
         .test_id(&format!("attachment-chip-{id}"))
@@ -844,6 +869,12 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
         .child(
             view()
                 .test_id(&format!("attachment-remove-{id}"))
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label({
+                    let name = name_for_label;
+                    move || format!("Remove attachment {name}")
+                })
                 .px(px(4.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
@@ -861,6 +892,7 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
 
 fn menu_panel(content: impl IntoElement) -> impl IntoElement {
     view()
+        .role(AccessibilityRole::Listbox)
         .w_full()
         .rounded(px(10.0))
         .border_1()
@@ -905,6 +937,18 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                 let signal = git.expect("checked by when");
                 view()
                     .test_id("composer-git-branch")
+                    .accessible(true)
+                    .role(AccessibilityRole::Button)
+                    .label(move || {
+                        if copied.get() {
+                            "Branch copied".to_owned()
+                        } else {
+                            match signal.get() {
+                                Some(checkout) => format!("{} — copy to clipboard", checkout.description()),
+                                None => "Git branch".to_owned(),
+                            }
+                        }
+                    })
                     .min_w(px(0.0))
                     .flex_row()
                     .items_center()
@@ -1005,6 +1049,9 @@ fn context_chip(session: SessionModel) -> impl IntoElement {
     };
     view()
         .test_id("composer-context-usage")
+        .accessible(true)
+        .role(AccessibilityRole::Status)
+        .label(move || context_tooltip(&meta()))
         .flex_none()
         .flex_row()
         .items_center()
@@ -1088,6 +1135,17 @@ fn context_ring_markup(pct: Option<u8>) -> String {
 fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
     view()
         .test_id("agent-select")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || {
+            let name = session.meta.with(|meta| meta.provider.display_name());
+            format!("Agent: {name}")
+        })
+        .accessibility_state(move || AccessibilityState {
+            expanded: Some(menu.get() == Menu::Agent),
+            has_popup: true,
+            ..AccessibilityState::default()
+        })
         .px(px(8.0))
         .py(px(5.0))
         .rounded(px(8.0))
@@ -1158,6 +1216,13 @@ fn agent_option(
             ProviderKind::Qoder => "agent-option-qoder",
             ProviderKind::CodeBuddy => "agent-option-codebuddy",
         })
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || format!("Select agent {}", kind.display_name()))
+        .accessibility_state(move || AccessibilityState {
+            selected: is_current(),
+            ..AccessibilityState::default()
+        })
         .w_full()
         .flex_row()
         .items_center()
@@ -1188,6 +1253,15 @@ fn agent_option(
 
 fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
     view()
+        .test_id("model-select")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || format!("Model: {}", current_model_label(session)))
+        .accessibility_state(move || AccessibilityState {
+            expanded: Some(menu.get() == Menu::Model),
+            has_popup: true,
+            ..AccessibilityState::default()
+        })
         .min_w(px(0.0))
         .px(px(8.0))
         .py(px(5.0))
@@ -1206,7 +1280,6 @@ fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl
         })
         .child(
             view()
-                .test_id("model-select")
                 .child(
                     text(move || format!("Model: {}", current_model_label(session)))
                         .text_size(px(12.0))
@@ -1259,9 +1332,22 @@ fn model_option(
     let option_for_press = model.clone();
     let option_bg = model.clone();
     let option_check = model.clone();
+    let option_check_state = model.clone();
     let provider = model.provider.clone().unwrap_or_default();
+    let option_label = if provider.is_empty() {
+        model.name.clone()
+    } else {
+        format!("{} ({provider})", model.name)
+    };
     view()
         .test_id(&format!("model-option-{}", model.key()))
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(format!("Select model {option_label}"))
+        .accessibility_state(move || AccessibilityState {
+            selected: option_is_current(session, &option_check_state),
+            ..AccessibilityState::default()
+        })
         .w_full()
         .flex_row()
         .items_center()
@@ -1340,6 +1426,11 @@ fn current_model_label(session: SessionModel) -> String {
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);
     view()
+        .test_id("composer-send")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("Send")
+        .disabled(move || !enabled())
         .flex_none()
         .px(px(14.0))
         .py(px(7.0))
@@ -1373,6 +1464,10 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
 
 fn stop_button(store: Store) -> impl IntoElement {
     view()
+        .test_id("composer-stop")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("Stop")
         .flex_none()
         .px(px(14.0))
         .py(px(7.0))

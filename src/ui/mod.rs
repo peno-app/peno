@@ -9,6 +9,7 @@ use nsh_base::theme;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::prelude::*;
+use nsh_core::LiveRegion;
 
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
@@ -83,6 +84,9 @@ fn titlebar(store: Store) -> impl IntoElement {
         .child(
             view()
                 .test_id("settings-open")
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label("Settings")
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(7.0))
@@ -113,6 +117,8 @@ fn titlebar(store: Store) -> impl IntoElement {
                     String::new()
                 }
             })
+            .role(AccessibilityRole::Status)
+            .accessibility_live_region(|| LiveRegion::Polite)
             .text_size(px(12.0))
             .text_color(move || theme().primary),
         )
@@ -148,6 +154,8 @@ fn empty_state(store: Store) -> impl IntoElement {
         .px(px(32.0))
         .child(
             text("Code with Claude Code, natively")
+                .role(AccessibilityRole::Header)
+                .accessibility_level(1)
                 .text_size(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
@@ -157,9 +165,13 @@ fn empty_state(store: Store) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
         )
-        .child(primary_button("Open Folder", move || {
-            store.open_folder_dialog();
-        }))
+        .child(primary_button_with_label(
+            "Open Folder",
+            "Open Folder to Start",
+            move || {
+                store.open_folder_dialog();
+            },
+        ))
 }
 
 fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
@@ -202,6 +214,8 @@ fn session_header(session: SessionModel) -> impl IntoElement {
                 let meta = session.meta.get();
                 status_label(&meta)
             })
+            .role(AccessibilityRole::Status)
+            .accessibility_live_region(|| LiveRegion::Polite)
             .text_size(px(12.0))
             .text_color(move || status_color(&session.meta.get())),
         )
@@ -232,6 +246,14 @@ pub(crate) fn primary_button(
     label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    primary_button_with_label(label, label, on_press)
+}
+
+pub(crate) fn primary_button_with_label(
+    label: &'static str,
+    accessibility_label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
     view()
         .px(px(14.0))
         .py(px(8.0))
@@ -240,7 +262,8 @@ pub(crate) fn primary_button(
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
         .accessible(true)
-        .label(label)
+        .role(AccessibilityRole::Button)
+        .label(accessibility_label)
         .on_press(move || on_press())
         .child(
             text(label)
@@ -265,6 +288,7 @@ pub(crate) fn ghost_button(
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .accessible(true)
+        .role(AccessibilityRole::Button)
         .label(label)
         .on_press(move || on_press())
         .child(text(label).text_size(px(13.0)))

@@ -3,6 +3,7 @@
 use nsh_base::text_view::MarkdownOptions;
 use nsh_base::theme;
 use nsh_core::prelude::*;
+use nsh_core::LiveRegion;
 
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::state::{ItemData, ItemSlot, SessionModel, Store};
@@ -178,6 +179,16 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
         .flex_col()
         .child(
             view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || match data.get() {
+                    ItemData::Thinking { streaming, .. } if streaming => "Thinking…".to_owned(),
+                    _ => "Thought process".to_owned(),
+                })
+                .accessibility_state(move || AccessibilityState {
+                    expanded: Some(open.get()),
+                    ..AccessibilityState::default()
+                })
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
@@ -231,6 +242,21 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                 .overflow_hidden()
                 .child(
                     view()
+                        .accessible(true)
+                        .role(AccessibilityRole::Button)
+                        .label(move || match data.get() {
+                            ItemData::Tool(tool) => format!(
+                                "Tool {} — {} ({})",
+                                tool.name,
+                                tool_summary(&tool),
+                                tool_status_label(tool.status)
+                            ),
+                            _ => String::new(),
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            expanded: Some(open.get()),
+                            ..AccessibilityState::default()
+                        })
                         .w_full()
                         .flex_row()
                         .items_center()
@@ -332,6 +358,14 @@ fn notice_view(slot: ItemSlot) -> impl IntoElement {
         text(move || match data.get() {
             ItemData::Notice { text, .. } => text,
             _ => String::new(),
+        })
+        .role(move || match data.get() {
+            ItemData::Notice { tone: NoticeTone::Error, .. } => AccessibilityRole::Alert,
+            _ => AccessibilityRole::Status,
+        })
+        .accessibility_live_region(move || match data.get() {
+            ItemData::Notice { tone: NoticeTone::Error, .. } => LiveRegion::Assertive,
+            _ => LiveRegion::Polite,
         })
         .text_size(px(12.0))
         .text_color(move || match data.get() {

@@ -32,6 +32,10 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 )
                 .child(
                     view()
+                        .test_id("open-folder")
+                        .accessible(true)
+                        .role(AccessibilityRole::Button)
+                        .label("Open Folder")
                         .px(px(8.0))
                         .py(px(4.0))
                         .rounded(px(6.0))
@@ -86,6 +90,15 @@ fn sidebar_hint() -> impl IntoElement {
 fn ghost_button_for_session(store: Store) -> impl IntoElement {
     let enabled = move || store.active_workspace().is_some();
     view()
+        .test_id("new-session")
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("New Session")
+        .disabled(move || !enabled())
+        .accessibility_state(move || AccessibilityState {
+            disabled: !enabled(),
+            ..AccessibilityState::default()
+        })
         .w_full()
         .px(px(10.0))
         .py(px(8.0))
@@ -121,6 +134,20 @@ fn workspace_block(store: Store, workspace: WorkspaceModel, index: usize) -> imp
         .py(px(6.0))
         .child(
             view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || {
+                    let path = workspace.path.get();
+                    let name = std::path::Path::new(path.as_ref())
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.to_string());
+                    format!("Switch workspace {name}")
+                })
+                .accessibility_state(move || AccessibilityState {
+                    selected: is_active(),
+                    ..AccessibilityState::default()
+                })
                 .w_full()
                 .px(px(12.0))
                 .py(px(4.0))
@@ -161,6 +188,25 @@ fn session_row(
     let model = entry.model;
     let selected = move || workspace.active.get() == Some(entry.id);
     view()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || {
+            let meta = model.meta.get();
+            let state = if model.attention.get() {
+                "waiting for you"
+            } else {
+                match meta.status {
+                    SessionStatus::Running => "working",
+                    SessionStatus::WaitingPermission => "waiting for approval",
+                    SessionStatus::Idle => "idle",
+                }
+            };
+            format!("{} ({state})", meta.title)
+        })
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..AccessibilityState::default()
+        })
         .h(px(32.0))
         .mx(px(6.0))
         .px(px(10.0))
@@ -215,6 +261,14 @@ fn session_row(
         )
         .child(
             view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || {
+                    format!(
+                        "Delete {}",
+                        model.meta.with(|meta| meta.title.clone())
+                    )
+                })
                 .px(px(4.0))
                 .rounded(px(4.0))
                 .active(|s| s.opacity(0.5))

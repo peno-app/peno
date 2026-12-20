@@ -2,6 +2,7 @@
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
+use nsh_core::Checked;
 
 use crate::agent::provider::ProviderKind;
 use crate::state::{AgentStatus, Store};
@@ -28,6 +29,8 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                 .border_b_color(move || theme().border)
                 .child(
                     text("Settings")
+                        .role(AccessibilityRole::Header)
+                        .accessibility_level(1)
                         .flex_1()
                         .text_size(px(16.0))
                         .font_weight(FontWeight::SEMIBOLD),
@@ -60,6 +63,8 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                                     .gap(px(4.0))
                                     .child(
                                         text("Local Agents")
+                                            .role(AccessibilityRole::Header)
+                                            .accessibility_level(2)
                                             .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
@@ -103,6 +108,8 @@ fn default_agent_section(store: Store) -> impl IntoElement {
                 .gap(px(4.0))
                 .child(
                     text("Default Agent for New Sessions")
+                        .role(AccessibilityRole::Header)
+                        .accessibility_level(2)
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
@@ -157,7 +164,12 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
             ProviderKind::CodeBuddy => "default-agent-codebuddy",
         })
         .accessible(true)
-        .label("Set as default agent for new sessions")
+        .role(AccessibilityRole::Button)
+        .label(move || format!("Default agent: {}", kind.display_name()))
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..AccessibilityState::default()
+        })
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -286,7 +298,16 @@ fn toggle_button(
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
         })
         .accessible(true)
-        .label("Toggle agent enabled state")
+        .role(AccessibilityRole::Button)
+        .label(move || format!("Enable {}", kind.display_name()))
+        .accessibility_state(move || AccessibilityState {
+            checked: Some(if status.get().enabled {
+                Checked::True
+            } else {
+                Checked::False
+            }),
+            ..AccessibilityState::default()
+        })
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
