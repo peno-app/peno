@@ -712,6 +712,22 @@ impl Store {
         self.save_state();
     }
 
+    /// New session in a specific project (the project row's "+"): makes that
+    /// project active, appends an empty session and selects it.
+    pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
+        let index = self
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
+        if let Some(index) = index {
+            self.active_workspace_signal().set(Some(index));
+        }
+        self.refresh_git_checkout(workspace);
+        let kind = self.default_new_provider();
+        let entry = self.new_session_in(workspace, kind);
+        workspace.active.set(Some(entry.id));
+        self.save_state();
+    }
+
     fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
         let entry = self.create_session_entry(&cwd, None, true, kind);
