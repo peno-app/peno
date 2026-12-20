@@ -17,8 +17,9 @@ use nsh_core::notifications::Notification;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
+use crate::agent::detect;
 use crate::agent::events::{AgentEvent, ModelInfo};
-use crate::agent::provider::{self, Provider, ProviderKind, DEFAULT_PROVIDER};
+use crate::agent::provider::{self, ALL_PROVIDERS, Provider, ProviderKind, DEFAULT_PROVIDER};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 
@@ -30,6 +31,24 @@ pub enum SessionStatus {
     Idle,
     Running,
     WaitingPermission,
+}
+
+/// One known agent provider and its local detection / enable state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentStatus {
+    pub kind: ProviderKind,
+    /// Whether the provider's CLI executable was found on this machine.
+    pub installed: bool,
+    /// Absolute path of the detected executable, when installed.
+    pub path: Option<String>,
+    /// User preference from Settings; disabled agents are not selectable.
+    pub enabled: bool,
+}
+
+impl AgentStatus {
+    pub fn selectable(&self) -> bool {
+        self.installed && self.enabled
+    }
 }
 
 /// Session-level metadata (read by the sidebar, header and composer).
@@ -180,6 +199,10 @@ pub(crate) struct StoreInner {
     pub workspaces: Signal<Vec<WorkspaceModel>>,
     pub active_workspace: Signal<Option<usize>>,
     pub composer: Signal<String>,
+    /// Known providers with local detection and enabled state.
+    pub agents: Signal<Vec<AgentStatus>>,
+    /// Whether the settings panel is shown instead of the workspace.
+    pub settings_open: Signal<bool>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -213,6 +236,11 @@ impl Store {
         } else {
             data_dir()
         };
+        let persisted = dir
+            .as_ref()
+            .map(|dir| persist::load_from(dir))
+            .unwrap_or_default();
+        let disabled: HashSet<String> = persisted.disabled_agents.iter().cloned().collect();
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -220,6 +248,8 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
+                agents: signal(detect_agent_statuses(&disabled)),
+                settings_open: signal(false),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -227,7 +257,7 @@ impl Store {
                 next_generation: 1,
             }),
         };
-        store.bootstrap();
+        store.bootstrap(persisted);
         store
     }
 
@@ -239,6 +269,8 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
+                agents: signal(detect_agent_statuses(&HashSet::new())),
+                settings_open: signal(false),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -248,10 +280,7 @@ impl Store {
         }
     }
 
-    fn bootstrap(&self) {
-        let dir = self.inner.with(|i| i.data_dir.clone());
-        let Some(dir) = dir else { return };
-        let persisted = persist::load_from(&dir);
+    fn bootstrap(&self, persisted: persist::PersistedState) {
         for workspace in persisted.workspaces {
             let path = PathBuf::from(&workspace.path);
             if !path.is_dir() {
@@ -324,6 +353,143 @@ impl Store {
 
     pub fn composer_signal(&self) -> Signal<String> {
         self.inner.with(|i| i.composer)
+    }
+
+    pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
+        self.inner.with(|i| i.agents)
+    }
+
+    pub fn settings_open_signal(&self) -> Signal<bool> {
+        self.inner.with(|i| i.settings_open)
+    }
+
+    pub fn open_settings(&self) {
+        self.settings_open_signal().set(true);
+    }
+
+    pub fn close_settings(&self) {
+        self.settings_open_signal().set(false);
+    }
+
+    /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
+    pub fn refresh_agents(&self) {
+        let disabled = self.disabled_agent_names();
+        self.agents_signal().set(detect_agent_statuses(&disabled));
+        self.ensure_unstarted_sessions_available();
+        self.save_state();
+    }
+
+    /// Enable or disable a provider. Disabled (or undetected) agents cannot be
+    /// selected in the composer; unstarted sessions using one fall back to an
+    /// available agent.
+    pub fn set_agent_enabled(&self, kind: ProviderKind, enabled: bool) {
+        let mut changed = false;
+        self.agents_signal().update(|list| {
+            for status in list.iter_mut() {
+                if status.kind == kind && status.enabled != enabled {
+                    status.enabled = enabled;
+                    changed = true;
+                }
+            }
+        });
+        if !changed {
+            return;
+        }
+        if !enabled {
+            self.switch_unstarted_sessions_from(kind);
+        }
+        self.save_state();
+    }
+
+    pub fn toggle_agent(&self, kind: ProviderKind) {
+        let enabled = self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .find(|status| status.kind == kind)
+                .map(|status| status.enabled)
+                .unwrap_or(false)
+        });
+        self.set_agent_enabled(kind, !enabled);
+    }
+
+    /// Whether `kind` is detected and enabled (selectable for new sessions).
+    pub fn is_agent_available(&self, kind: ProviderKind) -> bool {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .any(|status| status.kind == kind && status.selectable())
+        })
+    }
+
+    /// Providers currently selectable in the composer, in catalog order.
+    pub fn selectable_agents(&self) -> Vec<ProviderKind> {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .filter(|status| status.selectable())
+                .map(|status| status.kind)
+                .collect()
+        })
+    }
+
+    fn disabled_agent_names(&self) -> HashSet<String> {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .filter(|status| !status.enabled)
+                .map(|status| status.kind.as_str().to_owned())
+                .collect()
+        })
+    }
+
+    /// Default provider for a new session: Claude Code when available, else
+    /// the first available provider, else Claude Code as a stable fallback.
+    fn default_new_provider(&self) -> ProviderKind {
+        let available = self.selectable_agents();
+        if available.contains(&DEFAULT_PROVIDER) {
+            DEFAULT_PROVIDER
+        } else {
+            available.first().copied().unwrap_or(DEFAULT_PROVIDER)
+        }
+    }
+
+    /// Move unstarted sessions off a provider that was just disabled.
+    fn switch_unstarted_sessions_from(&self, kind: ProviderKind) {
+        let fallback = self.selectable_agents().into_iter().find(|available| *available != kind);
+        let Some(fallback) = fallback else {
+            return;
+        };
+        let ids: Vec<SessionId> = self.inner.with(|i| {
+            i.runtime
+                .iter()
+                .filter_map(|(id, rt)| {
+                    let meta = rt.model.meta.get_untracked();
+                    (!meta.started && meta.provider == kind).then_some(*id)
+                })
+                .collect()
+        });
+        for id in ids {
+            self.set_session_provider(id, fallback);
+        }
+    }
+
+    /// After a re-probe, move unstarted sessions off agents that disappeared.
+    fn ensure_unstarted_sessions_available(&self) {
+        let ids: Vec<(SessionId, ProviderKind)> = self.inner.with(|i| {
+            i.runtime
+                .iter()
+                .filter_map(|(id, rt)| {
+                    let meta = rt.model.meta.get_untracked();
+                    (!meta.started && !self.is_agent_available(meta.provider))
+                        .then_some((*id, meta.provider))
+                })
+                .collect()
+        });
+        for (id, kind) in ids {
+            let fallback = self
+                .selectable_agents()
+                .into_iter()
+                .find(|available| *available != kind);
+            if let Some(fallback) = fallback {
+                self.set_session_provider(id, fallback);
+            }
+        }
     }
 
     // --- Workspaces -------------------------------------------------------
@@ -408,7 +574,8 @@ impl Store {
         self.active_workspace_signal().set(Some(index));
         // Create a session when there is none.
         if workspace.sessions.with_untracked(Vec::is_empty) {
-            self.new_session_in(workspace, DEFAULT_PROVIDER);
+            let kind = self.default_new_provider();
+            self.new_session_in(workspace, kind);
         }
         self.select_session(workspace.active.get_untracked().or_else(|| {
             workspace
@@ -425,7 +592,8 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let entry = self.new_session_in(workspace, DEFAULT_PROVIDER);
+        let kind = self.default_new_provider();
+        let entry = self.new_session_in(workspace, kind);
         workspace.active.set(Some(entry.id));
         self.save_state();
     }
@@ -620,7 +788,8 @@ impl Store {
             let next = workspace.sessions.with_untracked(|l| l.first().map(|e| e.id));
             workspace.active.set(next);
             if next.is_none() {
-                let entry = self.new_session_in(workspace, DEFAULT_PROVIDER);
+                let kind = self.default_new_provider();
+                let entry = self.new_session_in(workspace, kind);
                 workspace.active.set(Some(entry.id));
             } else if let Some(next) = next {
                 self.ensure_history_loaded(next);
@@ -913,6 +1082,9 @@ impl Store {
     /// Switch the provider of a session that has not started yet (the agent is
     /// locked once the first message is sent).
     pub fn set_session_provider(&self, session_id: SessionId, kind: ProviderKind) {
+        if !self.is_agent_available(kind) {
+            return;
+        }
         let Some(model) = self.session_model(session_id) else {
             return;
         };
@@ -1372,9 +1544,16 @@ impl Store {
                     .collect()
             });
             let active_workspace = i.active_workspace.with_untracked(|v| *v);
+            let disabled_agents = i.agents.with_untracked(|list| {
+                list.iter()
+                    .filter(|status| !status.enabled)
+                    .map(|status| status.kind.as_str().to_owned())
+                    .collect()
+            });
             persist::PersistedState {
                 workspaces,
                 active_workspace,
+                disabled_agents,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
@@ -1384,6 +1563,22 @@ impl Store {
 }
 
 // --- Free helper functions ----------------------------------------------
+
+fn detect_agent_statuses(disabled: &HashSet<String>) -> Vec<AgentStatus> {
+    ALL_PROVIDERS
+        .iter()
+        .copied()
+        .map(|kind| {
+            let path = detect::detected_path(kind);
+            AgentStatus {
+                kind,
+                installed: path.is_some(),
+                path: path.map(|path| path.to_string_lossy().into_owned()),
+                enabled: !disabled.contains(kind.as_str()),
+            }
+        })
+        .collect()
+}
 
 impl Store {
     fn apply_changes(&self, model: SessionModel, changes: Vec<Change>) {

@@ -519,3 +519,97 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+// --- Settings: agent detection and enable/disable ---------------------------
+
+#[test]
+fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("settings");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // Open Settings: all three fake CLIs are detected locally.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("本机 Agent").unwrap();
+    app.wait_for("已检测到").unwrap();
+    let texts = app.screen().texts();
+    assert!(texts.iter().any(|t| *t == "Claude Code"), "{texts:?}");
+    assert!(texts.iter().any(|t| *t == "Pi"), "{texts:?}");
+    assert!(texts.iter().any(|t| *t == "Codex"), "{texts:?}");
+    assert!(texts.iter().all(|t| *t != "未检测到"), "{texts:?}");
+
+    // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
+    app.press("id:agent-toggle-pi").unwrap();
+    app.wait_for("已禁用").unwrap();
+    app.press("id:settings-close").unwrap();
+    app.wait_for("工作区").unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.wait_for("Codex").unwrap();
+    app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2)).unwrap();
+
+    // Re-enable Pi in Settings; it becomes selectable again.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("本机 Agent").unwrap();
+    app.press("id:agent-toggle-pi").unwrap();
+    app.press("id:settings-close").unwrap();
+    app.wait_for("工作区").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+}
+
+#[test]
+fn disabled_agent_persists_across_restarts() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-settings-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for("本机 Agent").unwrap();
+        app.press("id:agent-toggle-pi").unwrap();
+        app.wait_for("已禁用").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"disabled_agents\""), "{state}");
+    assert!(state.contains("\"pi\""), "{state}");
+
+    {
+        let mut app = start();
+        app.wait_for("新会话").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.wait_for("Codex").unwrap();
+        app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2)).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

@@ -6,7 +6,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::agent::events::ModelInfo;
-use crate::agent::provider::{ALL_PROVIDERS, ProviderKind};
+use crate::agent::provider::ProviderKind;
 use crate::state::{PermissionDecision, PendingPermission, SessionModel, SessionStatus, Store};
 use crate::ui::{ghost_button, primary_button};
 
@@ -225,42 +225,68 @@ fn agent_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
         .pb(px(6.0))
         .border_b_1()
         .border_b_color(move || theme().border)
-        .children(ALL_PROVIDERS.iter().map(move |kind| {
-            let kind = *kind;
-            let is_current = move || session.meta.with(|meta| meta.provider == kind);
-            view()
-                .test_id(match kind {
-                    ProviderKind::Claude => "agent-option-claude",
-                    ProviderKind::Pi => "agent-option-pi",
-                    ProviderKind::Codex => "agent-option-codex",
-                })
-                .w_full()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(6.0))
-                .bg(move || {
-                    if is_current() {
-                        theme().accent
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .active(|s| s.opacity(0.7))
-                .cursor_pointer()
-                .on_press(move || {
-                    store.set_session_provider(session.id, kind);
-                    menu.set(Menu::None);
-                })
-                .child(text(kind.display_name()).text_size(px(13.0)))
-                .child(
-                    text(move || if is_current() { "✓" } else { "" })
-                        .text_size(px(12.0))
-                        .text_color(move || theme().primary),
-                )
-        }))
+        .child(each(
+            move || {
+                store
+                    .agents_signal()
+                    .get()
+                    .into_iter()
+                    .filter(|status| status.selectable())
+                    .map(|status| status.kind)
+                    .collect::<Vec<_>>()
+            },
+            |kind: &ProviderKind| kind.as_str(),
+            move |kind, _| agent_option(store, session, menu, kind.get()),
+        ))
+        .child(when(
+            move || {
+                store
+                    .agents_signal()
+                    .with(|list| !list.iter().any(|status| status.selectable()))
+            },
+            move || menu_hint("没有可用的 Agent，请在设置中检查"),
+        ))
+}
+
+fn agent_option(
+    store: Store,
+    session: SessionModel,
+    menu: Signal<Menu>,
+    kind: ProviderKind,
+) -> impl IntoElement {
+    let is_current = move || session.meta.with(|meta| meta.provider == kind);
+    view()
+        .test_id(match kind {
+            ProviderKind::Claude => "agent-option-claude",
+            ProviderKind::Pi => "agent-option-pi",
+            ProviderKind::Codex => "agent-option-codex",
+        })
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(move || {
+            if is_current() {
+                theme().accent
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .active(|s| s.opacity(0.7))
+        .cursor_pointer()
+        .on_press(move || {
+            store.set_session_provider(session.id, kind);
+            menu.set(Menu::None);
+        })
+        .child(text(kind.display_name()).text_size(px(13.0)))
+        .child(
+            text(move || if is_current() { "✓" } else { "" })
+                .text_size(px(12.0))
+                .text_color(move || theme().primary),
+        )
 }
 
 fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {

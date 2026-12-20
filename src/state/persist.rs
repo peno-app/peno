@@ -12,6 +12,9 @@ pub struct PersistedState {
     pub workspaces: Vec<PersistedWorkspace>,
     #[serde(default)]
     pub active_workspace: Option<usize>,
+    /// Agent provider names disabled in Settings (e.g. `["pi"]`).
+    #[serde(default)]
+    pub disabled_agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -100,6 +103,7 @@ mod tests {
                 ],
             }],
             active_workspace: Some(0),
+            disabled_agents: vec!["pi".into()],
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
@@ -111,6 +115,7 @@ mod tests {
         .unwrap();
         let legacy = load_from(&dir);
         assert_eq!(legacy.workspaces[0].sessions.len(), 1);
+        assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
         let _ = std::fs::remove_dir_all(&dir);

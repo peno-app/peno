@@ -2,6 +2,7 @@
 
 mod chat;
 mod composer;
+mod settings;
 mod sidebar;
 
 use nsh_base::theme;
@@ -31,13 +32,20 @@ pub fn shell(store: Store) -> impl IntoElement {
         .text_color(move || theme().foreground)
         .child(titlebar(store))
         .child(
-            view()
-                .flex_1()
-                .w_full()
-                .flex_row()
-                .overflow_hidden()
-                .child(sidebar::sidebar(store))
-                .child(main_pane(store)),
+            dynamic(move || {
+                if store.settings_open_signal().get() {
+                    settings::settings_panel(store).into_element()
+                } else {
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .flex_row()
+                        .overflow_hidden()
+                        .child(sidebar::sidebar(store))
+                        .child(main_pane(store))
+                        .into_element()
+                }
+            }),
         )
 }
 
@@ -71,6 +79,23 @@ fn titlebar(store: Store) -> impl IntoElement {
             .text_size(px(12.0))
             .text_color(move || theme().muted_foreground)
             .truncate(),
+        )
+        .child(
+            view()
+                .test_id("settings-open")
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(move || theme().border)
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
+                .on_press(move || store.open_settings())
+                .child(
+                    text("设置")
+                        .text_size(px(12.0))
+                        .text_color(move || theme().foreground),
+                ),
         )
         .child(
             text(move || {

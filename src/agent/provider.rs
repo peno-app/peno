@@ -43,6 +43,15 @@ impl ProviderKind {
         }
     }
 
+    /// Default CLI command name on the local machine.
+    pub fn command(self) -> &'static str {
+        match self {
+            ProviderKind::Claude => "claude",
+            ProviderKind::Pi => "pi",
+            ProviderKind::Codex => "codex",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         ALL_PROVIDERS
             .iter()

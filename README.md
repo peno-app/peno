@@ -19,8 +19,12 @@ Requires any of `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`), `pi` (Pi coding
 `NSH_PI_BIN`) and `codex` (Codex CLI, or `NSH_CODEX_BIN`) installed and signed in. The composer
 has an Agent selector (Claude Code / Pi / Codex), shown only until the first message of a new
 session is sent, and a Model selector listing the current agent's models (switchable at any time,
-including mid-session). Tests use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py` and
-`tests/fixtures/fake-codex.py` as stand-ins and never invoke the real CLIs.
+including mid-session). The Settings panel (title bar "设置") probes the local machine for installed
+agent CLIs (`claude`, `pi`, `codex`, honoring the `NSH_*_BIN` overrides), shows the detected list
+with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
+are filtered out of the composer's Agent selector, and the choice is saved in `state.json`. Tests
+use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py` and `tests/fixtures/fake-codex.py`
+as stand-ins and never invoke the real CLIs.
 
 ## Layout
 
@@ -28,6 +32,7 @@ including mid-session). Tests use `tests/fixtures/fake-claude.py`, `tests/fixtur
 src/lib.rs                 Root component App (window, default size, provides the Store)
 src/agent/events.rs        Provider-neutral AgentEvent / TurnFinished / Usage
 src/agent/provider.rs      Provider trait + registry (kind, launch args, wire encoding, history)
+src/agent/detect.rs        Local CLI detection (PATH + NSH_*_BIN overrides)
 src/agent/runtime.rs       Generic child process: spawn, write stdin, read stdout line by line
 src/agent/reducer.rs       AgentEvent stream -> timeline items, emitted as fine-grained Changes
 src/agent/claude/          Claude Code provider: stream-json protocol, adapter, history loader
@@ -35,7 +40,7 @@ src/agent/pi/              Pi provider: RPC JSONL protocol adapter, session hist
 src/agent/codex/           Codex provider: app-server JSON-RPC adapter, rollout history loader
 src/state/mod.rs           Store: workspace/session/item signals, process management, permissions, notifications
 src/state/persist.rs       state.json (workspaces and their Claude session ids)
-src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar
+src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar, settings
 docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
 tests/fixtures/            Sanitized real JSONL captures + fake CLI
 ```

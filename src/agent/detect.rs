@@ -1,0 +1,230 @@
+//! Local agent CLI detection.
+//!
+//! Mirrors Orca's preflight detection: every known provider maps to a command
+//! (`claude`, `pi`, `codex`), test/deployment overrides come from
+//! `NSH_*_BIN`, and a provider counts as installed when its executable is
+//! found and runnable. Besides the process `PATH`, common user install
+//! directories are searched so a GUI-launched app (which often gets a minimal
+//! PATH) still finds CLIs such as Claude Code or Pi.
+
+use std::path::{Path, PathBuf};
+
+use super::provider::{ProviderKind, provider};
+
+/// Resolve the executable for `kind`, respecting its `NSH_*_BIN` override.
+pub fn detected_path(kind: ProviderKind) -> Option<PathBuf> {
+    let program = provider(kind).program();
+    resolve_program(&program, &search_paths())
+}
+
+/// Resolve `program` (absolute/relative path or bare command name).
+pub fn resolve_program(program: &str, paths: &[PathBuf]) -> Option<PathBuf> {
+    let program = program.trim();
+    if program.is_empty() {
+        return None;
+    }
+    let expanded = expand_tilde(program);
+    if contains_separator(&expanded) {
+        let candidate = PathBuf::from(&expanded);
+        return is_executable(&candidate).then_some(candidate);
+    }
+    find_in_paths(&expanded, paths)
+}
+
+/// Find a bare command name in `paths`, returning the first executable match.
+pub fn find_in_paths(program: &str, paths: &[PathBuf]) -> Option<PathBuf> {
+    if program.is_empty() {
+        return None;
+    }
+    paths.iter().find_map(|dir| {
+        let candidate = if dir.as_os_str().is_empty() {
+            PathBuf::from(program)
+        } else {
+            dir.join(program)
+        };
+        is_executable(&candidate).then_some(candidate)
+    })
+}
+
+/// Whether `path` is an executable regular file.
+pub fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Directories searched for bare provider commands.
+pub fn search_paths() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            push(dir);
+        }
+    }
+
+    // GUI apps on macOS/Linux often launch with a minimal PATH; check the
+    // common user/tool install locations explicitly (as Orca's shell PATH
+    // hydration makes visible).
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        for relative in [
+            ".local/bin",
+            ".bun/bin",
+            ".npm-global/bin",
+            ".cargo/bin",
+            ".volta/bin",
+            "bin",
+            "Library/pnpm",
+        ] {
+            push(home.join(relative));
+        }
+        #[cfg(windows)]
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            push(PathBuf::from(appdata).join("npm"));
+        }
+    }
+    for absolute in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ] {
+        push(PathBuf::from(absolute));
+    }
+    dirs
+}
+
+fn expand_tilde(program: &str) -> String {
+    if program == "~" {
+        return std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|home| PathBuf::from(home).to_string_lossy().into_owned())
+            .unwrap_or_else(|| program.to_owned());
+    }
+    if let Some(rest) = program
+        .strip_prefix("~/")
+        .or_else(|| program.strip_prefix("~\\"))
+    {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return PathBuf::from(home).join(rest).to_string_lossy().into_owned();
+        }
+    }
+    program.to_owned()
+}
+
+fn contains_separator(program: &str) -> bool {
+    program.contains('/') || (cfg!(windows) && program.contains('\\'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nsh-agent-detect-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn write_executable(path: &Path, executable: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, "#!/bin/sh\necho ok\n").unwrap();
+        let mode = if executable { 0o755 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn finds_executable_on_path_and_ignores_non_executable() {
+        let dir = temp_dir("path");
+        #[cfg(unix)]
+        {
+            write_executable(&dir.join("fake-agent"), true);
+            write_executable(&dir.join("not-runnable"), false);
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(dir.join("fake-agent"), "ok").unwrap();
+            std::fs::write(dir.join("not-runnable"), "ok").unwrap();
+        }
+
+        let paths = vec![dir.clone(), temp_dir("other")];
+        assert_eq!(
+            find_in_paths("fake-agent", &paths),
+            Some(dir.join("fake-agent"))
+        );
+        assert_eq!(find_in_paths("missing", &paths), None);
+        #[cfg(unix)]
+        assert_eq!(find_in_paths("not-runnable", &paths), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_explicit_program_path() {
+        let dir = temp_dir("explicit");
+        let exe = dir.join("custom-claude");
+        #[cfg(unix)]
+        write_executable(&exe, true);
+        #[cfg(not(unix))]
+        std::fs::write(&exe, "ok").unwrap();
+
+        let exe_text = exe.to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_program(&exe_text, &[]),
+            Some(exe.clone())
+        );
+        assert_eq!(resolve_program("", &[]), None);
+        assert_eq!(
+            resolve_program(&dir.join("missing").to_string_lossy(), &[]),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_fixture_providers_via_env_paths() {
+        // Pure filesystem checks: no process spawning.
+        let dir = temp_dir("providers");
+        #[cfg(unix)]
+        for name in ["claude", "pi", "codex"] {
+            write_executable(&dir.join(name), true);
+        }
+        #[cfg(not(unix))]
+        for name in ["claude", "pi", "codex"] {
+            std::fs::write(dir.join(name), "ok").unwrap();
+        }
+        let paths = vec![dir.clone()];
+        for kind in super::super::provider::ALL_PROVIDERS {
+            assert!(
+                find_in_paths(kind.command(), &paths).is_some(),
+                "{} should be found",
+                kind.as_str()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
