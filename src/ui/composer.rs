@@ -15,6 +15,7 @@ use nsh_core::LiveRegion;
 
 use crate::agent::events::{AttachmentKind, ModelInfo};
 use crate::agent::provider::ProviderKind;
+use crate::i18n::{chinese, tr};
 use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
@@ -92,7 +93,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .child(icon(SHIELD_ICON)),
                 )
                 .child(
-                    text("Approval required")
+                    text(move || tr("Approval required", "需要审批"))
                         .flex_none()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -128,13 +129,17 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(ghost_button("Deny", move || {
+                .child(ghost_button("Deny", "拒绝", move || {
                     store.respond_permission(session_id, PermissionDecision::Deny)
                 }))
-                .child(ghost_button("Always Allow for Session", move || {
-                    store.respond_permission(session_id, PermissionDecision::AllowAlways)
-                }))
-                .child(primary_button("Allow Once", move || {
+                .child(ghost_button(
+                    "Always Allow for Session",
+                    "本次会话始终允许",
+                    move || {
+                        store.respond_permission(session_id, PermissionDecision::AllowAlways)
+                    },
+                ))
+                .child(primary_button("Allow Once", "允许一次", move || {
                     store.respond_permission(session_id, PermissionDecision::AllowOnce)
                 })),
         )
@@ -204,7 +209,7 @@ fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> V
                     names.push(command.name.to_owned());
                     items.push(Suggestion::Command {
                         name: command.name.to_owned(),
-                        description: command.description.to_owned(),
+                        description: command.description(),
                         local: true,
                     });
                 }
@@ -216,7 +221,7 @@ fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> V
                         continue;
                     }
                     let description = if command.description.is_empty() {
-                        "Agent command".to_owned()
+                        tr("Agent command", "智能体命令")
                     } else {
                         command.description
                     };
@@ -374,7 +379,10 @@ fn input_card(
                     }
                 }
                 if !event.links.is_empty() {
-                    errors.push("Links can't be attached; drop local files instead.".to_owned());
+                    errors.push(tr(
+                        "Links can't be attached; drop local files instead.",
+                        "无法附加链接，请改为拖入本地文件。",
+                    ));
                 }
             });
             if !errors.is_empty() {
@@ -418,7 +426,7 @@ fn input_card(
                             .border_color(move || theme().primary.opacity(0.5))
                             .bg(move || theme().accent)
                             .child(
-                                text("Drop files here to attach them")
+                                text(move || tr("Drop files here to attach them", "将文件拖到此处以添加附件"))
                                     .text_size(px(12.0))
                                     .text_color(move || theme().foreground),
                             )
@@ -514,10 +522,11 @@ fn input_card(
                                     }
                                 }
                                 for file in &paste.too_large {
-                                    errors.push(format!(
-                                        "{} is too large to attach.",
-                                        file.name
-                                    ));
+                                    errors.push(if chinese() {
+                                        format!("{} 过大，无法附加。", file.name)
+                                    } else {
+                                        format!("{} is too large to attach.", file.name)
+                                    });
                                 }
                             });
                             if !errors.is_empty() {
@@ -526,11 +535,19 @@ fn input_card(
                         })
                         .placeholder(move || {
                             let name = session.meta.with(|meta| meta.provider.display_name());
-                            format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
+                            if chinese() {
+                                format!("向 {name} 发送消息…（Enter 发送，Shift+Enter 换行）")
+                            } else {
+                                format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
+                            }
                         })
                         .label(move || {
                             let name = session.meta.with(|meta| meta.provider.display_name());
-                            SharedString::from(format!("Message {name}"))
+                            SharedString::from(if chinese() {
+                                format!("向 {name} 发送消息")
+                            } else {
+                                format!("Message {name}")
+                            })
                         })
                         .role(AccessibilityRole::Textbox)
                         .multiline(true)
@@ -599,8 +616,7 @@ fn input_card(
         .child(status_strip(session, git))
 }
 
-fn tooltip_bubble(label: impl Into<String>) -> impl IntoElement {
-    let label = label.into();
+fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
     view()
         .px(px(9.0))
         .py(px(6.0))
@@ -609,7 +625,7 @@ fn tooltip_bubble(label: impl Into<String>) -> impl IntoElement {
         .border_color(move || theme().border)
         .bg(move || theme().card)
         .child(
-            text(label)
+            text(move || label())
                 .text_size(px(11.0))
                 .text_color(move || theme().foreground),
         )
@@ -625,7 +641,7 @@ fn attach_button(
         .test_id("composer-attach")
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label("Attach files")
+        .label(move || tr("Attach files", "添加文件"))
         .flex_none()
         .w(px(26.0))
         .h(px(26.0))
@@ -634,10 +650,12 @@ fn attach_button(
         .justify_center()
         .cursor_pointer()
         .active(|s| s.opacity(0.65))
-        .tooltip(tooltip().child(tooltip_bubble("Attach files")))
+        .tooltip(tooltip().child(tooltip_bubble(move || tr("Attach files", "添加文件"))))
         .on_press(move || {
             spawn(async move {
-                let dialog = OpenDialog::files().multiple(true).title("Attach Files");
+                let dialog = OpenDialog::files()
+                    .multiple(true)
+                    .title(tr("Attach Files", "添加文件"));
                 match pick_paths(dialog).await {
                     Ok(Some(paths)) => {
                         let workspace = active_workspace_path(store);
@@ -657,7 +675,11 @@ fn attach_button(
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        notice.set(Some(format!("Couldn't open the file picker: {error}")));
+                        notice.set(Some(if chinese() {
+                            format!("无法打开文件选择器：{error}")
+                        } else {
+                            format!("Couldn't open the file picker: {error}")
+                        }));
                     }
                 }
             });
@@ -706,7 +728,7 @@ fn trigger_menu(
                 } => (
                     format!("/{name}"),
                     if *local {
-                        format!("{description} · local")
+                        format!("{description} · {}", tr("local", "本地"))
                     } else {
                         description.clone()
                     },
@@ -873,7 +895,7 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
                 .role(AccessibilityRole::Button)
                 .label({
                     let name = name_for_label;
-                    move || format!("Remove attachment {name}")
+                    move || format!("{} {name}", tr("Remove attachment", "移除附件"))
                 })
                 .px(px(4.0))
                 .rounded(px(4.0))
@@ -941,11 +963,15 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                     .role(AccessibilityRole::Button)
                     .label(move || {
                         if copied.get() {
-                            "Branch copied".to_owned()
+                            tr("Branch copied", "分支已复制")
                         } else {
                             match signal.get() {
-                                Some(checkout) => format!("{} — copy to clipboard", checkout.description()),
-                                None => "Git branch".to_owned(),
+                                Some(checkout) => format!(
+                                    "{} — {}",
+                                    checkout.description(),
+                                    tr("copy to clipboard", "复制到剪贴板")
+                                ),
+                                None => tr("Git branch", "Git 分支"),
                             }
                         }
                     })
@@ -966,7 +992,11 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                             .child(
                                 text(move || match signal.get() {
                                     Some(checkout) => {
-                                        format!("{} · Click to copy", checkout.description())
+                                        format!(
+                                            "{} · {}",
+                                            checkout.description(),
+                                            tr("Click to copy", "点击复制")
+                                        )
                                     }
                                     None => String::new(),
                                 })
@@ -1013,7 +1043,7 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                     .child(
                         text(move || {
                             if copied.get() {
-                                "Copied".to_owned()
+                                tr("Copied", "已复制")
                             } else {
                                 signal
                                     .get()
@@ -1099,13 +1129,24 @@ fn context_tooltip(meta: &SessionMeta) -> String {
         (Some(tokens), Some(window)) => {
             let pct = context_percent(meta).unwrap_or(0);
             format!(
-                "Context {} / {} tokens ({pct}%)",
+                "{} {} / {} tokens ({pct}%)",
+                tr("Context", "上下文"),
                 format_tokens(tokens),
                 format_tokens(window)
             )
         }
-        (Some(tokens), None) => format!("Context ~{} tokens · window size unknown", format_tokens(tokens)),
-        _ => "No context data yet — send a message to see it".to_owned(),
+        (Some(tokens), None) => {
+            format!(
+                "{} ~{} tokens · {}",
+                tr("Context", "上下文"),
+                format_tokens(tokens),
+                tr("window size unknown", "窗口大小未知")
+            )
+        }
+        _ => tr(
+            "No context data yet — send a message to see it",
+            "暂无上下文数据——发送消息后即可查看",
+        ),
     }
 }
 
@@ -1139,7 +1180,7 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
         .role(AccessibilityRole::Button)
         .label(move || {
             let name = session.meta.with(|meta| meta.provider.display_name());
-            format!("Agent: {name}")
+            format!("{}: {name}", tr("Agent", "智能体"))
         })
         .accessibility_state(move || AccessibilityState {
             expanded: Some(menu.get() == Menu::Agent),
@@ -1164,7 +1205,8 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
         .child(
             text(move || {
                 format!(
-                    "Agent: {} ▾",
+                    "{}: {} ▾",
+                    tr("Agent", "智能体"),
                     session.meta.with(|meta| meta.provider.display_name())
                 )
             })
@@ -1197,7 +1239,7 @@ fn agent_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
                     .agents_signal()
                     .with(|list| !list.iter().any(|status| status.selectable()))
             },
-            move || menu_hint("No agents available. Check Settings."),
+            move || menu_hint("No agents available. Check Settings.", "没有可用的智能体，请检查设置。"),
         ))
 }
 
@@ -1218,7 +1260,7 @@ fn agent_option(
         })
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(move || format!("Select agent {}", kind.display_name()))
+        .label(move || format!("{} {}", tr("Select agent", "选择智能体"), kind.display_name()))
         .accessibility_state(move || AccessibilityState {
             selected: is_current(),
             ..AccessibilityState::default()
@@ -1256,7 +1298,7 @@ fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl
         .test_id("model-select")
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(move || format!("Model: {}", current_model_label(session)))
+        .label(move || format!("{}: {}", tr("Model", "模型"), current_model_label(session)))
         .accessibility_state(move || AccessibilityState {
             expanded: Some(menu.get() == Menu::Model),
             has_popup: true,
@@ -1281,7 +1323,7 @@ fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl
         .child(
             view()
                 .child(
-                    text(move || format!("Model: {}", current_model_label(session)))
+                    text(move || format!("{}: {}", tr("Model", "模型"), current_model_label(session)))
                         .text_size(px(12.0))
                         .text_color(move || theme().foreground)
                         .truncate(),
@@ -1299,13 +1341,13 @@ fn model_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
         .child(
             when(
                 move || !loaded.get(),
-                move || menu_hint("Loading models…"),
+                move || menu_hint("Loading models…", "正在加载模型…"),
             ),
         )
         .child(
             when(
                 move || loaded.get() && models.with(Vec::is_empty),
-                move || menu_hint("No models available"),
+                move || menu_hint("No models available", "暂无可用模型"),
             ),
         )
         .child(each(
@@ -1315,9 +1357,9 @@ fn model_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl I
         ))
 }
 
-fn menu_hint(text_value: &'static str) -> impl IntoElement {
+fn menu_hint(text_en: &'static str, text_zh: &'static str) -> impl IntoElement {
     view().px(px(8.0)).py(px(6.0)).child(
-        text(text_value)
+        text(move || tr(text_en, text_zh))
             .text_size(px(12.0))
             .text_color(move || theme().muted_foreground),
     )
@@ -1343,7 +1385,7 @@ fn model_option(
         .test_id(&format!("model-option-{}", model.key()))
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(format!("Select model {option_label}"))
+        .label(move || format!("{} {option_label}", tr("Select model", "选择模型")))
         .accessibility_state(move || AccessibilityState {
             selected: option_is_current(session, &option_check_state),
             ..AccessibilityState::default()
@@ -1419,7 +1461,7 @@ fn current_model_label(session: SessionModel) -> String {
             .find(|option| same_model(current, option))
             .map(|option| option.name.clone())
             .unwrap_or_else(|| current.name.clone()),
-        None => "Default".to_owned(),
+        None => tr("Default", "默认"),
     }
 }
 
@@ -1429,7 +1471,7 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         .test_id("composer-send")
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label("Send")
+        .label(move || tr("Send", "发送"))
         .disabled(move || !enabled())
         .flex_none()
         .px(px(14.0))
@@ -1449,7 +1491,7 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
             store.send_composer();
         })
         .child(
-            text("Send")
+            text(move || tr("Send", "发送"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
@@ -1467,7 +1509,7 @@ fn stop_button(store: Store) -> impl IntoElement {
         .test_id("composer-stop")
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label("Stop")
+        .label(move || tr("Stop", "停止"))
         .flex_none()
         .px(px(14.0))
         .py(px(7.0))
@@ -1479,7 +1521,7 @@ fn stop_button(store: Store) -> impl IntoElement {
         .cursor_pointer()
         .on_press(move || store.stop_active())
         .child(
-            text("Stop")
+            text(move || tr("Stop", "停止"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),

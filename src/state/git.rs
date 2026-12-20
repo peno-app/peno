@@ -7,6 +7,7 @@
 //! on workspace switches, window focus and turn completion rather than every
 //! frame.
 
+use crate::i18n::tr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -31,8 +32,10 @@ impl GitCheckout {
     /// Human-readable description for the tooltip.
     pub fn description(&self) -> String {
         match self {
-            GitCheckout::Branch(name) => format!("Git branch {name}"),
-            GitCheckout::Detached(short) => format!("Detached HEAD · commit {short}"),
+            GitCheckout::Branch(name) => format!("{} {name}", tr("Git branch", "Git 分支")),
+            GitCheckout::Detached(short) => {
+                format!("{} · {} {short}", tr("Detached HEAD", "分离 HEAD"), tr("commit", "提交"))
+            }
         }
     }
 

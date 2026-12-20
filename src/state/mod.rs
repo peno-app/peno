@@ -30,6 +30,7 @@ use crate::agent::events::{
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
+use crate::i18n::{LanguagePreference, apply_language, tr};
 
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
@@ -229,6 +230,8 @@ pub(crate) struct StoreInner {
     pub default_agent: Signal<Option<ProviderKind>>,
     /// Appearance preference (System / Light / Dark).
     pub theme: Signal<ThemePreference>,
+    /// Interface language (Auto / English / Chinese).
+    pub language: Signal<LanguagePreference>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -311,6 +314,11 @@ impl Store {
             .as_deref()
             .and_then(ThemePreference::from_name)
             .unwrap_or(ThemePreference::System);
+        let language = persisted
+            .language
+            .as_deref()
+            .and_then(LanguagePreference::from_name)
+            .unwrap_or(LanguagePreference::Auto);
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -322,6 +330,7 @@ impl Store {
                 settings_open: signal(false),
                 default_agent: signal(default_agent),
                 theme: signal(theme),
+                language: signal(language),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -330,6 +339,7 @@ impl Store {
             }),
         };
         set_color_scheme(theme.appearance());
+        apply_language(language);
         store.bootstrap(persisted);
         store
     }
@@ -346,6 +356,7 @@ impl Store {
                 settings_open: signal(false),
                 default_agent: signal(None),
                 theme: signal(ThemePreference::System),
+                language: signal(LanguagePreference::Auto),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -461,6 +472,20 @@ impl Store {
 
     pub fn theme_signal(&self) -> Signal<ThemePreference> {
         self.inner.with(|i| i.theme)
+    }
+
+    pub fn language_signal(&self) -> Signal<LanguagePreference> {
+        self.inner.with(|i| i.language)
+    }
+
+    /// Set the interface language (Auto / English / Chinese), apply it and save it.
+    pub fn set_language(&self, language: LanguagePreference) {
+        if self.language_signal().with_untracked(|current| *current) == language {
+            return;
+        }
+        self.language_signal().set(language);
+        apply_language(language);
+        self.save_state();
     }
 
     /// Set the app appearance (System / Light / Dark), apply it and save it.
@@ -657,7 +682,11 @@ impl Store {
     pub fn open_folder_dialog(&self) {
         let store = *self;
         spawn(async move {
-            let dialog = OpenDialog::folders().title("Choose Project Folder");
+            let dialog = OpenDialog::folders().title(if crate::i18n::chinese() {
+                "选择项目文件夹"
+            } else {
+                "Choose Project Folder"
+            });
             if let Ok(Some(paths)) = pick_paths(dialog).await {
                 if let Some(path) = paths.into_iter().next() {
                     store.add_workspace(path);
@@ -810,7 +839,7 @@ impl Store {
         });
         let title = match &session_id {
             Some(stored_id) => session_title(stored_id),
-            None => "New Session".to_owned(),
+            None => tr("New Session", "新建会话"),
         };
         let started = session_id.is_some();
         let model = self.owner.run(|| SessionModel {
@@ -1027,21 +1056,22 @@ impl Store {
                 if let Some(command) = composer::local_command(name) {
                     match command.name {
                         "help" => {
-                            let mut lines = vec!["Available commands:".to_owned()];
+                            let mut lines = vec![tr("Available commands:", "可用命令：")];
                             for command in composer::LOCAL_COMMANDS {
-                                lines.push(format!("/{} — {}", command.name, command.description));
+                                lines.push(format!("/{} — {}", command.name, command.description()));
                             }
                             for command in session.slash_commands.get_untracked() {
                                 let description = if command.description.is_empty() {
-                                    "Agent command".to_owned()
+                                    tr("Agent command", "智能体命令")
                                 } else {
                                     command.description.clone()
                                 };
                                 lines.push(format!("/{} — {description}", command.name));
                             }
-                            lines.push(
-                                "Type @ to mention a workspace file.".to_owned(),
-                            );
+                            lines.push(tr(
+                                "Type @ to mention a workspace file.",
+                                "输入 @ 可引用工作区文件。",
+                            ));
                             self.push_notice(
                                 session.id,
                                 session,
@@ -1056,11 +1086,17 @@ impl Store {
                                     let pct =
                                         ((tokens as f64 / window as f64) * 100.0).round() as u64;
                                     format!(
-                                        "Context: {tokens} / {window} tokens ({pct}%)"
+                                        "{}: {tokens} / {window} tokens ({pct}%)",
+                                        tr("Context", "上下文")
                                     )
                                 }
-                                (Some(tokens), _) => format!("Context: {tokens} tokens"),
-                                _ => "No context data yet — send a message first.".to_owned(),
+                                (Some(tokens), _) => {
+                                    format!("{}: {tokens} tokens", tr("Context", "上下文"))
+                                }
+                                _ => tr(
+                                    "No context data yet — send a message first.",
+                                    "暂无上下文数据——请先发送一条消息。",
+                                ),
                             };
                             self.push_notice(
                                 session.id,
@@ -1076,7 +1112,10 @@ impl Store {
                             self.push_notice(
                                 session.id,
                                 session,
-                                "Choose a model from the Model selector.".to_owned(),
+                                tr(
+                                    "Choose a model from the Model selector.",
+                                    "请从模型选择器中选择一个模型。",
+                                ),
                                 NoticeTone::Info,
                             );
                         }
@@ -1176,12 +1215,12 @@ impl Store {
         if let Some(changes) = changes {
             self.apply_changes(model, changes);
         }
-        if meta.title == "New Session" || meta.title.is_empty() {
+        if meta.title == "New Session" || meta.title == "新建会话" || meta.title.is_empty() {
             let title = if text.is_empty() {
                 attachments
                     .first()
                     .map(|attachment| attachment.name.clone())
-                    .unwrap_or_else(|| "New Session".to_owned())
+                    .unwrap_or_else(|| tr("New Session", "新建会话"))
             } else {
                 truncate_chars(text, 28)
             };
@@ -1578,7 +1617,11 @@ impl Store {
                 self.push_notice(
                     session_id,
                     model,
-                    format!("Failed to start {name}: {message}"),
+                    if crate::i18n::chinese() {
+                        format!("启动 {name} 失败：{message}")
+                    } else {
+                        format!("Failed to start {name}: {message}")
+                    },
                     NoticeTone::Error,
                 );
                 model.meta.update(|m| m.status = SessionStatus::Idle);
@@ -1600,9 +1643,16 @@ impl Store {
                 model.permission.set(None);
                 if was_busy {
                     let name = model.meta.get_untracked().provider.display_name();
-                    let text = match code {
-                        Some(code) => format!("{name} process exited (code {code})"),
-                        None => format!("{name} process exited"),
+                    let text = if crate::i18n::chinese() {
+                        match code {
+                            Some(code) => format!("{name} 进程已退出（代码 {code}）"),
+                            None => format!("{name} 进程已退出"),
+                        }
+                    } else {
+                        match code {
+                            Some(code) => format!("{name} process exited (code {code})"),
+                            None => format!("{name} process exited"),
+                        }
                     };
                     self.push_notice(session_id, model, text, NoticeTone::Warning);
                 }
@@ -1726,7 +1776,7 @@ impl Store {
             self.maybe_notify(
                 session_id,
                 &format!("agent-need-{session_id}"),
-                "Approval required",
+                &tr("Approval required", "需要审批"),
                 &format!("{tool_name} · {summary}"),
             );
             return true;
@@ -1896,7 +1946,7 @@ impl Store {
             self.maybe_notify(
                 session_id,
                 &format!("agent-done-{session_id}"),
-                &format!("{name} finished a turn"),
+                &format!("{name} {}", tr("finished a turn", "已完成本轮")),
                 &model.meta.get_untracked().title,
             );
         }
@@ -2062,12 +2112,19 @@ impl Store {
                     .as_str()
                     .to_owned(),
             );
+            let language = Some(
+                i.language
+                    .with_untracked(|value| *value)
+                    .as_str()
+                    .to_owned(),
+            );
             persist::PersistedState {
                 workspaces,
                 active_workspace,
                 disabled_agents,
                 default_agent,
                 theme,
+                language,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
@@ -2207,7 +2264,7 @@ fn items_title(slots: &[ItemSlot], claude_id: &str) -> String {
 
 fn session_title(claude_id: &str) -> String {
     let short: String = claude_id.chars().take(8).collect();
-    format!("Session {short}")
+    format!("{} {short}", tr("Session", "会话"))
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

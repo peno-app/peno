@@ -2,6 +2,7 @@
 //! and `cargo run` mount.
 
 pub mod agent;
+pub mod i18n;
 pub mod state;
 pub mod ui;
 

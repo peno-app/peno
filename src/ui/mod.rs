@@ -11,6 +11,7 @@ use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
+use crate::i18n::tr;
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
@@ -86,7 +87,7 @@ fn titlebar(store: Store) -> impl IntoElement {
                 .test_id("settings-open")
                 .accessible(true)
                 .role(AccessibilityRole::Button)
-                .label("Settings")
+                .label(move || tr("Settings", "设置"))
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(7.0))
@@ -96,7 +97,7 @@ fn titlebar(store: Store) -> impl IntoElement {
                 .cursor_pointer()
                 .on_press(move || store.open_settings())
                 .child(
-                    text("Settings")
+                    text(move || tr("Settings", "设置"))
                         .text_size(px(12.0))
                         .text_color(move || theme().foreground),
                 ),
@@ -112,7 +113,7 @@ fn titlebar(store: Store) -> impl IntoElement {
                     }
                 }
                 if waiting > 0 {
-                    format!("● {waiting} waiting for you")
+                    format!("● {waiting} {}", tr("waiting for you", "等待你处理"))
                 } else {
                     String::new()
                 }
@@ -153,21 +154,28 @@ fn empty_state(store: Store) -> impl IntoElement {
         .gap(px(14.0))
         .px(px(32.0))
         .child(
-            text("Code with Claude Code, natively")
+            text(move || tr("Code with Claude Code, natively", "原生体验，与 Claude Code 一起编程"))
                 .role(AccessibilityRole::Header)
                 .accessibility_level(1)
                 .text_size(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            text("Open a local folder to get started. Sessions run the local claude in the project directory, with streaming replies and permission approvals right here.")
+            text(move || {
+                tr(
+                    "Open a local folder to get started. Sessions run the local claude in the project directory, with streaming replies and permission approvals right here.",
+                    "打开本地文件夹即可开始。会话会在项目目录中运行本地 Agent，并在此处实时显示流式回复和权限审批。",
+                )
+            })
                 .text_size(px(14.0))
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
         )
         .child(primary_button_with_label(
             "Open Folder",
+            "打开文件夹",
             "Open Folder to Start",
+            "打开文件夹以开始",
             move || {
                 store.open_folder_dialog();
             },
@@ -227,9 +235,9 @@ fn status_label(meta: &SessionMeta) -> String {
         .map(|cost| format!(" · ${cost:.3}"))
         .unwrap_or_default();
     match meta.status {
-        SessionStatus::Idle => format!("Idle{cost}"),
-        SessionStatus::Running => "Working…".to_owned(),
-        SessionStatus::WaitingPermission => "Waiting for approval".to_owned(),
+        SessionStatus::Idle => format!("{}{cost}", tr("Idle", "空闲")),
+        SessionStatus::Running => tr("Working…", "运行中…"),
+        SessionStatus::WaitingPermission => tr("Waiting for approval", "等待审批"),
     }
 }
 
@@ -243,15 +251,18 @@ fn status_color(meta: &SessionMeta) -> AdaptiveColor {
 
 /// Primary-accent button with press feedback.
 pub(crate) fn primary_button(
-    label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    primary_button_with_label(label, label, on_press)
+    primary_button_with_label(label_en, label_zh, label_en, label_zh, on_press)
 }
 
 pub(crate) fn primary_button_with_label(
-    label: &'static str,
-    accessibility_label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
+    accessibility_en: &'static str,
+    accessibility_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     view()
@@ -263,10 +274,10 @@ pub(crate) fn primary_button_with_label(
         .cursor_pointer()
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(accessibility_label)
+        .label(move || tr(accessibility_en, accessibility_zh))
         .on_press(move || on_press())
         .child(
-            text(label)
+            text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().primary_foreground),
@@ -275,7 +286,8 @@ pub(crate) fn primary_button_with_label(
 
 /// Secondary button (outlined, no fill).
 pub(crate) fn ghost_button(
-    label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     view()
@@ -289,7 +301,10 @@ pub(crate) fn ghost_button(
         .cursor_pointer()
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(move || tr(label_en, label_zh))
         .on_press(move || on_press())
-        .child(text(label).text_size(px(13.0)))
+        .child(
+            text(move || tr(label_en, label_zh))
+                .text_size(px(13.0)),
+        )
 }

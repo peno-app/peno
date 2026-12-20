@@ -22,6 +22,10 @@ pub struct PersistedState {
     /// (`None`: follow the system).
     #[serde(default)]
     pub theme: Option<String>,
+    /// Interface language: `"auto"`, `"en"` or `"zh"`
+    /// (`None`: follow the system).
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -113,6 +117,7 @@ mod tests {
             disabled_agents: vec!["pi".into()],
             default_agent: Some("codex".into()),
             theme: Some("dark".into()),
+            language: Some("zh".into()),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);

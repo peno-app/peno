@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 use nsh_core::Checked;
 
 use crate::agent::provider::ProviderKind;
+use crate::i18n::{LanguagePreference, tr};
 use crate::state::{AgentStatus, Store, ThemePreference};
 
 const SLIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>"#;
@@ -51,7 +52,7 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                         .test_id("settings-close")
                         .accessible(true)
                         .role(AccessibilityRole::Button)
-                        .label("Back")
+                        .label(move || tr("Back", "返回"))
                         .flex_row()
                         .items_center()
                         .gap(px(5.0))
@@ -69,13 +70,13 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                                 .text_color(move || theme().muted_foreground),
                         )
                         .child(
-                            text("Back")
+                            text(move || tr("Back", "返回"))
                                 .text_size(px(12.0))
                                 .text_color(move || theme().foreground),
                         ),
                 )
                 .child(
-                    text("Settings")
+                    text(move || tr("Settings", "设置"))
                         .role(AccessibilityRole::Header)
                         .accessibility_level(1)
                         .text_size(px(14.0))
@@ -127,15 +128,16 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .gap(px(2.0))
         .border_r_1()
         .border_r_color(move || theme().border)
-        .child(nav_item(tab, SettingsTab::General, "General", "settings-nav-general", SLIDERS_ICON))
-        .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "settings-nav-appearance", SUN_ICON))
-        .child(nav_item(tab, SettingsTab::Agents, "Agents", "settings-nav-agents", TERMINAL_ICON))
+        .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
+        .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
+        .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
 }
 
 fn nav_item(
     tab: Signal<SettingsTab>,
     target: SettingsTab,
-    label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
     test_id: &'static str,
     icon_markup: &'static str,
 ) -> impl IntoElement {
@@ -144,7 +146,7 @@ fn nav_item(
         .test_id(test_id)
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(move || tr(label_en, label_zh))
         .accessibility_state(move || AccessibilityState {
             selected: selected(),
             ..AccessibilityState::default()
@@ -180,7 +182,7 @@ fn nav_item(
                 .child(icon(icon_markup)),
         )
         .child(
-            text(label)
+            text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
@@ -193,13 +195,18 @@ fn nav_item(
         )
 }
 
-fn section_header(title: &'static str, description: &'static str) -> impl IntoElement {
+fn section_header(
+    title_en: &'static str,
+    title_zh: &'static str,
+    description_en: &'static str,
+    description_zh: &'static str,
+) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
         .gap(px(4.0))
         .child(
-            text(title)
+            text(move || tr(title_en, title_zh))
                 .role(AccessibilityRole::Header)
                 .accessibility_level(2)
                 .text_size(px(17.0))
@@ -207,7 +214,7 @@ fn section_header(title: &'static str, description: &'static str) -> impl IntoEl
                 .text_color(move || theme().foreground),
         )
         .child(
-            text(description)
+            text(move || tr(description_en, description_zh))
                 .text_size(px(12.0))
                 .text_color(move || theme().muted_foreground),
         )
@@ -233,7 +240,9 @@ fn general_tab(store: Store) -> impl IntoElement {
         .gap(px(18.0))
         .child(section_header(
             "General",
+            "通用",
             "Defaults for new sessions in this app.",
+            "此应用中新会话的默认设置。",
         ))
         .child(settings_card(
             view()
@@ -243,7 +252,7 @@ fn general_tab(store: Store) -> impl IntoElement {
                 .px(px(16.0))
                 .py(px(14.0))
                 .child(
-                    text("Default Agent for New Sessions")
+                    text(move || tr("Default Agent for New Sessions", "新会话默认智能体"))
                         .role(AccessibilityRole::Header)
                         .accessibility_level(2)
                         .text_size(px(14.0))
@@ -251,7 +260,12 @@ fn general_tab(store: Store) -> impl IntoElement {
                         .text_color(move || theme().card_foreground),
                 )
                 .child(
-                    text("New sessions start with this agent selected. Existing sessions are unchanged.")
+                    text(move || {
+                        tr(
+                            "New sessions start with this agent selected. Existing sessions are unchanged.",
+                            "新会话将默认选中此智能体，现有会话不受影响。",
+                        )
+                    })
                         .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground),
                 ),
@@ -282,13 +296,148 @@ fn general_tab(store: Store) -> impl IntoElement {
                     },
                     move || {
                         view().px(px(14.0)).py(px(12.0)).child(
-                            text("No agents available. Enable a detected agent first.")
+                            text(move || {
+                                tr(
+                                    "No agents available. Enable a detected agent first.",
+                                    "没有可用的智能体。请先启用已检测到的智能体。",
+                                )
+                            })
                                 .text_size(px(12.0))
                                 .text_color(move || theme().muted_foreground),
                         )
                     },
                 )),
         ))
+        .child(language_card(store))
+}
+
+fn language_card(store: Store) -> impl IntoElement {
+    settings_card(
+        view()
+            .w_full()
+            .flex_col()
+            .gap(px(14.0))
+            .px(px(16.0))
+            .py(px(14.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Language", "语言"))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "Choose the language of the app interface. Auto follows your system language.",
+                                "选择应用界面语言。自动会跟随系统语言。",
+                            )
+                        })
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(language_segmented(store)),
+    )
+}
+
+fn language_segmented(store: Store) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded(px(9.0))
+        .bg(move || theme().muted)
+        .child(language_segment(
+            store,
+            LanguagePreference::Auto,
+            "language-auto",
+            "Auto",
+            "自动",
+        ))
+        .child(language_segment(
+            store,
+            LanguagePreference::English,
+            "language-en",
+            "English",
+            "English",
+        ))
+        .child(language_segment(
+            store,
+            LanguagePreference::Chinese,
+            "language-zh",
+            "简体中文",
+            "简体中文",
+        ))
+}
+
+fn language_segment(
+    store: Store,
+    preference: LanguagePreference,
+    test_id: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
+) -> impl IntoElement {
+    let selected = move || store.language_signal().get() == preference;
+    view()
+        .test_id(test_id)
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || {
+            format!(
+                "{}: {}",
+                tr("Language", "语言"),
+                tr(label_en, label_zh)
+            )
+        })
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..AccessibilityState::default()
+        })
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .py(px(6.0))
+        .px(px(8.0))
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(move || {
+            if selected() {
+                theme().border
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .bg(move || {
+            if selected() {
+                theme().background
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.opacity(0.85))
+        .transition_colors()
+        .active(|s| s.opacity(0.65))
+        .cursor_pointer()
+        .on_press(move || store.set_language(preference))
+        .child(
+            text(move || tr(label_en, label_zh))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if selected() {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
 }
 
 fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
@@ -303,7 +452,13 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
         })
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(move || format!("Default agent: {}", kind.display_name()))
+        .label(move || {
+            format!(
+                "{}: {}",
+                tr("Default agent", "默认智能体"),
+                kind.display_name()
+            )
+        })
         .accessibility_state(move || AccessibilityState {
             selected: selected(),
             ..AccessibilityState::default()
@@ -374,7 +529,9 @@ fn appearance_tab(store: Store) -> impl IntoElement {
         .gap(px(18.0))
         .child(section_header(
             "Appearance",
+            "外观",
             "Choose how the app looks. System follows your computer's light or dark mode.",
+            "选择应用的显示方式。跟随系统会自动匹配电脑的浅色或深色模式。",
         ))
         .child(settings_card(
             view()
@@ -384,7 +541,7 @@ fn appearance_tab(store: Store) -> impl IntoElement {
                 .px(px(16.0))
                 .py(px(14.0))
                 .child(
-                    text("Theme")
+                    text(move || tr("Theme", "主题"))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
@@ -406,6 +563,7 @@ fn theme_segmented(store: Store) -> impl IntoElement {
             store,
             ThemePreference::System,
             "System",
+            "跟随系统",
             "appearance-system",
             MONITOR_ICON,
         ))
@@ -413,6 +571,7 @@ fn theme_segmented(store: Store) -> impl IntoElement {
             store,
             ThemePreference::Light,
             "Light",
+            "浅色",
             "appearance-light",
             SUN_ICON,
         ))
@@ -420,6 +579,7 @@ fn theme_segmented(store: Store) -> impl IntoElement {
             store,
             ThemePreference::Dark,
             "Dark",
+            "深色",
             "appearance-dark",
             MOON_ICON,
         ))
@@ -428,7 +588,8 @@ fn theme_segmented(store: Store) -> impl IntoElement {
 fn theme_segment(
     store: Store,
     preference: ThemePreference,
-    label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
     test_id: &'static str,
     icon_markup: &'static str,
 ) -> impl IntoElement {
@@ -437,7 +598,7 @@ fn theme_segment(
         .test_id(test_id)
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(format!("Appearance: {label}"))
+        .label(move || format!("{}: {}", tr("Appearance", "外观"), tr(label_en, label_zh)))
         .accessibility_state(move || AccessibilityState {
             selected: selected(),
             ..AccessibilityState::default()
@@ -482,7 +643,7 @@ fn theme_segment(
                 .child(icon(icon_markup)),
         )
         .child(
-            text(label)
+            text(move || tr(label_en, label_zh))
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
@@ -521,7 +682,7 @@ fn appearance_preview() -> impl IntoElement {
                         .bg(move || theme().muted_foreground.opacity(0.4))
                 }))
                 .child(
-                    text("Preview")
+                    text(move || tr("Preview", "预览"))
                         .text_size(px(10.5))
                         .text_color(move || theme().muted_foreground),
                 ),
@@ -534,7 +695,12 @@ fn appearance_preview() -> impl IntoElement {
                 .flex_col()
                 .gap(px(10.0))
                 .child(
-                    text("The quick brown fox jumps over the lazy dog.")
+                    text(move || {
+                        tr(
+                            "The quick brown fox jumps over the lazy dog.",
+                            "敏捷的棕色狐狸跳过了懒狗。",
+                        )
+                    })
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground),
                 )
@@ -550,7 +716,7 @@ fn appearance_preview() -> impl IntoElement {
                                 .rounded(px(6.0))
                                 .bg(move || theme().primary)
                                 .child(
-                                    text("Primary")
+                                    text(move || tr("Primary", "主色"))
                                         .text_size(px(11.5))
                                         .text_color(move || theme().primary_foreground),
                                 ),
@@ -564,13 +730,13 @@ fn appearance_preview() -> impl IntoElement {
                                 .border_color(move || theme().border)
                                 .bg(move || theme().card)
                                 .child(
-                                    text("Card")
+                                    text(move || tr("Card", "卡片"))
                                         .text_size(px(11.5))
                                         .text_color(move || theme().card_foreground),
                                 ),
                         )
                         .child(
-                            text("Muted")
+                            text(move || tr("Muted", "次要"))
                                 .text_size(px(11.5))
                                 .text_color(move || theme().muted_foreground),
                         ),
@@ -598,7 +764,7 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
                         .flex_col()
                         .gap(px(4.0))
                         .child(
-                            text("Local Agents")
+                            text(move || tr("Local Agents", "本地智能体"))
                                 .role(AccessibilityRole::Header)
                                 .accessibility_level(2)
                                 .text_size(px(17.0))
@@ -606,13 +772,19 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            text("Automatically detect installed agent CLIs. Disabled agents won't appear in the composer's agent selector.")
+                            text(move || {
+                                tr(
+                                    "Automatically detect installed agent CLIs. Disabled agents won't appear in the composer's agent selector.",
+                                    "自动检测本机已安装的智能体命令行工具。停用后的智能体不会出现在输入框的智能体选择器中。",
+                                )
+                            })
                                 .text_size(px(12.0))
                                 .text_color(move || theme().muted_foreground),
                         ),
                 )
                 .child(panel_button(
                     "Rescan",
+                    "重新扫描",
                     "agents-refresh",
                     false,
                     move || store.refresh_agents(),
@@ -689,9 +861,9 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .child(
             text(move || {
                 if status.get().installed {
-                    "Detected"
+                    tr("Detected", "已检测")
                 } else {
-                    "Not detected"
+                    tr("Not detected", "未检测")
                 }
             })
             .text_size(px(12.0))
@@ -707,7 +879,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
             if status.get().installed {
                 toggle_button(store, kind, status).into_element()
             } else {
-                text("Unavailable")
+                text(move || tr("Unavailable", "不可用"))
                     .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground)
                     .into_element()
@@ -733,9 +905,9 @@ fn toggle_button(
         .role(AccessibilityRole::Button)
         .label(move || {
             if enabled() {
-                format!("Disable {}", kind.display_name())
+                format!("{} {}", tr("Disable", "停用"), kind.display_name())
             } else {
-                format!("Enable {}", kind.display_name())
+                format!("{} {}", tr("Enable", "启用"), kind.display_name())
             }
         })
         .accessibility_state(move || AccessibilityState {
@@ -753,7 +925,13 @@ fn toggle_button(
         .cursor_pointer()
         .on_press(move || store.toggle_agent(kind))
         .child(
-            text(move || if enabled() { "Enabled" } else { "Disabled" })
+            text(move || {
+                if enabled() {
+                    tr("Enabled", "已启用")
+                } else {
+                    tr("Disabled", "已停用")
+                }
+            })
                 .text_size(px(11.5))
                 .text_color(move || {
                     if enabled() {
@@ -791,7 +969,8 @@ fn toggle_button(
 }
 
 fn panel_button(
-    label: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
     test_id: &'static str,
     primary: bool,
     on_press: impl Fn() + 'static,
@@ -800,7 +979,7 @@ fn panel_button(
         .test_id(test_id)
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(move || tr(label_en, label_zh))
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -825,7 +1004,7 @@ fn panel_button(
         .cursor_pointer()
         .on_press(move || on_press())
         .child(
-            text(label)
+            text(move || tr(label_en, label_zh))
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {

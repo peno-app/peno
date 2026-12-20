@@ -796,6 +796,75 @@ fn appearance_setting_switches_and_persists() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn language_switching_and_auto_persist() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-language-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for("Settings").unwrap();
+        app.press("id:language-zh").unwrap();
+        app.wait_for("新会话默认智能体").unwrap();
+        assert!(app.screen().texts().iter().any(|t| *t == "设置"));
+        app.press("id:settings-close").unwrap();
+        app.wait_for("工作区").unwrap();
+        app.wait_for("+ 新建会话").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-en").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
+        app.press("id:settings-close").unwrap();
+        app.wait_for("Workspaces").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-zh").unwrap();
+        app.wait_for("新会话默认智能体").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"language\": \"zh\""), "{state}");
+
+    {
+        let mut app = start();
+        app.wait_for("工作区").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-auto").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"language\": \"auto\""), "{state}");
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 // --- Qoder provider (ACP) ---------------------------------------------------
 
 const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";

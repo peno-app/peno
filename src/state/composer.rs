@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::agent::events::AttachmentKind;
+use crate::i18n::{chinese, tr};
 
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -127,11 +128,21 @@ fn mime_for_name(name: &str) -> String {
     .to_owned()
 }
 
-fn limit_for(kind: AttachmentKind) -> (u64, &'static str) {
+fn limit_for(kind: AttachmentKind) -> u64 {
     match kind {
-        AttachmentKind::Image => (MAX_IMAGE_BYTES, "Images must be 10 MB or smaller."),
+        AttachmentKind::Image => MAX_IMAGE_BYTES,
+        AttachmentKind::Text | AttachmentKind::File => MAX_FILE_BYTES,
+    }
+}
+
+fn limit_message(kind: AttachmentKind) -> String {
+    match kind {
+        AttachmentKind::Image => tr(
+            "Images must be 10 MB or smaller.",
+            "图片大小不能超过 10 MB。",
+        ),
         AttachmentKind::Text | AttachmentKind::File => {
-            (MAX_FILE_BYTES, "Files must be 50 MB or smaller.")
+            tr("Files must be 50 MB or smaller.", "文件大小不能超过 50 MB。")
         }
     }
 }
@@ -154,15 +165,21 @@ pub fn add_path(
 ) -> Result<(), String> {
     let _ = workspace;
     let metadata = fs::metadata(path).map_err(|error| {
-        format!(
-            "Couldn't read {}: {error}",
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string_lossy().into_owned())
-        )
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        if chinese() {
+            format!("无法读取 {name}：{error}")
+        } else {
+            format!("Couldn't read {name}: {error}")
+        }
     })?;
     if metadata.is_dir() {
-        return Err("Folders can't be attached; pick individual files.".to_owned());
+        return Err(tr(
+            "Folders can't be attached; pick individual files.",
+            "无法附加文件夹，请选择具体文件。",
+        ));
     }
     let name = path
         .file_name()
@@ -170,12 +187,16 @@ pub fn add_path(
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
     let mime = mime_for_name(&name);
     let kind = attachment_kind(&name, &mime);
-    let (max, message) = limit_for(kind);
+    let max = limit_for(kind);
     if metadata.len() > max {
-        return Err(format!("{}{}", format_name(&name), message));
+        return Err(format!("{}{}", format_name(&name), limit_message(kind)));
     }
     if draft.attachments.len() >= MAX_ATTACHMENTS {
-        return Err(format!("You can attach up to {MAX_ATTACHMENTS} files per message."));
+        return Err(if chinese() {
+            format!("每条消息最多可附加 {MAX_ATTACHMENTS} 个文件。")
+        } else {
+            format!("You can attach up to {MAX_ATTACHMENTS} files per message.")
+        });
     }
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if draft
@@ -185,7 +206,11 @@ pub fn add_path(
             fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == canonical
         }))
     {
-        return Err(format!("{} is already attached.", format_name(&name)));
+        return Err(if chinese() {
+            format!("{} 已添加。", format_name(&name))
+        } else {
+            format!("{} is already attached.", format_name(&name))
+        });
     }
     let preview = (kind == AttachmentKind::Image).then(|| canonical.clone());
     draft.attachments.push(Attachment {
@@ -215,12 +240,16 @@ pub fn add_bytes(
         mime.to_owned()
     };
     let kind = attachment_kind(name, &mime);
-    let (max, message) = limit_for(kind);
+    let max = limit_for(kind);
     if data.len() as u64 > max {
-        return Err(format!("{}{}", format_name(name), message));
+        return Err(format!("{}{}", format_name(name), limit_message(kind)));
     }
     if draft.attachments.len() >= MAX_ATTACHMENTS {
-        return Err(format!("You can attach up to {MAX_ATTACHMENTS} files per message."));
+        return Err(if chinese() {
+            format!("每条消息最多可附加 {MAX_ATTACHMENTS} 个文件。")
+        } else {
+            format!("You can attach up to {MAX_ATTACHMENTS} files per message.")
+        });
     }
     if draft.attachments.iter().any(|existing| {
         existing.name == name
@@ -228,7 +257,11 @@ pub fn add_bytes(
             && existing.mime == mime
             && existing.data.as_deref() == Some(data.as_slice())
     }) {
-        return Err(format!("{} is already attached.", format_name(name)));
+        return Err(if chinese() {
+            format!("{} 已添加。", format_name(name))
+        } else {
+            format!("{} is already attached.", format_name(name))
+        });
     }
     let id = next_id();
     let cache_path = preview_cache_path(id, name);
@@ -258,7 +291,10 @@ pub fn add_uri(
     uri: &str,
 ) -> Result<(), String> {
     let Some(path) = file_uri_to_path(uri) else {
-        return Err("Only local file attachments are supported.".to_owned());
+        return Err(tr(
+            "Only local file attachments are supported.",
+            "仅支持附加本地文件。",
+        ));
     };
     add_path(draft, workspace, &path)
 }
@@ -447,6 +483,19 @@ pub fn parse_leading_slash(text: &str) -> Option<(&str, &str)> {
 pub struct LocalCommand {
     pub name: &'static str,
     pub description: &'static str,
+}
+
+impl LocalCommand {
+    /// Its description in the active interface language.
+    pub fn description(&self) -> String {
+        match self.name {
+            "help" => tr("Show available commands", "显示可用命令"),
+            "context" => tr("Show current context usage", "显示当前上下文用量"),
+            "clear" => tr("Start a fresh session", "开始一个全新会话"),
+            "model" => tr("Choose the model", "选择模型"),
+            _ => self.description.to_owned(),
+        }
+    }
 }
 
 /// Local composer commands that never start an agent turn.

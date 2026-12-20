@@ -8,6 +8,7 @@ use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
+use crate::i18n::tr;
 use crate::state::{ItemData, ItemSlot, SessionModel, Store};
 
 pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
@@ -48,7 +49,12 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
             })
             .empty(
                 view().w_full().pt(px(96.0)).flex_col().items_center().child(
-                    text("Send a message below to start the conversation.")
+                    text(move || {
+                        tr(
+                            "Send a message below to start the conversation.",
+                            "在下方发送消息以开始对话。",
+                        )
+                    })
                         .text_size(px(13.0))
                         .text_color(move || theme().muted_foreground),
                 ),
@@ -72,7 +78,7 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                         view()
                             .accessible(true)
                             .role(AccessibilityRole::Button)
-                            .label("Jump to latest message")
+                            .label(move || tr("Jump to latest message", "跳到最新消息"))
                             .flex_row()
                             .items_center()
                             .gap(px(5.0))
@@ -92,7 +98,7 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                                     .text_color(move || theme().primary),
                             )
                             .child(
-                                text("Jump to latest")
+                                text(move || tr("Jump to latest", "跳到最新"))
                                     .text_size(px(12.0))
                                     .text_color(move || theme().card_foreground),
                             ),
@@ -299,7 +305,7 @@ fn assistant_view(slot: ItemSlot) -> impl IntoElement {
                 .group_focus_within(|s| s.opacity(1.0))
                 .transition_opacity()
                 .duration(150.0)
-                .child(copy_action("Copy reply", move || {
+                .child(copy_action("Copy reply", "复制回复", move || {
                     data.with(|item| match item {
                         ItemData::Assistant { text, .. } => text.clone(),
                         _ => String::new(),
@@ -310,7 +316,11 @@ fn assistant_view(slot: ItemSlot) -> impl IntoElement {
 
 /// A small hover/ghost button that copies `text` and confirms with
 /// "Copied" for a moment.
-fn copy_action(label: &'static str, content: impl Fn() -> String + 'static) -> impl IntoElement {
+fn copy_action(
+    label_en: &'static str,
+    label_zh: &'static str,
+    content: impl Fn() -> String + 'static,
+) -> impl IntoElement {
     let copied = signal(false);
     let generation = signal(0u32);
     view()
@@ -318,9 +328,13 @@ fn copy_action(label: &'static str, content: impl Fn() -> String + 'static) -> i
         .role(AccessibilityRole::Button)
         .label(move || {
             if copied.get() {
-                format!("{label} — copied")
+                format!(
+                    "{} — {}",
+                    tr(label_en, label_zh),
+                    tr("copied", "已复制")
+                )
             } else {
-                label.to_owned()
+                tr(label_en, label_zh)
             }
         })
         .px(px(6.0))
@@ -346,7 +360,13 @@ fn copy_action(label: &'static str, content: impl Fn() -> String + 'static) -> i
             });
         })
         .child(
-            text(move || if copied.get() { "Copied" } else { "Copy" })
+            text(move || {
+                if copied.get() {
+                    tr("Copied", "已复制")
+                } else {
+                    tr("Copy", "复制")
+                }
+            })
                 .text_size(px(11.0))
                 .text_color(move || {
                     if copied.get() {
@@ -430,8 +450,10 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                 .accessible(true)
                 .role(AccessibilityRole::Button)
                 .label(move || match data.get() {
-                    ItemData::Thinking { streaming, .. } if streaming => "Thinking…".to_owned(),
-                    _ => "Thought process".to_owned(),
+                    ItemData::Thinking { streaming, .. } if streaming => {
+                        tr("Thinking…", "正在思考…")
+                    }
+                    _ => tr("Thought process", "思考过程"),
                 })
                 .accessibility_state(move || AccessibilityState {
                     expanded: Some(open.get()),
@@ -448,9 +470,9 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                 .child(
                     text(move || {
                         if streaming.get() {
-                            "Thinking"
+                            tr("Thinking", "正在思考")
                         } else {
-                            "Thought process"
+                            tr("Thought process", "思考过程")
                         }
                     })
                     .text_size(px(12.0))
@@ -550,7 +572,8 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                         .role(AccessibilityRole::Button)
                         .label(move || match data.get() {
                             ItemData::Tool(tool) => format!(
-                                "Tool {} — {} ({})",
+                                "{} {} — {} ({})",
+                                tr("Tool", "工具"),
                                 tool.name,
                                 tool_summary(&tool),
                                 tool_status_label(tool.status)
@@ -677,7 +700,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                         )
                                         .child(
                                             view().w_full().flex_row().justify_end().child(
-                                                copy_action("Copy tool output", move || {
+                                                copy_action("Copy tool output", "复制工具输出", move || {
                                                     data.with(|item| match item {
                                                         ItemData::Tool(tool) => tool
                                                             .result
@@ -746,7 +769,11 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
         parts.push(format!("{:.1}s", duration as f64 / 1000.0));
     }
     if let Some(turns) = summary.num_turns {
-        parts.push(if turns == 1 { "1 turn".to_owned() } else { format!("{turns} turns") });
+        parts.push(if turns == 1 {
+            tr("1 turn", "1 轮")
+        } else {
+            format!("{turns} {}", tr("turns", "轮"))
+        });
     }
     if let Some(cost) = summary.cost_usd {
         parts.push(format!("${cost:.3}"));
@@ -764,7 +791,7 @@ fn tool_summary(tool: &crate::agent::reducer::ToolItem) -> String {
 
 fn tool_input_detail(name: &str, input: &serde_json::Value) -> String {
     let pretty = serde_json::to_string_pretty(input).unwrap_or_default();
-    clip_text(&format!("{name} input:\n{pretty}"), 4000)
+    clip_text(&format!("{name} {}\n{pretty}", tr("input:", "输入：")), 4000)
 }
 
 fn clip_text(text: &str, max: usize) -> String {
@@ -772,18 +799,19 @@ fn clip_text(text: &str, max: usize) -> String {
         text.to_owned()
     } else {
         let mut clipped: String = text.chars().take(max).collect();
-        clipped.push_str("\n… (truncated)");
+        clipped.push('\n');
+        clipped.push_str(&tr("… (truncated)", "…（已截断）"));
         clipped
     }
 }
 
-fn tool_status_label(status: ToolStatus) -> &'static str {
+fn tool_status_label(status: ToolStatus) -> String {
     match status {
-        ToolStatus::Running => "Running",
-        ToolStatus::AwaitingPermission => "Awaiting approval",
-        ToolStatus::Denied => "Denied",
-        ToolStatus::Done => "Done",
-        ToolStatus::Failed => "Failed",
+        ToolStatus::Running => tr("Running", "运行中"),
+        ToolStatus::AwaitingPermission => tr("Awaiting approval", "等待审批"),
+        ToolStatus::Denied => tr("Denied", "已拒绝"),
+        ToolStatus::Done => tr("Done", "已完成"),
+        ToolStatus::Failed => tr("Failed", "失败"),
     }
 }
 

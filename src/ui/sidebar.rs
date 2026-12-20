@@ -4,6 +4,7 @@ use nsh_base::theme;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceModel};
 
 const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
@@ -33,7 +34,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .items_center()
                 .justify_between()
                 .child(
-                    text("Workspaces")
+                    text(move || tr("Workspaces", "工作区"))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().muted_foreground),
@@ -43,7 +44,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .test_id("open-folder")
                         .accessible(true)
                         .role(AccessibilityRole::Button)
-                        .label("Open Folder")
+                        .label(move || tr("Open Folder", "打开文件夹"))
                         .flex_row()
                         .items_center()
                         .gap(px(4.0))
@@ -61,7 +62,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .child(icon(FOLDER_ICON)),
                         )
                         .child(
-                            text("Open Folder")
+                            text(move || tr("Open Folder", "打开文件夹"))
                                 .text_size(px(12.0))
                                 .text_color(move || theme().sidebar_foreground),
                         ),
@@ -115,13 +116,13 @@ fn sidebar_hint() -> impl IntoElement {
                 .child(icon(FOLDER_ICON)),
         )
         .child(
-            text("No workspaces yet")
+            text(move || tr("No workspaces yet", "暂无工作区"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().sidebar_foreground),
         )
         .child(
-            text("Open a project folder to start a session.")
+            text(move || tr("Open a project folder to start a session.", "打开项目文件夹以开始会话。"))
                 .text_size(px(12.0))
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
@@ -135,7 +136,7 @@ fn ghost_button_for_session(store: Store) -> impl IntoElement {
         .test_id("new-session")
         .accessible(true)
         .role(AccessibilityRole::Button)
-        .label("New Session")
+        .label(move || tr("New Session", "新建会话"))
         .disabled(move || !enabled())
         .accessibility_state(move || AccessibilityState {
             disabled: !enabled(),
@@ -157,7 +158,7 @@ fn ghost_button_for_session(store: Store) -> impl IntoElement {
         .opacity(move || if enabled() { 1.0_f32 } else { 0.4_f32 })
         .on_press(move || store.new_session())
         .child(
-            text("+ New Session")
+            text(move || tr("+ New Session", "+ 新建会话"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().sidebar_foreground),
@@ -212,9 +213,9 @@ fn workspace_block(store: Store, workspace: WorkspaceModel, index: usize) -> imp
                         .role(AccessibilityRole::Button)
                         .label(move || {
                             if collapsed.get() {
-                                format!("Expand {}", name())
+                                format!("{} {}", tr("Expand", "展开"), name())
                             } else {
-                                format!("Collapse {}", name())
+                                format!("{} {}", tr("Collapse", "折叠"), name())
                             }
                         })
                         .accessibility_state(move || AccessibilityState {
@@ -236,7 +237,7 @@ fn workspace_block(store: Store, workspace: WorkspaceModel, index: usize) -> imp
                     view()
                         .accessible(true)
                         .role(AccessibilityRole::Button)
-                        .label(move || format!("Switch workspace {}", name()))
+                        .label(move || format!("{} {}", tr("Switch workspace", "切换工作区"), name()))
                         .accessibility_state(move || AccessibilityState {
                             selected: is_active(),
                             ..AccessibilityState::default()
@@ -344,7 +345,7 @@ fn workspace_block(store: Store, workspace: WorkspaceModel, index: usize) -> imp
                     view()
                         .accessible(true)
                         .role(AccessibilityRole::Button)
-                        .label(move || format!("New session in {}", name()))
+                        .label(move || format!("{} {}", tr("New session in", "在此项目中新建会话："), name()))
                         .mt(px(7.0))
                         .w(px(20.0))
                         .h(px(20.0))
@@ -414,12 +415,12 @@ fn session_row(
         .label(move || {
             let meta = model.meta.get();
             let state = if model.attention.get() {
-                "waiting for you"
+                tr("waiting for you", "等待你处理")
             } else {
                 match meta.status {
-                    SessionStatus::Running => "working",
-                    SessionStatus::WaitingPermission => "waiting for approval",
-                    SessionStatus::Idle => "idle",
+                    SessionStatus::Running => tr("working", "运行中"),
+                    SessionStatus::WaitingPermission => tr("waiting for approval", "等待审批"),
+                    SessionStatus::Idle => tr("idle", "空闲"),
                 }
             };
             format!("{} ({state})", meta.title)
@@ -492,7 +493,11 @@ fn session_row(
                 .accessible(true)
                 .role(AccessibilityRole::Button)
                 .label(move || {
-                    format!("Delete {}", model.meta.with(|meta| meta.title.clone()))
+                    format!(
+                        "{} {}",
+                        tr("Delete", "删除"),
+                        model.meta.with(|meta| meta.title.clone())
+                    )
                 })
                 .w(px(18.0))
                 .h(px(18.0))
