@@ -83,19 +83,22 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             .any(|workspace| !workspace.collapsed.get())
     });
     view()
-        .w(px(280.0))
+        .w(px(296.0))
         .h_full()
         .flex_none()
         .flex_col()
-        .bg(move || theme().sidebar)
+        .glass_effect(nsh_core::GlassEffect::Regular)
+        .backdrop_blur(px(28.0))
+        .backdrop_saturate(1.6)
+        .bg(move || theme().sidebar.opacity(0.62))
         .border_r_1()
-        .border_r_color(move || theme().sidebar_border)
+        .border_r_color(move || theme().sidebar_border.opacity(0.45))
         .child(
             view()
                 .flex_none()
-                .h(px(44.0))
-                .pl(move || title_bar().left + px(8.0))
-                .pr(px(8.0))
+                .h(px(48.0))
+                .pl(move || title_bar().left + px(10.0))
+                .pr(px(10.0))
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -125,9 +128,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                             tr("Expand all", "展开全部")
                                         }
                                     })
-                                    .w(px(24.0))
-                                    .h(px(24.0))
-                                    .rounded(px(6.0))
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded(px(8.0))
                                     .items_center()
                                     .justify_center()
                                     .hover(|s| s.bg(move || theme().sidebar_accent))
@@ -154,10 +157,10 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .label(move || tr("Open Folder", "打开文件夹"))
                                 .flex_row()
                                 .items_center()
-                                .gap(px(3.0))
-                                .px(px(5.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
+                                .gap(px(5.0))
+                                .px(px(8.0))
+                                .py(px(5.0))
+                                .rounded(px(9.0))
                                 .active(|s| s.opacity(0.6))
                                 .hover(|s| s.bg(move || theme().sidebar_accent))
                                 .transition_colors()
@@ -166,11 +169,11 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .child(
                                     view()
                                         .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(FOLDER_ICON, 13.0)),
+                                        .child(icon_sized(FOLDER_ICON, 15.0)),
                                 )
                                 .child(
                                     text(move || tr("Open Folder", "打开文件夹"))
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.0))
                                         .text_color(move || theme().sidebar_foreground),
                                 ),
                         )
@@ -180,9 +183,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Button)
                                 .label(move || tr("Settings", "设置"))
-                                .w(px(24.0))
-                                .h(px(24.0))
-                                .rounded(px(6.0))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded(px(8.0))
                                 .items_center()
                                 .justify_center()
                                 .hover(|s| s.bg(move || theme().sidebar_accent))
@@ -193,7 +196,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .child(
                                     view()
                                         .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(SETTINGS_ICON, 14.0)),
+                                        .child(icon_sized(SETTINGS_ICON, 15.0)),
                                 ),
                         ),
                 ),
@@ -201,24 +204,26 @@ pub fn sidebar(store: Store) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .px(px(10.0))
-                .pb(px(8.0))
+                .px(px(12.0))
+                .pb(px(12.0))
+                .pt(px(2.0))
                 .child(
                     view()
                         .w_full()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(7.0))
+                        .gap(px(8.0))
+                        .px(px(11.0))
+                        .py(px(7.0))
+                        .rounded(px(12.0))
                         .border_1()
-                        .border_color(move || theme().sidebar_border)
-                        .bg(move || theme().background)
+                        .border_color(move || theme().sidebar_border.opacity(0.7))
+                        .bg(move || theme().background.opacity(0.55))
+                        .shadow_sm()
                         .child(
                             view()
                                 .text_color(move || theme().muted_foreground)
-                                .child(icon(SEARCH_ICON)),
+                                .child(icon_sized(SEARCH_ICON, 15.0)),
                         )
                         .child(
                             input()
@@ -235,7 +240,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .value(move || query.get())
                                 .auto_capitalize(AutoCapitalize::None)
                                 .auto_correct(false)
-                                .text_size(px(12.0))
+                                .text_size(px(12.5))
                                 .text_color(move || theme().sidebar_foreground)
                                 .bg(AdaptiveColor::TRANSPARENT)
                                 .flex_1()
@@ -490,14 +495,14 @@ fn workspace_block(
         .group()
         .w_full()
         .flex_col()
-        .py(px(2.0))
+        .py(px(4.0))
         .child(
             view()
                 .w_full()
                 .flex_row()
                 .items_start()
-                .gap(px(2.0))
-                .px(px(8.0))
+                .gap(px(3.0))
+                .px(px(10.0))
                 .pt(px(4.0))
                 .child(
                     view()
@@ -514,10 +519,10 @@ fn workspace_block(
                             expanded: Some(!collapsed.get()),
                             ..AccessibilityState::default()
                         })
-                        .mt(px(8.0))
-                        .w(px(18.0))
-                        .h(px(20.0))
-                        .rounded(px(5.0))
+                        .mt(px(9.0))
+                        .w(px(20.0))
+                        .h(px(24.0))
+                        .rounded(px(6.0))
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
@@ -542,10 +547,10 @@ fn workspace_block(
                                 name()
                             )
                         })
-                        .mt(px(5.0))
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(px(6.0))
+                        .mt(px(7.0))
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded(px(8.0))
                         .items_center()
                         .justify_center()
                         .hover(|s| s.bg(move || theme().sidebar_accent))
@@ -564,7 +569,7 @@ fn workspace_block(
                                 })
                                 .child(dynamic(move || match workspace.icon.get() {
                                     WorkspaceIcon::BuiltIn(id) => {
-                                        icon_sized(builtin_icon_info(&id).2, 16.0).into_element()
+                                        icon_sized(builtin_icon_info(&id).2, 17.0).into_element()
                                     }
                                     WorkspaceIcon::Image(path) => view()
                                         .w(px(16.0))
@@ -590,11 +595,11 @@ fn workspace_block(
                         })
                         .flex_1()
                         .min_w(px(0.0))
-                        .px(px(6.0))
-                        .py(px(5.0))
-                        .rounded(px(7.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(9.0))
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(3.0))
                         .bg(move || {
                             if is_active() {
                                 theme().sidebar_accent
@@ -615,7 +620,7 @@ fn workspace_block(
                                 .child(
                                     text(name)
                                         .flex_1()
-                                        .text_size(px(13.0))
+                                        .text_size(px(13.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             if is_active() {
@@ -641,7 +646,7 @@ fn workspace_block(
                                 .child(
                                     text(path)
                                         .flex_1()
-                                        .text_size(px(11.0))
+                                        .text_size(px(11.5))
                                         .text_color(move || theme().muted_foreground)
                                         .truncate(),
                                 )
@@ -691,10 +696,10 @@ fn workspace_block(
                                 )
                             })
                             .flex_none()
-                            .mt(px(9.0))
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(8.0))
+                            .mt(px(11.0))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(9.0))
                             .bg(move || theme().primary.opacity(0.12))
                             .flex_row()
                             .items_center()
@@ -727,7 +732,7 @@ fn workspace_block(
                                 )
                             })
                             .flex_none()
-                            .mt(px(9.0))
+                            .mt(px(11.0))
                             .flex_row()
                             .items_center()
                             .gap(px(3.0))
@@ -756,10 +761,10 @@ fn workspace_block(
                             ..AccessibilityState::default()
                         })
                         .element_ref(&more_ref)
-                        .mt(px(7.0))
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(5.0))
+                        .mt(px(8.0))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded(px(7.0))
                         .items_center()
                         .justify_center()
                         .bg(move || {
@@ -790,10 +795,10 @@ fn workspace_block(
                         .accessible(true)
                         .role(AccessibilityRole::Button)
                         .label(move || format!("{} {}", tr("New session in", "在此项目中新建会话："), name()))
-                        .mt(px(7.0))
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(5.0))
+                        .mt(px(8.0))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded(px(7.0))
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
@@ -803,7 +808,7 @@ fn workspace_block(
                         .on_press(move || store.new_session_in_workspace(workspace))
                         .child(
                             text("+")
-                                .text_size(px(15.0))
+                                .text_size(px(17.0))
                                 .text_color(move || theme().muted_foreground),
                         ),
                 ),
@@ -836,12 +841,13 @@ fn workspace_block(
             move || {
                 view()
                     .w_full()
-                    .pl(px(22.0))
-                    .pr(px(6.0))
-                    .pb(px(4.0))
-                    .ml(px(8.0))
+                    .pl(px(24.0))
+                    .pr(px(8.0))
+                    .pb(px(8.0))
+                    .pt(px(2.0))
+                    .ml(px(12.0))
                     .border_l_1()
-                    .border_l_color(move || theme().sidebar_border)
+                    .border_l_color(move || theme().sidebar_border.opacity(0.6))
                     .child(each(
                         filtered_sessions,
                         |entry: &SessionEntry| entry.id,
@@ -888,15 +894,18 @@ fn workspace_menu(
             view()
                 .test_id(&format!("workspace-menu-{index}"))
                 .role(AccessibilityRole::Menu)
-                .w(px(196.0))
-                .p(px(5.0))
-                .rounded(px(10.0))
+                .w(px(210.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
                 .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().background)
+                .border_color(move || theme().border.opacity(0.6))
+                .glass_effect(nsh_core::GlassEffect::Regular)
+                .backdrop_blur(px(24.0))
+                .backdrop_saturate(1.5)
+                .bg(move || theme().background.opacity(0.82))
                 .shadow_lg()
                 .flex_col()
-                .gap(px(1.0))
+                .gap(px(2.0))
                 .child(workspace_menu_item(
                     &format!("workspace-menu-rename-{index}"),
                     "Rename",
@@ -947,7 +956,7 @@ fn workspace_menu_divider() -> impl IntoElement {
     view()
         .w_full()
         .h(px(1.0))
-        .my(px(4.0))
+        .my(px(5.0))
         .bg(move || theme().border)
 }
 
@@ -965,9 +974,9 @@ fn workspace_menu_item(
         .w_full()
         .flex_row()
         .items_center()
-        .px(px(9.0))
-        .py(px(7.0))
-        .rounded(px(6.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(move || theme().sidebar_accent))
         .transition_colors()
         .active(|s| s.opacity(0.65))
@@ -975,7 +984,7 @@ fn workspace_menu_item(
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(move || theme().sidebar_foreground)
                 .truncate(),
         )
@@ -1000,11 +1009,11 @@ fn workspace_rename_panel(
     };
     view()
         .test_id("workspace-rename-panel")
-        .mx(px(8.0))
-        .mb(px(4.0))
-        .px(px(10.0))
-        .py(px(10.0))
-        .rounded(px(10.0))
+        .mx(px(10.0))
+        .mb(px(6.0))
+        .px(px(12.0))
+        .py(px(12.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(move || theme().sidebar_border)
         .bg(move || theme().card)
@@ -1145,11 +1154,11 @@ fn workspace_icon_picker(
     let busy = signal(false);
     let has_icon = move || workspace.icon.with(|icon| !matches!(icon, WorkspaceIcon::None));
     view()
-        .mx(px(8.0))
-        .mb(px(4.0))
-        .px(px(10.0))
-        .py(px(10.0))
-        .rounded(px(10.0))
+        .mx(px(10.0))
+        .mb(px(6.0))
+        .px(px(12.0))
+        .py(px(12.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(move || theme().sidebar_border)
         .bg(move || theme().card)
@@ -1431,10 +1440,10 @@ fn session_row(
     view()
         .group()
         .w_full()
-        .h(px(31.0))
-        .my(px(1.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
+        .h(px(36.0))
+        .my(px(2.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(move || {
@@ -1456,7 +1465,7 @@ fn session_row(
         })
         .flex_row()
         .items_center()
-        .gap(px(7.0))
+        .gap(px(8.0))
         .bg(move || {
             if selected() {
                 theme().sidebar_accent
@@ -1481,7 +1490,7 @@ fn session_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(7.0))
+                .gap(px(8.0))
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
@@ -1516,7 +1525,7 @@ fn session_row(
                 .child(
                     text(move || model.meta.with(|meta| meta.title.clone()))
                         .flex_1()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(move || {
                             if selected() {
                                 theme().sidebar_foreground
@@ -1550,9 +1559,9 @@ fn session_row(
                             ..AccessibilityState::default()
                         })
                         .element_ref(&more_ref)
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded(px(4.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .rounded(px(6.0))
                         .items_center()
                         .justify_center()
                         .opacity(0.0)
@@ -1751,15 +1760,18 @@ fn session_menu(
             view()
                 .test_id(&format!("session-menu-{}", entry.id))
                 .role(AccessibilityRole::Menu)
-                .w(px(168.0))
-                .p(px(5.0))
-                .rounded(px(10.0))
+                .w(px(186.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
                 .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().background)
+                .border_color(move || theme().border.opacity(0.6))
+                .glass_effect(nsh_core::GlassEffect::Regular)
+                .backdrop_blur(px(24.0))
+                .backdrop_saturate(1.5)
+                .bg(move || theme().background.opacity(0.82))
                 .shadow_lg()
                 .flex_col()
-                .gap(px(1.0))
+                .gap(px(2.0))
                 .child(session_menu_item(
                     format!("session-menu-rename-{}", entry.id),
                     "Rename session",
@@ -1815,9 +1827,9 @@ fn session_menu_item(
         .w_full()
         .flex_row()
         .items_center()
-        .px(px(9.0))
-        .py(px(7.0))
-        .rounded(px(6.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(move || theme().sidebar_accent))
         .transition_colors()
         .active(|s| s.opacity(0.65))
@@ -1825,7 +1837,7 @@ fn session_menu_item(
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(move || {
                     if destructive {
                         theme().destructive

@@ -55,10 +55,10 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
         .flex_none()
         .w_full()
         .px(px(24.0))
-        .pb(px(16.0))
-        .pt(px(8.0))
+        .pb(px(20.0))
+        .pt(px(10.0))
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(when(
             move || permission.get().is_some(),
             move || permission_bar(store, session),
@@ -336,16 +336,20 @@ fn input_card(
     let status = move || session.meta.get().status;
     view()
         .w_full()
-        .rounded(px(16.0))
+        .rounded(px(24.0))
         .border_1()
         .border_color(move || {
             if drag_active.get() {
                 theme().primary
             } else {
-                theme().input
+                theme().border.opacity(0.55)
             }
         })
-        .bg(move || theme().card)
+        .glass_effect(nsh_core::GlassEffect::Regular)
+        .backdrop_blur(px(24.0))
+        .backdrop_saturate(1.5)
+        .bg(move || theme().card.opacity(0.62))
+        .shadow_md()
         .flex_col()
         .on_file_drag_enter(move |_event: &FileDragEvent| {
             drag_active.set(true);
@@ -394,11 +398,11 @@ fn input_card(
         .child(
             view()
                 .w_full()
-                .px(px(14.0))
-                .pt(px(12.0))
-                .pb(px(8.0))
+                .px(px(16.0))
+                .pt(px(14.0))
+                .pb(px(10.0))
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .child(when(
                     move || menu.get() == Menu::Agent,
                     move || menu_panel(agent_menu(store, session, menu)),
@@ -588,13 +592,13 @@ fn input_card(
         .child(
             view()
                 .w_full()
-                .px(px(12.0))
-                .pt(px(8.0))
-                .pb(px(8.0))
+                .px(px(14.0))
+                .pt(px(10.0))
+                .pb(px(12.0))
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .child(
                     view()
                         .flex_1()
@@ -944,10 +948,10 @@ fn status_strip(
     view()
         .test_id("composer-status-strip")
         .w_full()
-        .px(px(12.0))
-        .py(px(7.0))
+        .px(px(16.0))
+        .py(px(9.0))
         .border_t_1()
-        .border_t_color(move || theme().border)
+        .border_t_color(move || theme().border.opacity(0.55))
         .flex_row()
         .items_center()
         .justify_between()
@@ -1348,11 +1352,12 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
             has_popup: true,
             ..AccessibilityState::default()
         })
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || theme().border.opacity(0.7))
+        .bg(move || theme().background.opacity(0.55))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1501,11 +1506,12 @@ fn effort_button(
             ..AccessibilityState::default()
         })
         .min_w(px(0.0))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || theme().border.opacity(0.7))
+        .bg(move || theme().background.opacity(0.55))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1647,11 +1653,12 @@ fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl
             ..AccessibilityState::default()
         })
         .min_w(px(0.0))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || theme().border.opacity(0.7))
+        .bg(move || theme().background.opacity(0.55))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1816,9 +1823,9 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         .label(move || tr("Send", "发送"))
         .disabled(move || !enabled())
         .flex_none()
-        .px(px(14.0))
-        .py(px(7.0))
-        .rounded(px(9.0))
+        .px(px(16.0))
+        .py(px(8.0))
+        .rounded(px(11.0))
         .bg(move || {
             if enabled() {
                 theme().primary
@@ -1834,7 +1841,7 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         })
         .child(
             text(move || tr("Send", "发送"))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if enabled() {
@@ -1853,9 +1860,9 @@ fn stop_button(store: Store) -> impl IntoElement {
         .role(AccessibilityRole::Button)
         .label(move || tr("Stop", "停止"))
         .flex_none()
-        .px(px(14.0))
-        .py(px(7.0))
-        .rounded(px(9.0))
+        .px(px(16.0))
+        .py(px(8.0))
+        .rounded(px(11.0))
         .border_1()
         .border_color(move || theme().border)
         .bg(move || theme().background)
@@ -1864,7 +1871,7 @@ fn stop_button(store: Store) -> impl IntoElement {
         .on_press(move || store.stop_active())
         .child(
             text(move || tr("Stop", "停止"))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )

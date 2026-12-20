@@ -30,7 +30,10 @@ pub fn shell(store: Store) -> impl IntoElement {
         .w_full()
         .h_full()
         .flex_col()
-        .bg(move || theme().background)
+        .bg_linear_to_br()
+        .gradient_from(move || theme().background)
+        .gradient_via(move || theme().muted.opacity(0.75))
+        .gradient_to(move || theme().primary.opacity(0.10))
         .text_color(move || theme().foreground)
         .child(
             dynamic(move || {
@@ -133,17 +136,17 @@ fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
     });
     view()
         .w_full()
-        .h(px(44.0))
+        .h(px(48.0))
         .flex_none()
-        .px(px(22.0))
+        .px(px(24.0))
         .flex_row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .window_drag(true)
         .child(
             text(move || session.meta.with(|meta| meta.title.clone()))
                 .flex_1()
-                .text_size(px(13.5))
+                .text_size(px(14.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
         )

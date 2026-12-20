@@ -30,8 +30,8 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                 move |at| {
                     view()
                         .w_full()
-                        .px(px(24.0))
-                        .py(px(6.0))
+                        .px(px(28.0))
+                        .py(px(8.0))
                         .child(dynamic(move || {
                             let index = at.index();
                             match items.with_untracked(|list| list.get(index).copied()) {
