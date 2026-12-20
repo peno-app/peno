@@ -1,79 +1,58 @@
-# native-agent-ide
+# Native Agent IDE
 
-An app written in Rust: its UI is `src/lib.rs`, and `nsh.json` names the root component (`"root": "App"`).
+A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI), inspired by Orca, with
+Claude Code as its only agent. MVP goal: open a local folder, chat with the local `claude` CLI
+(streaming Markdown, tool-call cards, permission approval, stop, session resume) — all rendered
+natively, with no Electron or WebView.
 
-```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux or windows
-nsh check                    # cargo check of the crate, then type checks App.test.tsx
-nsh test                     # cargo test, then App.test.tsx: the root tested from TypeScript, headless; --target to run it on a platform
-nsh test nsh.json --trace    # headless: what the root mounts, and the time of each commit
-nsh package --target web     # or ios, android, macos, linux, windows
-```
-
-`nsh run` and `nsh package` mount the root on every platform, the browser included, without QuickJS: the app is Rust
-and native code from start to end (in the browser, with NSH's page script). Rust edits rebuild and restart the app.
+## Run and test
 
 ```sh
-cargo run
+nsh run                      # launch the desktop app (AppKit window on macOS)
+cargo test                   # protocol/reducer/persistence unit tests + tests/e2e.rs (fake CLI)
+nsh test                     # same as above plus the App.test.tsx TSX smoke test
+nsh check                    # cargo check + TypeScript type check
+nsh package --target macos   # package the app
 ```
 
-This starts the root directly on the machine's native desktop backend: GTK 4 on Linux, AppKit on macOS, Win32 on
-Windows. Install the backend's development libraries before building.
+Requires the `claude` (Claude Code CLI) installed and signed in. Tests use
+`tests/fixtures/fake-claude.py` as a stand-in CLI (pointed to by `NSH_CLAUDE_BIN`) and never
+invoke the real CLI.
 
-The `nsh` commands build the app's runners from the NSH crates `Cargo.toml` depends on: crates.io's at the version of
-the `nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
+## Layout
 
-## A title bar of your own
-
-The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `title_bar()` row at the top: it moves the window
-and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
-steps aside on the pane at the window's edge.
-
-```rust
-use nsh_base::title_bar;
-use nsh_core::{desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes}, prelude::*};
-
-app_window()
-    .id("main")
-    .attributes(WindowAttributes {
-        title_bar: Some(TitleBarOptions { style: TitleBarStyle::Hidden, ..Default::default() }),
-        ..Default::default()
-    })
-    .content(|| {
-        view().flex_1().child(
-            title_bar().h(px(44.0)).child(view().px_3().child(text("native-agent-ide"))),
-        )
-    })
+```
+src/lib.rs                 Root component App (window, default size, provides the Store)
+src/agent/protocol.rs      stream-json protocol: inbound event parsing + outbound JSON
+src/agent/runtime.rs       Child process: spawn claude, write stdin, read stdout line by line
+src/agent/reducer.rs       Event stream -> timeline items (pure data), emitted as fine-grained Changes
+src/agent/history.rs       Read ~/.claude/projects/<cwd>/<session>.jsonl transcripts
+src/state/mod.rs           Store: workspace/session/item signals, process management, permissions, notifications
+src/state/persist.rs       state.json (workspaces and their Claude session ids)
+src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar
+docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
+tests/fixtures/            Sanitized real JSONL captures + fake CLI
 ```
 
-Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
+## Key design
 
-## Adding a TSX entry
+- **Protocol**: `claude --print --verbose --input-format stream-json --output-format stream-json
+  --include-partial-messages --permission-prompt-tool stdio`. The last flag is what makes the CLI
+  ask us for approval via `control_request(can_use_tool)` (it is undocumented in `--help`). See
+  `docs/claude-stream-json.md`.
+- **Reactivity**: each timeline item owns a `Signal<ItemData>`; streaming tokens update only that
+  one signal (`TextView` incremental markdown parsing) and never rebuild other rows. Only
+  structural changes (appending an item) touch the item list.
+- **List**: virtualized `list()` with `follow_end` sticky scrolling (scrolling up pauses following;
+  returning to the bottom resumes it).
+- **Permissions**: allow once / always allow for this session (by tool name, in memory) / deny;
+  stopping denies any pending request before sending `interrupt`.
+- **Resume**: the `session_id` is saved to `state.json` at the end of each turn; the next send
+  passes `--resume <id>` and history is replayed from Claude Code's own transcript into the same
+  item timeline.
 
-TSX screens can use the Rust components and modules, with hot reloading for the TSX. The crate's set,
-`#[native_module("native-agent-ide/native")]` in `src/lib.rs`, already exports `App`. Add an `App.tsx`:
+## Not in the MVP (later)
 
-```tsx
-import { mount } from "nsh";
-import { App } from "native-agent-ide/native";
-
-mount(App);
-```
-
-then run it with `nsh run App.tsx` (`tsconfig.json` is there for it and the test): a named TSX entry
-runs on QuickJS, while `nsh run` alone keeps running the Rust root. The first `nsh build App.tsx` writes the TypeScript
-declarations of `native-agent-ide/native` into `.nsh/types`. Register more with `registry.register::<…>()` (components),
-`registry.module::<…>()` and `registry.class::<…>()`.
-
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-We recommend building with [huacnlee/cargo](https://github.com/huacnlee/cargo), the Cargo NSH is developed with: a
-drop-in fork that builds each dependency once for all your projects and Git worktrees and keeps its build directory
-under a size limit on its own, with nothing to configure. It builds under `~/.cargo/targets/` and still puts the
-binaries in `target/`; it replaces `~/.cargo/bin/cargo`, and its README says how to put rustup's back.
-
-```sh
-curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh     # Windows: irm https://huacnlee.github.io/cargo/install.ps1 | iex
-```
+Git worktree isolation, diff review panel, embedded terminal, multi-agent orchestration,
+remote/mobile, attachments/images, model/permission-mode pickers, MCP management UI,
+Windows/Linux support.

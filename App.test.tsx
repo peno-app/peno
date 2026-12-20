@@ -1,12 +1,14 @@
-// The Rust root tested from TypeScript: `nsh test` runs this file in a
-// headless runner it builds with the crate, and `open(".")` starts the root
-// (`nsh.json` "root").
+// TSX smoke test for the Rust root component: `nsh check` type-checks it and
+// `nsh test` starts the root (nsh.json "root") in a headless runner and asserts
+// the first screen. The full flow (open folder -> chat -> approval -> stop ->
+// resume) lives in tests/e2e.rs (cargo test, using tests/fixtures/fake-claude.py).
 import { expect, open, test } from "nsh/test";
 
-test("counts taps", async () => {
+test("mounts the workspace shell", async () => {
   const app = await open(".");
-  expect(app.texts()).toContain("Count: 0");
-  await app.press("Tap");
-  await app.press("Tap");
-  expect(app.texts()).toContain("Count: 2");
+  const texts = app.texts();
+  expect(texts).toContain("Native Agent IDE");
+  expect(texts).toContain("工作区");
+  expect(texts).toContain("打开文件夹");
+  expect(texts).toContain("+ 新建会话");
 });

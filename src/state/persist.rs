@@ -1,0 +1,80 @@
+//! `state.json`: persists workspaces and their sessions (Claude Code session ids).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const STATE_FILE: &str = "state.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PersistedState {
+    #[serde(default)]
+    pub workspaces: Vec<PersistedWorkspace>,
+    #[serde(default)]
+    pub active_workspace: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PersistedWorkspace {
+    pub path: String,
+    /// Saved Claude Code session ids for this workspace, most recently opened first.
+    #[serde(default)]
+    pub sessions: Vec<String>,
+}
+
+/// Path to the state file inside the app data directory.
+pub fn state_file(dir: &Path) -> PathBuf {
+    dir.join(STATE_FILE)
+}
+
+/// Load state; returns the default when the file is missing or corrupt.
+pub fn load_from(dir: &Path) -> PersistedState {
+    let Ok(text) = std::fs::read_to_string(state_file(dir)) else {
+        return PersistedState::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Save state (atomic replace: write a temp file, then rename).
+pub fn save_to(dir: &Path, state: &PersistedState) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_string_pretty(state)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let target = state_file(dir);
+    let temp = dir.join("state.json.tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, &target)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_state() {
+        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = PersistedState {
+            workspaces: vec![PersistedWorkspace {
+                path: "/example/project".into(),
+                sessions: vec!["s1".into(), "s2".into()],
+            }],
+            active_workspace: Some(0),
+        };
+        save_to(&dir, &state).unwrap();
+        assert_eq!(load_from(&dir), state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_or_broken_file_is_default() {
+        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load_from(&dir), PersistedState::default());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(state_file(&dir), "{not json").unwrap();
+        assert_eq!(load_from(&dir), PersistedState::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

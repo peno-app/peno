@@ -1,0 +1,1238 @@
+//! Reactive app state and session runtime.
+//!
+//! - Structure (workspaces, session lists, item lists) lives in signals the UI binds to;
+//! - Each timeline item owns a `Signal<ItemData>`: streaming text updates only that
+//!   signal and never touches other rows;
+//! - Non-reactive data (process handles, reducers, pending approvals) lives in `Stored`
+//!   and is only accessed on the engine thread.
+
+pub mod persist;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use nsh_core::element::desktop::window_state;
+use nsh_core::file_dialog::OpenDialog;
+use nsh_core::notifications::Notification;
+use nsh_core::prelude::*;
+use serde_json::Value;
+
+use crate::agent::history;
+use crate::agent::protocol::{self, Event};
+use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
+use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_session};
+
+pub type SessionId = u64;
+pub type WorkspaceId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Idle,
+    Running,
+    WaitingPermission,
+}
+
+/// Session-level metadata (read by the sidebar, header and composer).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMeta {
+    pub title: String,
+    pub status: SessionStatus,
+    pub claude_session_id: Option<String>,
+    pub model: Option<String>,
+    pub cost_usd: Option<f64>,
+}
+
+/// Item data used for rendering (one signal per item).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemData {
+    User {
+        text: String,
+    },
+    Assistant {
+        text: String,
+        streaming: bool,
+    },
+    Thinking {
+        text: String,
+        streaming: bool,
+    },
+    Tool(ToolItem),
+    Notice {
+        text: String,
+        tone: NoticeTone,
+    },
+    TurnResult(TurnSummary),
+}
+
+impl ItemData {
+    fn from_item(item: Item) -> Self {
+        match item {
+            Item::User { text, .. } => ItemData::User { text },
+            Item::Assistant {
+                text, streaming, ..
+            } => ItemData::Assistant { text, streaming },
+            Item::Thinking {
+                text, streaming, ..
+            } => ItemData::Thinking { text, streaming },
+            Item::Tool { tool, .. } => ItemData::Tool(tool),
+            Item::Notice { text, tone, .. } => ItemData::Notice { text, tone },
+            Item::TurnResult { summary, .. } => ItemData::TurnResult(summary),
+        }
+    }
+}
+
+/// One timeline entry: data signal + expanded state (thinking text, tool card details).
+#[derive(Clone, Copy)]
+pub struct ItemSlot {
+    pub data: Signal<ItemData>,
+    pub open: Signal<bool>,
+}
+
+impl PartialEq for ItemSlot {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+    }
+}
+
+/// A pending permission request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingPermission {
+    pub request_id: String,
+    pub tool_name: String,
+    pub summary: String,
+    pub input: Value,
+    pub tool_use_id: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SessionModel {
+    pub id: SessionId,
+    pub meta: Signal<SessionMeta>,
+    /// Timeline items (each with its own `Signal<ItemData>`).
+    pub items: Signal<Vec<ItemSlot>>,
+    pub permission: Signal<Option<PendingPermission>>,
+    /// Needs the user's attention (waiting for approval / turn finished while user is elsewhere).
+    pub attention: Signal<bool>,
+}
+
+impl PartialEq for SessionModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SessionEntry {
+    pub id: SessionId,
+    pub model: SessionModel,
+}
+
+impl PartialEq for WorkspaceModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl PartialEq for SessionEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct WorkspaceModel {
+    pub id: WorkspaceId,
+    pub path: Signal<SharedString>,
+    pub sessions: Signal<Vec<SessionEntry>>,
+    pub active: Signal<Option<SessionId>>,
+}
+
+/// Non-reactive session runtime data.
+pub(crate) struct SessionRuntime {
+    pub model: SessionModel,
+    pub cwd: PathBuf,
+    pub process: Option<ChildHandle>,
+    pub reducer: Reducer,
+    pub allowed_tools: HashSet<String>,
+    /// Generation of the current process event loop; events from older processes are dropped.
+    pub generation: u64,
+    pub history_loaded: bool,
+}
+
+pub(crate) struct StoreInner {
+    pub workspaces: Signal<Vec<WorkspaceModel>>,
+    pub active_workspace: Signal<Option<usize>>,
+    pub composer: Signal<String>,
+    pub data_dir: Option<PathBuf>,
+    runtime: HashMap<SessionId, SessionRuntime>,
+    next_session_id: SessionId,
+    next_workspace_id: WorkspaceId,
+    next_generation: u64,
+}
+
+/// App state handle (`Copy`, can be captured by closures and passed to tasks: engine thread only).
+#[derive(Clone, Copy)]
+pub struct Store {
+    inner: Stored<StoreInner>,
+    /// Dynamically created signals (new workspaces, sessions, items) are owned by the
+    /// root component's owner, not by short-lived event-handler or task owners.
+    owner: Owner,
+}
+
+/// The user's choice for a permission request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionDecision {
+    AllowOnce,
+    AllowAlways,
+    Deny,
+}
+
+impl Store {
+    /// Create the store and load previously saved workspaces (call once in the root component body).
+    pub fn new() -> Self {
+        // Integration tests use an env var to avoid reading/writing the real app data directory.
+        let dir = if std::env::var_os("NSH_AGENT_IDE_NO_STATE").is_some() {
+            None
+        } else {
+            data_dir()
+        };
+        let owner = Owner::current();
+        let store = Store {
+            owner,
+            inner: stored(StoreInner {
+                workspaces: signal(Vec::new()),
+                active_workspace: signal(None),
+                composer: signal(String::new()),
+                data_dir: dir,
+                runtime: HashMap::new(),
+                next_session_id: 1,
+                next_workspace_id: 1,
+                next_generation: 1,
+            }),
+        };
+        store.bootstrap();
+        store
+    }
+
+    /// For tests/previews only: does not read persisted state.
+    pub fn empty() -> Self {
+        Store {
+            owner: Owner::current(),
+            inner: stored(StoreInner {
+                workspaces: signal(Vec::new()),
+                active_workspace: signal(None),
+                composer: signal(String::new()),
+                data_dir: None,
+                runtime: HashMap::new(),
+                next_session_id: 1,
+                next_workspace_id: 1,
+                next_generation: 1,
+            }),
+        }
+    }
+
+    fn bootstrap(&self) {
+        let dir = self.inner.with(|i| i.data_dir.clone());
+        let Some(dir) = dir else { return };
+        let persisted = persist::load_from(&dir);
+        for workspace in persisted.workspaces {
+            let path = PathBuf::from(&workspace.path);
+            if !path.is_dir() {
+                continue;
+            }
+            let sessions: Vec<String> = workspace
+                .sessions
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .collect();
+            self.push_workspace(path, sessions, false);
+        }
+        if let Some(index) = persisted.active_workspace {
+            let count = self.workspaces_signal().with_untracked(Vec::len);
+            if index < count {
+                let active = self.active_workspace_signal();
+                active.set(Some(index));
+            }
+        }
+        if let Some(index) = self.active_workspace_index() {
+            self.activate_workspace(index, false);
+        }
+    }
+
+    // --- Queries ----------------------------------------------------------
+
+    pub fn workspaces_signal(&self) -> Signal<Vec<WorkspaceModel>> {
+        self.inner.with(|i| i.workspaces)
+    }
+
+    fn active_workspace_signal(&self) -> Signal<Option<usize>> {
+        self.inner.with(|i| i.active_workspace)
+    }
+
+    pub fn active_workspace_index(&self) -> Option<usize> {
+        self.inner.with(|i| i.active_workspace.get())
+    }
+
+    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+        let index = self.active_workspace_index()?;
+        self.workspaces_signal()
+            .with_untracked(|list| list.get(index).copied())
+    }
+
+    pub fn active_session(&self) -> Option<SessionModel> {
+        let workspace = self.active_workspace()?;
+        let active = workspace.active.get();
+        workspace
+            .sessions
+            .with_untracked(|list| {
+                list.iter()
+                    .find(|entry| Some(entry.id) == active)
+                    .map(|entry| entry.model)
+            })
+            .or_else(|| workspace.sessions.with_untracked(|l| l.first().map(|e| e.model)))
+    }
+
+    /// Claude session id of the active session (None when there is no session).
+    pub fn active_claude_session(&self) -> Option<String> {
+        self.active_session()
+            .and_then(|model| model.meta.get().claude_session_id)
+    }
+
+    pub fn composer_signal(&self) -> Signal<String> {
+        self.inner.with(|i| i.composer)
+    }
+
+    // --- Workspaces -------------------------------------------------------
+
+    /// Show the folder picker and add the chosen folder to the workspace list.
+    pub fn open_folder_dialog(&self) {
+        let store = *self;
+        spawn(async move {
+            let dialog = OpenDialog::folders().title("选择项目文件夹");
+            if let Ok(Some(paths)) = pick_paths(dialog).await {
+                if let Some(path) = paths.into_iter().next() {
+                    store.add_workspace(path);
+                }
+            }
+        });
+    }
+
+    /// Add a workspace folder (or select it if it already exists).
+    pub fn add_workspace(&self, path: PathBuf) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let existing = self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .position(|w| std::path::Path::new(w.path.get_untracked().as_ref()) == path)
+        });
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                // First open: include Claude Code's existing sessions for this directory (up to 20).
+                let sessions: Vec<String> = history::list_sessions(&path)
+                    .into_iter()
+                    .take(20)
+                    .collect();
+                self.push_workspace(path, sessions, true);
+                self.workspaces_signal().with_untracked(Vec::len) - 1
+            }
+        };
+        self.activate_workspace(index, true);
+        self.save_state();
+    }
+
+    fn push_workspace(&self, path: PathBuf, session_ids: Vec<String>, select: bool) {
+        let path_text: SharedString = path.to_string_lossy().into_owned().into();
+        let sessions: Vec<SessionEntry> = session_ids
+            .into_iter()
+            .map(|claude_id| self.create_session_entry(&path, Some(claude_id), false))
+            .collect();
+        let first = sessions.first().map(|entry| entry.id);
+        let id = self.inner.with(|i| {
+            let id = i.next_workspace_id;
+            i.next_workspace_id += 1;
+            id
+        });
+        let (path, sessions_signal, active) = self.owner.run(|| {
+            (signal(path_text), signal(sessions), signal(first))
+        });
+        let workspace = WorkspaceModel {
+            id,
+            path,
+            sessions: sessions_signal,
+            active,
+        };
+        self.workspaces_signal()
+            .update(|list| list.push(workspace));
+        if select {
+            let index = self.workspaces_signal().with_untracked(Vec::len) - 1;
+            self.active_workspace_signal().set(Some(index));
+        }
+    }
+
+    /// Make a workspace current and make sure its active session history is loaded.
+    fn activate_workspace(&self, index: usize, save: bool) {
+        let Some(workspace) = self
+            .workspaces_signal()
+            .with_untracked(|list| list.get(index).copied())
+        else {
+            return;
+        };
+        self.active_workspace_signal().set(Some(index));
+        // Create a session when there is none.
+        if workspace.sessions.with_untracked(Vec::is_empty) {
+            self.new_session_in(workspace);
+        }
+        self.select_session(workspace.active.get_untracked().or_else(|| {
+            workspace
+                .sessions
+                .with_untracked(|list| list.first().map(|e| e.id))
+        }));
+        if save {
+            self.save_state();
+        }
+    }
+
+    /// New session (sidebar button): append an empty session to the current workspace and select it.
+    pub fn new_session(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let entry = self.new_session_in(workspace);
+        workspace.active.set(Some(entry.id));
+        self.save_state();
+    }
+
+    fn new_session_in(&self, workspace: WorkspaceModel) -> SessionEntry {
+        let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let entry = self.create_session_entry(&cwd, None, true);
+        workspace.sessions.update(|list| list.push(entry));
+        entry
+    }
+
+    fn create_session_entry(
+        &self,
+        cwd: &Path,
+        claude_session_id: Option<String>,
+        history_loaded: bool,
+    ) -> SessionEntry {
+        let (id, generation) = self.inner.with(|i| {
+            let id = i.next_session_id;
+            i.next_session_id += 1;
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            (id, generation)
+        });
+        let title = match &claude_session_id {
+            Some(claude_id) => session_title(claude_id),
+            None => "新会话".to_owned(),
+        };
+        let model = self.owner.run(|| SessionModel {
+            id,
+            meta: signal(SessionMeta {
+                title,
+                status: SessionStatus::Idle,
+                claude_session_id: claude_session_id.clone(),
+                model: None,
+                cost_usd: None,
+            }),
+            items: signal(Vec::new()),
+            permission: signal(None),
+            attention: signal(false),
+        });
+        let mut reducer = Reducer::new();
+        if let Some(claude_id) = &claude_session_id {
+            reducer.set_claude_session_id(claude_id.clone());
+        }
+        self.inner.with(|i| {
+            i.runtime.insert(
+                id,
+                SessionRuntime {
+                    model,
+                    cwd: cwd.to_path_buf(),
+                    process: None,
+                    reducer,
+                    allowed_tools: HashSet::new(),
+                    generation,
+                    history_loaded,
+                },
+            );
+        });
+        SessionEntry { id, model }
+    }
+
+    /// Select a session: clear its attention flag and load history if needed.
+    pub fn select_session(&self, session: Option<SessionId>) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        if let Some(id) = session {
+            // The session must belong to the current workspace.
+            if !workspace
+                .sessions
+                .with_untracked(|list| list.iter().any(|e| e.id == id))
+            {
+                return;
+            }
+            workspace.active.set(Some(id));
+        }
+        if let Some(entry) = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .find(|entry| Some(entry.id) == workspace.active.get_untracked())
+                .copied()
+        }) {
+            self.clear_attention(entry.model);
+        }
+        if let Some(id) = workspace.active.get_untracked() {
+            self.ensure_history_loaded(id);
+        }
+        self.save_state();
+    }
+
+    fn clear_attention(&self, model: SessionModel) {
+        if model.attention.get_untracked() {
+            model.attention.set(false);
+        }
+    }
+
+    /// Load the session transcript into the timeline (only once).
+    fn ensure_history_loaded(&self, id: SessionId) {
+        let Some((model, cwd, claude_id, needs_load)) = self.inner.with(|i| {
+            let rt = i.runtime.get(&id)?;
+            let claude_id = rt.reducer.claude_session_id().map(str::to_owned).or_else(|| {
+                rt.model
+                    .meta
+                    .get_untracked()
+                    .claude_session_id
+                    .clone()
+            });
+            Some((rt.model, rt.cwd.clone(), claude_id, !rt.history_loaded))
+        }) else {
+            return;
+        };
+        if !needs_load {
+            return;
+        }
+        let Some(claude_id) = claude_id else {
+            return;
+        };
+        let (replayed, items) = history::load_session_history(&cwd, &claude_id);
+        let slots: Vec<ItemSlot> = self.owner.run(|| {
+            items
+                .into_iter()
+                .map(|item| ItemSlot {
+                    data: signal(ItemData::from_item(item)),
+                    open: signal(false),
+                })
+                .collect()
+        });
+        let title = items_title(&slots, &claude_id);
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&id) {
+                rt.reducer = replayed;
+                rt.reducer.set_claude_session_id(claude_id.clone());
+                rt.history_loaded = true;
+            }
+        });
+        model.items.set(slots);
+        model.meta.update(|meta| meta.title = title);
+    }
+
+    /// Sidebar workspace header click: make that workspace current.
+    pub fn open_workspace_at(&self, index: usize) {
+        self.activate_workspace(index, true);
+    }
+
+    /// Click a session in a workspace: switch to that workspace and select the session.
+    pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
+        if !workspace
+            .sessions
+            .with_untracked(|list| list.iter().any(|entry| entry.id == session_id))
+        {
+            return;
+        }
+        let index = self
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
+        if let Some(index) = index {
+            self.active_workspace_signal().set(Some(index));
+        }
+        workspace.active.set(Some(session_id));
+        if let Some(entry) = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .find(|entry| entry.id == session_id)
+                .copied()
+        }) {
+            self.clear_attention(entry.model);
+        }
+        self.ensure_history_loaded(session_id);
+        self.save_state();
+    }
+
+    /// Delete one session in a workspace.
+    pub fn delete_session_in(&self, workspace: WorkspaceModel, id: SessionId) {
+        workspace.sessions.update(|list| list.retain(|e| e.id != id));
+        self.inner.with(|i| {
+            i.runtime.remove(&id);
+        });
+        if workspace.active.get_untracked() == Some(id) {
+            let next = workspace.sessions.with_untracked(|l| l.first().map(|e| e.id));
+            workspace.active.set(next);
+            if next.is_none() {
+                let entry = self.new_session_in(workspace);
+                workspace.active.set(Some(entry.id));
+            } else if let Some(next) = next {
+                self.ensure_history_loaded(next);
+            }
+        }
+        self.save_state();
+    }
+
+    /// Delete one session in the current workspace.
+    pub fn delete_session(&self, id: SessionId) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        self.delete_session_in(workspace, id);
+    }
+
+    // --- Session actions --------------------------------------------------
+
+    /// Send what is in the composer.
+    pub fn send_composer(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let text = self
+            .inner
+            .with(|i| i.composer.with_untracked(|s| s.clone()));
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let Some(session) = self.active_session() else {
+            self.new_session();
+            return;
+        };
+        let _ = workspace;
+        if self.send_message(session.id, text) {
+            self.composer_signal().set(String::new());
+        }
+    }
+
+    /// Send a user message to a session. Returns whether it was sent.
+    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        let Some(model) = self.session_model(session_id) else {
+            return false;
+        };
+        let meta = model.meta.get_untracked();
+        if meta.status != SessionStatus::Idle {
+            return false;
+        }
+        // Record the user message in the reducer and show it immediately.
+        let changes = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return None;
+            };
+            Some(rt.reducer.user_message(text))
+        });
+        if let Some(changes) = changes {
+            self.apply_changes(model, changes);
+        }
+        if meta.title == "新会话" || meta.title.is_empty() {
+            let title = truncate_chars(text, 28);
+            model.meta.update(|m| m.title = title);
+        }
+        // Start a process if none is running (passing --resume for restored sessions).
+        let started = self.ensure_process(session_id);
+        if !started {
+            return true;
+        }
+        let sent = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return false;
+            };
+            match &rt.process {
+                Some(process) => {
+                    process.send_user_message(text);
+                    true
+                }
+                None => false,
+            }
+        });
+        if sent {
+            model.meta.update(|m| m.status = SessionStatus::Running);
+            model.attention.set(false);
+        }
+        self.save_state();
+        sent
+    }
+
+    /// Make sure the session has a live process; otherwise spawn one with the cwd and Claude session id.
+    fn ensure_process(&self, session_id: SessionId) -> bool {
+        enum Action {
+            Ready,
+            Spawn {
+                cwd: PathBuf,
+                resume: Option<String>,
+                generation: u64,
+            },
+            Missing,
+        }
+        let action = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return Action::Missing;
+            };
+            if rt.process.is_some() {
+                return Action::Ready;
+            }
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            rt.generation = generation;
+            let resume = rt
+                .model
+                .meta
+                .get_untracked()
+                .claude_session_id
+                .or_else(|| rt.reducer.claude_session_id().map(str::to_owned));
+            Action::Spawn {
+                cwd: rt.cwd.clone(),
+                resume,
+                generation,
+            }
+        });
+        let (cwd, resume, generation) = match action {
+            Action::Ready => return true,
+            Action::Missing => return false,
+            Action::Spawn {
+                cwd,
+                resume,
+                generation,
+            } => (cwd, resume, generation),
+        };
+        let (handle, events) = spawn_session(cwd, resume);
+        let stored = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return false;
+            };
+            rt.process = Some(handle);
+            true
+        });
+        if !stored {
+            return false;
+        }
+        let store = *self;
+        spawn(async move {
+            let mut events = events;
+            while let Some(event) = events.recv().await {
+                if !store.handle_runtime_event(session_id, generation, event) {
+                    break;
+                }
+            }
+        });
+        true
+    }
+
+    /// Stop the current turn of the active session (sends interrupt to the CLI).
+    pub fn stop_active(&self) {
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        self.stop_session(session.id);
+    }
+
+    pub fn stop_session(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        // Deny any pending approval first to unblock the CLI, then interrupt.
+        if let Some(pending) = model.permission.get_untracked() {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get(&session_id) {
+                    if let Some(process) = &rt.process {
+                        process.send_json(protocol::deny_response(
+                            &pending.request_id,
+                            "The user stopped this turn.",
+                        ));
+                    }
+                }
+            });
+        }
+        let changes = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&session_id)?;
+            if let Some(process) = &rt.process {
+                process.interrupt();
+            }
+            Some(rt.reducer.stop())
+        });
+        if let Some(changes) = changes {
+            self.apply_changes(model, changes);
+        }
+        model.permission.set(None);
+    }
+
+    /// The user made a choice for a permission request.
+    pub fn respond_permission(&self, session_id: SessionId, decision: PermissionDecision) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let Some(pending) = model.permission.get_untracked() else {
+            return;
+        };
+        let allow = !matches!(decision, PermissionDecision::Deny);
+        let changes = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return Vec::new();
+            };
+            if decision == PermissionDecision::AllowAlways {
+                rt.allowed_tools.insert(pending.tool_name.clone());
+            }
+            if let Some(process) = &rt.process {
+                if allow {
+                    process.send_json(protocol::allow_response(
+                        &pending.request_id,
+                        &pending.input,
+                    ));
+                } else {
+                    process.send_json(protocol::deny_response(
+                        &pending.request_id,
+                        "The user declined this action.",
+                    ));
+                }
+            }
+            rt.reducer.permission_decision(&pending.request_id, allow)
+        });
+        self.apply_changes(model, changes);
+        model.permission.set(None);
+        model.meta.update(|m| {
+            if m.status == SessionStatus::WaitingPermission {
+                m.status = SessionStatus::Running;
+            }
+        });
+    }
+
+    // --- Process events ---------------------------------------------------
+
+    /// Handle a child process event. Returns `false` when the event comes from a stale
+    /// process and the event loop should exit.
+    fn handle_runtime_event(
+        &self,
+        session_id: SessionId,
+        generation: u64,
+        event: RuntimeEvent,
+    ) -> bool {
+        let Some(model) = self.session_model(session_id) else {
+            return false;
+        };
+        match event {
+            RuntimeEvent::Parsed(event) => self.handle_parsed(session_id, generation, model, event),
+            RuntimeEvent::Stderr(line) => {
+                log::debug!("[claude stderr {session_id}] {line}");
+                true
+            }
+            RuntimeEvent::SpawnFailed(message) => {
+                let current = self
+                    .inner
+                    .with(|i| i.runtime.get(&session_id).map(|rt| rt.generation));
+                if current != Some(generation) {
+                    return false;
+                }
+                self.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get_mut(&session_id) {
+                        rt.process = None;
+                    }
+                });
+                self.push_notice(
+                    session_id,
+                    model,
+                    format!("无法启动 Claude Code：{message}"),
+                    NoticeTone::Error,
+                );
+                model.meta.update(|m| m.status = SessionStatus::Idle);
+                true
+            }
+            RuntimeEvent::Exited(code) => {
+                let current = self
+                    .inner
+                    .with(|i| i.runtime.get(&session_id).map(|rt| rt.generation));
+                if current != Some(generation) {
+                    return false;
+                }
+                let was_busy = model.meta.get_untracked().status != SessionStatus::Idle;
+                self.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get_mut(&session_id) {
+                        rt.process = None;
+                    }
+                });
+                model.permission.set(None);
+                if was_busy {
+                    let text = match code {
+                        Some(code) => format!("Claude Code 进程已退出（退出码 {code}）"),
+                        None => "Claude Code 进程已退出".to_owned(),
+                    };
+                    self.push_notice(session_id, model, text, NoticeTone::Warning);
+                }
+                model.meta.update(|m| m.status = SessionStatus::Idle);
+                true
+            }
+        }
+    }
+
+    fn handle_parsed(
+        &self,
+        session_id: SessionId,
+        generation: u64,
+        model: SessionModel,
+        event: Event,
+    ) -> bool {
+        let current = self
+            .inner
+            .with(|i| i.runtime.get(&session_id).map(|rt| rt.generation));
+        if current != Some(generation) {
+            return false;
+        }
+        // Permission request: may be auto-allowed.
+        let permission_request = match &event {
+            Event::CanUseTool(request) => Some(request.clone()),
+            _ => None,
+        };
+        if let Some(request) = permission_request {
+            let auto_allow = self.inner.with(|i| {
+                i.runtime
+                    .get(&session_id)
+                    .is_some_and(|rt| rt.allowed_tools.contains(&request.tool_name))
+            });
+            if auto_allow {
+                self.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get(&session_id) {
+                        if let Some(process) = &rt.process {
+                            process.send_json(protocol::allow_response(
+                                &request.request_id,
+                                &request.input,
+                            ));
+                        }
+                    }
+                });
+                return true;
+            }
+            let summary = permission_summary(
+                &request.tool_name,
+                &request.input,
+                request.description.as_deref(),
+            );
+            let tool_name = request.tool_name.clone();
+            let pending = PendingPermission {
+                request_id: request.request_id.clone(),
+                tool_name: tool_name.clone(),
+                summary: summary.clone(),
+                input: request.input.clone(),
+                tool_use_id: request.tool_use_id.clone(),
+            };
+            let changes = self.apply_to_reducer(session_id, Event::CanUseTool(request));
+            self.apply_changes(model, changes);
+            model.permission.set(Some(pending));
+            model.meta.update(|m| m.status = SessionStatus::WaitingPermission);
+            model.attention.set(true);
+            self.maybe_notify(
+                session_id,
+                &format!("agent-need-{session_id}"),
+                "需要你批准",
+                &format!("{tool_name} · {summary}"),
+            );
+            return true;
+        }
+        let result = match &event {
+            Event::Result(result) => Some(result.clone()),
+            _ => None,
+        };
+        let changes = self.apply_to_reducer(session_id, event);
+        self.apply_changes(model, changes);
+
+        if let Some(result) = result {
+            let cost = result.total_cost_usd;
+            model.meta.update(|m| {
+                m.status = SessionStatus::Idle;
+                if let Some(cost) = cost {
+                    m.cost_usd = Some(cost);
+                }
+            });
+            if let Some(claude_id) = result.session_id.clone() {
+                let recorded = self.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get_mut(&session_id) {
+                        rt.reducer.set_claude_session_id(claude_id.clone());
+                        rt.model
+                    } else {
+                        model
+                    }
+                });
+                recorded
+                    .meta
+                    .update(|m| m.claude_session_id = Some(claude_id));
+            }
+            // Persist when the session id changes / a new session finishes a turn.
+            self.save_state();
+            let active = self.active_session().map(|s| s.id) == Some(session_id);
+            let focused = window_state().map(|s| s.focused).unwrap_or(true);
+            if !focused || !active {
+                model.attention.set(true);
+            }
+            self.maybe_notify(
+                session_id,
+                &format!("agent-done-{session_id}"),
+                "Claude 完成了一轮",
+                &model.meta.get_untracked().title,
+            );
+        }
+        true
+    }
+
+    fn push_notice(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+        text: String,
+        tone: NoticeTone,
+    ) {
+        let changes = self.inner.with(|i| {
+            i.runtime
+                .get_mut(&session_id)
+                .map(|rt| rt.reducer.notice(text, tone))
+                .unwrap_or_default()
+        });
+        self.apply_changes(model, changes);
+    }
+
+    fn apply_to_reducer(
+        &self,
+        session_id: SessionId,
+        event: Event,
+    ) -> Vec<Change> {
+        self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return Vec::new();
+            };
+            rt.reducer.apply(event)
+        })
+    }
+
+    fn maybe_notify(&self, session_id: SessionId, id: &str, title: &str, body: &str) {
+        let focused = window_state().map(|s| s.focused).unwrap_or(true);
+        let active = self.active_session().map(|s| s.id) == Some(session_id);
+        if focused && active {
+            return;
+        }
+        let notification = Notification::new(id.to_owned(), title.to_owned(), body.to_owned());
+        spawn(async move {
+            let permission = notification_permission().await;
+            let permission = if permission == nsh_core::notifications::NotificationPermission::Default {
+                request_notification_permission().await
+            } else {
+                permission
+            };
+            if permission == nsh_core::notifications::NotificationPermission::Granted {
+                let _ = show_notification(notification).await;
+            }
+        });
+    }
+
+    /// Window focus changed: clear the active session's attention flag when returning to the foreground.
+    pub fn on_window_focus(&self, focused: bool) {
+        if !focused {
+            return;
+        }
+        if let Some(session) = self.active_session() {
+            if session.attention.get_untracked() {
+                session.attention.set(false);
+            }
+        }
+    }
+
+    // --- Helpers ----------------------------------------------------------
+
+    fn session_model(&self, id: SessionId) -> Option<SessionModel> {
+        self.inner.with(|i| i.runtime.get(&id).map(|rt| rt.model))
+    }
+
+    fn save_state(&self) {
+        let dir = self.inner.with(|i| i.data_dir.clone());
+        let Some(dir) = dir else { return };
+        let state = self.inner.with(|i| {
+            let workspaces = i.workspaces.with_untracked(|list| {
+                list.iter()
+                    .map(|workspace| {
+                        let sessions = workspace.sessions.with_untracked(|entries| {
+                            entries
+                                .iter()
+                                .filter_map(|entry| {
+                                    entry
+                                        .model
+                                        .meta
+                                        .with_untracked(|meta| meta.claude_session_id.clone())
+                                })
+                                .collect()
+                        });
+                        persist::PersistedWorkspace {
+                            path: workspace.path.with_untracked(|p| p.to_string()),
+                            sessions,
+                        }
+                    })
+                    .collect()
+            });
+            let active_workspace = i.active_workspace.with_untracked(|v| *v);
+            persist::PersistedState {
+                workspaces,
+                active_workspace,
+            }
+        });
+        if let Err(error) = persist::save_to(&dir, &state) {
+            log::warn!("保存 state.json 失败: {error}");
+        }
+    }
+}
+
+// --- Free helper functions ----------------------------------------------
+
+impl Store {
+    fn apply_changes(&self, model: SessionModel, changes: Vec<Change>) {
+        let owner = self.owner;
+        apply_changes(owner, model, changes);
+    }
+}
+
+fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
+    for change in changes {
+        match change {
+            Change::Append(item) => {
+                let slot = owner.run(|| ItemSlot {
+                    data: signal(ItemData::from_item(item)),
+                    open: signal(false),
+                });
+                model.items.update(|list| list.push(slot));
+            }
+            Change::AppendText { id, text } => {
+                if let Some(slot) = slot_for(model, id) {
+                    slot.data.update(|data| match data {
+                        ItemData::Assistant { text: existing, .. }
+                        | ItemData::Thinking { text: existing, .. } => existing.push_str(&text),
+                        _ => {}
+                    });
+                }
+            }
+            Change::FinalizeText { id, text } => {
+                if let Some(slot) = slot_for(model, id) {
+                    slot.data.update(|data| match data {
+                        ItemData::Assistant {
+                            text: existing,
+                            streaming,
+                        }
+                        | ItemData::Thinking {
+                            text: existing,
+                            streaming,
+                        } => {
+                            *existing = text;
+                            *streaming = false;
+                        }
+                        _ => {}
+                    });
+                }
+            }
+            Change::StopStreaming { id } => {
+                if let Some(slot) = slot_for(model, id) {
+                    slot.data.update(|data| match data {
+                        ItemData::Assistant { streaming, .. } | ItemData::Thinking { streaming, .. } => {
+                            *streaming = false
+                        }
+                        _ => {}
+                    });
+                }
+            }
+            Change::Tool {
+                id,
+                status,
+                result,
+                is_error,
+            } => {
+                if let Some(slot) = slot_for(model, id) {
+                    slot.data.update(|data| {
+                        if let ItemData::Tool(tool) = data {
+                            tool.status = status;
+                            if let Some(result) = result {
+                                tool.result = Some(result);
+                            }
+                            tool.is_error = is_error;
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn slot_for(model: SessionModel, id: u64) -> Option<ItemSlot> {
+    model
+        .items
+        .with_untracked(|list| list.get(id.saturating_sub(1) as usize).copied())
+}
+
+/// Title for a history timeline: use the first user message.
+fn items_title(slots: &[ItemSlot], claude_id: &str) -> String {
+    for slot in slots {
+        let data = slot.data.get_untracked();
+        if let ItemData::User { text } = data {
+            let line = text.lines().next().unwrap_or("").trim();
+            if !line.is_empty() {
+                return truncate_chars(line, 28);
+            }
+        }
+    }
+    session_title(claude_id)
+}
+
+fn session_title(claude_id: &str) -> String {
+    let short: String = claude_id.chars().take(8).collect();
+    format!("会话 {short}")
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        let mut out: String = text.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// One-line summary shown in the approval bar and tool cards.
+pub fn permission_summary(tool_name: &str, input: &Value, description: Option<&str>) -> String {
+    if let Some(text) = description.filter(|d| !d.is_empty()) {
+        return truncate_chars(text, 120);
+    }
+    tool_input_summary(tool_name, input)
+}
+
+/// Pick the most informative field of a tool's input as a one-line summary.
+pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
+    let field = match tool_name {
+        "Bash" | "BashOutput" => "command",
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => "file_path",
+        "Glob" => "pattern",
+        "Grep" => "pattern",
+        "WebFetch" => "url",
+        "WebSearch" => "query",
+        "Task" | "Agent" => "description",
+        "Skill" => "skill",
+        _ => "",
+    };
+    if !field.is_empty() {
+        if let Some(value) = input.get(field).and_then(Value::as_str) {
+            return truncate_chars(value, 160);
+        }
+    }
+    let text = serde_json::to_string(input).unwrap_or_default();
+    truncate_chars(&text, 160)
+}
+

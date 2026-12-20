@@ -1,0 +1,178 @@
+//! Read session history from `~/.claude/projects/<encoded cwd>/<session>.jsonl` and
+//! fold it into an [`Item`] timeline.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::protocol::{self, Event};
+use super::reducer::{Item, Reducer, Timeline};
+
+/// Claude Code's cwd encoding: every non-alphanumeric char becomes `-` (`/a/b` -> `-a-b`).
+pub fn encode_project_dir(cwd: &Path) -> String {
+    cwd.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// The `~/.claude/projects/<encoded cwd>` directory.
+pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join(".claude")
+            .join("projects")
+            .join(encode_project_dir(cwd)),
+    )
+}
+
+/// Path to a session's transcript file (may not exist).
+pub fn transcript_path(cwd: &Path, session_id: &str) -> Option<PathBuf> {
+    Some(project_dir(cwd)?.join(format!("{session_id}.jsonl")))
+}
+
+/// List session ids that have a transcript file in this workspace directory
+/// (newest first, by file mtime).
+pub fn list_sessions(cwd: &Path) -> Vec<String> {
+    let Some(dir) = project_dir(cwd) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::time::SystemTime, String)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((modified, stem))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Fold a transcript (JSONL text) into a timeline and keep the reducer's tracking
+/// state (the next live event continues allocating ids after the history).
+pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
+    let mut reducer = Reducer::new();
+    let mut timeline = Timeline::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        // Sub-agent sidechain records never enter the main timeline.
+        if value
+            .get("isSidechain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "user" => {
+                if let Some(text) = user_text_of(&value) {
+                    if !text.trim().is_empty() {
+                        timeline.apply(&reducer.user_message(&text));
+                    }
+                } else if let Event::ToolResult { .. } = protocol::parse_value(&value) {
+                    timeline.apply(&reducer.apply(protocol::parse_value(&value)));
+                }
+            }
+            "assistant" => {
+                let event = protocol::parse_value(&value);
+                if matches!(event, Event::Assistant { .. }) {
+                    timeline.apply(&reducer.apply(event));
+                }
+            }
+            _ => {}
+        }
+    }
+    (reducer, timeline.items)
+}
+
+/// Fold a transcript (JSONL text) into a timeline.
+pub fn parse_transcript(text: &str) -> Vec<Item> {
+    replay_transcript(text).1
+}
+
+fn user_text_of(value: &Value) -> Option<String> {
+    let content = value.get("message")?.get("content")?;
+    match content {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(blocks) => {
+            let texts: Vec<&str> = blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect();
+            if texts.is_empty() {
+                None
+            } else {
+                Some(texts.join("\n"))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Load a session's history (empty when the file is missing or unreadable).
+pub fn load_session_history(cwd: &Path, session_id: &str) -> (Reducer, Vec<Item>) {
+    let Some(path) = transcript_path(cwd, session_id) else {
+        return (Reducer::new(), Vec::new());
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => replay_transcript(&text),
+        Err(_) => (Reducer::new(), Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::reducer::Item;
+
+    #[test]
+    fn encodes_cwd_like_claude_code() {
+        assert_eq!(
+            encode_project_dir(Path::new("/private/tmp/nsh-claude-spike")),
+            "-private-tmp-nsh-claude-spike"
+        );
+        assert_eq!(encode_project_dir(Path::new("/a/b")), "-a-b");
+    }
+
+    #[test]
+    fn folds_user_assistant_tool_rows_and_skips_sidechain() {
+        let lines = [
+            r#"{"type":"queue-operation","operation":"enqueue"}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Create note.txt"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"let me"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"/x/note.txt","content":"x"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"id":"sub","role":"assistant","content":[{"type":"text","text":"subagent"}]}}"#,
+            r#"{"type":"attachment","attachment":{}}"#,
+        ]
+        .join("\n");
+        let items = parse_transcript(&lines);
+        assert_eq!(items.len(), 4, "{items:#?}");
+        assert!(matches!(&items[0], Item::User { text, .. } if text == "Create note.txt"));
+        assert!(matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me"));
+        assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == crate::agent::reducer::ToolStatus::Done && tool.result.as_deref() == Some("ok")));
+        assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+    }
+}

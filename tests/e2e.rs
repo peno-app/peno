@@ -1,0 +1,184 @@
+//! End-to-end (headless): open folder -> new session -> streaming reply -> permission
+//! approval -> deny -> stop. `tests/fixtures/fake-claude.py` stands in for the Claude Code CLI.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+
+use nsh_app_native_agent_ide::App;
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn fake_claude() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-claude.py")
+}
+
+fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
+    let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
+    }
+    let project = std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project.clone()]).unwrap();
+    (app, project, log)
+}
+
+fn input_selector() -> &'static str {
+    "id:composer-input"
+}
+
+#[test]
+fn opens_folder_and_streams_a_reply() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("basic");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("你好，我是 fake claude。").unwrap();
+    app.wait_for("空闲 · $0.001").unwrap();
+    let texts = app.screen().texts();
+    assert!(texts.iter().any(|t| *t == "hello"), "user message: {texts:?}");
+    assert!(
+        texts.iter().any(|t| t.contains("$0.001")),
+        "turn footer: {texts:?}"
+    );
+
+    // First launch of the session: argv must not contain --resume.
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(!first.contains("--resume"), "first launch argv: {first}");
+    assert!(first.contains("--permission-prompt-tool"), "argv: {first}");
+}
+
+#[test]
+fn permission_allow_runs_tool_and_deny_cancels() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("permission");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // 1) Allow once
+    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("允许一次").unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "需要你批准"),
+        "permission bar should be gone"
+    );
+
+    // 2) Deny: in a new session
+    app.press("+ 新建会话").unwrap();
+    app.wait_for("新会话").unwrap();
+    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("需要你批准").unwrap();
+    app.press("拒绝").unwrap();
+    app.wait_for("好的，已取消写入。").unwrap();
+}
+
+#[test]
+fn stop_button_interrupts_a_running_turn() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("stop");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // While running, the stop button shows up; pressing it sends interrupt and ends the turn.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("停止").unwrap();
+    app.press("停止").unwrap();
+    app.wait_for("已停止").unwrap();
+    app.wait_for("发送").unwrap();
+}
+
+#[test]
+fn persists_workspace_and_resumes_with_resume_flag() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-resume1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-resume2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    // First run: open the folder, send a message, wait for the turn to end.
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake claude。").unwrap();
+        app.wait_for("空闲 · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("11111111-2222-4333-8444-555555555555"), "{state}");
+    assert!(state.contains(project.to_string_lossy().as_ref()), "{state}");
+
+    // Second run: same data directory, workspace and session still there; next send uses --resume.
+    {
+        let mut app = start(&log2);
+        app.wait_for("会话 11111111").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake claude。").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("--resume") && first.contains("11111111-2222-4333-8444-555555555555"),
+        "resume argv: {first}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

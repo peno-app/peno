@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Fake Claude Code CLI for tests: speaks the protocol in docs/claude-stream-json.md.
+
+Usage (the app points NSH_CLAUDE_BIN at this script):
+  fake-claude.py --print --verbose --input-format stream-json ...
+
+Behavior:
+- On a user message: emit system/init, stream token by token as stream_event,
+  then emit assistant and result;
+- If the message contains "write" (and not "noperm"): emit a Write tool call and
+  control_request(can_use_tool), wait for control_response: allow returns a
+  tool_result, deny returns a rejection tool_result.
+
+Environment variables:
+  NSH_FAKE_CLAUDE_LOG   if set, append argv and cwd to this file (tests --resume)
+  NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
+"""
+import json
+import os
+import sys
+import time
+
+SESSION_ID = "11111111-2222-4333-8444-555555555555"
+MODEL = "fake-claude-model"
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def emit(event):
+    send({"type": "stream_event", "event": event})
+
+
+def text_turn(text, slow=0.0):
+    message_id = "msg_fake_text"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    # two characters per chunk to mimic a token stream
+    chunks = [text[i : i + 2] for i in range(0, len(text), 2)]
+    for chunk in chunks:
+        emit(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": chunk},
+            }
+        )
+        if slow:
+            time.sleep(slow)
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+
+
+def tool_turn(tool_use_id):
+    message_id = "msg_fake_tool"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "Write",
+                "input": {},
+            },
+        }
+    )
+    partial = json.dumps({"file_path": "/example/project/note.txt", "content": "banana"})
+    for i in range(0, len(partial), 12):
+        emit(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": partial[i : i + 12]},
+            }
+        )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "Write",
+                        "input": {"file_path": "/example/project/note.txt", "content": "banana"},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    request_id = "req-fake-1"
+    send(
+        {
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Write",
+                "display_name": "Write",
+                "input": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "description": "note.txt",
+                "tool_use_id": tool_use_id,
+            },
+        }
+    )
+    # wait for the approval response
+    allowed = None
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == request_id:
+            allowed = msg["response"].get("response", {}).get("behavior") == "allow"
+            break
+    if allowed:
+        result_text = "File created successfully at: /example/project/note.txt"
+        is_error = False
+    else:
+        result_text = "The user declined this action."
+        is_error = True
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": result_text,
+                        "is_error": is_error,
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    if allowed:
+        text_turn("已创建 note.txt。")
+    else:
+        text_turn("好的，已取消写入。")
+
+
+def main():
+    log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
+    if log:
+        with open(log, "a") as file:
+            file.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    slow = float(os.environ.get("NSH_FAKE_CLAUDE_SLOW", "0.15") or "0.15")
+    model = MODEL
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_request":
+            # interrupt request: acknowledge per protocol and end the turn
+            send(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": msg.get("request_id", ""),
+                        "response": {"still_queued": []},
+                    },
+                }
+            )
+            send(
+                {
+                    "type": "result",
+                    "subtype": "error_during_execution",
+                    "is_error": True,
+                    "result": "",
+                    "session_id": SESSION_ID,
+                    "total_cost_usd": 0.001,
+                    "num_turns": 1,
+                    "duration_ms": 120,
+                    "usage": {"input_tokens": 10, "output_tokens": 2},
+                }
+            )
+            continue
+        if msg.get("type") != "user":
+            continue
+        content = msg.get("message", {}).get("content", [])
+        text = " ".join(
+            block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
+        )
+        send(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": SESSION_ID,
+                "cwd": os.getcwd(),
+                "model": model,
+                "permissionMode": "default",
+                "tools": ["Read", "Write", "Bash"],
+            }
+        )
+        send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
+        reply = "完成"
+        if "write" in text.lower() and "noperm" not in text.lower():
+            tool_turn("toolu_fake_write_1")
+        else:
+            reply = "你好，我是 fake claude。" if "hello" in text.lower() else f"收到：{text}"
+            text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
+        send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": reply if "write" not in text.lower() else "完成",
+                "session_id": SESSION_ID,
+                "total_cost_usd": 0.0012,
+                "num_turns": 1,
+                "duration_ms": 250,
+                "usage": {"input_tokens": 12, "output_tokens": 8},
+            }
+        )
+
+
+if __name__ == "__main__":
+    main()

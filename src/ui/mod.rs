@@ -1,0 +1,241 @@
+//! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
+
+mod chat;
+mod composer;
+mod sidebar;
+
+use nsh_base::theme;
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
+use nsh_core::element::desktop::{current_window, title_bar};
+use nsh_core::prelude::*;
+
+use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
+
+/// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
+pub fn shell(store: Store) -> impl IntoElement {
+    // Custom title bar (leaves room for the traffic lights on macOS).
+    let mut bar = TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(44.0));
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(bar);
+    current_window().set(attributes);
+    current_window().on_focus_change(move |focused| store.on_window_focus(focused));
+
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .bg(move || theme().background)
+        .text_color(move || theme().foreground)
+        .child(titlebar(store))
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .flex_row()
+                .overflow_hidden()
+                .child(sidebar::sidebar(store))
+                .child(main_pane(store)),
+        )
+}
+
+fn titlebar(store: Store) -> impl IntoElement {
+    view()
+        .h(px(44.0))
+        .w_full()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .window_drag(true)
+        .pl(move || title_bar().left + px(12.0))
+        .pr(move || title_bar().right + px(14.0))
+        .bg(move || theme().background)
+        .border_b_1()
+        .border_b_color(move || theme().border)
+        .child(
+            text("Native Agent IDE")
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(
+            text(move || {
+                store
+                    .active_workspace()
+                    .map(|workspace| workspace.path.get_untracked().to_string())
+                    .unwrap_or_default()
+            })
+            .flex_1()
+            .text_size(px(12.0))
+            .text_color(move || theme().muted_foreground)
+            .truncate(),
+        )
+        .child(
+            text(move || {
+                let mut waiting = 0usize;
+                for workspace in store.workspaces_signal().get() {
+                    for entry in workspace.sessions.get() {
+                        if entry.model.attention.get() {
+                            waiting += 1;
+                        }
+                    }
+                }
+                if waiting > 0 {
+                    format!("● {waiting} 个会话需要你")
+                } else {
+                    String::new()
+                }
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().primary),
+        )
+}
+
+fn main_pane(store: Store) -> impl IntoElement {
+    view()
+        .flex_1()
+        .h_full()
+        .min_w(px(0.0))
+        .flex_col()
+        .child(dynamic(move || {
+            let Some(workspace) = store.active_workspace() else {
+                return empty_state(store).into_element();
+            };
+            let _ = workspace;
+            match store.active_session() {
+                Some(session) => session_pane(store, session).into_element(),
+                None => empty_state(store).into_element(),
+            }
+        }))
+}
+
+fn empty_state(store: Store) -> impl IntoElement {
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(14.0))
+        .px(px(32.0))
+        .child(
+            text("用原生体验，与 Claude Code 一起写代码")
+                .text_size(px(22.0))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(
+            text("打开一个本地文件夹开始。会话在项目目录里运行本机的 claude，流式回复与权限审批都在这里。")
+                .text_size(px(14.0))
+                .text_color(move || theme().muted_foreground)
+                .text_center(),
+        )
+        .child(primary_button("打开文件夹", move || {
+            store.open_folder_dialog();
+        }))
+}
+
+fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_w(px(0.0))
+        .flex_col()
+        .child(session_header(session))
+        .child(chat::messages(store, session))
+        .child(composer::composer(store, session))
+}
+
+fn session_header(session: SessionModel) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_none()
+        .px(px(24.0))
+        .py(px(10.0))
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .border_b_1()
+        .border_b_color(move || theme().border)
+        .child(
+            text(move || session.meta.with(|meta| meta.title.clone()))
+                .flex_1()
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate(),
+        )
+        .child(
+            text(move || {
+                let meta = session.meta.get();
+                status_label(&meta)
+            })
+            .text_size(px(12.0))
+            .text_color(move || status_color(&session.meta.get())),
+        )
+}
+
+fn status_label(meta: &SessionMeta) -> String {
+    let cost = meta
+        .cost_usd
+        .map(|cost| format!(" · ${cost:.3}"))
+        .unwrap_or_default();
+    match meta.status {
+        SessionStatus::Idle => format!("空闲{cost}"),
+        SessionStatus::Running => "运行中…".to_owned(),
+        SessionStatus::WaitingPermission => "等待批准".to_owned(),
+    }
+}
+
+fn status_color(meta: &SessionMeta) -> AdaptiveColor {
+    match meta.status {
+        SessionStatus::Idle => theme().muted_foreground,
+        SessionStatus::Running => theme().primary,
+        SessionStatus::WaitingPermission => theme().destructive,
+    }
+}
+
+/// Primary-accent button with press feedback.
+pub(crate) fn primary_button(
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded(move || theme().radius)
+        .bg(move || theme().primary)
+        .active(|s| s.opacity(0.75))
+        .cursor_pointer()
+        .accessible(true)
+        .label(label)
+        .on_press(move || on_press())
+        .child(
+            text(label)
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().primary_foreground),
+        )
+}
+
+/// Secondary button (outlined, no fill).
+pub(crate) fn ghost_button(
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(move || theme().radius)
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .active(|s| s.opacity(0.7))
+        .cursor_pointer()
+        .accessible(true)
+        .label(label)
+        .on_press(move || on_press())
+        .child(text(label).text_size(px(13.0)))
+}
