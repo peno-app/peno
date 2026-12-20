@@ -168,6 +168,11 @@ fn session_header(session: SessionModel) -> impl IntoElement {
                 .truncate(),
         )
         .child(
+            text(move || session.meta.with(|meta| meta.provider.display_name().to_owned()))
+                .text_size(px(12.0))
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
             text(move || {
                 let meta = session.meta.get();
                 status_label(&meta)

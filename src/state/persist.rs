@@ -17,9 +17,45 @@ pub struct PersistedState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PersistedWorkspace {
     pub path: String,
-    /// Saved Claude Code session ids for this workspace, most recently opened first.
+    /// Saved sessions for this workspace, most recently opened first.
     #[serde(default)]
-    pub sessions: Vec<String>,
+    pub sessions: Vec<PersistedSession>,
+}
+
+/// One saved session. Old state files stored bare ids (Claude Code);
+/// new entries also record which provider owns the session id.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum PersistedSession {
+    Legacy(String),
+    Detailed { provider: Option<String>, id: String },
+}
+
+impl PersistedSession {
+    pub fn new(provider: &str, id: impl Into<String>) -> Self {
+        PersistedSession::Detailed {
+            provider: Some(provider.to_owned()),
+            id: id.into(),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            PersistedSession::Legacy(id) => id,
+            PersistedSession::Detailed { id, .. } => id,
+        }
+    }
+
+    pub fn provider_name(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { provider, .. } => provider.as_deref(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.id().is_empty()
+    }
 }
 
 /// Path to the state file inside the app data directory.
@@ -58,12 +94,25 @@ mod tests {
         let state = PersistedState {
             workspaces: vec![PersistedWorkspace {
                 path: "/example/project".into(),
-                sessions: vec!["s1".into(), "s2".into()],
+                sessions: vec![
+                    PersistedSession::new("claude", "s1"),
+                    PersistedSession::new("pi", "s2"),
+                ],
             }],
             active_workspace: Some(0),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
+        // Legacy state files (bare id strings) still load.
+        std::fs::write(
+            state_file(&dir),
+            r#"{"workspaces":[{"path":"/p","sessions":["old-id"]}],"active_workspace":null}"#,
+        )
+        .unwrap();
+        let legacy = load_from(&dir);
+        assert_eq!(legacy.workspaces[0].sessions.len(), 1);
+        assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
+        assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

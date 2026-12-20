@@ -1,0 +1,124 @@
+//! Pi provider: launches Pi in RPC mode (`pi --mode rpc`) and speaks its
+//! JSONL protocol (docs `rpc.md`, `json.md`, `rpc-commands.md`).
+
+pub mod adapter;
+pub mod history;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::reducer::{Item, Reducer};
+use adapter::PiAdapter;
+
+/// The single Pi provider instance.
+pub static INSTANCE: PiProvider = PiProvider;
+
+/// PiProvider: the `Provider` implementation for Pi.
+pub struct PiProvider;
+
+/// Launch arguments: RPC mode, optionally resuming a session by id.
+pub const BASE_ARGS: &[&str] = &["--mode", "rpc"];
+
+/// Executable: `pi` from PATH by default; tests override it with `NSH_PI_BIN`.
+pub fn program() -> String {
+    std::env::var("NSH_PI_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "pi".to_owned())
+}
+
+/// Launch arguments, with `--session <id>` when resuming.
+pub fn launch_args(resume: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    if let Some(id) = resume {
+        args.push("--session".to_owned());
+        args.push(id.to_owned());
+    }
+    args
+}
+
+fn encode(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+impl Provider for PiProvider {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Pi
+    }
+
+    fn program(&self) -> String {
+        program()
+    }
+
+    fn launch_args(&self, resume: Option<&str>) -> Vec<String> {
+        launch_args(resume)
+    }
+
+    fn adapter(&self) -> Box<dyn SessionAdapter> {
+        Box::new(PiAdapter::new())
+    }
+
+    fn initial_lines(&self) -> Vec<String> {
+        // RPC mode has no session header record; ask for the current state so
+        // we learn the session id (and model) right after startup.
+        vec![encode(&json!({ "type": "get_state" }))]
+    }
+
+    fn user_message_line(&self, text: &str) -> String {
+        encode(&json!({ "type": "prompt", "message": text }))
+    }
+
+    fn allow_line(&self, _request_id: &str, _input: &Value) -> Option<String> {
+        // Pi's built-in tools do not ask for per-call approval.
+        None
+    }
+
+    fn deny_line(&self, _request_id: &str, _message: &str) -> Option<String> {
+        None
+    }
+
+    fn interrupt_line(&self) -> String {
+        encode(&json!({ "type": "abort" }))
+    }
+
+    fn list_sessions(&self, cwd: &Path) -> Vec<String> {
+        history::list_sessions(cwd)
+    }
+
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+        history::load_session_history(cwd, session_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_args_use_rpc_mode_and_optional_session() {
+        let args = launch_args(None);
+        assert_eq!(args, vec!["--mode".to_owned(), "rpc".to_owned()]);
+        assert!(!args.contains(&"--session".to_owned()));
+
+        let resumed = launch_args(Some("sess-1"));
+        let pos = resumed.iter().position(|a| a == "--session").unwrap();
+        assert_eq!(resumed[pos + 1], "sess-1");
+    }
+
+    #[test]
+    fn wire_lines_match_rpc_protocol() {
+        let prompt: Value = serde_json::from_str(&INSTANCE.user_message_line("hello")).unwrap();
+        assert_eq!(prompt["type"], "prompt");
+        assert_eq!(prompt["message"], "hello");
+
+        let abort: Value = serde_json::from_str(&INSTANCE.interrupt_line()).unwrap();
+        assert_eq!(abort["type"], "abort");
+
+        let initial = INSTANCE.initial_lines();
+        assert_eq!(initial.len(), 1);
+        let state: Value = serde_json::from_str(&initial[0]).unwrap();
+        assert_eq!(state["type"], "get_state");
+    }
+}

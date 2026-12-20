@@ -1,0 +1,338 @@
+//! Claude Code wire events -> provider-neutral [`AgentEvent`]s.
+//!
+//! This is where the Claude-specific streaming assembly lives: message
+//! contexts, content block indices, partial text/thinking blocks and the final
+//! `assistant` frames that reconcile them. The generic reducer never sees any
+//! of this.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::protocol::{
+    self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
+};
+use crate::agent::events::{AgentEvent, TurnFinished};
+use crate::agent::provider::SessionAdapter;
+use crate::agent::reducer::NoticeTone;
+
+#[derive(Debug)]
+enum BlockRef {
+    Text(String),
+    Thinking(String),
+    Other,
+}
+
+#[derive(Debug)]
+struct OpenBlock {
+    key: String,
+    finalized: bool,
+}
+
+/// Stateful decoder for one Claude Code session.
+#[derive(Debug, Default)]
+pub struct ClaudeAdapter {
+    /// Sequence number of the current assistant message (keys must stay unique
+    /// even when `message_start` carries no id).
+    message_seq: u64,
+    blocks: HashMap<usize, BlockRef>,
+    open_text: Option<OpenBlock>,
+    open_thinking: Option<OpenBlock>,
+}
+
+impl ClaudeAdapter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn next_key(&mut self, prefix: &str, index: usize) -> String {
+        format!("{prefix}{}:{index}", self.message_seq)
+    }
+
+    /// Translate one protocol event into provider-neutral events.
+    pub fn parse_event(&mut self, event: Event) -> Vec<AgentEvent> {
+        match event {
+            Event::Init {
+                session_id,
+                model,
+                cwd,
+                ..
+            } => vec![AgentEvent::SessionStarted {
+                session_id,
+                model,
+                cwd,
+            }],
+            Event::Status { .. } | Event::SystemOther { .. } => Vec::new(),
+            Event::PermissionDenied {
+                tool_name,
+                message,
+            } => {
+                let name = tool_name.unwrap_or_else(|| "工具".to_owned());
+                let text = match message {
+                    Some(message) if !message.is_empty() => {
+                        format!("{name} 未获授权，已被 Claude Code 拒绝：{message}")
+                    }
+                    _ => format!("{name} 未获授权，已被 Claude Code 拒绝"),
+                };
+                vec![AgentEvent::Notice {
+                    text,
+                    tone: NoticeTone::Warning,
+                }]
+            }
+            Event::Stream(stream) => self.parse_stream(stream),
+            Event::Assistant {
+                message_id,
+                blocks,
+                ..
+            } => self.parse_assistant(message_id, blocks),
+            Event::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                ..
+            } => vec![AgentEvent::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            }],
+            Event::CanUseTool(request) => vec![self.permission_event(request)],
+            Event::ControlResponse { .. } => Vec::new(),
+            Event::Result(result) => vec![AgentEvent::TurnFinished(self.turn_finished(result))],
+            Event::Unknown => Vec::new(),
+        }
+    }
+
+    fn parse_stream(&mut self, event: StreamEvent) -> Vec<AgentEvent> {
+        match event {
+            StreamEvent::MessageStart { id: _, model } => {
+                self.message_seq += 1;
+                self.blocks.clear();
+                self.open_text = None;
+                self.open_thinking = None;
+                match model {
+                    Some(model) => vec![AgentEvent::SessionStarted {
+                        session_id: None,
+                        model: Some(model),
+                        cwd: None,
+                    }],
+                    None => Vec::new(),
+                }
+            }
+            StreamEvent::ContentBlockStart { index, block } => match block {
+                ContentBlock::Text { .. } => {
+                    let key = self.next_key("t", index);
+                    self.blocks.insert(index, BlockRef::Text(key.clone()));
+                    self.open_text = Some(OpenBlock {
+                        key: key.clone(),
+                        finalized: false,
+                    });
+                    vec![AgentEvent::TextStart { key }]
+                }
+                ContentBlock::Thinking { .. } => {
+                    let key = self.next_key("k", index);
+                    self.blocks
+                        .insert(index, BlockRef::Thinking(key.clone()));
+                    self.open_thinking = Some(OpenBlock {
+                        key: key.clone(),
+                        finalized: false,
+                    });
+                    vec![AgentEvent::ThinkingStart { key }]
+                }
+                ContentBlock::ToolUse { .. } => {
+                    self.blocks.insert(index, BlockRef::Other);
+                    Vec::new()
+                }
+                ContentBlock::Other { .. } => {
+                    self.blocks.insert(index, BlockRef::Other);
+                    Vec::new()
+                }
+            },
+            StreamEvent::ContentBlockDelta { index, delta } => match delta {
+                Delta::Text(text) => {
+                    if text.is_empty() {
+                        return Vec::new();
+                    }
+                    match self.blocks.get(&index) {
+                        Some(BlockRef::Text(key)) => vec![AgentEvent::TextDelta {
+                            key: key.clone(),
+                            text,
+                        }],
+                        _ => Vec::new(),
+                    }
+                }
+                Delta::Thinking(text) => {
+                    if text.is_empty() {
+                        return Vec::new();
+                    }
+                    match self.blocks.get(&index) {
+                        Some(BlockRef::Thinking(key)) => vec![AgentEvent::ThinkingDelta {
+                            key: key.clone(),
+                            text,
+                        }],
+                        _ => Vec::new(),
+                    }
+                }
+                Delta::InputJson(_) | Delta::Other => Vec::new(),
+            },
+            StreamEvent::ContentBlockStop { .. }
+            | StreamEvent::MessageDelta { .. }
+            | StreamEvent::MessageStop
+            | StreamEvent::Other => Vec::new(),
+        }
+    }
+
+    fn parse_assistant(
+        &mut self,
+        message_id: Option<String>,
+        blocks: Vec<ContentBlock>,
+    ) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        if message_id.is_some() && self.blocks.is_empty() {
+            // An assistant frame without a preceding `message_start` (for
+            // example a transcript row): start a fresh message context so keys
+            // stay unique.
+            self.message_seq += 1;
+            self.open_text = None;
+            self.open_thinking = None;
+        }
+        for block in blocks {
+            match block {
+                ContentBlock::Text { text } => {
+                    let key = self.take_open_block(false);
+                    events.push(AgentEvent::TextComplete { key, text });
+                }
+                ContentBlock::Thinking { thinking } => {
+                    let key = self.take_open_block(true);
+                    events.push(AgentEvent::ThinkingComplete { key, text: thinking });
+                }
+                ContentBlock::ToolUse { id, name, input } => events.push(AgentEvent::ToolCall {
+                    tool_use_id: id,
+                    name,
+                    input,
+                }),
+                ContentBlock::Other { .. } => {}
+            }
+        }
+        events
+    }
+
+    /// Consume the open text/thinking block for a complete `assistant` block:
+    /// returns its key while it is not finalized yet, otherwise `None` (the
+    /// reducer then creates a separate finalized item).
+    fn take_open_block(&mut self, thinking: bool) -> Option<String> {
+        let open = if thinking {
+            self.open_thinking.as_mut()
+        } else {
+            self.open_text.as_mut()
+        };
+        match open {
+            Some(block) if !block.finalized => {
+                block.finalized = true;
+                Some(block.key.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn permission_event(&self, request: PermissionRequest) -> AgentEvent {
+        let PermissionRequest {
+            request_id,
+            tool_name,
+            input,
+            description,
+            tool_use_id,
+        } = request;
+        AgentEvent::PermissionRequest {
+            request_id,
+            tool_name,
+            input,
+            description,
+            tool_use_id,
+        }
+    }
+
+    fn turn_finished(&self, result: TurnResult) -> TurnFinished {
+        TurnFinished {
+            subtype: result.subtype,
+            is_error: result.is_error,
+            result_text: result.result_text,
+            session_id: result.session_id,
+            total_cost_usd: result.total_cost_usd,
+            num_turns: result.num_turns,
+            duration_ms: result.duration_ms,
+            usage: result.usage,
+        }
+    }
+}
+
+impl SessionAdapter for ClaudeAdapter {
+    fn parse_line(&mut self, line: &str) -> Vec<AgentEvent> {
+        self.parse_event(protocol::parse_line(line))
+    }
+}
+
+/// Decode a raw JSON value (for transcript rows, which may lack the wrapper
+/// shape of a stdout line).
+pub fn parse_value_events(adapter: &mut ClaudeAdapter, value: &Value) -> Vec<AgentEvent> {
+    adapter.parse_event(protocol::parse_value(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::events::AgentEvent;
+
+    #[test]
+    fn stream_deltas_are_keyed_and_reconciled_by_the_assistant_frame() {
+        let mut adapter = ClaudeAdapter::new();
+        let mut events = Vec::new();
+        for line in [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"m"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Hello!"}]}}"#,
+        ] {
+            events.extend(adapter.parse_line(line));
+        }
+        let starts: Vec<&String> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TextStart { key } => Some(key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AgentEvent::TextDelta { key, text } if key == starts[0] && text == "Hel"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AgentEvent::TextComplete { key: Some(key), text } if key == starts[0] && text == "Hello!"
+        )));
+    }
+
+    #[test]
+    fn tool_use_block_only_emits_once_the_input_is_complete() {
+        let mut adapter = ClaudeAdapter::new();
+        let mut events = Vec::new();
+        for line in [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"Write","input":{}}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"/x\"}"}}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"/x"}}]}}"#,
+        ] {
+            events.extend(adapter.parse_line(line));
+        }
+        let calls: Vec<&AgentEvent> = events
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::ToolCall { .. }))
+            .collect();
+        assert_eq!(calls.len(), 1);
+        assert!(matches!(
+            calls[0],
+            AgentEvent::ToolCall { tool_use_id, name, input }
+                if tool_use_id == "toolu_1" && name == "Write" && input["file_path"] == "/x"
+        ));
+    }
+}

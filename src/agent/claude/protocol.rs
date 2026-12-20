@@ -6,6 +6,8 @@
 
 use serde_json::{json, Value};
 
+use crate::agent::events::Usage;
+
 /// A tool-call permission request (`control_request` / `can_use_tool`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermissionRequest {
@@ -14,15 +16,6 @@ pub struct PermissionRequest {
     pub input: Value,
     pub description: Option<String>,
     pub tool_use_id: Option<String>,
-}
-
-/// Token usage (`result.usage` or `message.usage`).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Usage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_input_tokens: u64,
-    pub cache_creation_input_tokens: u64,
 }
 
 /// End of a turn (the `result` frame).

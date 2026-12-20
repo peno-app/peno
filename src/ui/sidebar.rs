@@ -3,6 +3,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use crate::agent::provider::{ALL_PROVIDERS, ProviderKind};
 use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceModel};
 
 pub fn sidebar(store: Store) -> impl IntoElement {
@@ -69,9 +70,70 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .px(px(12.0))
                         .pt(px(12.0))
                         .pb(px(14.0))
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            text("Agent")
+                                .text_size(px(11.0))
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .child(provider_selector(store))
                         .child(ghost_button_for_session(store)),
                 ),
         )
+}
+
+/// Provider chips for the next new session.
+fn provider_selector(store: Store) -> impl IntoElement {
+    let selected = store.new_session_provider_signal();
+    view()
+        .w_full()
+        .flex_row()
+        .gap(px(6.0))
+        .children(ALL_PROVIDERS.iter().map(move |kind| {
+            let kind = *kind;
+            let is_selected = move || selected.get() == kind;
+            view()
+                .test_id(match kind {
+                    ProviderKind::Claude => "provider-claude",
+                    ProviderKind::Pi => "provider-pi",
+                })
+                .flex_1()
+                .items_center()
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(move || {
+                    if is_selected() {
+                        theme().primary
+                    } else {
+                        theme().sidebar_border
+                    }
+                })
+                .bg(move || {
+                    if is_selected() {
+                        theme().primary
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
+                .on_press(move || store.set_new_session_provider(kind))
+                .child(
+                    text(kind.display_name())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            if is_selected() {
+                                theme().primary_foreground
+                            } else {
+                                theme().sidebar_foreground
+                            }
+                        }),
+                )
+        }))
 }
 
 fn sidebar_hint() -> impl IntoElement {

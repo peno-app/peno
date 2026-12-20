@@ -1,0 +1,81 @@
+//! Provider-neutral events.
+//!
+//! Each provider adapter (see `claude::adapter`) decodes its own wire protocol
+//! into [`AgentEvent`]s. The generic [`Reducer`](super::reducer::Reducer) and
+//! everything above it (state, UI) only ever see these events.
+
+use serde_json::Value;
+
+use super::reducer::NoticeTone;
+
+/// Token usage for a turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_input_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+}
+
+/// End of a turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnFinished {
+    pub subtype: String,
+    pub is_error: bool,
+    pub result_text: String,
+    pub session_id: Option<String>,
+    pub total_cost_usd: Option<f64>,
+    pub num_turns: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub usage: Usage,
+}
+
+/// A provider-neutral event on the way to the timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentEvent {
+    /// Session metadata (from init frames, message starts, ...).
+    SessionStarted {
+        session_id: Option<String>,
+        model: Option<String>,
+        cwd: Option<String>,
+    },
+    /// A user message to show in the timeline (used by history replay).
+    UserMessage { text: String },
+    /// A text block started streaming; `key` identifies the open block.
+    TextStart { key: String },
+    /// Append a text delta to the block `key`.
+    TextDelta { key: String, text: String },
+    /// A complete text block. `key` continues a streaming block; `None` starts a
+    /// new finalized item.
+    TextComplete { key: Option<String>, text: String },
+    /// A thinking block started streaming.
+    ThinkingStart { key: String },
+    /// Append a thinking delta to the block `key`.
+    ThinkingDelta { key: String, text: String },
+    /// A complete thinking block.
+    ThinkingComplete { key: Option<String>, text: String },
+    /// A tool call with its complete input.
+    ToolCall {
+        tool_use_id: String,
+        name: String,
+        input: Value,
+    },
+    /// The provider asks the user to approve a tool call.
+    PermissionRequest {
+        request_id: String,
+        tool_name: String,
+        input: Value,
+        description: Option<String>,
+        tool_use_id: Option<String>,
+    },
+    /// A tool finished with a result.
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        is_error: bool,
+    },
+    /// A system notice for the timeline.
+    Notice { text: String, tone: NoticeTone },
+    /// The turn ended.
+    TurnFinished(TurnFinished),
+}

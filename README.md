@@ -1,7 +1,7 @@
 # Native Agent IDE
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI), inspired by Orca, with
-Claude Code as its only agent. MVP goal: open a local folder, chat with the local `claude` CLI
+Claude Code and Pi as agents. MVP goal: open a local folder, chat with the local agent CLI
 (streaming Markdown, tool-call cards, permission approval, stop, session resume) — all rendered
 natively, with no Electron or WebView.
 
@@ -15,18 +15,21 @@ nsh check                    # cargo check + TypeScript type check
 nsh package --target macos   # package the app
 ```
 
-Requires the `claude` (Claude Code CLI) installed and signed in. Tests use
-`tests/fixtures/fake-claude.py` as a stand-in CLI (pointed to by `NSH_CLAUDE_BIN`) and never
-invoke the real CLI.
+Requires `claude` (Claude Code CLI, or `NSH_CLAUDE_BIN`) and/or `pi` (Pi coding agent, or
+`NSH_PI_BIN`) installed and signed in. The sidebar has an Agent selector (Claude Code / Pi) for
+the next new session. Tests use `tests/fixtures/fake-claude.py` and `tests/fixtures/fake-pi.py`
+as stand-ins and never invoke the real CLIs.
 
 ## Layout
 
 ```
 src/lib.rs                 Root component App (window, default size, provides the Store)
-src/agent/protocol.rs      stream-json protocol: inbound event parsing + outbound JSON
-src/agent/runtime.rs       Child process: spawn claude, write stdin, read stdout line by line
-src/agent/reducer.rs       Event stream -> timeline items (pure data), emitted as fine-grained Changes
-src/agent/history.rs       Read ~/.claude/projects/<cwd>/<session>.jsonl transcripts
+src/agent/events.rs        Provider-neutral AgentEvent / TurnFinished / Usage
+src/agent/provider.rs      Provider trait + registry (kind, launch args, wire encoding, history)
+src/agent/runtime.rs       Generic child process: spawn, write stdin, read stdout line by line
+src/agent/reducer.rs       AgentEvent stream -> timeline items, emitted as fine-grained Changes
+src/agent/claude/          Claude Code provider: stream-json protocol, adapter, history loader
+src/agent/pi/              Pi provider: RPC JSONL protocol adapter, session history loader
 src/state/mod.rs           Store: workspace/session/item signals, process management, permissions, notifications
 src/state/persist.rs       state.json (workspaces and their Claude session ids)
 src/ui/                    Custom title bar, sidebar, message timeline, composer, approval bar
@@ -36,10 +39,19 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
 
 ## Key design
 
-- **Protocol**: `claude --print --verbose --input-format stream-json --output-format stream-json
+- **Providers**: everything above `agent/` speaks the provider-neutral `AgentEvent` stream and
+  `Provider` trait; each provider module under `src/agent/` decodes its CLI output into
+  `AgentEvent`s, encodes outbound lines, and loads its own history. `provider.rs` registers them
+  (`Claude` today, `Pi` too).
+- **Claude Code protocol**: `claude --print --verbose --input-format stream-json --output-format stream-json
   --include-partial-messages --permission-prompt-tool stdio`. The last flag is what makes the CLI
   ask us for approval via `control_request(can_use_tool)` (it is undocumented in `--help`). See
   `docs/claude-stream-json.md`.
+- **Pi protocol**: `pi --mode rpc` with JSONL commands (`prompt` / `abort` / `get_state`) and
+  session events (`message_update` deltas, `message_end`, `tool_execution_*`, `agent_settled`).
+  Pi's built-in tools do not ask for per-call approval, so the approval bar is Claude-only.
+  Sessions live in `~/.pi/agent/sessions/--<encoded cwd>--/*.jsonl` and resume with
+  `--session <id>`.
 - **Reactivity**: each timeline item owns a `Signal<ItemData>`; streaming tokens update only that
   one signal (`TextView` incremental markdown parsing) and never rebuild other rows. Only
   structural changes (appending an item) touch the item list.
@@ -47,9 +59,9 @@ tests/fixtures/            Sanitized real JSONL captures + fake CLI
   returning to the bottom resumes it).
 - **Permissions**: allow once / always allow for this session (by tool name, in memory) / deny;
   stopping denies any pending request before sending `interrupt`.
-- **Resume**: the `session_id` is saved to `state.json` at the end of each turn; the next send
-  passes `--resume <id>` and history is replayed from Claude Code's own transcript into the same
-  item timeline.
+- **Resume**: the provider session id is saved to `state.json` (with its provider); the next send
+  resumes it (`--resume <id>` for Claude Code, `--session <id>` for Pi) and history is replayed
+  from the provider's own transcripts into the same item timeline.
 
 ## Not in the MVP (later)
 

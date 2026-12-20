@@ -17,10 +17,10 @@ use nsh_core::notifications::Notification;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use crate::agent::history;
-use crate::agent::protocol::{self, Event};
+use crate::agent::events::AgentEvent;
+use crate::agent::provider::{self, Provider, ProviderKind, DEFAULT_PROVIDER};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
-use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_session};
+use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
@@ -37,7 +37,8 @@ pub enum SessionStatus {
 pub struct SessionMeta {
     pub title: String,
     pub status: SessionStatus,
-    pub claude_session_id: Option<String>,
+    pub provider: ProviderKind,
+    pub session_id: Option<String>,
     pub model: Option<String>,
     pub cost_usd: Option<f64>,
 }
@@ -151,6 +152,7 @@ pub struct WorkspaceModel {
 pub(crate) struct SessionRuntime {
     pub model: SessionModel,
     pub cwd: PathBuf,
+    pub provider: &'static dyn Provider,
     pub process: Option<ChildHandle>,
     pub reducer: Reducer,
     pub allowed_tools: HashSet<String>,
@@ -163,6 +165,8 @@ pub(crate) struct StoreInner {
     pub workspaces: Signal<Vec<WorkspaceModel>>,
     pub active_workspace: Signal<Option<usize>>,
     pub composer: Signal<String>,
+    /// Provider chosen for the next new session.
+    pub new_session_provider: Signal<ProviderKind>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -203,6 +207,7 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
+                new_session_provider: signal(DEFAULT_PROVIDER),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -222,6 +227,7 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 composer: signal(String::new()),
+                new_session_provider: signal(DEFAULT_PROVIDER),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -240,10 +246,17 @@ impl Store {
             if !path.is_dir() {
                 continue;
             }
-            let sessions: Vec<String> = workspace
+            let sessions: Vec<(ProviderKind, String)> = workspace
                 .sessions
                 .into_iter()
-                .filter(|id| !id.is_empty())
+                .filter(|session| !session.is_empty())
+                .map(|session| {
+                    let kind = session
+                        .provider_name()
+                        .and_then(ProviderKind::from_name)
+                        .unwrap_or(DEFAULT_PROVIDER);
+                    (kind, session.id().to_owned())
+                })
                 .collect();
             self.push_workspace(path, sessions, false);
         }
@@ -292,14 +305,23 @@ impl Store {
             .or_else(|| workspace.sessions.with_untracked(|l| l.first().map(|e| e.model)))
     }
 
-    /// Claude session id of the active session (None when there is no session).
-    pub fn active_claude_session(&self) -> Option<String> {
+    /// Provider session id of the active session (None when there is no session).
+    pub fn active_session_id(&self) -> Option<String> {
         self.active_session()
-            .and_then(|model| model.meta.get().claude_session_id)
+            .and_then(|model| model.meta.get().session_id)
     }
 
     pub fn composer_signal(&self) -> Signal<String> {
         self.inner.with(|i| i.composer)
+    }
+
+    /// Provider chosen for the next new session.
+    pub fn new_session_provider_signal(&self) -> Signal<ProviderKind> {
+        self.inner.with(|i| i.new_session_provider)
+    }
+
+    pub fn set_new_session_provider(&self, kind: ProviderKind) {
+        self.new_session_provider_signal().set(kind);
     }
 
     // --- Workspaces -------------------------------------------------------
@@ -327,11 +349,13 @@ impl Store {
         let index = match existing {
             Some(index) => index,
             None => {
-                // First open: include Claude Code's existing sessions for this directory (up to 20).
-                let sessions: Vec<String> = history::list_sessions(&path)
-                    .into_iter()
-                    .take(20)
-                    .collect();
+                // First open: include each provider's existing sessions for this directory.
+                let mut sessions: Vec<(ProviderKind, String)> = Vec::new();
+                for kind in provider::ALL_PROVIDERS {
+                    for id in provider::provider(*kind).list_sessions(&path).into_iter().take(20) {
+                        sessions.push((*kind, id));
+                    }
+                }
                 self.push_workspace(path, sessions, true);
                 self.workspaces_signal().with_untracked(Vec::len) - 1
             }
@@ -340,11 +364,13 @@ impl Store {
         self.save_state();
     }
 
-    fn push_workspace(&self, path: PathBuf, session_ids: Vec<String>, select: bool) {
+    fn push_workspace(&self, path: PathBuf, session_ids: Vec<(ProviderKind, String)>, select: bool) {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
-            .map(|claude_id| self.create_session_entry(&path, Some(claude_id), false))
+            .map(|(kind, stored_id)| {
+                self.create_session_entry(&path, Some(stored_id), false, kind)
+            })
             .collect();
         let first = sessions.first().map(|entry| entry.id);
         let id = self.inner.with(|i| {
@@ -380,7 +406,8 @@ impl Store {
         self.active_workspace_signal().set(Some(index));
         // Create a session when there is none.
         if workspace.sessions.with_untracked(Vec::is_empty) {
-            self.new_session_in(workspace);
+            let kind = self.new_session_provider_signal().get_untracked();
+            self.new_session_in(workspace, kind);
         }
         self.select_session(workspace.active.get_untracked().or_else(|| {
             workspace
@@ -397,14 +424,15 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let entry = self.new_session_in(workspace);
+        let kind = self.new_session_provider_signal().get_untracked();
+        let entry = self.new_session_in(workspace, kind);
         workspace.active.set(Some(entry.id));
         self.save_state();
     }
 
-    fn new_session_in(&self, workspace: WorkspaceModel) -> SessionEntry {
+    fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let entry = self.create_session_entry(&cwd, None, true);
+        let entry = self.create_session_entry(&cwd, None, true, kind);
         workspace.sessions.update(|list| list.push(entry));
         entry
     }
@@ -412,8 +440,9 @@ impl Store {
     fn create_session_entry(
         &self,
         cwd: &Path,
-        claude_session_id: Option<String>,
+        session_id: Option<String>,
         history_loaded: bool,
+        kind: ProviderKind,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -422,8 +451,8 @@ impl Store {
             i.next_generation += 1;
             (id, generation)
         });
-        let title = match &claude_session_id {
-            Some(claude_id) => session_title(claude_id),
+        let title = match &session_id {
+            Some(stored_id) => session_title(stored_id),
             None => "新会话".to_owned(),
         };
         let model = self.owner.run(|| SessionModel {
@@ -431,7 +460,8 @@ impl Store {
             meta: signal(SessionMeta {
                 title,
                 status: SessionStatus::Idle,
-                claude_session_id: claude_session_id.clone(),
+                provider: kind,
+                session_id: session_id.clone(),
                 model: None,
                 cost_usd: None,
             }),
@@ -440,8 +470,8 @@ impl Store {
             attention: signal(false),
         });
         let mut reducer = Reducer::new();
-        if let Some(claude_id) = &claude_session_id {
-            reducer.set_claude_session_id(claude_id.clone());
+        if let Some(stored_id) = &session_id {
+            reducer.set_session_id(stored_id.clone());
         }
         self.inner.with(|i| {
             i.runtime.insert(
@@ -449,6 +479,7 @@ impl Store {
                 SessionRuntime {
                     model,
                     cwd: cwd.to_path_buf(),
+                    provider: provider::provider(kind),
                     process: None,
                     reducer,
                     allowed_tools: HashSet::new(),
@@ -496,26 +527,30 @@ impl Store {
 
     /// Load the session transcript into the timeline (only once).
     fn ensure_history_loaded(&self, id: SessionId) {
-        let Some((model, cwd, claude_id, needs_load)) = self.inner.with(|i| {
+        let Some((model, cwd, stored_id, needs_load, prov)) = self.inner.with(|i| {
             let rt = i.runtime.get(&id)?;
-            let claude_id = rt.reducer.claude_session_id().map(str::to_owned).or_else(|| {
-                rt.model
-                    .meta
-                    .get_untracked()
-                    .claude_session_id
-                    .clone()
+            let stored_id = rt.reducer.session_id().map(str::to_owned).or_else(|| {
+                rt.model.meta.get_untracked().session_id.clone()
             });
-            Some((rt.model, rt.cwd.clone(), claude_id, !rt.history_loaded))
+            Some((
+                rt.model,
+                rt.cwd.clone(),
+                stored_id,
+                !rt.history_loaded,
+                rt.provider,
+            ))
         }) else {
             return;
         };
         if !needs_load {
             return;
         }
-        let Some(claude_id) = claude_id else {
+        let Some(stored_id) = stored_id else {
             return;
         };
-        let (replayed, items) = history::load_session_history(&cwd, &claude_id);
+        let (replayed, items) = prov
+            .load_history(&cwd, &stored_id)
+            .unwrap_or_else(|| (Reducer::new(), Vec::new()));
         let slots: Vec<ItemSlot> = self.owner.run(|| {
             items
                 .into_iter()
@@ -525,11 +560,11 @@ impl Store {
                 })
                 .collect()
         });
-        let title = items_title(&slots, &claude_id);
+        let title = items_title(&slots, &stored_id);
         self.inner.with(|i| {
             if let Some(rt) = i.runtime.get_mut(&id) {
                 rt.reducer = replayed;
-                rt.reducer.set_claude_session_id(claude_id.clone());
+                rt.reducer.set_session_id(stored_id.clone());
                 rt.history_loaded = true;
             }
         });
@@ -578,7 +613,8 @@ impl Store {
             let next = workspace.sessions.with_untracked(|l| l.first().map(|e| e.id));
             workspace.active.set(next);
             if next.is_none() {
-                let entry = self.new_session_in(workspace);
+                let kind = self.new_session_provider_signal().get_untracked();
+                let entry = self.new_session_in(workspace, kind);
                 workspace.active.set(Some(entry.id));
             } else if let Some(next) = next {
                 self.ensure_history_loaded(next);
@@ -657,7 +693,7 @@ impl Store {
             };
             match &rt.process {
                 Some(process) => {
-                    process.send_user_message(text);
+                    process.send_line(rt.provider.user_message_line(text));
                     true
                 }
                 None => false,
@@ -679,6 +715,7 @@ impl Store {
                 cwd: PathBuf,
                 resume: Option<String>,
                 generation: u64,
+                provider: &'static dyn Provider,
             },
             Missing,
         }
@@ -696,24 +733,34 @@ impl Store {
                 .model
                 .meta
                 .get_untracked()
-                .claude_session_id
-                .or_else(|| rt.reducer.claude_session_id().map(str::to_owned));
+                .session_id
+                .or_else(|| rt.reducer.session_id().map(str::to_owned));
             Action::Spawn {
                 cwd: rt.cwd.clone(),
                 resume,
                 generation,
+                provider: rt.provider,
             }
         });
-        let (cwd, resume, generation) = match action {
+        let (cwd, resume, generation, prov) = match action {
             Action::Ready => return true,
             Action::Missing => return false,
             Action::Spawn {
                 cwd,
                 resume,
                 generation,
-            } => (cwd, resume, generation),
+                provider,
+            } => (cwd, resume, generation, provider),
         };
-        let (handle, events) = spawn_session(cwd, resume);
+        let (handle, events) = spawn_process(
+            prov.program(),
+            prov.launch_args(resume.as_deref()),
+            cwd,
+            prov.adapter(),
+        );
+        for line in prov.initial_lines() {
+            handle.send_line(line);
+        }
         let stored = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return false;
@@ -748,23 +795,20 @@ impl Store {
         let Some(model) = self.session_model(session_id) else {
             return;
         };
+        let pending = model.permission.get_untracked();
         // Deny any pending approval first to unblock the CLI, then interrupt.
-        if let Some(pending) = model.permission.get_untracked() {
-            self.inner.with(|i| {
-                if let Some(rt) = i.runtime.get(&session_id) {
-                    if let Some(process) = &rt.process {
-                        process.send_json(protocol::deny_response(
-                            &pending.request_id,
-                            "The user stopped this turn.",
-                        ));
-                    }
-                }
-            });
-        }
         let changes = self.inner.with(|i| {
             let rt = i.runtime.get_mut(&session_id)?;
             if let Some(process) = &rt.process {
-                process.interrupt();
+                if let Some(pending) = &pending {
+                    if let Some(line) = rt
+                        .provider
+                        .deny_line(&pending.request_id, "The user stopped this turn.")
+                    {
+                        process.send_line(line);
+                    }
+                }
+                process.send_line(rt.provider.interrupt_line());
             }
             Some(rt.reducer.stop())
         });
@@ -791,16 +835,14 @@ impl Store {
                 rt.allowed_tools.insert(pending.tool_name.clone());
             }
             if let Some(process) = &rt.process {
-                if allow {
-                    process.send_json(protocol::allow_response(
-                        &pending.request_id,
-                        &pending.input,
-                    ));
+                let line = if allow {
+                    rt.provider.allow_line(&pending.request_id, &pending.input)
                 } else {
-                    process.send_json(protocol::deny_response(
-                        &pending.request_id,
-                        "The user declined this action.",
-                    ));
+                    rt.provider
+                        .deny_line(&pending.request_id, "The user declined this action.")
+                };
+                if let Some(line) = line {
+                    process.send_line(line);
                 }
             }
             rt.reducer.permission_decision(&pending.request_id, allow)
@@ -828,7 +870,9 @@ impl Store {
             return false;
         };
         match event {
-            RuntimeEvent::Parsed(event) => self.handle_parsed(session_id, generation, model, event),
+            RuntimeEvent::Agent(event) => {
+                self.handle_agent_event(session_id, generation, model, event)
+            }
             RuntimeEvent::Stderr(line) => {
                 log::debug!("[claude stderr {session_id}] {line}");
                 true
@@ -845,10 +889,11 @@ impl Store {
                         rt.process = None;
                     }
                 });
+                let name = model.meta.get_untracked().provider.display_name();
                 self.push_notice(
                     session_id,
                     model,
-                    format!("无法启动 Claude Code：{message}"),
+                    format!("无法启动 {name}：{message}"),
                     NoticeTone::Error,
                 );
                 model.meta.update(|m| m.status = SessionStatus::Idle);
@@ -869,9 +914,10 @@ impl Store {
                 });
                 model.permission.set(None);
                 if was_busy {
+                    let name = model.meta.get_untracked().provider.display_name();
                     let text = match code {
-                        Some(code) => format!("Claude Code 进程已退出（退出码 {code}）"),
-                        None => "Claude Code 进程已退出".to_owned(),
+                        Some(code) => format!("{name} 进程已退出（退出码 {code}）"),
+                        None => format!("{name} 进程已退出"),
                     };
                     self.push_notice(session_id, model, text, NoticeTone::Warning);
                 }
@@ -881,12 +927,12 @@ impl Store {
         }
     }
 
-    fn handle_parsed(
+    fn handle_agent_event(
         &self,
         session_id: SessionId,
         generation: u64,
         model: SessionModel,
-        event: Event,
+        event: AgentEvent,
     ) -> bool {
         let current = self
             .inner
@@ -896,45 +942,62 @@ impl Store {
         }
         // Permission request: may be auto-allowed.
         let permission_request = match &event {
-            Event::CanUseTool(request) => Some(request.clone()),
+            AgentEvent::PermissionRequest {
+                request_id,
+                tool_name,
+                input,
+                description,
+                tool_use_id,
+            } => Some((
+                request_id.clone(),
+                tool_name.clone(),
+                input.clone(),
+                description.clone(),
+                tool_use_id.clone(),
+            )),
             _ => None,
         };
-        if let Some(request) = permission_request {
+        if let Some((request_id, tool_name, input, description, tool_use_id)) = permission_request {
             let auto_allow = self.inner.with(|i| {
                 i.runtime
                     .get(&session_id)
-                    .is_some_and(|rt| rt.allowed_tools.contains(&request.tool_name))
+                    .is_some_and(|rt| rt.allowed_tools.contains(&tool_name))
             });
             if auto_allow {
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get(&session_id) {
                         if let Some(process) = &rt.process {
-                            process.send_json(protocol::allow_response(
-                                &request.request_id,
-                                &request.input,
-                            ));
+                            if let Some(line) = rt.provider.allow_line(&request_id, &input) {
+                                process.send_line(line);
+                            }
                         }
                     }
                 });
                 return true;
             }
-            let summary = permission_summary(
-                &request.tool_name,
-                &request.input,
-                request.description.as_deref(),
-            );
-            let tool_name = request.tool_name.clone();
+            let summary = permission_summary(&tool_name, &input, description.as_deref());
             let pending = PendingPermission {
-                request_id: request.request_id.clone(),
+                request_id: request_id.clone(),
                 tool_name: tool_name.clone(),
                 summary: summary.clone(),
-                input: request.input.clone(),
-                tool_use_id: request.tool_use_id.clone(),
+                input: input.clone(),
+                tool_use_id: tool_use_id.clone(),
             };
-            let changes = self.apply_to_reducer(session_id, Event::CanUseTool(request));
+            let changes = self.apply_to_reducer(
+                session_id,
+                AgentEvent::PermissionRequest {
+                    request_id,
+                    tool_name: tool_name.clone(),
+                    input,
+                    description,
+                    tool_use_id,
+                },
+            );
             self.apply_changes(model, changes);
             model.permission.set(Some(pending));
-            model.meta.update(|m| m.status = SessionStatus::WaitingPermission);
+            model
+                .meta
+                .update(|m| m.status = SessionStatus::WaitingPermission);
             model.attention.set(true);
             self.maybe_notify(
                 session_id,
@@ -944,33 +1007,42 @@ impl Store {
             );
             return true;
         }
-        let result = match &event {
-            Event::Result(result) => Some(result.clone()),
+        let turn = match &event {
+            AgentEvent::TurnFinished(finished) => Some(finished.clone()),
             _ => None,
         };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
+        // A provider may learn its session id from any event (e.g. Pi's
+        // get_state response); mirror it into the metadata when it changes.
+        let learned_session_id = self.inner.with(|i| {
+            let rt = i.runtime.get(&session_id)?;
+            let id = rt.reducer.session_id()?.to_owned();
+            let current = rt.model.meta.get_untracked().session_id;
+            (current.as_deref() != Some(id.as_str())).then_some(id)
+        });
+        if let Some(id) = learned_session_id {
+            model.meta.update(|m| m.session_id = Some(id));
+        }
 
-        if let Some(result) = result {
-            let cost = result.total_cost_usd;
+        if let Some(finished) = turn {
+            let cost = finished.total_cost_usd;
             model.meta.update(|m| {
                 m.status = SessionStatus::Idle;
                 if let Some(cost) = cost {
                     m.cost_usd = Some(cost);
                 }
             });
-            if let Some(claude_id) = result.session_id.clone() {
+            if let Some(stored_id) = finished.session_id.clone() {
                 let recorded = self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
-                        rt.reducer.set_claude_session_id(claude_id.clone());
+                        rt.reducer.set_session_id(stored_id.clone());
                         rt.model
                     } else {
                         model
                     }
                 });
-                recorded
-                    .meta
-                    .update(|m| m.claude_session_id = Some(claude_id));
+                recorded.meta.update(|m| m.session_id = Some(stored_id));
             }
             // Persist when the session id changes / a new session finishes a turn.
             self.save_state();
@@ -979,10 +1051,11 @@ impl Store {
             if !focused || !active {
                 model.attention.set(true);
             }
+            let name = model.meta.get_untracked().provider.display_name();
             self.maybe_notify(
                 session_id,
                 &format!("agent-done-{session_id}"),
-                "Claude 完成了一轮",
+                &format!("{name} 完成了一轮"),
                 &model.meta.get_untracked().title,
             );
         }
@@ -999,7 +1072,7 @@ impl Store {
         let changes = self.inner.with(|i| {
             i.runtime
                 .get_mut(&session_id)
-                .map(|rt| rt.reducer.notice(text, tone))
+                .map(|rt| rt.reducer.apply(AgentEvent::Notice { text, tone }))
                 .unwrap_or_default()
         });
         self.apply_changes(model, changes);
@@ -1008,7 +1081,7 @@ impl Store {
     fn apply_to_reducer(
         &self,
         session_id: SessionId,
-        event: Event,
+        event: AgentEvent,
     ) -> Vec<Change> {
         self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
@@ -1067,10 +1140,14 @@ impl Store {
                             entries
                                 .iter()
                                 .filter_map(|entry| {
-                                    entry
-                                        .model
-                                        .meta
-                                        .with_untracked(|meta| meta.claude_session_id.clone())
+                                    entry.model.meta.with_untracked(|meta| {
+                                        meta.session_id.clone().map(|id| {
+                                            persist::PersistedSession::new(
+                                                meta.provider.as_str(),
+                                                id,
+                                            )
+                                        })
+                                    })
                                 })
                                 .collect()
                         });

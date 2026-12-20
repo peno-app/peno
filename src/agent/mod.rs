@@ -1,6 +1,9 @@
-//! Claude Code integration: protocol, session runtime and timeline reduction.
+//! Agent integration: provider-neutral events and timeline, plus one module per
+//! provider (`claude` today; `codex`, `pi`, ... later).
 
-pub mod history;
-pub mod protocol;
+pub mod claude;
+pub mod events;
+pub mod pi;
+pub mod provider;
 pub mod reducer;
 pub mod runtime;

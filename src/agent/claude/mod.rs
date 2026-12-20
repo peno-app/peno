@@ -1,0 +1,123 @@
+//! Claude Code provider: launches the `claude` CLI and speaks its stream-json
+//! protocol (see `docs/claude-stream-json.md`).
+
+pub mod adapter;
+pub mod history;
+pub mod protocol;
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::reducer::{Item, Reducer};
+use adapter::ClaudeAdapter;
+
+/// The single Claude Code provider instance.
+pub static INSTANCE: ClaudeProvider = ClaudeProvider;
+
+/// ClaudeProvider: the `Provider` implementation for Claude Code.
+pub struct ClaudeProvider;
+
+/// Launch arguments (verified, see `docs/claude-stream-json.md`).
+pub const BASE_ARGS: &[&str] = &[
+    "--print",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+];
+
+/// Executable: `claude` from PATH by default; tests override it with `NSH_CLAUDE_BIN`.
+pub fn program() -> String {
+    std::env::var("NSH_CLAUDE_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "claude".to_owned())
+}
+
+/// Launch arguments, with `--resume <session-id>` when resuming.
+pub fn launch_args(resume: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    if let Some(id) = resume {
+        args.push("--resume".to_owned());
+        args.push(id.to_owned());
+    }
+    args
+}
+
+fn encode(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+impl Provider for ClaudeProvider {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Claude
+    }
+
+    fn program(&self) -> String {
+        program()
+    }
+
+    fn launch_args(&self, resume: Option<&str>) -> Vec<String> {
+        launch_args(resume)
+    }
+
+    fn adapter(&self) -> Box<dyn SessionAdapter> {
+        Box::new(ClaudeAdapter::new())
+    }
+
+    fn user_message_line(&self, text: &str) -> String {
+        encode(&protocol::user_message(text))
+    }
+
+    fn allow_line(&self, request_id: &str, input: &Value) -> Option<String> {
+        Some(encode(&protocol::allow_response(request_id, input)))
+    }
+
+    fn deny_line(&self, request_id: &str, message: &str) -> Option<String> {
+        Some(encode(&protocol::deny_response(request_id, message)))
+    }
+
+    fn interrupt_line(&self) -> String {
+        encode(&protocol::interrupt_request(&protocol::new_request_id()))
+    }
+
+    fn list_sessions(&self, cwd: &Path) -> Vec<String> {
+        history::list_sessions(cwd)
+    }
+
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+        history::load_session_history(cwd, session_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_args_include_required_flags_and_optional_resume() {
+        let args = launch_args(None);
+        for flag in [
+            "--print",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+        ] {
+            assert!(args.contains(&flag.to_owned()), "missing {flag}");
+        }
+        assert!(!args.contains(&"--resume".to_owned()));
+
+        let resumed = launch_args(Some("abc-123"));
+        let pos = resumed.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(resumed[pos + 1], "abc-123");
+    }
+}

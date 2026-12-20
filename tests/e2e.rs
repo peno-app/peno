@@ -1,5 +1,6 @@
 //! End-to-end (headless): open folder -> new session -> streaming reply -> permission
-//! approval -> deny -> stop. `tests/fixtures/fake-claude.py` stands in for the Claude Code CLI.
+//! approval -> deny -> stop, plus the Pi provider flow. `tests/fixtures/fake-claude.py`
+//! and `tests/fixtures/fake-pi.py` stand in for the real CLIs.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -12,8 +13,16 @@ use nsh_app_native_agent_ide::App;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+}
+
 fn fake_claude() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-claude.py")
+    fixture("fake-claude.py")
+}
+
+fn fake_pi() -> PathBuf {
+    fixture("fake-pi.py")
 }
 
 fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
@@ -22,8 +31,10 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
     }
     let project = std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
@@ -178,6 +189,128 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     let first = logged.lines().next().unwrap_or("");
     assert!(
         first.contains("--resume") && first.contains("11111111-2222-4333-8444-555555555555"),
+        "resume argv: {first}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+// --- Pi provider -----------------------------------------------------------
+
+static PI_SESSION_ID: &str = "22222222-3333-4444-8555-666666666666";
+
+fn pi_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_PI_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn pi_provider_chats_runs_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("pi");
+    let log = pi_log("pi-log");
+
+    app.wait_for("打开文件夹").unwrap();
+    app.press("打开文件夹").unwrap();
+    app.wait_for("新会话").unwrap();
+
+    // Pick Pi for the new session.
+    app.press("id:provider-pi").unwrap();
+    app.press("+ 新建会话").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("你好，我是 fake pi。").unwrap();
+    app.wait_for("空闲 · $0.001").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(first.contains("\"--mode\", \"rpc\""), "pi argv: {first}");
+    assert!(!first.contains("--session"), "new session must not resume: {first}");
+
+    // Tool call + result render as a card and the follow-up text arrives.
+    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("已创建 note.txt。").unwrap();
+    assert!(
+        app.screen().texts().iter().any(|t| *t == "write"),
+        "tool card: {:?}",
+        app.screen().texts()
+    );
+
+    // Stop a slow turn: Pi receives `abort` and the turn settles as interrupted.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("停止").unwrap();
+    app.press("停止").unwrap();
+    app.wait_for("已停止").unwrap();
+    app.wait_for("发送").unwrap();
+}
+
+#[test]
+fn pi_session_persists_and_resumes_with_session_flag() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-pi-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-pi-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-pi-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_PI_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    // First run: pick Pi, create a session, chat.
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("打开文件夹").unwrap();
+        app.wait_for("新会话").unwrap();
+        app.press("id:provider-pi").unwrap();
+        app.press("+ 新建会话").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake pi。").unwrap();
+        app.wait_for("空闲 · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(PI_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"pi\""), "{state}");
+
+    // Second run: same data dir restores the Pi session; next send uses --session <id>.
+    {
+        let mut app = start(&log2);
+        app.wait_for("会话 22222222").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("你好，我是 fake pi。").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("--session") && first.contains(PI_SESSION_ID),
         "resume argv: {first}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);

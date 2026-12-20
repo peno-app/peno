@@ -1,12 +1,14 @@
-//! Read session history from `~/.claude/projects/<encoded cwd>/<session>.jsonl` and
-//! fold it into an [`Item`] timeline.
+//! Read session history from `~/.claude/projects/<encoded cwd>/<session>.jsonl`
+//! and decode it into provider-neutral [`AgentEvent`]s.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::adapter::ClaudeAdapter;
 use super::protocol::{self, Event};
-use super::reducer::{Item, Reducer, Timeline};
+use crate::agent::events::AgentEvent;
+use crate::agent::reducer::{self, Item, Reducer};
 
 /// Claude Code's cwd encoding: every non-alphanumeric char becomes `-` (`/a/b` -> `-a-b`).
 pub fn encode_project_dir(cwd: &Path) -> String {
@@ -61,11 +63,10 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
     files.into_iter().map(|(_, id)| id).collect()
 }
 
-/// Fold a transcript (JSONL text) into a timeline and keep the reducer's tracking
-/// state (the next live event continues allocating ids after the history).
-pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    let mut reducer = Reducer::new();
-    let mut timeline = Timeline::default();
+/// Decode transcript JSONL into provider-neutral events.
+pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    let mut adapter = ClaudeAdapter::new();
+    let mut events = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -87,22 +88,31 @@ pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
             "user" => {
                 if let Some(text) = user_text_of(&value) {
                     if !text.trim().is_empty() {
-                        timeline.apply(&reducer.user_message(&text));
+                        events.push(AgentEvent::UserMessage { text });
                     }
-                } else if let Event::ToolResult { .. } = protocol::parse_value(&value) {
-                    timeline.apply(&reducer.apply(protocol::parse_value(&value)));
+                } else {
+                    let event = protocol::parse_value(&value);
+                    if matches!(event, Event::ToolResult { .. }) {
+                        events.extend(adapter.parse_event(event));
+                    }
                 }
             }
             "assistant" => {
                 let event = protocol::parse_value(&value);
                 if matches!(event, Event::Assistant { .. }) {
-                    timeline.apply(&reducer.apply(event));
+                    events.extend(adapter.parse_event(event));
                 }
             }
             _ => {}
         }
     }
-    (reducer, timeline.items)
+    events
+}
+
+/// Fold a transcript (JSONL text) into a timeline and keep the reducer's tracking
+/// state (the next live event continues allocating ids after the history).
+pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
+    reducer::replay(transcript_events(text))
 }
 
 /// Fold a transcript (JSONL text) into a timeline.
@@ -130,15 +140,11 @@ fn user_text_of(value: &Value) -> Option<String> {
     }
 }
 
-/// Load a session's history (empty when the file is missing or unreadable).
-pub fn load_session_history(cwd: &Path, session_id: &str) -> (Reducer, Vec<Item>) {
-    let Some(path) = transcript_path(cwd, session_id) else {
-        return (Reducer::new(), Vec::new());
-    };
-    match std::fs::read_to_string(path) {
-        Ok(text) => replay_transcript(&text),
-        Err(_) => (Reducer::new(), Vec::new()),
-    }
+/// Load a session's history; `None` when the file is missing or unreadable.
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+    let path = transcript_path(cwd, session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(replay_transcript(&text))
 }
 
 #[cfg(test)]
