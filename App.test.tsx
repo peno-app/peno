@@ -7,7 +7,6 @@ import { expect, open, test } from "nsh/test";
 test("mounts the workspace shell", async () => {
   const app = await open(".");
   const texts = app.texts();
-  expect(texts).toContain("Native Agent IDE");
   expect(texts).toContain("Workspaces");
   expect(texts).toContain("Open Folder");
 });

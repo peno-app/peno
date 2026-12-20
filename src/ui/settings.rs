@@ -1,6 +1,7 @@
 //! Settings panel: General, Appearance and locally detected agents.
 
 use nsh_base::theme;
+use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::Checked;
@@ -40,11 +41,13 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
             view()
                 .w_full()
                 .flex_none()
-                .h(px(46.0))
-                .px(px(16.0))
+                .h(px(44.0))
+                .pl(move || title_bar().left + px(12.0))
+                .pr(px(16.0))
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
+                .window_drag(true)
                 .border_b_1()
                 .border_b_color(move || theme().border)
                 .child(

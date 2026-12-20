@@ -7,7 +7,7 @@ mod sidebar;
 
 use nsh_base::theme;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
-use nsh_core::element::desktop::{current_window, title_bar};
+use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
@@ -32,7 +32,6 @@ pub fn shell(store: Store) -> impl IntoElement {
         .flex_col()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(titlebar(store))
         .child(
             dynamic(move || {
                 if store.settings_open_signal().get() {
@@ -48,80 +47,6 @@ pub fn shell(store: Store) -> impl IntoElement {
                         .into_element()
                 }
             }),
-        )
-}
-
-fn titlebar(store: Store) -> impl IntoElement {
-    view()
-        .h(px(44.0))
-        .w_full()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0))
-        .window_drag(true)
-        .pl(move || title_bar().left + px(12.0))
-        .pr(move || title_bar().right + px(14.0))
-        .bg(move || theme().background)
-        .border_b_1()
-        .border_b_color(move || theme().border)
-        .child(
-            text("Native Agent IDE")
-                .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(
-            text(move || {
-                store
-                    .active_workspace()
-                    .map(|workspace| workspace.path.get_untracked().to_string())
-                    .unwrap_or_default()
-            })
-            .flex_1()
-            .text_size(px(12.0))
-            .text_color(move || theme().muted_foreground)
-            .truncate(),
-        )
-        .child(
-            view()
-                .test_id("settings-open")
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || tr("Settings", "设置"))
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(move || theme().border)
-                .active(|s| s.opacity(0.7))
-                .cursor_pointer()
-                .on_press(move || store.open_settings())
-                .child(
-                    text(move || tr("Settings", "设置"))
-                        .text_size(px(12.0))
-                        .text_color(move || theme().foreground),
-                ),
-        )
-        .child(
-            text(move || {
-                let mut waiting = 0usize;
-                for workspace in store.workspaces_signal().get() {
-                    for entry in workspace.sessions.get() {
-                        if entry.model.attention.get() {
-                            waiting += 1;
-                        }
-                    }
-                }
-                if waiting > 0 {
-                    format!("● {waiting} {}", tr("waiting for you", "等待你处理"))
-                } else {
-                    String::new()
-                }
-            })
-            .role(AccessibilityRole::Status)
-            .accessibility_live_region(|| LiveRegion::Polite)
-            .text_size(px(12.0))
-            .text_color(move || theme().primary),
         )
 }
 
@@ -189,29 +114,52 @@ fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
         .h_full()
         .min_w(px(0.0))
         .flex_col()
-        .child(session_header(session))
+        .child(session_header(store, session))
         .child(chat::messages(store, session))
         .child(composer::composer(store, session))
 }
 
-fn session_header(session: SessionModel) -> impl IntoElement {
+fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
+    let waiting = computed(move || {
+        let mut count = 0usize;
+        for workspace in store.workspaces_signal().get() {
+            for entry in workspace.sessions.get() {
+                if entry.model.attention.get() {
+                    count += 1;
+                }
+            }
+        }
+        count
+    });
     view()
         .w_full()
+        .h(px(44.0))
         .flex_none()
-        .px(px(24.0))
-        .py(px(10.0))
+        .px(px(22.0))
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .border_b_1()
-        .border_b_color(move || theme().border)
+        .window_drag(true)
         .child(
             text(move || session.meta.with(|meta| meta.title.clone()))
                 .flex_1()
-                .text_size(px(14.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
         )
+        .child(when(move || waiting.get() > 0, move || {
+            text(move || {
+                format!(
+                    "● {} {}",
+                    waiting.get(),
+                    tr("waiting for you", "等待你处理")
+                )
+            })
+            .role(AccessibilityRole::Status)
+            .accessibility_live_region(|| LiveRegion::Polite)
+            .text_size(px(11.5))
+            .text_color(move || theme().primary)
+        }))
         .child(
             text(move || session.meta.with(|meta| meta.provider.display_name().to_owned()))
                 .text_size(px(12.0))
