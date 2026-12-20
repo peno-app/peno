@@ -28,7 +28,9 @@ composer without starting a turn; attached text/file paths are added to the prom
 sent as image blocks where the provider protocol supports them. The composer's bottom status strip
 shows the workspace Git branch (or detached commit) on the left — click to copy — and current
 context usage as a ring plus percentage on the right when the provider reports a token count and
-context window. The Settings panel (title bar "Settings") probes the local machine for installed
+context window, next to a token generation speed chip (live estimate while streaming, last turn's
+output tokens per second at rest) whose tooltip summarizes per-session token totals, cached tokens,
+average/peak speed and cost; each finished turn's footer also shows its output token count and speed. The Settings panel (title bar "Settings") probes the local machine for installed
 agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent

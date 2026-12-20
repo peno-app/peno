@@ -1206,6 +1206,34 @@ fn composer_shows_git_branch_and_context_usage() {
 }
 
 #[test]
+fn token_speed_is_shown_for_completed_turns() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("token-speed");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| t.contains("tok/s")),
+        "token speed chip or turn footer: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("500 out")),
+        "turn output token count: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| *t == "2000 tok/s"),
+        "speed chip: {texts:?}"
+    );
+}
+
+#[test]
 fn composer_local_slash_commands_and_model_menu() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("slash-local");

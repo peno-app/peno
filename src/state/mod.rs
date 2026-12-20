@@ -16,6 +16,7 @@ pub use git::GitCheckout;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use nsh_core::element::desktop::window_state;
 use nsh_core::file_dialog::OpenDialog;
@@ -26,6 +27,7 @@ use serde_json::Value;
 use crate::agent::detect;
 use crate::agent::events::{
     AgentEvent, InputAttachment, MessageAttachment, ModelInfo, PermissionOption, SlashCommand,
+    TurnFinished,
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
@@ -58,6 +60,61 @@ impl AgentStatus {
     pub fn selectable(&self) -> bool {
         self.installed && self.enabled
     }
+}
+
+/// Token speed and usage statistics for one session (resets when the app restarts).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionStats {
+    pub turns: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    /// Active generation time across completed turns, in milliseconds
+    /// (pauses for tools and approvals are left out).
+    pub generation_ms: u64,
+    pub last_output_tokens: Option<u64>,
+    pub last_generation_ms: Option<u64>,
+    pub last_speed_tps: Option<f64>,
+    pub peak_speed_tps: Option<f64>,
+    /// Current turn while streaming: estimated output tokens so far.
+    pub live_output_tokens: Option<u64>,
+    /// Current turn while streaming: active generation time so far.
+    pub live_active_ms: Option<u64>,
+    /// Current turn while streaming: estimated output speed.
+    pub live_speed_tps: Option<f64>,
+}
+
+impl SessionStats {
+    /// Average generation speed across completed turns (output tokens per second).
+    pub fn average_speed_tps(&self) -> Option<f64> {
+        (self.generation_ms > 0 && self.output_tokens > 0).then(|| {
+            self.output_tokens as f64 / (self.generation_ms as f64 / 1000.0)
+        })
+    }
+
+    /// All tokens billed/tracked for the session (input, output, cache).
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_creation_tokens)
+    }
+}
+
+/// Live timing of the turn being streamed.
+#[derive(Debug, Default)]
+pub(crate) struct TurnMetrics {
+    last_delta_at: Option<Instant>,
+    active_ms: f64,
+    streamed_chars: u64,
+}
+
+/// Metrics computed when a turn finishes.
+struct FinishedTurnMetrics {
+    output_tokens: u64,
+    generation_ms: u64,
+    speed_tps: Option<f64>,
 }
 
 /// Session-level metadata (read by the sidebar, header and composer).
@@ -153,6 +210,8 @@ pub struct SessionModel {
     pub draft: Signal<ComposerDraft>,
     /// Slash commands advertised by the provider.
     pub slash_commands: Signal<Vec<SlashCommand>>,
+    /// Token speed and usage statistics for this session.
+    pub stats: Signal<SessionStats>,
 }
 
 impl PartialEq for SessionModel {
@@ -215,6 +274,10 @@ pub(crate) struct SessionRuntime {
     pub current_turn_id: Option<String>,
     /// Whether the ACP session handshake completed for this process.
     pub session_ready: bool,
+    /// Streaming timing of the turn in progress.
+    turn_metrics: TurnMetrics,
+    /// When the current turn was sent (fallback for providers without deltas).
+    turn_started_at: Option<Instant>,
 }
 
 pub(crate) struct StoreInner {
@@ -862,6 +925,7 @@ impl Store {
             models_loaded: signal(false),
             draft: signal(ComposerDraft::default()),
             slash_commands: signal(Vec::new()),
+            stats: signal(SessionStats::default()),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -883,6 +947,8 @@ impl Store {
                     pending_texts: Vec::new(),
                     current_turn_id: None,
                     session_ready: false,
+                    turn_metrics: TurnMetrics::default(),
+                    turn_started_at: None,
                 },
             );
         });
@@ -1267,6 +1333,17 @@ impl Store {
             true
         });
         if sent {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&session_id) {
+                    rt.turn_metrics = TurnMetrics::default();
+                    rt.turn_started_at = Some(Instant::now());
+                }
+            });
+            model.stats.update(|stats| {
+                stats.live_output_tokens = None;
+                stats.live_active_ms = None;
+                stats.live_speed_tps = None;
+            });
             model.meta.update(|m| {
                 m.status = SessionStatus::Running;
                 m.started = true;
@@ -1429,6 +1506,7 @@ impl Store {
             self.apply_changes(model, changes);
         }
         model.permission.set(None);
+        self.clear_live_speed(session_id, model);
     }
 
     /// The user made a choice for a permission request.
@@ -1625,6 +1703,7 @@ impl Store {
                     NoticeTone::Error,
                 );
                 model.meta.update(|m| m.status = SessionStatus::Idle);
+                self.clear_live_speed(session_id, model);
                 true
             }
             RuntimeEvent::Exited(code) => {
@@ -1657,6 +1736,7 @@ impl Store {
                     self.push_notice(session_id, model, text, NoticeTone::Warning);
                 }
                 model.meta.update(|m| m.status = SessionStatus::Idle);
+                self.clear_live_speed(session_id, model);
                 true
             }
         }
@@ -1781,8 +1861,23 @@ impl Store {
             );
             return true;
         }
+        match &event {
+            AgentEvent::TextDelta { text, .. } | AgentEvent::ThinkingDelta { text, .. } => {
+                let chars = text.chars().count() as u64;
+                self.record_stream_chunk(session_id, model, chars, true);
+            }
+            AgentEvent::TextComplete { text, .. } | AgentEvent::ThinkingComplete { text, .. } => {
+                let chars = text.chars().count() as u64;
+                self.record_stream_chunk(session_id, model, chars, false);
+            }
+            _ => {}
+        }
         let turn = match &event {
             AgentEvent::TurnFinished(finished) => Some(finished.clone()),
+            _ => None,
+        };
+        let finished_metrics = match &event {
+            AgentEvent::TurnFinished(finished) => self.take_finished_metrics(session_id, finished),
             _ => None,
         };
         let started_turn = match &event {
@@ -1898,6 +1993,54 @@ impl Store {
             let cost = finished.total_cost_usd;
             let context_tokens = finished.usage.context_tokens();
             let context_window = self.resolve_context_window(model, finished.context_window);
+            if let Some(metrics) = finished_metrics.as_ref() {
+                if let Some(slot) = model
+                    .items
+                    .with_untracked(|items| items.last().copied())
+                {
+                    if matches!(slot.data.get_untracked(), ItemData::TurnResult(_)) {
+                        slot.data.update(|data| {
+                            if let ItemData::TurnResult(summary) = data {
+                                if metrics.output_tokens > 0 {
+                                    summary.output_tokens = Some(metrics.output_tokens);
+                                }
+                                summary.speed_tps = metrics.speed_tps;
+                            }
+                        });
+                    }
+                }
+                model.stats.update(|stats| {
+                    stats.turns = stats.turns.saturating_add(1);
+                    stats.input_tokens = stats
+                        .input_tokens
+                        .saturating_add(finished.usage.input_tokens);
+                    stats.output_tokens = stats
+                        .output_tokens
+                        .saturating_add(metrics.output_tokens);
+                    stats.cache_read_tokens = stats
+                        .cache_read_tokens
+                        .saturating_add(finished.usage.cache_read_input_tokens);
+                    stats.cache_creation_tokens = stats
+                        .cache_creation_tokens
+                        .saturating_add(finished.usage.cache_creation_input_tokens);
+                    stats.generation_ms = stats
+                        .generation_ms
+                        .saturating_add(metrics.generation_ms);
+                    stats.last_output_tokens = Some(metrics.output_tokens);
+                    stats.last_generation_ms = Some(metrics.generation_ms);
+                    stats.last_speed_tps = metrics.speed_tps;
+                    if let Some(speed) = metrics.speed_tps {
+                        stats.peak_speed_tps = Some(
+                            stats
+                                .peak_speed_tps
+                                .map_or(speed, |peak| peak.max(speed)),
+                        );
+                    }
+                    stats.live_output_tokens = None;
+                    stats.live_active_ms = None;
+                    stats.live_speed_tps = None;
+                });
+            }
             self.inner.with(|i| {
                 if let Some(rt) = i.runtime.get_mut(&session_id) {
                     rt.current_turn_id = None;
@@ -2062,6 +2205,101 @@ impl Store {
     }
 
     // --- Helpers ----------------------------------------------------------
+
+    /// Record streamed output text for the live token-speed estimate.
+    fn record_stream_chunk(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+        chars: u64,
+        delta: bool,
+    ) {
+        if chars == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let live = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&session_id)?;
+            if !delta && rt.turn_metrics.streamed_chars > 0 {
+                return None;
+            }
+            let metrics = &mut rt.turn_metrics;
+            if let Some(last) = metrics.last_delta_at {
+                let gap_ms = now.duration_since(last).as_secs_f64() * 1000.0;
+                if gap_ms <= 1500.0 {
+                    metrics.active_ms += gap_ms;
+                }
+            }
+            metrics.last_delta_at = Some(now);
+            metrics.streamed_chars = metrics.streamed_chars.saturating_add(chars);
+            let tokens = ((metrics.streamed_chars as f64) / 4.0).max(1.0);
+            let tps = (metrics.active_ms >= 50.0)
+                .then(|| tokens / (metrics.active_ms / 1000.0));
+            Some((
+                tokens.round() as u64,
+                metrics.active_ms.round() as u64,
+                tps,
+            ))
+        });
+        if let Some((tokens, active_ms, tps)) = live {
+            model.stats.update(|stats| {
+                stats.live_output_tokens = Some(tokens);
+                stats.live_active_ms = Some(active_ms);
+                stats.live_speed_tps = tps;
+            });
+        }
+    }
+
+    /// Turn the streamed metrics of a finishing turn into token speed.
+    fn take_finished_metrics(
+        &self,
+        session_id: SessionId,
+        finished: &TurnFinished,
+    ) -> Option<FinishedTurnMetrics> {
+        let (metrics, started_at) = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&session_id)?;
+            let metrics = std::mem::take(&mut rt.turn_metrics);
+            let started_at = rt.turn_started_at.take();
+            Some((metrics, started_at))
+        })?;
+        let estimated = ((metrics.streamed_chars as f64) / 4.0).ceil() as u64;
+        let output_tokens = if finished.usage.output_tokens > 0 {
+            finished.usage.output_tokens
+        } else {
+            estimated
+        };
+        let fallback_ms = finished
+            .duration_ms
+            .or_else(|| started_at.map(|started| started.elapsed().as_millis() as u64))
+            .unwrap_or(0);
+        let generation_ms = if metrics.active_ms >= 50.0 {
+            metrics.active_ms.round() as u64
+        } else {
+            fallback_ms
+        };
+        let speed_tps = (generation_ms > 0 && output_tokens > 0).then(|| {
+            output_tokens as f64 / (generation_ms as f64 / 1000.0)
+        });
+        Some(FinishedTurnMetrics {
+            output_tokens,
+            generation_ms,
+            speed_tps,
+        })
+    }
+
+    fn clear_live_speed(&self, session_id: SessionId, model: SessionModel) {
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&session_id) {
+                rt.turn_metrics = TurnMetrics::default();
+                rt.turn_started_at = None;
+            }
+        });
+        model.stats.update(|stats| {
+            stats.live_output_tokens = None;
+            stats.live_active_ms = None;
+            stats.live_speed_tps = None;
+        });
+    }
 
     fn session_model(&self, id: SessionId) -> Option<SessionModel> {
         self.inner.with(|i| i.runtime.get(&id).map(|rt| rt.model))
@@ -2305,4 +2543,29 @@ pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
     }
     let text = serde_json::to_string(input).unwrap_or_default();
     truncate_chars(&text, 160)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_stats_average_speed_and_total_tokens() {
+        let stats = SessionStats {
+            turns: 2,
+            input_tokens: 1_000,
+            output_tokens: 300,
+            cache_read_tokens: 200,
+            cache_creation_tokens: 50,
+            generation_ms: 3_000,
+            last_output_tokens: Some(150),
+            last_generation_ms: Some(1_500),
+            last_speed_tps: Some(100.0),
+            peak_speed_tps: Some(120.0),
+            ..Default::default()
+        };
+        assert_eq!(stats.total_tokens(), 1_550);
+        assert!((stats.average_speed_tps().unwrap() - 100.0).abs() < 1e-9);
+        assert_eq!(SessionStats::default().average_speed_tps(), None);
+    }
 }

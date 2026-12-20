@@ -57,6 +57,11 @@ pub struct TurnSummary {
     pub cost_usd: Option<f64>,
     pub duration_ms: Option<u64>,
     pub num_turns: Option<u64>,
+    /// Output tokens produced in this turn (provider usage, or an estimate
+    /// from the streamed text when the provider reports none).
+    pub output_tokens: Option<u64>,
+    /// Generation speed of this turn in output tokens per second.
+    pub speed_tps: Option<f64>,
     /// One-line note for the user (interrupted, error, ...).
     pub note: Option<String>,
 }
@@ -564,6 +569,9 @@ impl Reducer {
                 cost_usd: result.total_cost_usd,
                 duration_ms: result.duration_ms,
                 num_turns: result.num_turns,
+                output_tokens: (result.usage.output_tokens > 0)
+                    .then_some(result.usage.output_tokens),
+                speed_tps: None,
                 note,
             },
         }));

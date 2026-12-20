@@ -9,6 +9,7 @@ use nsh_core::LiveRegion;
 
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::tr;
+use crate::ui::format_speed;
 use crate::state::{ItemData, ItemSlot, SessionModel, Store};
 
 pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
@@ -777,6 +778,14 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
     }
     if let Some(cost) = summary.cost_usd {
         parts.push(format!("${cost:.3}"));
+    }
+    if let Some(tokens) = summary.output_tokens {
+        if tokens > 0 {
+            parts.push(format!("{tokens} {}", tr("out", "输出")));
+        }
+    }
+    if let Some(speed) = summary.speed_tps {
+        parts.push(format_speed(speed));
     }
     if parts.is_empty() {
         String::new()

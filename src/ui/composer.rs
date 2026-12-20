@@ -20,10 +20,10 @@ use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::{
-    GitCheckout, PermissionDecision, PendingPermission, SessionMeta, SessionModel, SessionStatus,
-    Store,
+    GitCheckout, PermissionDecision, PendingPermission, SessionMeta, SessionModel, SessionStats,
+    SessionStatus, Store,
 };
-use crate::ui::{ghost_button, primary_button};
+use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Menu {
@@ -941,7 +941,166 @@ fn status_strip(
         .justify_between()
         .gap(px(10.0))
         .child(git_chip(git))
-        .child(context_chip(session))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(speed_chip(session))
+                .child(context_chip(session)),
+        )
+}
+
+/// Token generation speed from the session statistics.
+fn speed_chip(session: SessionModel) -> impl IntoElement {
+    let stats = session.stats;
+    let meta = session.meta;
+    when(
+        move || {
+            let snapshot = stats.get();
+            snapshot.live_speed_tps.is_some() || snapshot.last_speed_tps.is_some()
+        },
+        move || {
+            let live = move || stats.with(|snapshot| snapshot.live_speed_tps.is_some());
+            view()
+                .test_id("composer-token-speed")
+                .accessible(true)
+                .role(AccessibilityRole::Status)
+                .label(move || token_speed_tooltip(&meta.get(), &stats.get()))
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .text_color(move || {
+                    if live() {
+                        theme().primary
+                    } else {
+                        theme().muted_foreground
+                    }
+                })
+                .tooltip(tooltip().child(
+                    view()
+                        .px(px(9.0))
+                        .py(px(6.0))
+                        .rounded(px(7.0))
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .bg(move || theme().card)
+                        .child(
+                            text(move || token_speed_tooltip(&meta.get(), &stats.get()))
+                                .text_size(px(11.0))
+                                .text_color(move || theme().foreground),
+                        ),
+                ))
+                .child(
+                    text(move || {
+                        let snapshot = stats.get();
+                        if let Some(tps) = snapshot.live_speed_tps {
+                            format!("~{}", format_speed(tps))
+                        } else if let Some(tps) = snapshot.last_speed_tps {
+                            format_speed(tps)
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .text_size(px(11.0))
+                    .text_color(move || {
+                        if live() {
+                            theme().primary
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+                )
+        },
+    )
+}
+
+fn token_speed_tooltip(meta: &SessionMeta, stats: &SessionStats) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(tps) = stats.live_speed_tps {
+        let tokens = stats.live_output_tokens.unwrap_or(0);
+        lines.push(format!(
+            "{}: ~{} · ~{} {}",
+            tr("Generating", "生成中"),
+            format_speed(tps),
+            format_tokens(tokens),
+            tr("tokens (estimated)", "tokens（估算）")
+        ));
+    } else if let Some(tps) = stats.last_speed_tps {
+        let mut parts = vec![format_speed(tps)];
+        if let Some(tokens) = stats.last_output_tokens {
+            parts.push(format!(
+                "{} {}",
+                tokens,
+                tr("output tokens", "输出 tokens")
+            ));
+        }
+        if let Some(ms) = stats.last_generation_ms {
+            parts.push(format!("{:.1}s", ms as f64 / 1000.0));
+        }
+        lines.push(format!(
+            "{}: {}",
+            tr("Last turn", "上一轮"),
+            parts.join(" · ")
+        ));
+    }
+    if let Some(avg) = stats.average_speed_tps() {
+        lines.push(format!(
+            "{}: {} · {} {}",
+            tr("Average", "平均速度"),
+            format_speed(avg),
+            stats.turns,
+            tr("turns", "轮")
+        ));
+    }
+    if stats.total_tokens() > 0 {
+        let mut detail = Vec::new();
+        if stats.input_tokens > 0 {
+            detail.push(format!(
+                "{} {}",
+                format_tokens(stats.input_tokens),
+                tr("in", "输入")
+            ));
+        }
+        if stats.output_tokens > 0 {
+            detail.push(format!(
+                "{} {}",
+                format_tokens(stats.output_tokens),
+                tr("out", "输出")
+            ));
+        }
+        let cached = stats.cache_read_tokens + stats.cache_creation_tokens;
+        if cached > 0 {
+            detail.push(format!(
+                "{} {}",
+                format_tokens(cached),
+                tr("cached", "缓存")
+            ));
+        }
+        let mut session = format!(
+            "{} {}",
+            format_tokens(stats.total_tokens()),
+            tr("total tokens", "总 tokens")
+        );
+        if !detail.is_empty() {
+            session.push_str(&format!(" ({})", detail.join(" · ")));
+        }
+        lines.push(format!("{}: {}", tr("Session", "本会话"), session));
+    }
+    if let Some(peak) = stats.peak_speed_tps {
+        lines.push(format!("{}: {}", tr("Peak", "峰值"), format_speed(peak)));
+    }
+    if let Some(cost) = meta.cost_usd {
+        lines.push(format!("{}: ${:.3}", tr("Cost", "费用"), cost));
+    }
+    if lines.is_empty() {
+        lines.push(tr(
+            "No token speed data yet — send a message to see it.",
+            "暂无 token 速度数据——发送消息后即可查看。",
+        ));
+    }
+    lines.join("\n")
 }
 
 /// Bottom-left Git branch / detached commit chip. Copies the branch name on
@@ -1147,16 +1306,6 @@ fn context_tooltip(meta: &SessionMeta) -> String {
             "No context data yet — send a message to see it",
             "暂无上下文数据——发送消息后即可查看",
         ),
-    }
-}
-
-fn format_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}K", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
     }
 }
 
