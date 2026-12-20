@@ -1,6 +1,8 @@
 //! Message timeline: virtualized list + rendering for each item kind.
 
-use nsh_base::text_view::MarkdownOptions;
+use std::time::Duration;
+
+use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction, TextViewLinks};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
@@ -10,27 +12,93 @@ use crate::state::{ItemData, ItemSlot, SessionModel, Store};
 
 pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
     let items = session.items;
-    list(
-        move || items.with(Vec::len),
-        move |at| {
-            view()
-                .w_full()
-                .px(px(24.0))
-                .py(px(6.0))
-                .child(dynamic(move || {
-                    let index = at.index();
-                    match items.with_untracked(|list| list.get(index).copied()) {
-                        Some(slot) => item_view(slot).into_element(),
-                        None => view().into_element(),
-                    }
-                }))
-        },
-    )
-    .estimated_item_size(px(56.0))
-    .follow_end(px(120.0))
-    .flex_1()
-    .w_full()
-    .px(px(16.0))
+    let scroll_ref = element_ref();
+    let at_end = signal(true);
+    const FOLLOW_THRESHOLD: f32 = 120.0;
+    view()
+        .flex_1()
+        .w_full()
+        .relative()
+        .flex_col()
+        .child(
+            list(
+                move || items.with(Vec::len),
+                move |at| {
+                    view()
+                        .w_full()
+                        .px(px(24.0))
+                        .py(px(6.0))
+                        .child(dynamic(move || {
+                            let index = at.index();
+                            match items.with_untracked(|list| list.get(index).copied()) {
+                                Some(slot) => item_view(slot).into_element(),
+                                None => view().into_element(),
+                            }
+                        }))
+                },
+            )
+            .estimated_item_size(px(56.0))
+            .follow_end(px(FOLLOW_THRESHOLD))
+            .follow_end_animated(true)
+            .element_ref(&scroll_ref)
+            .on_scroll(move |event: &ScrollEvent| {
+                let distance =
+                    event.content_size.height.0 - (event.offset.y.0 + event.size.height.0);
+                at_end.set(distance <= FOLLOW_THRESHOLD);
+            })
+            .empty(
+                view().w_full().pt(px(96.0)).flex_col().items_center().child(
+                    text("Send a message below to start the conversation.")
+                        .text_size(px(13.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+            )
+            .flex_1()
+            .w_full()
+            .px(px(16.0)),
+        )
+        .child(when(
+            move || !at_end.get(),
+            move || {
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .justify_center()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(
+                        view()
+                            .accessible(true)
+                            .role(AccessibilityRole::Button)
+                            .label("Jump to latest message")
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(16.0))
+                            .border_1()
+                            .border_color(move || theme().border)
+                            .bg(move || theme().card)
+                            .shadow_sm()
+                            .cursor_pointer()
+                            .active(|s| s.opacity(0.7))
+                            .on_press(move || scroll_ref.scroll_to_end(true))
+                            .child(
+                                text("↓")
+                                    .text_size(px(12.0))
+                                    .text_color(move || theme().primary),
+                            )
+                            .child(
+                                text("Jump to latest")
+                                    .text_size(px(12.0))
+                                    .text_color(move || theme().card_foreground),
+                            ),
+                    )
+            },
+        ))
 }
 
 fn markdown_options() -> MarkdownOptions {
@@ -150,24 +218,161 @@ fn user_attachment_view(attachment: crate::agent::events::MessageAttachment) -> 
         .into_element()
 }
 
+/// A small caret pulsing at the end of a streaming reply.
+fn streaming_caret_spec() -> MotionSpec {
+    MotionSpec::new(
+        KeyframeTiming::new(1000.0)
+            .easing(Easing::EaseInOut)
+            .infinite(),
+    )
+    .values(MotionChannel::Opacity, [1.0, 0.25, 1.0])
+}
+
+fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> impl IntoElement {
+    let base = nsh_base::text_view()
+        .w_full()
+        .markdown(move || {
+            Some(SharedString::from(data.with(|item| match item {
+                ItemData::Assistant { text, .. } => text.clone(),
+                _ => String::new(),
+            })))
+        })
+        .options(markdown_options())
+        .selectable(true)
+        .links(TextViewLinks::Open)
+        .code_block_actions(vec![TextViewCodeAction::new("copy")]);
+    if streaming {
+        // Attach the caret only while streaming.
+        base.streaming_caret(
+            view()
+                .h(px(16.0))
+                .w(px(2.0))
+                .rounded(px(1.0))
+                .bg(move || theme().primary)
+                .bind_motion(&caret),
+        )
+    } else {
+        base
+    }
+}
+
 fn assistant_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
+    let streaming = computed(move || {
+        matches!(
+            data.get(),
+            ItemData::Assistant {
+                streaming: true,
+                ..
+            }
+        )
+    });
+    let caret = motion();
+    effect(move || {
+        if streaming.get() && !reduce_motion() {
+            caret.entering(streaming_caret_spec());
+        } else {
+            caret.reset();
+        }
+    });
     view()
+        .group()
         .w_full()
         .py(px(2.0))
+        .flex_col()
         .items_start()
         .child(
-            nsh_base::text_view()
-                .w_full()
-                .markdown(move || {
-                    Some(SharedString::from(data.with(|item| match item {
+            when(
+                move || streaming.get(),
+                move || assistant_text(data, true, caret),
+            )
+            .otherwise(move || assistant_text(data, false, caret)),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .mt(px(2.0))
+                .opacity(0.0)
+                .group_hover(|s| s.opacity(1.0))
+                .group_focus_within(|s| s.opacity(1.0))
+                .transition_opacity()
+                .duration(150.0)
+                .child(copy_action("Copy reply", move || {
+                    data.with(|item| match item {
                         ItemData::Assistant { text, .. } => text.clone(),
                         _ => String::new(),
-                    })))
-                })
-                .options(markdown_options())
-                .selectable(true),
+                    })
+                })),
         )
+}
+
+/// A small hover/ghost button that copies `text` and confirms with
+/// "Copied" for a moment.
+fn copy_action(label: &'static str, content: impl Fn() -> String + 'static) -> impl IntoElement {
+    let copied = signal(false);
+    let generation = signal(0u32);
+    view()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(move || {
+            if copied.get() {
+                format!("{label} — copied")
+            } else {
+                label.to_owned()
+            }
+        })
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(move || theme().muted))
+        .active(|s| s.opacity(0.6))
+        .transition_colors()
+        .on_press(move || {
+            let value = content();
+            if value.is_empty() {
+                return;
+            }
+            let _ = set_clipboard_text(value);
+            copied.set(true);
+            let next = generation.get_untracked().wrapping_add(1);
+            generation.set(next);
+            let _ = set_timeout(Duration::from_millis(1400), move || {
+                if generation.get_untracked() == next {
+                    copied.set(false);
+                }
+            });
+        })
+        .child(
+            text(move || if copied.get() { "Copied" } else { "Copy" })
+                .text_size(px(11.0))
+                .text_color(move || {
+                    if copied.get() {
+                        theme().primary
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
+}
+
+/// A chevron that turns down when `open` and returns when closed.
+fn disclosure_chevron(open: Signal<bool>) -> impl IntoElement {
+    let angle = animated_value(0.0);
+    effect(move || {
+        let target = if open.get() { 90.0 } else { 0.0 };
+        if reduce_motion() {
+            angle.set(target);
+        } else {
+            let _ = angle.timing(target, 140.0, Easing::EaseOut);
+        }
+    });
+    text("▸")
+        .text_size(px(11.0))
+        .text_color(move || theme().muted_foreground)
+        .bind_rotate(&angle)
 }
 
 /// One dot of the three-dot thinking wave: fades down and back up on a
@@ -206,7 +411,7 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
     let dots = [motion(), motion(), motion()];
     let body = motion();
     effect(move || {
-        if streaming.get() {
+        if streaming.get() && !reduce_motion() {
             for (index, dot) in dots.iter().enumerate() {
                 dot.entering(thinking_dot_spec(index));
             }
@@ -239,11 +444,7 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                 .cursor_pointer()
                 .active(|s| s.opacity(0.6))
                 .on_press(move || open.update(|v| *v = !*v))
-                .child(
-                    text(move || if open.get() { "▾" } else { "▸" })
-                        .text_size(px(11.0))
-                        .text_color(move || theme().muted_foreground),
-                )
+                .child(disclosure_chevron(open))
                 .child(
                     text(move || {
                         if streaming.get() {
@@ -294,9 +495,44 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
         ))
 }
 
+fn tool_status_glyph(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Running => "◐",
+        ToolStatus::AwaitingPermission => "!",
+        ToolStatus::Denied => "⊘",
+        ToolStatus::Done => "✓",
+        ToolStatus::Failed => "✕",
+    }
+}
+
+fn tool_glyph_color(status: ToolStatus) -> AdaptiveColor {
+    match status {
+        ToolStatus::Running => theme().primary,
+        ToolStatus::AwaitingPermission => theme().destructive,
+        ToolStatus::Denied => theme().muted_foreground,
+        ToolStatus::Done => theme().primary,
+        ToolStatus::Failed => theme().destructive,
+    }
+}
+
 fn tool_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
+    let running = computed(move || {
+        matches!(
+            data.get(),
+            ItemData::Tool(tool) if tool.status == ToolStatus::Running
+        )
+    });
+    let spin = motion();
+    let body = motion();
+    effect(move || {
+        if running.get() {
+            spin.play(MotionPreset::Spin);
+        } else {
+            spin.reset();
+        }
+    });
     view()
         .w_full()
         .py(px(3.0))
@@ -334,11 +570,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                         .cursor_pointer()
                         .active(|s| s.opacity(0.7))
                         .on_press(move || open.update(|v| *v = !*v))
-                        .child(
-                            text(move || if open.get() { "▾" } else { "▸" })
-                                .text_size(px(11.0))
-                                .text_color(move || theme().muted_foreground),
-                        )
+                        .child(disclosure_chevron(open))
                         .child(
                             text(move || match data.get() {
                                 ItemData::Tool(tool) => tool.name,
@@ -359,25 +591,51 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                             .truncate(),
                         )
                         .child(
-                            text(move || match data.get() {
-                                ItemData::Tool(tool) => tool_status_label(tool.status).to_owned(),
-                                _ => String::new(),
-                            })
-                            .text_size(px(12.0))
-                            .text_color(move || match data.get() {
-                                ItemData::Tool(tool) => tool_status_color(tool.status),
-                                _ => theme().muted_foreground,
-                            }),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(
+                                    view().bind_motion(&spin).child(
+                                        text(move || match data.get() {
+                                            ItemData::Tool(tool) => {
+                                                tool_status_glyph(tool.status).to_owned()
+                                            }
+                                            _ => String::new(),
+                                        })
+                                        .text_size(px(12.0))
+                                        .text_color(move || match data.get() {
+                                            ItemData::Tool(tool) => tool_glyph_color(tool.status),
+                                            _ => theme().muted_foreground,
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    text(move || match data.get() {
+                                        ItemData::Tool(tool) => {
+                                            tool_status_label(tool.status).to_owned()
+                                        }
+                                        _ => String::new(),
+                                    })
+                                    .text_size(px(12.0))
+                                    .text_color(move || match data.get() {
+                                        ItemData::Tool(tool) => tool_status_color(tool.status),
+                                        _ => theme().muted_foreground,
+                                    }),
+                                ),
                         ),
                 )
                 .child(when(
                     move || open.get(),
                     move || {
+                        body.entering(thinking_body_spec());
                         view()
                             .w_full()
                             .px(px(12.0))
                             .pb(px(10.0))
+                            .flex_col()
                             .gap(px(6.0))
+                            .bind_motion(&body)
                             .child(
                                 text(move || match data.get() {
                                     ItemData::Tool(tool) => {
@@ -395,24 +653,41 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                     _ => false,
                                 },
                                 move || {
-                                    view().w_full().child(
-                                        text(move || match data.get() {
-                                            ItemData::Tool(tool) => tool
-                                                .result
-                                                .as_deref()
-                                                .map(|r| clip_text(r, 4000))
-                                                .unwrap_or_default(),
-                                            _ => String::new(),
-                                        })
-                                        .text_size(px(12.0))
-                                        .text_color(move || match data.get() {
-                                            ItemData::Tool(tool) if tool.is_error => {
-                                                theme().destructive
-                                            }
-                                            _ => theme().foreground,
-                                        })
-                                        .select_text(),
-                                    )
+                                    view()
+                                        .w_full()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            text(move || match data.get() {
+                                                ItemData::Tool(tool) => tool
+                                                    .result
+                                                    .as_deref()
+                                                    .map(|r| clip_text(r, 4000))
+                                                    .unwrap_or_default(),
+                                                _ => String::new(),
+                                            })
+                                            .text_size(px(12.0))
+                                            .text_color(move || match data.get() {
+                                                ItemData::Tool(tool) if tool.is_error => {
+                                                    theme().destructive
+                                                }
+                                                _ => theme().foreground,
+                                            })
+                                            .select_text(),
+                                        )
+                                        .child(
+                                            view().w_full().flex_row().justify_end().child(
+                                                copy_action("Copy tool output", move || {
+                                                    data.with(|item| match item {
+                                                        ItemData::Tool(tool) => tool
+                                                            .result
+                                                            .clone()
+                                                            .unwrap_or_default(),
+                                                        _ => String::new(),
+                                                    })
+                                                }),
+                                            ),
+                                        )
                                 },
                             ))
                     },
