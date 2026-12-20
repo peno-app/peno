@@ -36,20 +36,17 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
         .h_full()
         .min_w(px(0.0))
         .flex_col()
-        .bg(move || theme().background)
         .child(
             view()
                 .w_full()
                 .flex_none()
-                .h(px(44.0))
-                .pl(move || title_bar().left + px(12.0))
-                .pr(px(16.0))
+                .h(px(48.0))
+                .pl(move || title_bar().left + px(14.0))
+                .pr(px(20.0))
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .window_drag(true)
-                .border_b_1()
-                .border_b_color(move || theme().border)
                 .child(
                     view()
                         .test_id("settings-close")
@@ -58,23 +55,23 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                         .label(move || tr("Back", "返回"))
                         .flex_row()
                         .items_center()
-                        .gap(px(5.0))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .hover(|s| s.bg(move || theme().muted))
+                        .gap(px(6.0))
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(10.0))
+                        .hover(|s| s.bg(move || theme().muted.opacity(0.7)))
                         .transition_colors()
                         .active(|s| s.opacity(0.7))
                         .cursor_pointer()
                         .on_press(move || store.close_settings())
                         .child(
                             text("←")
-                                .text_size(px(13.0))
+                                .text_size(px(14.0))
                                 .text_color(move || theme().muted_foreground),
                         )
                         .child(
                             text(move || tr("Back", "返回"))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         ),
                 )
@@ -82,7 +79,7 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                     text(move || tr("Settings", "设置"))
                         .role(AccessibilityRole::Header)
                         .accessibility_level(1)
-                        .text_size(px(14.0))
+                        .text_size(px(15.5))
                         .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
@@ -98,11 +95,11 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                     scroll().flex_1().w_full().child(
                         view()
                             .w_full()
-                            .max_w(px(760.0))
-                            .px(px(32.0))
-                            .py(px(26.0))
+                            .max_w(px(820.0))
+                            .px(px(36.0))
+                            .py(px(30.0))
                             .flex_col()
-                            .gap(px(18.0))
+                            .gap(px(22.0))
                             .child(when(
                                 move || tab.get() == SettingsTab::General,
                                 move || general_tab(store),
@@ -122,15 +119,19 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
 
 fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
     view()
-        .w(px(190.0))
+        .w(px(214.0))
         .flex_none()
         .h_full()
-        .px(px(10.0))
-        .py(px(14.0))
+        .px(px(12.0))
+        .py(px(16.0))
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(4.0))
+        .glass_effect(nsh_core::GlassEffect::Regular)
+        .backdrop_blur(px(28.0))
+        .backdrop_saturate(1.6)
+        .bg(move || theme().sidebar.opacity(0.62))
         .border_r_1()
-        .border_r_color(move || theme().border)
+        .border_r_color(move || theme().border.opacity(0.45))
         .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
         .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
         .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
@@ -157,18 +158,26 @@ fn nav_item(
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(9.0))
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(7.0))
-        .bg(move || {
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(9.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(move || {
             if selected() {
-                theme().secondary
+                theme().border.opacity(0.45)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(|s| s.bg(move || theme().muted))
+        .bg(move || {
+            if selected() {
+                theme().background.opacity(0.82)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().muted.opacity(0.6)))
         .transition_colors()
         .cursor_pointer()
         .active(|s| s.opacity(0.6))
@@ -186,7 +195,7 @@ fn nav_item(
         )
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if selected() {
@@ -207,18 +216,18 @@ fn section_header(
     view()
         .w_full()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .child(
             text(move || tr(title_en, title_zh))
                 .role(AccessibilityRole::Header)
                 .accessibility_level(2)
-                .text_size(px(17.0))
+                .text_size(px(19.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
         .child(
             text(move || tr(description_en, description_zh))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(move || theme().muted_foreground),
         )
 }
@@ -226,10 +235,13 @@ fn section_header(
 fn settings_card(content: impl IntoElement) -> impl IntoElement {
     view()
         .w_full()
-        .rounded(px(12.0))
+        .rounded(px(18.0))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || theme().border.opacity(0.55))
+        .glass_effect(nsh_core::GlassEffect::Regular)
+        .backdrop_blur(px(24.0))
+        .backdrop_saturate(1.5)
+        .bg(move || theme().card.opacity(0.64))
         .overflow_hidden()
         .child(content)
 }
@@ -240,7 +252,7 @@ fn general_tab(store: Store) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .gap(px(18.0))
+        .gap(px(24.0))
         .child(section_header(
             "General",
             "通用",
@@ -251,14 +263,14 @@ fn general_tab(store: Store) -> impl IntoElement {
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(14.0))
+                .gap(px(8.0))
+                .px(px(20.0))
+                .py(px(18.0))
                 .child(
                     text(move || tr("Default Agent for New Sessions", "新会话默认智能体"))
                         .role(AccessibilityRole::Header)
                         .accessibility_level(2)
-                        .text_size(px(14.0))
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().card_foreground),
                 )
@@ -269,7 +281,7 @@ fn general_tab(store: Store) -> impl IntoElement {
                             "新会话将默认选中此智能体，现有会话不受影响。",
                         )
                     })
-                        .text_size(px(12.0))
+                        .text_size(px(12.5))
                         .text_color(move || theme().muted_foreground),
                 ),
         ))
@@ -277,7 +289,7 @@ fn general_tab(store: Store) -> impl IntoElement {
             view()
                 .w_full()
                 .flex_col()
-                .py(px(6.0))
+                .py(px(8.0))
                 .child(each(
                     move || {
                         store
@@ -305,7 +317,7 @@ fn general_tab(store: Store) -> impl IntoElement {
                                     "没有可用的智能体。请先启用已检测到的智能体。",
                                 )
                             })
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(move || theme().muted_foreground),
                         )
                     },
@@ -319,9 +331,9 @@ fn language_card(store: Store) -> impl IntoElement {
         view()
             .w_full()
             .flex_col()
-            .gap(px(14.0))
-            .px(px(16.0))
-            .py(px(14.0))
+            .gap(px(16.0))
+            .px(px(20.0))
+            .py(px(18.0))
             .child(
                 view()
                     .w_full()
@@ -340,7 +352,7 @@ fn language_card(store: Store) -> impl IntoElement {
                                 "选择应用界面语言。自动会跟随系统语言。",
                             )
                         })
-                        .text_size(px(12.0))
+                        .text_size(px(12.5))
                         .text_color(move || theme().muted_foreground),
                     ),
             )
@@ -352,10 +364,12 @@ fn language_segmented(store: Store) -> impl IntoElement {
     view()
         .w_full()
         .flex_row()
-        .gap(px(2.0))
-        .p(px(3.0))
-        .rounded(px(9.0))
-        .bg(move || theme().muted)
+        .gap(px(3.0))
+        .p(px(4.0))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().muted.opacity(0.55))
         .child(language_segment(
             store,
             LanguagePreference::Auto,
@@ -406,20 +420,20 @@ fn language_segment(
         .flex_row()
         .items_center()
         .justify_center()
-        .py(px(6.0))
-        .px(px(8.0))
-        .rounded(px(7.0))
+        .py(px(8.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(move || {
             if selected() {
-                theme().border
+                theme().border.opacity(0.7)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
         .bg(move || {
             if selected() {
-                theme().background
+                theme().background.opacity(0.92)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
@@ -431,7 +445,7 @@ fn language_segment(
         .on_press(move || store.set_language(preference))
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if selected() {
@@ -469,9 +483,9 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .py(px(10.0))
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(12.0))
         .bg(move || {
             if selected() {
                 theme().secondary
@@ -486,10 +500,10 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
         .on_press(move || store.set_default_agent(kind))
         .child(
             view()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(7.0))
-                .bg(move || theme().muted)
+                .w(px(30.0))
+                .h(px(30.0))
+                .rounded(px(9.0))
+                .bg(move || theme().muted.opacity(0.8))
                 .items_center()
                 .justify_center()
                 .text_color(move || theme().muted_foreground)
@@ -503,13 +517,13 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
                 .gap(px(1.0))
                 .child(
                     text(kind.display_name())
-                        .text_size(px(13.0))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
                 )
                 .child(
                     text(kind.command())
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .text_color(move || theme().muted_foreground),
                 ),
         )
@@ -529,7 +543,7 @@ fn appearance_tab(store: Store) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .gap(px(18.0))
+        .gap(px(24.0))
         .child(section_header(
             "Appearance",
             "外观",
@@ -540,12 +554,12 @@ fn appearance_tab(store: Store) -> impl IntoElement {
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(14.0))
-                .px(px(16.0))
-                .py(px(14.0))
+                .gap(px(16.0))
+                .px(px(20.0))
+                .py(px(18.0))
                 .child(
                     text(move || tr("Theme", "主题"))
-                        .text_size(px(13.0))
+                        .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
                 )
@@ -558,10 +572,12 @@ fn theme_segmented(store: Store) -> impl IntoElement {
     view()
         .w_full()
         .flex_row()
-        .gap(px(2.0))
-        .p(px(3.0))
-        .rounded(px(9.0))
-        .bg(move || theme().muted)
+        .gap(px(3.0))
+        .p(px(4.0))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().muted.opacity(0.55))
         .child(theme_segment(
             store,
             ThemePreference::System,
@@ -611,20 +627,20 @@ fn theme_segment(
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .py(px(6.0))
-        .px(px(8.0))
-        .rounded(px(7.0))
+        .py(px(8.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(move || {
             if selected() {
-                theme().border
+                theme().border.opacity(0.7)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
         .bg(move || {
             if selected() {
-                theme().background
+                theme().background.opacity(0.92)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
@@ -647,7 +663,7 @@ fn theme_segment(
         )
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if selected() {
@@ -663,20 +679,21 @@ fn appearance_preview() -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .rounded(px(10.0))
+        .rounded(px(14.0))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
+        .border_color(move || theme().border.opacity(0.55))
+        .bg(move || theme().background.opacity(0.78))
+        .shadow_sm()
         .overflow_hidden()
         .child(
             view()
                 .w_full()
-                .h(px(28.0))
-                .px(px(10.0))
+                .h(px(32.0))
+                .px(px(12.0))
                 .flex_row()
                 .items_center()
-                .gap(px(5.0))
-                .bg(move || theme().secondary)
+                .gap(px(6.0))
+                .bg(move || theme().secondary.opacity(0.7))
                 .children((0..3).map(|_| {
                     view()
                         .w(px(7.0))
@@ -693,10 +710,10 @@ fn appearance_preview() -> impl IntoElement {
         .child(
             view()
                 .w_full()
-                .px(px(14.0))
-                .py(px(12.0))
+                .px(px(16.0))
+                .py(px(14.0))
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .child(
                     text(move || {
                         tr(
@@ -753,13 +770,13 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
     view()
         .w_full()
         .flex_col()
-        .gap(px(16.0))
+        .gap(px(20.0))
         .child(
             view()
                 .w_full()
                 .flex_row()
                 .items_center()
-                .gap(px(12.0))
+                .gap(px(14.0))
                 .child(
                     view()
                         .flex_1()
@@ -770,7 +787,7 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
                             text(move || tr("Local Agents", "本地智能体"))
                                 .role(AccessibilityRole::Header)
                                 .accessibility_level(2)
-                                .text_size(px(17.0))
+                                .text_size(px(19.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(move || theme().foreground),
                         )
@@ -781,7 +798,7 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
                                     "自动检测本机已安装的智能体命令行工具。停用后的智能体不会出现在输入框的智能体选择器中。",
                                 )
                             })
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(move || theme().muted_foreground),
                         ),
                 )
@@ -797,7 +814,7 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .child(each(
                     agents,
                     |status: &AgentStatus| status.kind.as_str(),
@@ -819,19 +836,22 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(12.0))
-        .px(px(14.0))
-        .py(px(12.0))
-        .rounded(px(11.0))
+        .gap(px(14.0))
+        .px(px(16.0))
+        .py(px(14.0))
+        .rounded(px(15.0))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || theme().border.opacity(0.55))
+        .glass_effect(nsh_core::GlassEffect::Regular)
+        .backdrop_blur(px(20.0))
+        .backdrop_saturate(1.5)
+        .bg(move || theme().card.opacity(0.62))
         .child(
             view()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(8.0))
-                .bg(move || theme().muted)
+                .w(px(32.0))
+                .h(px(32.0))
+                .rounded(px(9.0))
+                .bg(move || theme().muted.opacity(0.8))
                 .items_center()
                 .justify_center()
                 .text_color(move || theme().muted_foreground)
@@ -845,7 +865,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                 .gap(px(3.0))
                 .child(
                     text(kind.display_name())
-                        .text_size(px(13.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
                 )
@@ -856,7 +876,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                             .path
                             .unwrap_or_else(|| format!("{} command not found", kind.command()))
                     })
-                    .text_size(px(11.0))
+                    .text_size(px(11.5))
                     .text_color(move || theme().muted_foreground)
                     .truncate(),
                 ),
@@ -869,7 +889,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                     tr("Not detected", "未检测")
                 }
             })
-            .text_size(px(12.0))
+            .text_size(px(12.5))
             .text_color(move || {
                 if status.get().installed {
                     theme().primary
@@ -935,7 +955,7 @@ fn toggle_button(
                     tr("Disabled", "已停用")
                 }
             })
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .text_color(move || {
                     if enabled() {
                         theme().foreground
@@ -946,9 +966,9 @@ fn toggle_button(
         )
         .child(
             view()
-                .w(px(36.0))
-                .h(px(20.0))
-                .rounded(px(10.0))
+                .w(px(40.0))
+                .h(px(22.0))
+                .rounded(px(11.0))
                 .px(px(2.0))
                 .flex_row()
                 .items_center()
@@ -962,11 +982,11 @@ fn toggle_button(
                 .transition_colors()
                 .child(
                     view()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .rounded(px(8.0))
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .rounded(px(9.0))
                         .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                        .ml(move || if enabled() { px(16.0) } else { px(0.0) }),
+                        .ml(move || if enabled() { px(18.0) } else { px(0.0) }),
                 ),
         )
 }
@@ -983,32 +1003,32 @@ fn panel_button(
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(move || tr(label_en, label_zh))
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded(px(10.0))
         .border_1()
         .border_color(move || {
             if primary {
                 theme().primary
             } else {
-                theme().border
+                theme().border.opacity(0.7)
             }
         })
         .bg(move || {
             if primary {
                 theme().primary
             } else {
-                theme().card
+                theme().card.opacity(0.72)
             }
         })
-        .hover(|s| s.bg(move || theme().muted))
+        .hover(|s| s.opacity(0.85))
         .transition_colors()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if primary {
