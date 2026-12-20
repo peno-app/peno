@@ -227,6 +227,8 @@ pub(crate) struct StoreInner {
     pub settings_open: Signal<bool>,
     /// Preferred provider for new sessions (None: automatic choice).
     pub default_agent: Signal<Option<ProviderKind>>,
+    /// Appearance preference (System / Light / Dark).
+    pub theme: Signal<ThemePreference>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -241,6 +243,41 @@ pub struct Store {
     /// Dynamically created signals (new workspaces, sessions, items) are owned by the
     /// root component's owner, not by short-lived event-handler or task owners.
     owner: Owner,
+}
+
+/// Appearance preference chosen in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemePreference {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemePreference::System => "system",
+            ThemePreference::Light => "light",
+            ThemePreference::Dark => "dark",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "system" => Some(ThemePreference::System),
+            "light" => Some(ThemePreference::Light),
+            "dark" => Some(ThemePreference::Dark),
+            _ => None,
+        }
+    }
+
+    pub fn appearance(self) -> nsh_core::platform::Appearance {
+        match self {
+            ThemePreference::System => nsh_core::platform::Appearance::System,
+            ThemePreference::Light => nsh_core::platform::Appearance::Light,
+            ThemePreference::Dark => nsh_core::platform::Appearance::Dark,
+        }
+    }
 }
 
 /// The user's choice for a permission request.
@@ -269,6 +306,11 @@ impl Store {
             .default_agent
             .as_deref()
             .and_then(ProviderKind::from_name);
+        let theme = persisted
+            .theme
+            .as_deref()
+            .and_then(ThemePreference::from_name)
+            .unwrap_or(ThemePreference::System);
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -279,6 +321,7 @@ impl Store {
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
                 default_agent: signal(default_agent),
+                theme: signal(theme),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -286,6 +329,7 @@ impl Store {
                 next_generation: 1,
             }),
         };
+        set_color_scheme(theme.appearance());
         store.bootstrap(persisted);
         store
     }
@@ -301,6 +345,7 @@ impl Store {
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
                 default_agent: signal(None),
+                theme: signal(ThemePreference::System),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -412,6 +457,20 @@ impl Store {
 
     pub fn default_agent_signal(&self) -> Signal<Option<ProviderKind>> {
         self.inner.with(|i| i.default_agent)
+    }
+
+    pub fn theme_signal(&self) -> Signal<ThemePreference> {
+        self.inner.with(|i| i.theme)
+    }
+
+    /// Set the app appearance (System / Light / Dark), apply it and save it.
+    pub fn set_theme(&self, theme: ThemePreference) {
+        if self.theme_signal().with_untracked(|current| *current) == theme {
+            return;
+        }
+        self.theme_signal().set(theme);
+        set_color_scheme(theme.appearance());
+        self.save_state();
     }
 
     /// Effective default provider for new sessions, accounting for the saved
@@ -1997,11 +2056,18 @@ impl Store {
             let default_agent = i
                 .default_agent
                 .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
+            let theme = Some(
+                i.theme
+                    .with_untracked(|value| *value)
+                    .as_str()
+                    .to_owned(),
+            );
             persist::PersistedState {
                 workspaces,
                 active_workspace,
                 disabled_agents,
                 default_agent,
+                theme,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {

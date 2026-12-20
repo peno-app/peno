@@ -18,6 +18,10 @@ pub struct PersistedState {
     /// Preferred agent provider for new sessions (e.g. `"pi"`).
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// Appearance preference: `"system"`, `"light"` or `"dark"`
+    /// (`None`: follow the system).
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -108,6 +112,7 @@ mod tests {
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],
             default_agent: Some("codex".into()),
+            theme: Some("dark".into()),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);

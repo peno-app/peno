@@ -597,6 +597,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 
     // Open Settings: all three fake CLIs are detected locally.
     app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.wait_for("Detected").unwrap();
     let texts = app.screen().texts();
@@ -618,6 +619,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 
     // Re-enable Pi in Settings; it becomes selectable again.
     app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
     app.press("id:settings-close").unwrap();
@@ -666,6 +668,7 @@ fn disabled_agent_persists_across_restarts() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Local Agents").unwrap();
         app.press("id:agent-toggle-pi").unwrap();
         app.wait_for("Disabled").unwrap();
@@ -746,6 +749,50 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         // A fresh session in the restored workspace starts on the saved default agent.
         app.wait_for("Agent: Pi ▾").unwrap();
     }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn appearance_setting_switches_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-appearance-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-appearance").unwrap();
+    app.wait_for("Theme").unwrap();
+    app.press("id:appearance-dark").unwrap();
+    app.press("id:appearance-light").unwrap();
+    app.press("id:appearance-dark").unwrap();
+    app.press("id:settings-close").unwrap();
+    app.wait_for("Workspaces").unwrap();
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"theme\": \"dark\""), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
