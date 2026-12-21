@@ -37,6 +37,9 @@ pub struct PersistedState {
     /// Absent or false keeps automatic model calls off.
     #[serde(default)]
     pub auto_title_summary: Option<bool>,
+    /// Sidebar width in points; absent uses the default width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -318,6 +321,7 @@ mod tests {
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
+            sidebar_width: Some(360.0),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
@@ -339,6 +343,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
+        assert_eq!(legacy.sidebar_width, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

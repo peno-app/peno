@@ -1,13 +1,19 @@
 //! Left sidebar: collapsible workspace groups and their sessions.
 
 use nsh_base::theme;
-use nsh_base::{MenuEvent, MenuItemElement, button, menu, menu_item, menu_separator, tooltip};
+use nsh_base::{
+    HandleEdge, MenuEvent, MenuItemElement, button, menu, menu_item, menu_separator,
+    resize_handle, tooltip,
+};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, Align, Placement, Points, input, svg};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
-use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel};
+use crate::state::{
+    SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel, clamp_sidebar_width,
+};
 
 const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
@@ -64,6 +70,10 @@ pub(crate) fn builtin_icon_info(id: &str) -> (&'static str, &'static str, &'stat
 
 pub fn sidebar(store: Store) -> impl IntoElement {
     let workspaces = store.workspaces_signal();
+    let width = store.sidebar_width_signal();
+    let drag_start = signal(width.get_untracked());
+    let drag_width = signal(None::<f32>);
+    let current_width = move || drag_width.get().unwrap_or_else(|| width.get());
     let query = signal(String::new());
     let filtered = computed(move || {
         let q = query.get().trim().to_lowercase();
@@ -95,7 +105,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             .any(|workspace| !workspace.collapsed.get())
     });
     view()
-        .w(px(296.0))
+        .test_id("sidebar")
+        .relative()
+        .w(move || px(current_width()))
         .h_full()
         .flex_none()
         .flex_col()
@@ -310,6 +322,39 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         workspace_block(store, workspace, index, query)
                     },
                 )),
+        )
+        .child(
+            resize_handle()
+                .axis(Axis::Horizontal)
+                .edge(HandleEdge::Trailing)
+                .accessibility_label(move || {
+                    Some(SharedString::from(tr("Resize sidebar", "调整侧边栏宽度")))
+                })
+                .on_drag_start(move || {
+                    drag_start.set(width.get_untracked());
+                })
+                .on_drag_move(move |offset: &Points| {
+                    drag_width.set(Some(clamp_sidebar_width(
+                        drag_start.get_untracked() + offset.0,
+                    )));
+                })
+                .on_drag_end(move |offset: &Points| {
+                    let next = clamp_sidebar_width(
+                        drag_start.get_untracked() + offset.0,
+                    );
+                    drag_width.set(None);
+                    store.set_sidebar_width(next);
+                })
+                .child(
+                    view()
+                        .test_id("sidebar-resize-handle")
+                        .w(px(3.0))
+                        .h_full()
+                        .bg(move || theme().primary.opacity(0.0))
+                        .group_hover(|s| s.bg(move || theme().primary.opacity(0.55)))
+                        .group_active(|s| s.bg(move || theme().primary.opacity(0.9)))
+                        .transition_colors(),
+                ),
         )
 }
 

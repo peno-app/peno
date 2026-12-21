@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 
 use nsh_app_native_agent_ide::App;
 
@@ -1930,6 +1930,99 @@ fn composer_local_slash_commands_and_model_menu() {
     app.type_text(input_selector(), "/model").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Default (recommended)").unwrap();
+}
+
+#[test]
+fn sidebar_width_can_be_dragged_clamped_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-sidebar-width-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    let width = |app: &Headless| {
+        app.screen()
+            .layout("id:sidebar")
+            .unwrap()
+            .expect("sidebar is laid out")
+            .bounds
+            .size
+            .width
+            .0
+    };
+
+    {
+        let mut app = start();
+        app.wait_for("id:sidebar-resize-handle").unwrap();
+        assert!((width(&app) - 296.0).abs() < 1.0, "initial width {}", width(&app));
+
+        app.drag(
+            "id:sidebar-resize-handle",
+            point(px(80.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        assert!((width(&app) - 376.0).abs() < 2.0, "widened width {}", width(&app));
+
+        app.drag(
+            "id:sidebar-resize-handle",
+            point(px(-500.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        assert!((width(&app) - 220.0).abs() < 1.0, "min width {}", width(&app));
+
+        app.drag(
+            "id:sidebar-resize-handle",
+            point(px(800.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        assert!((width(&app) - 520.0).abs() < 1.0, "max width {}", width(&app));
+
+        app.drag(
+            "id:sidebar-resize-handle",
+            point(px(-144.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        assert!((width(&app) - 376.0).abs() < 2.0, "final width {}", width(&app));
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
+    let saved = parsed["sidebar_width"].as_f64().expect("sidebar_width saved");
+    assert!((saved - 376.0).abs() < 2.0, "saved width {saved}: {state}");
+
+    {
+        let mut app = start();
+        app.wait_for("id:sidebar-resize-handle").unwrap();
+        assert!((width(&app) - 376.0).abs() < 2.0, "restored width {}", width(&app));
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[test]

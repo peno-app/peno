@@ -38,6 +38,18 @@ use crate::i18n::{LanguagePreference, apply_language, tr};
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
 
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 296.0;
+pub const MIN_SIDEBAR_WIDTH: f32 = 220.0;
+pub const MAX_SIDEBAR_WIDTH: f32 = 520.0;
+
+pub fn clamp_sidebar_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+    } else {
+        DEFAULT_SIDEBAR_WIDTH
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
     Idle,
@@ -469,6 +481,8 @@ pub(crate) struct StoreInner {
     pub language: Signal<LanguagePreference>,
     /// Whether to refine seed titles automatically after the first reply.
     pub auto_title_summary: Signal<bool>,
+    /// Left sidebar width in points.
+    pub sidebar_width: Signal<f32>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -564,6 +578,10 @@ impl Store {
             .and_then(LanguagePreference::from_name)
             .unwrap_or(LanguagePreference::Auto);
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
+        let sidebar_width = persisted
+            .sidebar_width
+            .map(clamp_sidebar_width)
+            .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -581,6 +599,7 @@ impl Store {
                 theme: signal(theme),
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
+                sidebar_width: signal(sidebar_width),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -618,6 +637,7 @@ impl Store {
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
+                sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -969,6 +989,21 @@ impl Store {
             return;
         }
         self.auto_title_summary_signal().set(enabled);
+        self.save_state();
+    }
+
+    pub fn sidebar_width_signal(&self) -> Signal<f32> {
+        self.inner.with(|i| i.sidebar_width)
+    }
+
+    /// Set the sidebar width (clamped), persist it and save state.
+    pub fn set_sidebar_width(&self, width: f32) {
+        let width = clamp_sidebar_width(width);
+        let signal = self.sidebar_width_signal();
+        if signal.with_untracked(|current| (*current - width).abs() < 0.01) {
+            return;
+        }
+        signal.set(width);
         self.save_state();
     }
 
@@ -3808,6 +3843,7 @@ impl Store {
                     .to_owned(),
             );
             let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
+            let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
             persist::PersistedState {
                 workspaces,
                 active_workspace,
@@ -3817,6 +3853,7 @@ impl Store {
                 theme,
                 language,
                 auto_title_summary,
+                sidebar_width,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
