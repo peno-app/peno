@@ -14,9 +14,9 @@ use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
-use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
+use crate::agent::events::{AttachmentKind, EffortState, ModelInfo, PermissionMode};
 use crate::agent::icons::provider_icon;
-use crate::agent::provider::ProviderKind;
+use crate::agent::provider::{self, ProviderKind};
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
@@ -327,6 +327,7 @@ fn input_card(
     let agent_open = signal(false);
     let model_open = signal(false);
     let effort_open = signal(false);
+    let permission_open = signal(false);
     // Opening the standalone Settings window closes any composer menu left open
     // in the main window.
     effect(move || {
@@ -334,6 +335,7 @@ fn input_card(
             agent_open.set(false);
             model_open.set(false);
             effort_open.set(false);
+            permission_open.set(false);
         }
     });
     let highlight = signal(0usize);
@@ -583,8 +585,8 @@ fn input_card(
                         }),
                 ),
         )
-        // Controls row: attach on the left; agent/model/effort and send/stop
-        // right-aligned together.
+        // Controls row: attach and permissions on the left; agent/model/effort
+        // and send/stop right-aligned together.
         .child(
             view()
                 .w_full()
@@ -595,6 +597,13 @@ fn input_card(
                 .items_center()
                 .gap(px(10.0))
                 .child(attach_button(store, session, notice))
+                .child(when(
+                    move || {
+                        let kind = session.meta.with(|meta| meta.provider);
+                        provider::provider(kind).permission_modes().len() > 1
+                    },
+                    move || permission_select(store, session, permission_open),
+                ))
                 .child(
                     view()
                         .flex_1()
@@ -1496,6 +1505,161 @@ fn agent_option(session: SessionModel, kind: ProviderKind) -> AnyElement {
             text(move || if is_current() { "✓" } else { "" })
                 .text_size(px(12.0))
                 .text_color(move || theme().primary),
+        )
+        .into_element()
+}
+
+fn permission_mode_label(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Ask => tr("Ask for approval", "询问审批"),
+        PermissionMode::FullAccess => tr("Full access", "完全访问"),
+    }
+}
+
+fn permission_mode_description(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Ask => tr(
+            "Approve tools before they run",
+            "工具运行前需要确认",
+        ),
+        PermissionMode::FullAccess => tr(
+            "Run tools without asking for approval",
+            "自动允许工具调用，不再询问",
+        ),
+    }
+}
+
+fn permission_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
+    select()
+        .items(move || {
+            let kind = session.meta.with(|meta| meta.provider);
+            provider::provider(kind)
+                .permission_modes()
+                .iter()
+                .copied()
+                .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
+                .collect::<Vec<_>>()
+        })
+        .value(move || {
+            Some(SharedString::from(
+                session.meta.with(|meta| meta.permission_mode.as_str()),
+            ))
+        })
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .on_change(move |value: &Option<SharedString>| {
+            if let Some(mode) = value.as_deref().and_then(PermissionMode::from_name) {
+                store.request_session_permission_mode(session.id, mode);
+            }
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Permissions", "权限"),
+                permission_mode_label(session.meta.with(|meta| meta.permission_mode))
+            )))
+        })
+        .item_class("rounded-[6px] focus:bg-accent")
+        .popup_style(|s| {
+            s.p(px(4.0))
+                .rounded(px(12.0))
+                .min_w(px(240.0))
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card.opacity(0.96))
+        })
+        .render_item(move |entry: &SelectEntry| {
+            match PermissionMode::from_name(&entry.value) {
+                Some(mode) => permission_option(session, mode),
+                None => text(entry.title.clone()).into_element(),
+            }
+        })
+        .trigger(
+            view()
+                .test_id("permission-select")
+                .min_w(px(0.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(10.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border.opacity(0.30))
+                .bg(move || theme().foreground.opacity(0.05))
+                .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
+                .transition_colors()
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
+                .child(
+                    text(move || {
+                        format!(
+                            "{}: {} ▾",
+                            tr("Permissions", "权限"),
+                            permission_mode_label(session.meta.with(|meta| meta.permission_mode))
+                        )
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || match session.meta.with(|meta| meta.permission_mode) {
+                        PermissionMode::FullAccess => theme().destructive,
+                        PermissionMode::Ask => theme().foreground,
+                    })
+                    .truncate(),
+                ),
+        )
+}
+
+fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement {
+    let test_id = format!("permission-option-{}", mode.as_str());
+    view()
+        .test_id(&test_id)
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(move || {
+            if session.meta.with(|meta| meta.permission_mode == mode) {
+                theme().accent
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .cursor_pointer()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .child(
+                    text(permission_mode_label(mode))
+                        .text_size(px(13.0))
+                        .text_color(move || match mode {
+                            PermissionMode::FullAccess => theme().destructive,
+                            PermissionMode::Ask => theme().foreground,
+                        }),
+                )
+                .child(
+                    text(permission_mode_description(mode))
+                        .text_size(px(11.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            text(move || {
+                if session.meta.with(|meta| meta.permission_mode == mode) {
+                    "✓"
+                } else {
+                    ""
+                }
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().primary),
         )
         .into_element()
 }

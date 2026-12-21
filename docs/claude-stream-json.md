@@ -11,9 +11,14 @@ claude --print --verbose \
   --output-format stream-json \
   --include-partial-messages \
   --permission-prompt-tool stdio \
+  --permission-mode default \
   [--resume <session-id>] \
   [--model <alias-or-id>]
 ```
+
+- `--permission-mode` carries the session permission mode: the desktop launches Ask with
+  `default` and Full access with `bypassPermissions`. The CLI's `system/init` frame reports the
+  active `permissionMode`.
 
 Key findings (all observed empirically):
 

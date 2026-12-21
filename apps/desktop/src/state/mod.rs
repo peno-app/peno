@@ -27,8 +27,8 @@ use serde_json::Value;
 
 use crate::agent::detect;
 use crate::agent::events::{
-    AgentEvent, EffortState, InputAttachment, MessageAttachment, ModelInfo, PermissionOption,
-    SlashCommand, TurnFinished,
+    AgentEvent, EffortState, InputAttachment, MessageAttachment, ModelInfo, PermissionMode,
+    PermissionOption, SlashCommand, TurnFinished,
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
@@ -213,6 +213,8 @@ pub struct SessionMeta {
     pub started: bool,
     /// Current or selected model (None: provider default).
     pub model: Option<ModelInfo>,
+    /// Selected permission mode (normalized to the provider's supported modes).
+    pub permission_mode: PermissionMode,
     pub cost_usd: Option<f64>,
     /// Context size of the latest turn, when the provider reports usage.
     pub context_tokens: Option<u64>,
@@ -338,6 +340,7 @@ struct RestoredSession {
     updated_at: u64,
     model: Option<ModelInfo>,
     effort: Option<String>,
+    permission_mode: Option<String>,
 }
 
 impl PartialEq for WorkspaceModel {
@@ -452,6 +455,8 @@ pub(crate) struct SessionRuntime {
     turn_started_at: Option<Instant>,
     /// Effort passed when the current process was launched (launch-arg providers).
     spawned_effort: Option<String>,
+    /// Permission mode the current process was started with (when it applies at start).
+    spawned_permission_mode: Option<PermissionMode>,
     /// Monotonic id of the latest title request; earlier results are dropped.
     pub title_request: u64,
 }
@@ -712,6 +717,7 @@ impl Store {
                         updated_at: session.updated_at(),
                         model: session.model().cloned(),
                         effort: session.effort().map(str::to_owned),
+                        permission_mode: session.permission_mode().map(str::to_owned),
                     }
                 })
                 .collect();
@@ -919,11 +925,11 @@ impl Store {
         let adapter = prov.adapter(None);
         let (handle, mut events) = spawn_process(
             program,
-            prov.launch_args(None, None),
+            prov.launch_args(None, None, prov.default_permission_mode()),
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines(&cwd, None, None) {
+        for line in prov.initial_lines(&cwd, None, None, prov.default_permission_mode()) {
             handle.send_line(line);
         }
         if let Some(line) = prov.commands_request_line() {
@@ -1364,6 +1370,7 @@ impl Store {
                             updated_at: 0,
                             model: None,
                             effort: None,
+                            permission_mode: None,
                         });
                     }
                 }
@@ -1404,6 +1411,7 @@ impl Store {
                     session.updated_at,
                     session.model,
                     session.effort,
+                    session.permission_mode,
                 )
             })
             .collect();
@@ -1518,6 +1526,7 @@ impl Store {
             now_unix_millis(),
             default_model,
             None,
+            None,
         );
         workspace.sessions.update(|list| list.push(entry));
         entry
@@ -1536,6 +1545,7 @@ impl Store {
         updated_at: u64,
         saved_model: Option<ModelInfo>,
         saved_effort: Option<String>,
+        saved_permission_mode: Option<String>,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -1575,6 +1585,19 @@ impl Store {
         let context_window = saved_model
             .as_ref()
             .and_then(|model| model.context_window);
+        let supported_modes = provider::provider(kind).permission_modes();
+        let permission_mode = saved_permission_mode
+            .as_deref()
+            .and_then(PermissionMode::from_name)
+            .filter(|mode| supported_modes.contains(mode))
+            .unwrap_or_else(|| {
+                let default = provider::provider(kind).default_permission_mode();
+                if supported_modes.contains(&default) {
+                    default
+                } else {
+                    PermissionMode::Ask
+                }
+            });
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {
@@ -1586,6 +1609,7 @@ impl Store {
                 session_id: session_id.clone(),
                 started,
                 model: saved_model,
+                permission_mode,
                 cost_usd: None,
                 context_tokens: None,
                 context_window,
@@ -1631,6 +1655,7 @@ impl Store {
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
                     spawned_effort: None,
+                    spawned_permission_mode: None,
                     title_request: 0,
                 },
             );
@@ -2688,6 +2713,7 @@ impl Store {
                 generation: u64,
                 provider: &'static dyn Provider,
                 launch_effort: Option<String>,
+                launch_permission_mode: PermissionMode,
             },
             Missing,
         }
@@ -2700,13 +2726,24 @@ impl Store {
             } else {
                 None
             };
+            let desired_permission_mode = rt
+                .model
+                .meta
+                .get_untracked()
+                .permission_mode;
             if rt.process.is_some() {
-                if rt.provider.effort_in_launch_args() && rt.spawned_effort != desired_effort {
-                    // The launch-arg provider (Claude) needs a fresh process to
-                    // carry the new effort; the next spawn resumes its session.
+                let effort_changed = rt.provider.effort_in_launch_args()
+                    && rt.spawned_effort != desired_effort;
+                let permission_mode_changed = rt.provider.permission_mode_at_start()
+                    && rt.spawned_permission_mode != Some(desired_permission_mode);
+                if effort_changed || permission_mode_changed {
+                    // The launch-arg/handshake provider (Claude, Codex) needs a
+                    // fresh process to carry the new effort or permission mode;
+                    // the next spawn resumes its session.
                     rt.process = None;
                     rt.session_ready = false;
                     rt.spawned_effort = None;
+                    rt.spawned_permission_mode = None;
                 } else {
                     return Action::Ready;
                 }
@@ -2726,9 +2763,10 @@ impl Store {
                 generation,
                 provider: rt.provider,
                 launch_effort: desired_effort,
+                launch_permission_mode: desired_permission_mode,
             }
         });
-        let (cwd, resume, generation, prov, launch_effort) = match action {
+        let (cwd, resume, generation, prov, launch_effort, launch_permission_mode) = match action {
             Action::Ready => return true,
             Action::Missing => return false,
             Action::Spawn {
@@ -2737,7 +2775,15 @@ impl Store {
                 generation,
                 provider,
                 launch_effort,
-            } => (cwd, resume, generation, provider, launch_effort),
+                launch_permission_mode,
+            } => (
+                cwd,
+                resume,
+                generation,
+                provider,
+                launch_effort,
+                launch_permission_mode,
+            ),
         };
         let model_choice = self
             .session_model(session_id)
@@ -2748,11 +2794,20 @@ impl Store {
         let adapter = prov.adapter(resume.as_deref());
         let (handle, events) = spawn_process(
             program,
-            prov.launch_args(resume.as_deref(), launch_effort.as_deref()),
+            prov.launch_args(
+                resume.as_deref(),
+                launch_effort.as_deref(),
+                launch_permission_mode,
+            ),
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines(&cwd, resume.as_deref(), model_choice.as_ref()) {
+        for line in prov.initial_lines(
+            &cwd,
+            resume.as_deref(),
+            model_choice.as_ref(),
+            launch_permission_mode,
+        ) {
             handle.send_line(line);
         }
         if let Some(line) = prov.commands_request_line() {
@@ -2794,6 +2849,7 @@ impl Store {
             rt.process = Some(handle);
             rt.session_ready = false;
             rt.spawned_effort = launch_effort;
+            rt.spawned_permission_mode = Some(launch_permission_mode);
             true
         });
         if !stored {
@@ -2919,6 +2975,18 @@ impl Store {
         if meta.started || meta.provider == kind {
             return;
         }
+        let current_permission_mode = meta.permission_mode;
+        let supported_modes = provider::provider(kind).permission_modes();
+        let next_permission_mode = if supported_modes.contains(&current_permission_mode) {
+            current_permission_mode
+        } else {
+            let default = provider::provider(kind).default_permission_mode();
+            if supported_modes.contains(&default) {
+                default
+            } else {
+                PermissionMode::Ask
+            }
+        };
         let switched = self.inner.with(|i| {
             let generation = i.next_generation;
             i.next_generation += 1;
@@ -2936,6 +3004,7 @@ impl Store {
             rt.current_turn_id = None;
             rt.session_ready = false;
             rt.spawned_effort = None;
+            rt.spawned_permission_mode = None;
             rt.generation = generation;
             true
         });
@@ -2945,6 +3014,7 @@ impl Store {
         model.meta.update(|m| {
             m.provider = kind;
             m.model = None;
+            m.permission_mode = next_permission_mode;
             m.context_tokens = None;
             m.context_window = None;
             // An idle process started for the model catalog may already have
@@ -2957,6 +3027,76 @@ impl Store {
             .effort
             .set(provider::provider(kind).default_effort_state());
         model.permission.set(None);
+    }
+
+    /// Choose a permission mode for a session. Switching to Full access asks
+    /// for confirmation first; switching back to Ask applies immediately.
+    pub fn request_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let meta = model.meta.get_untracked();
+        if !provider::provider(meta.provider)
+            .permission_modes()
+            .contains(&mode)
+            || meta.permission_mode == mode
+        {
+            return;
+        }
+        if mode != PermissionMode::FullAccess {
+            self.set_session_permission_mode(session_id, mode);
+            return;
+        }
+        let store = *self;
+        spawn(async move {
+            let answer = nsh_core::element::dialog(AlertDialogRequest {
+                id: 0,
+                title: Some(tr("Enable Full access?", "开启完全访问？")),
+                message: Some(tr(
+                    "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
+                    "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
+                )),
+                buttons: vec![
+                    DialogButton {
+                        text: tr("Cancel", "取消"),
+                        style: DialogButtonStyle::Cancel,
+                    },
+                    DialogButton {
+                        text: tr("Enable Full access", "开启完全访问"),
+                        style: DialogButtonStyle::Destructive,
+                    },
+                ],
+                cancelable: true,
+                sheet: false,
+                input: None,
+            })
+            .await;
+            if answer.index == 1 {
+                store.set_session_permission_mode(session_id, PermissionMode::FullAccess);
+            }
+        });
+    }
+
+    /// Apply a supported permission mode to a session. Providers that bake the
+    /// mode into their process start (Claude, Codex) pick it up on the next
+    /// spawn; ACP providers enforce Full access by auto-answering requests.
+    pub fn set_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let meta = model.meta.get_untracked();
+        if !provider::provider(meta.provider)
+            .permission_modes()
+            .contains(&mode)
+            || meta.permission_mode == mode
+        {
+            return;
+        }
+        model.meta.update(|m| m.permission_mode = mode);
+        if mode == PermissionMode::FullAccess && model.permission.get_untracked().is_some() {
+            self.respond_permission(session_id, PermissionDecision::AllowOnce);
+        }
+        self.save_state();
     }
 
     /// Make sure the session's provider model catalog has been requested.
@@ -3124,6 +3264,7 @@ impl Store {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
                         rt.process = None;
                         rt.spawned_effort = None;
+                        rt.spawned_permission_mode = None;
                     }
                 });
                 model.permission.set(None);
@@ -3207,12 +3348,15 @@ impl Store {
         if let Some((request_id, raw_id, tool_name, input, description, tool_use_id, options)) =
             permission_request
         {
-            let auto_allow = self.inner.with(|i| {
-                i.runtime
-                    .get(&session_id)
-                    .is_some_and(|rt| rt.allowed_tools.contains(&tool_name))
-            });
+            let permission_mode = model.meta.get_untracked().permission_mode;
+            let auto_allow = permission_mode == PermissionMode::FullAccess
+                || self.inner.with(|i| {
+                    i.runtime
+                        .get(&session_id)
+                        .is_some_and(|rt| rt.allowed_tools.contains(&tool_name))
+                });
             if auto_allow {
+                let always = permission_mode == PermissionMode::FullAccess;
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get(&session_id) {
                         if let Some(process) = &rt.process {
@@ -3222,7 +3366,7 @@ impl Store {
                                 &input,
                                 &options,
                                 true,
-                                false,
+                                always,
                                 "",
                             ) {
                                 process.send_line(line);
@@ -3912,6 +4056,9 @@ impl Store {
                                             .with_updated_at(meta.updated_at)
                                             .with_model(meta.model.clone())
                                             .with_effort(effort)
+                                            .with_permission_mode(Some(
+                                                meta.permission_mode.as_str().to_owned(),
+                                            ))
                                         })
                                     })
                                 })

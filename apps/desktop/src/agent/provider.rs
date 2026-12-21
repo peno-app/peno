@@ -10,7 +10,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::events::{
-    AgentEvent, AttachmentKind, EffortState, InputAttachment, ModelInfo, PermissionOption,
+    AgentEvent, AttachmentKind, EffortState, InputAttachment, ModelInfo, PermissionMode,
+    PermissionOption,
 };
 use super::reducer::{Item, Reducer};
 
@@ -104,8 +105,28 @@ pub trait Provider: Send + Sync {
     fn program(&self) -> String;
 
     /// Launch arguments, optionally resuming an existing session and
-    /// carrying a reasoning effort chosen at launch.
-    fn launch_args(&self, resume: Option<&str>, effort: Option<&str>) -> Vec<String>;
+    /// carrying a reasoning effort and permission mode chosen at launch.
+    fn launch_args(
+        &self,
+        resume: Option<&str>,
+        effort: Option<&str>,
+        permission_mode: PermissionMode,
+    ) -> Vec<String>;
+
+    /// Permission modes this provider offers for a session. Empty hides the
+    /// composer's permission selector (e.g. Pi has no approval protocol yet).
+    fn permission_modes(&self) -> &'static [PermissionMode];
+
+    /// Permission mode for new sessions unless the user picks another.
+    fn default_permission_mode(&self) -> PermissionMode {
+        PermissionMode::Ask
+    }
+
+    /// Whether the permission mode is applied when the process starts (launch
+    /// args or handshake), so changing it needs a fresh process.
+    fn permission_mode_at_start(&self) -> bool {
+        false
+    }
 
     /// A fresh stdout line decoder for one session. `resume` lets ACP
     /// providers suppress the history replay emitted by `session/load`.
@@ -117,8 +138,9 @@ pub trait Provider: Send + Sync {
         cwd: &Path,
         resume: Option<&str>,
         model: Option<&ModelInfo>,
+        permission_mode: PermissionMode,
     ) -> Vec<String> {
-        let _ = (cwd, resume, model);
+        let _ = (cwd, resume, model, permission_mode);
         Vec::new()
     }
 

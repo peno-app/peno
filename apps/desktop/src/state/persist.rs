@@ -92,6 +92,9 @@ pub enum PersistedSession {
         /// Selected reasoning/thinking effort id (e.g. "high"), restored after restart.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// Selected permission mode (`"ask"` or `"full-access"`), restored after restart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission_mode: Option<String>,
     },
 }
 
@@ -106,6 +109,7 @@ impl PersistedSession {
             updated_at: 0,
             model: None,
             effort: None,
+            permission_mode: None,
         }
     }
 
@@ -224,6 +228,28 @@ impl PersistedSession {
         }
     }
 
+    /// Set the saved permission mode.
+    pub fn with_permission_mode(mut self, permission_mode: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            permission_mode: current,
+            ..
+        } = &mut self
+        {
+            *current = permission_mode;
+        }
+        self
+    }
+
+    /// The saved permission mode, if recorded.
+    pub fn permission_mode(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed {
+                permission_mode, ..
+            } => permission_mode.as_deref(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             PersistedSession::Legacy(id) => id,
@@ -295,7 +321,8 @@ mod tests {
                             reasoning_efforts: Vec::new(),
                             default_effort: None,
                         }))
-                        .with_effort(Some("high".into())),
+                        .with_effort(Some("high".into()))
+                        .with_permission_mode(Some("full-access".into())),
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),
@@ -341,6 +368,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].title_source(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].model(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].permission_mode(), None);
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
         assert_eq!(legacy.sidebar_width, None);

@@ -306,6 +306,32 @@ pub struct PermissionOption {
     pub kind: String,
 }
 
+/// Provider-neutral session permission mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PermissionMode {
+    /// Ask the user before tools that need approval.
+    Ask,
+    /// Run tools without asking for approval.
+    FullAccess,
+}
+
+impl PermissionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PermissionMode::Ask => "ask",
+            PermissionMode::FullAccess => "full-access",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "ask" => Some(PermissionMode::Ask),
+            "full-access" => Some(PermissionMode::FullAccess),
+            _ => None,
+        }
+    }
+}
+
 /// A provider-neutral event on the way to the timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {

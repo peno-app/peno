@@ -7,7 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{AttachmentKind, InputAttachment, ModelInfo, PermissionOption};
+use super::events::{
+    AttachmentKind, InputAttachment, ModelInfo, PermissionMode, PermissionOption,
+};
 use super::provider::{
     base64_encode, prompt_with_attachment_paths, Provider, ProviderKind, SessionAdapter,
     TitleInvocation,
@@ -18,8 +20,11 @@ pub static INSTANCE: QoderProvider = QoderProvider;
 
 pub struct QoderProvider;
 
-/// ACP server; default permission mode is `auto` (per product decision).
-pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "auto"];
+/// ACP server; starts in the default (ask) mode. Full access is granted by
+/// answering permission requests automatically in the app.
+pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
+
+const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
 
 /// Executable: `qodercli` from PATH by default; tests override with `NSH_QODER_BIN`.
 pub fn program() -> String {
@@ -42,8 +47,17 @@ impl Provider for QoderProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
+    fn launch_args(
+        &self,
+        _resume: Option<&str>,
+        _effort: Option<&str>,
+        _permission_mode: PermissionMode,
+    ) -> Vec<String> {
         launch_args()
+    }
+
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        PERMISSION_MODES
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -55,6 +69,7 @@ impl Provider for QoderProvider {
         cwd: &Path,
         resume: Option<&str>,
         _model: Option<&ModelInfo>,
+        _permission_mode: PermissionMode,
     ) -> Vec<String> {
         let _ = (cwd, resume);
         vec![protocol::initialize_line()]
@@ -234,9 +249,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn launch_args_use_acp_and_auto_permission_mode() {
+    fn launch_args_use_acp_and_default_permission_mode() {
         let args = launch_args();
-        assert_eq!(args, vec!["--acp", "--permission-mode", "auto"]);
+        assert_eq!(args, vec!["--acp", "--permission-mode", "default"]);
         assert!(!args.contains(&"--verbose".to_owned()));
         assert!(!args.contains(&"--permission-prompt-tool".to_owned()));
     }
@@ -244,7 +259,7 @@ mod tests {
     #[test]
     fn handshake_splits_initialize_from_session_open() {
         let cwd = Path::new("/tmp/project");
-        let initial = INSTANCE.initial_lines(cwd, None, None);
+        let initial = INSTANCE.initial_lines(cwd, None, None, PermissionMode::Ask);
         assert_eq!(initial.len(), 1);
         assert!(initial[0].contains("\"method\":\"initialize\""));
         let fresh = INSTANCE.session_open_line(cwd, None).unwrap();

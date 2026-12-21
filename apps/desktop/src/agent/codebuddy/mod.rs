@@ -7,7 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{AttachmentKind, InputAttachment, ModelInfo, PermissionOption};
+use super::events::{
+    AttachmentKind, InputAttachment, ModelInfo, PermissionMode, PermissionOption,
+};
 use super::provider::{
     base64_encode, prompt_with_attachment_paths, Provider, ProviderKind, SessionAdapter,
     TitleInvocation,
@@ -20,6 +22,8 @@ pub struct CodeBuddyProvider;
 
 /// ACP server; default permission mode asks through the approval bar.
 pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
+
+const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
 
 /// Executable: `codebuddy` from PATH by default; tests override with `NSH_CODEBUDDY_BIN`.
 pub fn program() -> String {
@@ -42,8 +46,17 @@ impl Provider for CodeBuddyProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
+    fn launch_args(
+        &self,
+        _resume: Option<&str>,
+        _effort: Option<&str>,
+        _permission_mode: PermissionMode,
+    ) -> Vec<String> {
         launch_args()
+    }
+
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        PERMISSION_MODES
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -55,6 +68,7 @@ impl Provider for CodeBuddyProvider {
         cwd: &Path,
         resume: Option<&str>,
         _model: Option<&ModelInfo>,
+        _permission_mode: PermissionMode,
     ) -> Vec<String> {
         let _ = (cwd, resume);
         vec![protocol::initialize_line()]
@@ -239,7 +253,7 @@ mod tests {
     #[test]
     fn handshake_splits_initialize_from_session_open() {
         let cwd = Path::new("/tmp/project");
-        let initial = INSTANCE.initial_lines(cwd, None, None);
+        let initial = INSTANCE.initial_lines(cwd, None, None, PermissionMode::Ask);
         assert_eq!(initial.len(), 1);
         assert!(initial[0].contains("\"method\":\"initialize\""));
         let fresh = INSTANCE.session_open_line(cwd, None).unwrap();

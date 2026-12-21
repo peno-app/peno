@@ -83,14 +83,22 @@ def models_payload():
     }
 
 
+def permission_mode_arg():
+    for index, arg in enumerate(sys.argv):
+        if arg == "--permission-mode" and index + 1 < len(sys.argv):
+            return sys.argv[index + 1]
+    return None
+
+
 def session_payload(session_id):
+    requested_mode = permission_mode_arg()
     modes = {
         "availableModes": [
             {"id": "default", "name": "Default", "description": "Prompts for approval"},
             {"id": "auto", "name": "Auto", "description": "Auto-approves"},
             {"id": "yolo", "name": "Bypass Permissions", "description": "Auto-approves all tools"},
         ],
-        "currentModeId": "auto" if FLAVOR == "qoder" and "--permission-mode" in sys.argv else "default",
+        "currentModeId": requested_mode if requested_mode in ("default", "auto", "yolo") else "default",
     }
     config_options = [
         {

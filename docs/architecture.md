@@ -184,10 +184,10 @@ Rationale:
 
 | Provider | Launch | Transport | Session topology | Approvals | History / resume |
 |---|---|---|---|---|---|
-| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
+| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio --permission-mode default|bypassPermissions` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
 | Pi | `pi --mode rpc` | stdin/stdout JSONL commands + events | One process per session; needs a process pool and reaping | No built-in per-call approval; inject a permission-gate extension via `pi -e` that intercepts `tool_call` + `ctx.ui.confirm` and emits blocking `extension_ui_request` | `~/.pi/agent/sessions/...`, `--session <id>` |
-| Codex | `codex app-server` | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
-| Qoder | `qodercli --acp --permission-mode auto` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.qoder/projects/...` |
+| Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
+| Qoder | `qodercli --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.qoder/projects/...` |
 | CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options) | `~/.codebuddy/projects/...` |
 
 Qoder and CodeBuddy share the ACP module. Any provider-specific behavior stays inside its adapter;
@@ -195,6 +195,24 @@ the session layer sees only normalized events (messages, tool calls, approval re
 changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
 images, and Claude/Pi/Qoder/CodeBuddy send image attachments as native image content blocks.
+
+### Session permission modes
+
+Every session carries a provider-neutral permission mode (`ask` or `full-access`), persisted in
+`state.json` (`permission_mode`) and chosen from the composer's bottom-left selector next to the
+attach button. Only modes a provider advertises are shown; switching to Full access asks for a
+native confirmation first.
+
+- **Ask (default):** every provider asks through its approval protocol; "Always Allow for Session"
+  keeps a per-session tool allow-list.
+- **Full access:** Claude launches with `--permission-mode bypassPermissions`; Codex uses
+  `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder/CodeBuddy keep their ACP
+  `default` mode and the app answers every `session/request_permission` automatically. Any
+  pending request is auto-resolved when switching to Full access.
+- Claude and Codex apply the mode when a process starts, so changing it respawns the process and
+  resumes the session (same mechanism as launch-time effort); ACP enforces Full access
+  client-side, so switching needs no restart. Pi has no approval protocol yet: its selector is
+  hidden and it runs with its tools until the permission-gate extension lands.
 
 ### Process supervision and lifecycle
 

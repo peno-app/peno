@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DragOptions, Headless};
+use nsh_testing::{DialogAnswer, DragOptions, Headless};
 
 use nsh_app_native_agent_ide::App;
 
@@ -115,6 +115,10 @@ fn opens_folder_and_streams_a_reply() {
     let first = logged.lines().next().unwrap_or("");
     assert!(!first.contains("--resume"), "first launch argv: {first}");
     assert!(first.contains("--permission-prompt-tool"), "argv: {first}");
+    assert!(
+        first.contains("\"--permission-mode\"") && first.contains("\"default\""),
+        "default ask permission mode: {first}"
+    );
 }
 
 #[test]
@@ -162,7 +166,13 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    // 1) Allow once
+    // 1) Allow once. The default permission mode is Ask for approval;
+    //    canceling the Full access confirmation keeps it.
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -251,6 +261,11 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
         app.wait_for("Thinking: High ▾").unwrap();
+        app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+        app.press("id:permission-select").unwrap();
+        app.wait_for("Full access").unwrap();
+        app.press("id:permission-option-full-access").unwrap();
+        app.wait_for("Permissions: Full access ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
@@ -269,6 +284,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
     assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
     assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"permission_mode\": \"full-access\""), "{state}");
     assert!(state.contains("\"name\": \"Sonnet\""), "{state}");
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
@@ -277,6 +293,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Hello").unwrap();
         app.wait_for("Model: Sonnet").unwrap();
         app.wait_for("Thinking: High ▾").unwrap();
+        app.wait_for("Permissions: Full access ▾").unwrap();
         assert!(
             !app.screen().texts().iter().any(|t| *t == "Session 11111111"),
             "restored title should be the seeded one: {:?}",
@@ -295,6 +312,10 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     assert!(
         first.contains("--effort") && first.contains("high"),
         "resume effort argv: {first}"
+    );
+    assert!(
+        first.contains("\"--permission-mode\"") && first.contains("\"bypassPermissions\""),
+        "resume full-access argv: {first}"
     );
     assert!(
         logged
@@ -332,6 +353,14 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-pi").unwrap();
     assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| !t.contains("Permissions:")),
+        "Pi has no approval protocol, so no permission selector: {:?}",
+        app.screen().texts()
+    );
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -557,6 +586,7 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
             .iter()
             .any(|t| t.contains("Agent: Codex"))
     );
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
 
     // Model catalog and switching before the first message.
     app.press("id:model-select").unwrap();
@@ -581,6 +611,26 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
 
+    // Full access: the next spawn resumes with danger-full-access and
+    // approval requests are accepted without showing the bar.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.type_text(input_selector(), "please write note again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
+        "full access should not show the approval bar"
+    );
+
     // Stop a slow turn: Codex receives turn/interrupt and settles as interrupted.
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -595,6 +645,19 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     assert!(
         logged.contains("\"thread/start\""),
         "thread/start: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"thread/start\"")
+            && line.contains("\"approvalPolicy\": \"on-request\"")
+            && line.contains("\"sandbox\": \"read-only\"")
+            && line.contains("\"approvalsReviewer\": \"user\"")),
+        "ask permission policy: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"thread/resume\"")
+            && line.contains("\"approvalPolicy\": \"never\"")
+            && line.contains("\"sandbox\": \"danger-full-access\"")),
+        "full access permission policy: {logged}"
     );
     assert!(
         logged
@@ -1543,7 +1606,7 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     assert!(
         first.contains("\"--acp\"")
             && first.contains("\"--permission-mode\"")
-            && first.contains("\"auto\""),
+            && first.contains("\"default\""),
         "qoder argv: {first}"
     );
     assert!(
@@ -1568,6 +1631,31 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     assert!(
         after[before..].contains("\"permission_option\": \"proceed_once\""),
         "permission allow log: {after}"
+    );
+
+    // Full access auto-answers ACP permission requests without the approval bar.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
+        "full access should not show the approval bar"
+    );
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"proceed_always\""),
+        "full access auto allow log: {after}"
     );
 
     // Stop a slow turn: ACP session/cancel ends with a cancelled prompt response.
@@ -1696,6 +1784,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
     assert!(app.screen().texts().iter().any(|t| t.contains("Agent: CodeBuddy")));
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
 
     // Model catalog from ACP session/new (and out-of-order config_option_update).
     app.press("id:model-select").unwrap();

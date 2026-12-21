@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
+use super::events::{
+    AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
+};
 use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::ClaudeAdapter;
@@ -41,10 +43,23 @@ pub fn program() -> String {
         .unwrap_or_else(|| "claude".to_owned())
 }
 
-/// Launch arguments, with `--resume <session-id>` when resuming and
-/// `--effort <level>` when a reasoning effort was chosen.
-pub fn launch_args(resume: Option<&str>, effort: Option<&str>) -> Vec<String> {
+/// Launch arguments, with `--resume <session-id>` when resuming,
+/// `--effort <level>` when a reasoning effort was chosen, and the permission
+/// mode flag.
+pub fn launch_args(
+    resume: Option<&str>,
+    effort: Option<&str>,
+    permission_mode: PermissionMode,
+) -> Vec<String> {
     let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    args.push("--permission-mode".to_owned());
+    args.push(
+        match permission_mode {
+            PermissionMode::Ask => "default",
+            PermissionMode::FullAccess => "bypassPermissions",
+        }
+        .to_owned(),
+    );
     if let Some(id) = resume {
         args.push("--resume".to_owned());
         args.push(id.to_owned());
@@ -55,6 +70,8 @@ pub fn launch_args(resume: Option<&str>, effort: Option<&str>) -> Vec<String> {
     }
     args
 }
+
+const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
 
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -69,8 +86,21 @@ impl Provider for ClaudeProvider {
         program()
     }
 
-    fn launch_args(&self, resume: Option<&str>, effort: Option<&str>) -> Vec<String> {
-        launch_args(resume, effort)
+    fn launch_args(
+        &self,
+        resume: Option<&str>,
+        effort: Option<&str>,
+        permission_mode: PermissionMode,
+    ) -> Vec<String> {
+        launch_args(resume, effort, permission_mode)
+    }
+
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        PERMISSION_MODES
+    }
+
+    fn permission_mode_at_start(&self) -> bool {
+        true
     }
 
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -227,7 +257,7 @@ mod tests {
 
     #[test]
     fn launch_args_include_required_flags_and_optional_resume() {
-        let args = launch_args(None, None);
+        let args = launch_args(None, None, PermissionMode::Ask);
         for flag in [
             "--print",
             "--input-format",
@@ -239,13 +269,17 @@ mod tests {
         ] {
             assert!(args.contains(&flag.to_owned()), "missing {flag}");
         }
+        let mode = args.iter().position(|a| a == "--permission-mode").unwrap();
+        assert_eq!(args[mode + 1], "default");
         assert!(!args.contains(&"--resume".to_owned()));
 
-        let resumed = launch_args(Some("abc-123"), Some("high"));
+        let resumed = launch_args(Some("abc-123"), Some("high"), PermissionMode::FullAccess);
         let pos = resumed.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(resumed[pos + 1], "abc-123");
         let effort = resumed.iter().position(|a| a == "--effort").unwrap();
         assert_eq!(resumed[effort + 1], "high");
+        let mode = resumed.iter().position(|a| a == "--permission-mode").unwrap();
+        assert_eq!(resumed[mode + 1], "bypassPermissions");
     }
 }
 

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use super::events::ModelInfo;
+use super::events::{ModelInfo, PermissionMode};
 use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::CodexAdapter;
@@ -62,6 +62,32 @@ fn params_with_model(
     params
 }
 
+fn permission_policy(permission_mode: PermissionMode) -> Value {
+    match permission_mode {
+        PermissionMode::Ask => json!({
+            "approvalPolicy": "on-request",
+            "sandbox": "read-only",
+            "approvalsReviewer": "user",
+        }),
+        PermissionMode::FullAccess => json!({
+            "approvalPolicy": "never",
+            "sandbox": "danger-full-access",
+        }),
+    }
+}
+
+fn with_permission_policy(mut params: Value, permission_mode: PermissionMode) -> Value {
+    let policy = permission_policy(permission_mode);
+    if let (Some(target), Some(policy)) = (params.as_object_mut(), policy.as_object()) {
+        for (key, value) in policy {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    params
+}
+
+const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+
 impl Provider for CodexProvider {
     fn kind(&self) -> ProviderKind {
         ProviderKind::Codex
@@ -71,8 +97,21 @@ impl Provider for CodexProvider {
         program()
     }
 
-    fn launch_args(&self, _resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
+    fn launch_args(
+        &self,
+        _resume: Option<&str>,
+        _effort: Option<&str>,
+        _permission_mode: PermissionMode,
+    ) -> Vec<String> {
         launch_args()
+    }
+
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        PERMISSION_MODES
+    }
+
+    fn permission_mode_at_start(&self) -> bool {
+        true
     }
 
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -84,6 +123,7 @@ impl Provider for CodexProvider {
         cwd: &Path,
         resume: Option<&str>,
         model: Option<&ModelInfo>,
+        permission_mode: PermissionMode,
     ) -> Vec<String> {
         let initialize = json!({
             "jsonrpc": "2.0",
@@ -108,7 +148,10 @@ impl Provider for CodexProvider {
                 "id": request_id("thread-resume"),
                 "method": "thread/resume",
                 "params": params_with_model(
-                    json!({ "threadId": thread_id }),
+                    with_permission_policy(
+                        json!({ "threadId": thread_id }),
+                        permission_mode,
+                    ),
                     model,
                     None,
                 ),
@@ -118,11 +161,10 @@ impl Provider for CodexProvider {
                 "id": request_id("thread-start"),
                 "method": "thread/start",
                 "params": params_with_model(
-                    json!({
-                        "cwd": cwd.to_string_lossy(),
-                        "approvalPolicy": "on-request",
-                        "sandbox": "workspace-write",
-                    }),
+                    with_permission_policy(
+                        json!({ "cwd": cwd.to_string_lossy() }),
+                        permission_mode,
+                    ),
                     model,
                     None,
                 ),
@@ -277,7 +319,12 @@ mod tests {
 
     #[test]
     fn initial_lines_handshake_and_thread_start_or_resume() {
-        let lines = INSTANCE.initial_lines(Path::new("/example/project"), None, None);
+        let lines = INSTANCE.initial_lines(
+            Path::new("/example/project"),
+            None,
+            None,
+            PermissionMode::Ask,
+        );
         assert_eq!(lines.len(), 3);
         let initialize = parse(&lines[0]);
         assert_eq!(initialize["method"], "initialize");
@@ -288,6 +335,8 @@ mod tests {
         assert_eq!(start["method"], "thread/start");
         assert_eq!(start["params"]["cwd"], "/example/project");
         assert_eq!(start["params"]["approvalPolicy"], "on-request");
+        assert_eq!(start["params"]["sandbox"], "read-only");
+        assert_eq!(start["params"]["approvalsReviewer"], "user");
 
         let model = ModelInfo {
             id: "gpt-x".to_owned(),
@@ -303,11 +352,15 @@ mod tests {
             Path::new("/example/project"),
             Some("th-1"),
             Some(&model),
+            PermissionMode::FullAccess,
         );
         let resume = parse(&resumed[2]);
         assert_eq!(resume["method"], "thread/resume");
         assert_eq!(resume["params"]["threadId"], "th-1");
         assert_eq!(resume["params"]["model"], "gpt-x");
+        assert_eq!(resume["params"]["approvalPolicy"], "never");
+        assert_eq!(resume["params"]["sandbox"], "danger-full-access");
+        assert!(resume["params"].get("approvalsReviewer").is_none());
     }
 
     #[test]

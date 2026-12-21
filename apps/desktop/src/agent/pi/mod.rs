@@ -8,7 +8,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
+use super::events::{
+    AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
+};
 use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::PiAdapter;
@@ -57,8 +59,18 @@ impl Provider for PiProvider {
         program()
     }
 
-    fn launch_args(&self, resume: Option<&str>, _effort: Option<&str>) -> Vec<String> {
+    fn launch_args(
+        &self,
+        resume: Option<&str>,
+        _effort: Option<&str>,
+        _permission_mode: PermissionMode,
+    ) -> Vec<String> {
         launch_args(resume)
+    }
+
+    /// Pi has no approval protocol yet, so there is no permission selector.
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        &[]
     }
 
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
@@ -70,6 +82,7 @@ impl Provider for PiProvider {
         _cwd: &Path,
         _resume: Option<&str>,
         _model: Option<&ModelInfo>,
+        _permission_mode: PermissionMode,
     ) -> Vec<String> {
         // RPC mode has no session header record; ask for the current state so
         // we learn the session id (and model) right after startup.
@@ -272,7 +285,7 @@ mod tests {
             serde_json::from_str(&INSTANCE.interrupt_line(None, None).unwrap()).unwrap();
         assert_eq!(abort["type"], "abort");
 
-        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None);
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None, PermissionMode::Ask);
         assert_eq!(initial.len(), 2);
         let state: Value = serde_json::from_str(&initial[0]).unwrap();
         assert_eq!(state["type"], "get_state");
