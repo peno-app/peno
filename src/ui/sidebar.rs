@@ -552,6 +552,9 @@ fn workspace_block(
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.7))
                                 .on_press(move || {
+                                    if renaming.get_untracked() {
+                                        return;
+                                    }
                                     store.set_workspace_collapsed(
                                         workspace.id,
                                         !collapsed.get_untracked(),
@@ -578,81 +581,109 @@ fn workspace_block(
                                             }
                                         })),
                                 )
-                                .child(
-                                    text(name)
-                                        .flex_1()
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().sidebar_foreground)
-                                        .truncate(),
-                                )
                                 .child(when(
-                                    move || attention_count.get() > 0,
+                                    move || renaming.get(),
                                     move || {
-                                        view()
-                                            .test_id(&format!("workspace-attention-{index}"))
-                                            .accessible(true)
-                                            .role(AccessibilityRole::Status)
-                                            .label(move || {
-                                                format!(
-                                                    "{} {}",
-                                                    attention_count.get(),
-                                                    tr("sessions need attention", "个会话待处理")
-                                                )
-                                            })
-                                            .flex_none()
-                                            .px(px(6.0))
-                                            .py(px(2.0))
-                                            .rounded(px(9.0))
-                                            .bg(move || theme().primary.opacity(0.12))
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .child(
-                                                text("●")
-                                                    .text_size(px(8.0))
-                                                    .text_color(move || theme().primary),
-                                            )
-                                            .child(
-                                                text(move || attention_count.get().to_string())
-                                                    .text_size(px(10.0))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(move || theme().primary),
-                                            )
+                                        workspace_inline_rename_editor(
+                                            store,
+                                            workspace,
+                                            index,
+                                            renaming,
+                                            rename_draft,
+                                        )
                                     },
                                 ))
-                                .child(when(
-                                    move || attention_count.get() == 0 && running_count.get() > 0,
-                                    move || {
-                                        view()
-                                            .test_id(&format!("workspace-running-{index}"))
-                                            .accessible(true)
-                                            .role(AccessibilityRole::Status)
-                                            .label(move || {
-                                                format!(
-                                                    "{} {}",
-                                                    running_count.get(),
-                                                    tr("sessions running", "个会话运行中")
-                                                )
-                                            })
-                                            .flex_none()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .child(
-                                                text("◐")
-                                                    .text_size(px(10.0))
-                                                    .text_color(move || theme().primary),
-                                            )
-                                            .child(
-                                                text(move || running_count.get().to_string())
-                                                    .text_size(px(10.0))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().primary),
-                                            )
-                                    },
-                                )),
+                                .child(when(move || !renaming.get(), move || {
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            text(name)
+                                                .flex_1()
+                                                .text_size(px(14.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(move || theme().sidebar_foreground)
+                                                .truncate(),
+                                        )
+                                        .child(when(
+                                            move || attention_count.get() > 0,
+                                            move || {
+                                                view()
+                                                    .test_id(&format!("workspace-attention-{index}"))
+                                                    .accessible(true)
+                                                    .role(AccessibilityRole::Status)
+                                                    .label(move || {
+                                                        format!(
+                                                            "{} {}",
+                                                            attention_count.get(),
+                                                            tr("sessions need attention", "个会话待处理")
+                                                        )
+                                                    })
+                                                    .flex_none()
+                                                    .px(px(6.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(9.0))
+                                                    .bg(move || theme().primary.opacity(0.12))
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(3.0))
+                                                    .child(
+                                                        text("●")
+                                                            .text_size(px(8.0))
+                                                            .text_color(move || theme().primary),
+                                                    )
+                                                    .child(
+                                                        text(move || attention_count.get().to_string())
+                                                            .text_size(px(10.0))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(move || theme().primary),
+                                                    )
+                                            },
+                                        ))
+                                        .child(when(
+                                            move || {
+                                                attention_count.get() == 0 && running_count.get() > 0
+                                            },
+                                            move || {
+                                                view()
+                                                    .test_id(&format!("workspace-running-{index}"))
+                                                    .accessible(true)
+                                                    .role(AccessibilityRole::Status)
+                                                    .label(move || {
+                                                        format!(
+                                                            "{} {}",
+                                                            running_count.get(),
+                                                            tr("sessions running", "个会话运行中")
+                                                        )
+                                                    })
+                                                    .flex_none()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(3.0))
+                                                    .child(
+                                                        text("◐")
+                                                            .text_size(px(10.0))
+                                                            .text_color(move || theme().primary),
+                                                    )
+                                                    .child(
+                                                        text(move || running_count.get().to_string())
+                                                            .text_size(px(10.0))
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(move || theme().primary),
+                                                    )
+                                            },
+                                        ))
+                                }))
                         )
+                        .child(when(move || !renaming.get(), move || {
+                            view()
+                                .flex_none()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2.0))
                         .child(
                             view()
                                 .test_id(&format!("workspace-more-{index}"))
@@ -723,7 +754,8 @@ fn workspace_block(
                                         .text_size(px(17.0))
                                         .text_color(move || theme().muted_foreground),
                                 ),
-                        ),
+                        )
+                        }))
                 ),
         )
         .child(when(
@@ -740,10 +772,6 @@ fn workspace_block(
                     rename_draft,
                 )
             },
-        ))
-        .child(when(
-            move || renaming.get(),
-            move || workspace_rename_panel(store, workspace, renaming, rename_draft),
         ))
         .child(when(
             move || icon_picker_open.get(),
@@ -900,41 +928,19 @@ fn workspace_menu_item(
         )
 }
 
-fn workspace_rename_panel(
+fn workspace_inline_rename_editor(
     store: Store,
     workspace: WorkspaceModel,
+    index: usize,
     renaming: Signal<bool>,
     draft: Signal<String>,
 ) -> impl IntoElement {
-    let folder_name = workspace
-        .path
-        .with_untracked(|path| {
-            std::path::Path::new(path.as_ref())
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string())
-        });
-    let cancel = move || {
-        renaming.set(false);
-    };
     view()
-        .test_id("workspace-rename-panel")
-        .mx(px(10.0))
-        .mb(px(6.0))
-        .px(px(12.0))
-        .py(px(12.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(move || theme().sidebar_border.opacity(0.4))
-        .bg(move || theme().sidebar_foreground.opacity(0.05))
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            text(move || tr("Rename workspace", "重命名工作区"))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().card_foreground),
-        )
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
         .child(
             input()
                 .test_id("workspace-rename-input")
@@ -947,15 +953,17 @@ fn workspace_rename_panel(
                 .max_length(80u32)
                 .auto_capitalize(AutoCapitalize::None)
                 .auto_correct(false)
-                .text_size(px(12.5))
+                .text_size(px(13.5))
                 .text_color(move || theme().foreground)
                 .bg(move || theme().background)
-                .w_full()
+                .flex_1()
+                .min_w(px(0.0))
                 .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(7.0))
+                .py(px(5.0))
+                .rounded(px(8.0))
+                .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border)
+                .border_color(move || theme().primary)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
                 .on_submit(move |text: &str| {
                     store.rename_workspace(workspace.id, Some(text.to_owned()));
@@ -963,96 +971,29 @@ fn workspace_rename_panel(
                 })
                 .on_key_press(move |key: &str| {
                     if key == "Escape" {
-                        cancel();
-                    }
-                }),
-        )
-        .child(
-            text(move || {
-                if crate::i18n::chinese() {
-                    format!("留空将恢复为文件夹名称：{folder_name}")
-                } else {
-                    format!("Leave empty to use the folder name: {folder_name}")
-                }
-            })
-            .text_size(px(10.5))
-            .text_color(move || theme().muted_foreground),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0))
-                .child(workspace_rename_button(
-                    "Cancel",
-                    "取消",
-                    "workspace-rename-cancel",
-                    false,
-                    move || cancel(),
-                ))
-                .child(workspace_rename_button(
-                    "Save",
-                    "保存",
-                    "workspace-rename-save",
-                    true,
-                    move || {
-                        let value = draft.get_untracked();
-                        store.rename_workspace(workspace.id, Some(value));
                         renaming.set(false);
-                    },
-                )),
-        )
-}
-
-fn workspace_rename_button(
-    label_en: &'static str,
-    label_zh: &'static str,
-    test_id: &'static str,
-    primary: bool,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || {
-            if primary {
-                theme().primary
-            } else {
-                theme().border
-            }
-        })
-        .bg(move || {
-            if primary {
-                theme().primary
-            } else {
-                theme().background
-            }
-        })
-        .hover(|s| s.opacity(0.88))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .on_press(move || on_press())
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(11.5))
-                .font_weight(if primary { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                .text_color(move || {
-                    if primary {
-                        theme().primary_foreground
-                    } else {
-                        theme().foreground
                     }
                 }),
         )
+        .child(session_rename_button(
+            format!("workspace-rename-save-{index}"),
+            "Save",
+            "保存",
+            "✓",
+            true,
+            move || {
+                store.rename_workspace(workspace.id, Some(draft.get_untracked()));
+                renaming.set(false);
+            },
+        ))
+        .child(session_rename_button(
+            format!("workspace-rename-cancel-{index}"),
+            "Cancel",
+            "取消",
+            "×",
+            false,
+            move || renaming.set(false),
+        ))
 }
 
 fn workspace_icon_picker(

@@ -1740,7 +1740,7 @@ fn workspace_more_menu_renames_and_collapses() {
     app.wait_for("Rename").unwrap();
     app.wait_for("Workspace settings").unwrap();
     app.press("Rename").unwrap();
-    app.wait_for("Rename workspace").unwrap();
+    app.wait_for("Save").unwrap();
     app.clear("id:workspace-rename-input").unwrap();
     app.type_text("id:workspace-rename-input", "Demo Project").unwrap();
     app.press("Save").unwrap();
