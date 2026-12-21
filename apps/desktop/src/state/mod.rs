@@ -2856,13 +2856,15 @@ impl Store {
             return false;
         }
         let store = *self;
-        spawn(async move {
-            let mut events = events;
-            while let Some(event) = events.recv().await {
-                if !store.handle_runtime_event(session_id, generation, event) {
-                    break;
+        self.owner.run(|| {
+            spawn(async move {
+                let mut events = events;
+                while let Some(event) = events.recv().await {
+                    if !store.handle_runtime_event(session_id, generation, event) {
+                        break;
+                    }
                 }
-            }
+            });
         });
         true
     }
@@ -3048,32 +3050,34 @@ impl Store {
             return;
         }
         let store = *self;
-        spawn(async move {
-            let answer = nsh_core::element::dialog(AlertDialogRequest {
-                id: 0,
-                title: Some(tr("Enable Full access?", "开启完全访问？")),
-                message: Some(tr(
-                    "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
-                    "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
-                )),
-                buttons: vec![
-                    DialogButton {
-                        text: tr("Cancel", "取消"),
-                        style: DialogButtonStyle::Cancel,
-                    },
-                    DialogButton {
-                        text: tr("Enable Full access", "开启完全访问"),
-                        style: DialogButtonStyle::Destructive,
-                    },
-                ],
-                cancelable: true,
-                sheet: false,
-                input: None,
-            })
-            .await;
-            if answer.index == 1 {
-                store.set_session_permission_mode(session_id, PermissionMode::FullAccess);
-            }
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = nsh_core::element::dialog(AlertDialogRequest {
+                    id: 0,
+                    title: Some(tr("Enable Full access?", "开启完全访问？")),
+                    message: Some(tr(
+                        "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
+                        "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
+                    )),
+                    buttons: vec![
+                        DialogButton {
+                            text: tr("Cancel", "取消"),
+                            style: DialogButtonStyle::Cancel,
+                        },
+                        DialogButton {
+                            text: tr("Enable Full access", "开启完全访问"),
+                            style: DialogButtonStyle::Destructive,
+                        },
+                    ],
+                    cancelable: true,
+                    sheet: false,
+                    input: None,
+                })
+                .await;
+                if answer.index == 1 {
+                    store.set_session_permission_mode(session_id, PermissionMode::FullAccess);
+                }
+            });
         });
     }
 
