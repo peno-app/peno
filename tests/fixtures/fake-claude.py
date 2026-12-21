@@ -166,6 +166,9 @@ def tool_turn(tool_use_id):
 
 
 def main():
+    if "--version" in sys.argv[1:]:
+        print("fake-claude 1.4.2 (Claude Code)")
+        return
     log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
     if log:
         with open(log, "a") as file:

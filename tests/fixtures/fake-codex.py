@@ -128,6 +128,9 @@ def run_turn(turn_id, text, cwd):
 
 
 def main():
+    if "--version" in sys.argv[1:]:
+        print("codex-cli 0.174.0")
+        return
     log({"argv": sys.argv[1:], "cwd": os.getcwd()})
     if len(sys.argv) > 1 and sys.argv[1] == "exec":
         sys.stdin.read()

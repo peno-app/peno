@@ -7,7 +7,10 @@
 //! directories are searched so a GUI-launched app (which often gets a minimal
 //! PATH) still finds CLIs such as Claude Code or Pi.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::provider::{ProviderKind, provider};
 
@@ -63,6 +66,72 @@ pub fn is_executable(path: &Path) -> bool {
     {
         true
     }
+}
+
+
+/// Ask an installed CLI for its version by running `<path> --version`.
+/// Returns the first non-empty output line, or `None` when the command fails,
+/// times out, or prints nothing usable.
+pub fn probe_version(path: &Path) -> Option<String> {
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut output = Vec::new();
+    child.stdout.take()?.read_to_end(&mut output).ok()?;
+    parse_version_output(&String::from_utf8_lossy(&output))
+}
+
+/// Extract a compact one-line version label from CLI `--version` output.
+pub fn parse_version_output(output: &str) -> Option<String> {
+    for line in output.lines() {
+        // Drop ANSI escape sequences and surrounding control characters.
+        let mut cleaned = String::new();
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\u{1b}' {
+                if matches!(chars.peek(), Some('[')) {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            if !ch.is_control() {
+                cleaned.push(ch);
+            }
+        }
+        let cleaned = cleaned.trim();
+        if !cleaned.is_empty() {
+            return Some(cleaned.chars().take(80).collect());
+        }
+    }
+    None
 }
 
 /// Directories searched for bare provider commands.

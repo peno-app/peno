@@ -112,6 +112,8 @@ pub struct AgentStatus {
     pub path: Option<String>,
     /// User preference from Settings; disabled agents are not selectable.
     pub enabled: bool,
+    /// Version reported by `<cli> --version`, when it could be read.
+    pub version: Option<String>,
 }
 
 impl AgentStatus {
@@ -557,12 +559,13 @@ impl Store {
             apply_language(language);
         }
         store.bootstrap(persisted);
+        store.probe_agent_versions();
         store
     }
 
     /// For tests/previews only: does not read persisted state.
     pub fn empty() -> Self {
-        Store {
+        let store = Store {
             owner: Owner::current(),
             inner: stored(StoreInner {
                 workspaces: signal(Vec::new()),
@@ -581,7 +584,9 @@ impl Store {
                 next_workspace_id: 1,
                 next_generation: 1,
             }),
-        }
+        };
+        store.probe_agent_versions();
+        store
     }
 
     fn bootstrap(&self, persisted: persist::PersistedState) {
@@ -837,6 +842,51 @@ impl Store {
         self.normalize_default_agent();
         self.ensure_unstarted_sessions_available();
         self.save_state();
+        self.probe_agent_versions();
+    }
+
+    /// Read each detected CLI's `--version` on a worker thread and update the
+    /// agent list in place, so the Settings window can show version numbers.
+    pub fn probe_agent_versions(&self) {
+        let targets: Vec<(ProviderKind, PathBuf)> = self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .filter(|status| status.installed)
+                .filter_map(|status| {
+                    status
+                        .path
+                        .as_ref()
+                        .map(|path| (status.kind, PathBuf::from(path)))
+                })
+                .collect()
+        });
+        if targets.is_empty() {
+            return;
+        }
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let handle = nsh_core::element::blocking(move || {
+                    targets
+                        .into_iter()
+                        .map(|(kind, path)| (kind, detect::probe_version(&path)))
+                        .collect::<Vec<_>>()
+                });
+                if let Ok(results) = handle.await {
+                    store.apply_agent_versions(results);
+                }
+            });
+        });
+    }
+
+    fn apply_agent_versions(&self, results: Vec<(ProviderKind, Option<String>)>) {
+        let versions: HashMap<ProviderKind, Option<String>> = results.into_iter().collect();
+        self.agents_signal().update(|list| {
+            for status in list.iter_mut() {
+                if let Some(version) = versions.get(&status.kind) {
+                    status.version = version.clone();
+                }
+            }
+        });
     }
 
     /// Enable or disable a provider. Disabled (or undetected) agents cannot be
@@ -3498,6 +3548,7 @@ fn detect_agent_statuses(disabled: &HashSet<String>) -> Vec<AgentStatus> {
                 installed: path.is_some(),
                 path: path.map(|path| path.to_string_lossy().into_owned()),
                 enabled: !disabled.contains(kind.as_str()),
+                version: None,
             }
         })
         .collect()

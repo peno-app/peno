@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
 use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
+use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -1351,6 +1352,9 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
             has_popup: true,
             ..AccessibilityState::default()
         })
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(10.0))
@@ -1368,6 +1372,14 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
             };
             menu.set(next);
         })
+        .child(dynamic(move || {
+            let kind = session.meta.with(|meta| meta.provider);
+            svg(ImageSrc::svg_markup(provider_icon(kind)))
+                .flex_none()
+                .w(px(15.0))
+                .h(px(15.0))
+                .into_element()
+        }))
         .child(
             text(move || {
                 format!(
@@ -1451,7 +1463,19 @@ fn agent_option(
             store.set_session_provider(session.id, kind);
             menu.set(Menu::None);
         })
-        .child(text(kind.display_name()).text_size(px(13.0)))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    svg(ImageSrc::svg_markup(provider_icon(kind)))
+                        .flex_none()
+                        .w(px(15.0))
+                        .h(px(15.0)),
+                )
+                .child(text(kind.display_name()).text_size(px(13.0))),
+        )
         .child(
             text(move || if is_current() { "✓" } else { "" })
                 .text_size(px(12.0))

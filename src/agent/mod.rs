@@ -7,6 +7,7 @@ pub mod codebuddy;
 pub mod codex;
 pub mod detect;
 pub mod events;
+pub mod icons;
 pub mod pi;
 pub mod provider;
 pub mod qoder;

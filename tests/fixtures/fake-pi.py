@@ -256,6 +256,9 @@ def run_turn(prompt):
 
 
 def main():
+    if "--version" in sys.argv[1:]:
+        print("fake-pi 0.30.1")
+        return
     global thinking_level
     log = os.environ.get("NSH_FAKE_PI_LOG")
     if log:

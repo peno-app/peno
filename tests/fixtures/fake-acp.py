@@ -319,6 +319,9 @@ class Agent:
             self.cancel_event.set()
 
     def main(self):
+        if "--version" in sys.argv[1:]:
+            print("fake-qoder 2.1.0" if FLAVOR == "qoder" else "codebuddy 3.4.5")
+            return
         log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
         if "--print" in sys.argv[1:] or "-p" in sys.argv[1:]:
             if os.environ.get("NSH_FAKE_TITLE_FAIL"):
