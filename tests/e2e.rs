@@ -1025,6 +1025,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         app.press("Workspace settings").unwrap();
         app.wait_for("Workspace icon").unwrap();
         app.press("id:workspace-icon-option-rocket").unwrap();
+        app.press("id:workspace-settings-close").unwrap();
         app.wait_for_gone(
             "id:workspace-icon-upload",
             std::time::Duration::from_secs(2),
@@ -1098,6 +1099,8 @@ fn workspace_icon_uploads_a_local_image() {
     app.wait_for("Workspace icon").unwrap();
     app.on_pick_paths(vec![image]).unwrap();
     app.press("id:workspace-icon-upload").unwrap();
+    app.wait_for("Clear").unwrap();
+    app.press("id:workspace-settings-close").unwrap();
     app.wait_for_gone(
         "id:workspace-icon-upload",
         std::time::Duration::from_secs(2),
@@ -1739,6 +1742,7 @@ fn workspace_more_menu_renames_and_collapses() {
     app.press("id:workspace-more-0").unwrap();
     app.wait_for("Rename").unwrap();
     app.wait_for("Workspace settings").unwrap();
+    app.wait_for("Reveal in Finder").unwrap();
     app.press("Rename").unwrap();
     app.wait_for("Save").unwrap();
     app.clear("id:workspace-rename-input").unwrap();
@@ -1748,14 +1752,10 @@ fn workspace_more_menu_renames_and_collapses() {
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"name\": \"Demo Project\""), "name saved: {state}");
 
-    // The dropdown collapses the workspace's session list and can expand all.
-    app.press("id:workspace-more-0").unwrap();
-    app.wait_for("Collapse sessions").unwrap();
-    app.press("Collapse sessions").unwrap();
+    // The workspace row toggles its session list inline.
+    app.press("id:workspace-toggle-0").unwrap();
     app.wait_for("Expand Demo Project").unwrap();
-    app.press("id:workspace-more-0").unwrap();
-    app.wait_for("Expand sessions").unwrap();
-    app.press("Expand all workspaces").unwrap();
+    app.press("id:workspace-toggle-0").unwrap();
     app.wait_for("Collapse Demo Project").unwrap();
 
     let _ = std::fs::remove_dir_all(&data_dir);

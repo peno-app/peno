@@ -4,8 +4,10 @@ mod chat;
 mod composer;
 mod settings;
 mod sidebar;
+mod workspace_settings;
 
 use nsh_base::theme;
+use nsh_core::desktop::WindowPosition;
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use nsh_core::{GlassEffect, LiveRegion};
@@ -39,6 +41,32 @@ pub fn shell(store: Store) -> impl IntoElement {
                         .into_element()
                 }
             }),
+        )
+        .child(
+            nsh_core::element::desktop::window()
+                .id("workspace-settings")
+                .parent("main")
+                .default_position(WindowPosition::ParentCenter)
+                .default_size(Size {
+                    width: px(620.0),
+                    height: px(580.0),
+                })
+                .title(move || tr("Workspace Settings", "工作区设置"))
+                .open(move || store.workspace_settings_signal().get().is_some())
+                .on_open_change(move |event| {
+                    if !event.open {
+                        store.close_workspace_settings();
+                    }
+                })
+                .content(move || {
+                    if let Some(id) = store.workspace_settings_signal().get() {
+                        if let Some(workspace) = store.workspace_by_id(id) {
+                            return workspace_settings::workspace_settings(store, workspace)
+                                .into_element();
+                        }
+                    }
+                    view().into_element()
+                }),
         )
 }
 

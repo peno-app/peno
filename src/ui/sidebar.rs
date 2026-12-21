@@ -4,14 +4,10 @@ use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, Align, Placement, Points, input, overlay, svg};
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
 
 use crate::i18n::tr;
-use crate::state::{
-    BUILTIN_WORKSPACE_ICONS, SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel,
-};
+use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel};
 
 const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
@@ -26,7 +22,7 @@ const SETTINGS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14
 const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>"#;
 const COLLAPSE_ALL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>"#;
 
-fn icon_sized(markup: &str, size: f32) -> impl IntoElement {
+pub(crate) fn icon_sized(markup: &str, size: f32) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
         .flex_none()
         .w(px(size))
@@ -53,7 +49,7 @@ fn icon_tooltip(label: impl Fn() -> String + 'static) -> impl IntoElement {
         )
 }
 
-fn builtin_icon_info(id: &str) -> (&'static str, &'static str, &'static str) {
+pub(crate) fn builtin_icon_info(id: &str) -> (&'static str, &'static str, &'static str) {
     match id {
         "terminal" => ("Terminal", "终端", TERMINAL_ICON),
         "rocket" => ("Rocket", "火箭", ROCKET_ICON),
@@ -327,7 +323,7 @@ fn workspace_folder_name(workspace: &WorkspaceModel) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-fn workspace_display_name(workspace: &WorkspaceModel) -> String {
+pub(crate) fn workspace_display_name(workspace: &WorkspaceModel) -> String {
     workspace
         .name
         .get()
@@ -462,7 +458,6 @@ fn workspace_block(
     query: Signal<String>,
 ) -> impl IntoElement {
     let collapsed = workspace.collapsed;
-    let icon_picker_open = signal(false);
     let menu_open = signal(false);
     let renaming = signal(false);
     let rename_draft = signal(String::new());
@@ -767,15 +762,10 @@ fn workspace_block(
                     index,
                     menu_open,
                     more_ref,
-                    icon_picker_open,
                     renaming,
                     rename_draft,
                 )
             },
-        ))
-        .child(when(
-            move || icon_picker_open.get(),
-            move || workspace_icon_picker(store, workspace, icon_picker_open),
         ))
         .child(when(
             move || !collapsed.get(),
@@ -803,16 +793,9 @@ fn workspace_menu(
     index: usize,
     menu_open: Signal<bool>,
     more_ref: ElementRef,
-    icon_picker_open: Signal<bool>,
     renaming: Signal<bool>,
     rename_draft: Signal<String>,
 ) -> impl IntoElement {
-    let collapsed = workspace.collapsed.get();
-    let any_expanded = store
-        .workspaces_signal()
-        .get()
-        .iter()
-        .any(|workspace| !workspace.collapsed.get());
     let current_name = workspace
         .name
         .with_untracked(|name| name.as_ref().map(|name| name.to_string()))
@@ -850,7 +833,6 @@ fn workspace_menu(
                     "重命名",
                     move || {
                         menu_open.set(false);
-                        icon_picker_open.set(false);
                         rename_draft.set(current_name.clone());
                         renaming.set(true);
                     },
@@ -862,29 +844,20 @@ fn workspace_menu(
                     move || {
                         menu_open.set(false);
                         renaming.set(false);
-                        icon_picker_open.set(true);
+                        store.open_workspace_settings(workspace.id);
                     },
                 ))
                 .child(workspace_menu_divider())
                 .child(workspace_menu_item(
-                    &format!("workspace-menu-collapse-{index}"),
-                    if collapsed { "Expand sessions" } else { "Collapse sessions" },
-                    if collapsed { "展开会话" } else { "折叠会话" },
+                    &format!("workspace-menu-reveal-{index}"),
+                    "Reveal in Finder",
+                    "在访达中打开",
                     move || {
                         menu_open.set(false);
-                        store.set_workspace_collapsed(
-                            workspace.id,
-                            !workspace.collapsed.get_untracked(),
-                        );
-                    },
-                ))
-                .child(workspace_menu_item(
-                    &format!("workspace-menu-collapse-all-{index}"),
-                    if any_expanded { "Collapse all workspaces" } else { "Expand all workspaces" },
-                    if any_expanded { "折叠全部工作区" } else { "展开全部工作区" },
-                    move || {
-                        menu_open.set(false);
-                        store.set_all_workspaces_collapsed(any_expanded);
+                        let path = workspace.path.get_untracked().to_string();
+                        spawn(async move {
+                            let _ = reveal_path(path).await;
+                        });
                     },
                 )),
         )
@@ -994,275 +967,6 @@ fn workspace_inline_rename_editor(
             false,
             move || renaming.set(false),
         ))
-}
-
-fn workspace_icon_picker(
-    store: Store,
-    workspace: WorkspaceModel,
-    open: Signal<bool>,
-) -> impl IntoElement {
-    let notice = signal(Option::<String>::None);
-    let busy = signal(false);
-    let has_icon = move || workspace.icon.with(|icon| !matches!(icon, WorkspaceIcon::None));
-    view()
-        .mx(px(10.0))
-        .mb(px(6.0))
-        .px(px(12.0))
-        .py(px(12.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(move || theme().sidebar_border.opacity(0.4))
-        .bg(move || theme().sidebar_foreground.opacity(0.05))
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            view()
-                .w_full()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    text(move || tr("Workspace icon", "工作区图标"))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().card_foreground),
-                )
-                .child(
-                    text(move || {
-                        tr(
-                            "Pick an icon, upload an image, or fetch the GitHub avatar.",
-                            "选择内置图标、上传图片，或获取 GitHub 仓库头像。",
-                        )
-                    })
-                    .text_size(px(10.5))
-                    .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(5.0))
-                .children(BUILTIN_WORKSPACE_ICONS.iter().map(|id| {
-                    builtin_icon_option(store, workspace, open, id)
-                })),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(5.0))
-                .child(icon_picker_button(
-                    "Upload",
-                    "上传",
-                    "workspace-icon-upload",
-                    {
-                        let open = open;
-                        let notice = notice;
-                        move || {
-                            spawn(async move {
-                                let dialog = OpenDialog::files()
-                                    .multiple(false)
-                                    .filter(FileFilter::new(
-                                        "Images",
-                                        ["png", "jpg", "jpeg", "webp", "gif"],
-                                    ))
-                                    .title(tr("Choose Workspace Icon", "选择工作区图标"));
-                                match pick_paths(dialog).await {
-                                    Ok(Some(paths)) => {
-                                        if let Some(path) = paths.into_iter().next() {
-                                            match store.set_workspace_icon_from_file(
-                                                workspace.id,
-                                                &path,
-                                            ) {
-                                                Ok(()) => {
-                                                    notice.set(None);
-                                                    open.set(false);
-                                                }
-                                                Err(error) => notice.set(Some(error)),
-                                            }
-                                        }
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => notice.set(Some(if crate::i18n::chinese() {
-                                        format!("无法打开图片选择器：{error}")
-                                    } else {
-                                        format!("Couldn't open the image picker: {error}")
-                                    })),
-                                }
-                            });
-                        }
-                    },
-                ))
-                .child(
-                    view()
-                        .test_id("workspace-icon-discover")
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || {
-                            if busy.get() {
-                                tr("Fetching repository icon…", "正在获取仓库图标…")
-                            } else {
-                                tr("Use repository icon", "使用仓库头像")
-                            }
-                        })
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(move || theme().sidebar_border)
-                        .bg(move || theme().background)
-                        .opacity(move || if busy.get() { 0.55_f32 } else { 1.0_f32 })
-                        .hover(|s| s.bg(move || theme().muted))
-                        .transition_colors()
-                        .active(|s| s.opacity(0.65))
-                        .cursor_pointer()
-                        .on_press(move || {
-                            if busy.get_untracked() {
-                                return;
-                            }
-                            busy.set(true);
-                            notice.set(None);
-                            let open = open;
-                            let notice = notice;
-                            spawn(async move {
-                                let result = store
-                                    .refresh_workspace_icon_from_github(workspace.id)
-                                    .await;
-                                busy.set(false);
-                                match result {
-                                    Ok(true) => open.set(false),
-                                    Ok(false) => notice.set(Some(tr(
-                                        "No GitHub remote found for this workspace.",
-                                        "未找到此工作区的 GitHub 远程仓库。",
-                                    ))),
-                                    Err(error) => notice.set(Some(error)),
-                                }
-                            });
-                        })
-                        .child(
-                            text(move || {
-                                if busy.get() {
-                                    tr("Fetching…", "获取中…")
-                                } else {
-                                    tr("From Git", "从仓库获取")
-                                }
-                            })
-                            .text_size(px(11.5))
-                            .text_color(move || theme().foreground),
-                        ),
-                )
-                .child(when(has_icon, move || {
-                    icon_picker_button("Clear", "清除", "workspace-icon-reset", {
-                        move || {
-                            store.clear_workspace_icon(workspace.id);
-                            open.set(false);
-                        }
-                    })
-                })),
-        )
-        .child(when(
-            move || notice.get().is_some(),
-            move || {
-                text(move || notice.get().unwrap_or_default())
-                    .w_full()
-                    .role(AccessibilityRole::Alert)
-                    .accessibility_live_region(|| LiveRegion::Assertive)
-                    .text_size(px(10.5))
-                    .text_color(move || theme().destructive)
-            },
-        ))
-}
-
-fn builtin_icon_option(
-    store: Store,
-    workspace: WorkspaceModel,
-    open: Signal<bool>,
-    id: &'static str,
-) -> impl IntoElement {
-    let selected = move || {
-        workspace
-            .icon
-            .with(|icon| matches!(icon, WorkspaceIcon::BuiltIn(current) if current == id))
-    };
-    let (label_en, label_zh, markup) = builtin_icon_info(id);
-    view()
-        .test_id(&format!("workspace-icon-option-{id}"))
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{} {}", tr("Use icon", "使用图标"), tr(label_en, label_zh)))
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
-        })
-        .w(px(30.0))
-        .h(px(30.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || {
-            if selected() {
-                theme().primary
-            } else {
-                theme().border
-            }
-        })
-        .bg(move || {
-            if selected() {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .items_center()
-        .justify_center()
-        .active(|s| s.opacity(0.6))
-        .cursor_pointer()
-        .on_press(move || {
-            store.set_workspace_icon_builtin(workspace.id, id);
-            open.set(false);
-        })
-        .child(
-            view()
-                .text_color(move || {
-                    if selected() {
-                        theme().primary
-                    } else {
-                        theme().foreground
-                    }
-                })
-                .child(icon_sized(markup, 16.0)),
-        )
-}
-
-fn icon_picker_button(
-    label_en: &'static str,
-    label_zh: &'static str,
-    test_id: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || theme().sidebar_border)
-        .bg(move || theme().background)
-        .hover(|s| s.bg(move || theme().muted))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .on_press(move || on_press())
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(11.5))
-                .text_color(move || theme().foreground),
-        )
 }
 
 fn session_row(

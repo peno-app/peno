@@ -355,6 +355,8 @@ pub(crate) struct StoreInner {
     pub agents: Signal<Vec<AgentStatus>>,
     /// Whether the settings panel is shown instead of the workspace.
     pub settings_open: Signal<bool>,
+    /// Workspace id whose standalone settings window is open.
+    pub workspace_settings: Signal<Option<WorkspaceId>>,
     /// Preferred provider for new sessions (None: automatic choice).
     pub default_agent: Signal<Option<ProviderKind>>,
     /// Appearance preference (System / Light / Dark).
@@ -457,6 +459,7 @@ impl Store {
                 file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
+                workspace_settings: signal(None),
                 default_agent: signal(default_agent),
                 theme: signal(theme),
                 language: signal(language),
@@ -488,6 +491,7 @@ impl Store {
                 file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
+                workspace_settings: signal(None),
                 default_agent: signal(None),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
@@ -1342,9 +1346,24 @@ impl Store {
 
     // --- Workspace icons --------------------------------------------------
 
-    fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
+    pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
         self.workspaces_signal()
             .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))
+    }
+
+    /// Reactive id of the workspace whose settings window is open.
+    pub fn workspace_settings_signal(&self) -> Signal<Option<WorkspaceId>> {
+        self.inner.with(|i| i.workspace_settings)
+    }
+
+    /// Open the standalone workspace settings window for `id`.
+    pub fn open_workspace_settings(&self, id: WorkspaceId) {
+        self.inner.with(|i| i.workspace_settings.set(Some(id)));
+    }
+
+    /// Close the standalone workspace settings window.
+    pub fn close_workspace_settings(&self) {
+        self.inner.with(|i| i.workspace_settings.set(None));
     }
 
     /// Set a workspace's icon (built-in, local image, or repository avatar)
