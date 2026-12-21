@@ -261,6 +261,12 @@ def main():
     if log:
         with open(log, "a") as file:
             file.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    if "--print" in sys.argv[1:]:
+        if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+            sys.stderr.write("fake title failure\n")
+            sys.exit(2)
+        print("Refined fake pi title")
+        return
 
     def read_stdin():
         for line in sys.stdin:

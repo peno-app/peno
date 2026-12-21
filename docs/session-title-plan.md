@@ -7,17 +7,23 @@
 - T3 Code `main`（`github.com/pingdotgg/t3code`）
 - 我们的现状：`native-agent-ide` 当前把首条用户消息截成 28 个字符作为标题，只有用户手动改名会持久化。
 
+## 当前实现状态
+
+- **阶段 1 已落地**：本地启发式种子标题（`src/agent/title.rs`）、`title_source` / `title_stage` 状态、`state.json` 持久化与恢复、用户改名锁定。
+- **手动「重新生成标题」已落地**：会话 `⋯` 菜单入口，仅在用户点击时调用当前会话 provider 的一次性轻量命令（禁用工具/MCP/会话持久化、20 秒超时、优先选 haiku/mini/flash/nano 轻量模型、上下文最多 3000 字符），成功写回并持久化为 `auto/refined`，失败保留原标题并在时间线提示；仍可手动改名锁定/取消在途结果。
+- **自动精炼开关已落地（默认关闭）**：Settings → General 的 `Refine session titles with AI / 使用 AI 精炼会话标题` 开关持久化为 `auto_title_summary`（默认 `false`）。关闭时不发任何自动模型请求；开启后仅在一个会话首个成功完成的回合后自动精炼一次（复用同一套轻量一次性调用和上下文预算），无论成功或失败都会把 `title_stage` 置为 `refined` 避免重复调用；失败静默保留种子标题。手动改名仍锁定，自动结果不会覆盖。
+
 ## 结论
 
 采用 **「即时启发式种子标题 + 首轮完成后后台 AI 精炼 + 手动重生成」**：
 
 1. 发送第一条消息时立即生成一个不花钱、不会失败的种子标题（去掉客套话/Markdown/链接后取主题，最多 40 个字符）。
-2. 第一轮成功结束后（不是发送时），用会话自己的 Agent CLI 做一次 tool-free 的一次性总结，把种子标题换成更准确的标题；失败就静默保留种子标题。
-3. 会话菜单里提供「重新生成标题」，用最近对话重新总结。
+2. 第一轮成功结束后（不是发送时），**如果开启自动精炼**，用轻量、最小 system prompt 的一次性调用把种子标题换成更准确的标题；失败就静默保留种子标题。**自动精炼默认关闭**，避免在 5 种 CLI 上产生不可控的 token 开销；验证过真实消耗后可按 provider 打开。
+3. 会话菜单里提供「重新生成标题」，用最近对话重新总结（手动触发才计费）。
 4. 用户手动改名后锁定，任何后台结果都不能覆盖；显式点「重新生成标题」除外。
 5. 所有竞态用「每会话递增 request id + 写回前校验」处理，类似 Cindy 的 CAS 和 T3 Code 的 `requestId` 校验。
 
-这套组合保留 Orca 的零成本即时反馈、Cindy 的覆盖保护/竞态处理、T3 Code 的上下文整理和输出清洗，但不引入独立的辅助模型配置、结构化输出协议或复杂的外部上下文抓取。
+这套组合保留 Orca 的零成本即时反馈、Cindy 的覆盖保护/竞态处理、T3 Code 的上下文整理和输出清洗，但不引入独立的辅助模型配置、结构化输出协议或复杂的外部上下文抓取。成本控制见「Token 成本与硬约束」。
 
 ---
 
@@ -175,7 +181,7 @@ pub enum TitleStage { Seed, Refined }
 
 在 `handle_agent_event` 的 `TurnFinished` 分支里，更新完状态后检查：
 
-- 全局设置 `auto_title_summary` 为开（默认开，见「设置」）。
+- 全局设置 `auto_title_summary` 为开（**默认关**，见「设置」和「Token 成本与硬约束」）。
 - `!finished.is_error`，且本轮确实产生了助手文本（或至少有非空会话上下文）。
 - `title_source == Auto && title_stage == Seed`。
 - provider 声明支持 one-shot 标题生成（见下）。
@@ -184,11 +190,11 @@ pub enum TitleStage { Seed, Refined }
 满足则：
 
 1. 在 engine 线程立刻收集材料（不要等异步任务里再读信号）：
-   - 首条用户消息文本（≤2000 字符；附件转成 `[Attachments: name]`，图片名也保留）。
-   - 第一轮助手最终文本（取 timeline 中最后一个 `ItemData::Assistant` 的非流式文本，≤1500 字符；没有则只用用户消息）。
+   - 首条用户消息文本（≤800 字符；附件转成 `[Attachments: name]`，图片名也保留）。
+   - 第一轮助手最终文本（取 timeline 中最后一个 `ItemData::Assistant` 的非流式文本，≤600 字符；没有则只用用户消息）。
    - 可选的初始种子标题，让模型知道要保留或改进什么。
 2. `title_request += 1`，`title_pending = true`，把 token 和材料交给后台任务。
-3. 后台用 `tokio::process::Command` 启动一个**独立于会话进程**的 provider 一次性命令（见下），超时 **25 秒**（0 模型流式，足够；硬超时后 kill），stdout 收集上限 64KB。
+3. 后台用 `tokio::process::Command` 启动一个**独立于会话进程**的 provider 一次性命令（见下），超时 **20 秒**，stdout 收集上限 64KB。调用前必须按「Token 成本与硬约束」确认该 provider 走的是最小 system prompt、无工具的轻量通道，否则不调用模型。
 4. 结果回来调用 `store.apply_title_result(session_id, token, result)`：
    - 校验会话仍存在、`title_request == token`、`title_source == Auto`（若期间用户改名 `title_source == User` 则丢弃）、`title !== 默认占位`。
    - 先统一标记 `title_stage = Refined`（无论成功失败，保证自动只尝试一次），`title_pending = false`。
@@ -206,7 +212,7 @@ pub enum TitleStage { Seed, Refined }
 - 在 engine 线程收集上下文：
   - 首条用户消息（≤300 字符，作为「开头」单独附带，若它已在最近窗口内就不重复）。
   - 最近 **8 条** user/assistant 消息（跳过 tool/notice/thinking），user 截 300、assistant 截 400 字符，格式 `User: ...` / `Assistant: ...`。
-  - 总长度上限约 4000–6000 字符，超出时优先保留开头和最近消息。
+  - 总长度上限 **3000 字符**，超出时优先保留开头和最近消息。
   - 只有附件没有文本时用 `[Attachments: ...]`。
   - 没有任何可用文本：退回 `seed_title` 或保留旧标题并返回失败。
 - Prompt 使用「整段会话总结 + 反映最新进展 + 最后一条若是简短确认则忽略」的规则（见下）。
@@ -321,7 +327,7 @@ pub trait Provider {
 | Qoder | `qodercli -p --output-format text --tools "" [--permission-mode dont_ask]` | `--tools ""` 从 help 可禁用所有内置工具；确认不写会话历史，如会写则加临时 config/cwd 或暂不启用 |
 | CodeBuddy | `codebuddy -p --output-format text --tools "" --no-session-persistence` | 同上，另有 `--json-schema` 可后续使用但本期不需要 |
 
-默认不传 `--model`，沿用各 CLI 当前默认模型（已登录、成本低的小请求）；本期不提供独立标题模型选择。若某 CLI 无默认模型或调用失败，不影响会话，只保留种子标题。
+模型选择按「Token 成本与硬约束」处理：能识别到轻量模型（haiku/mini/flash/nano）时显式指定；否则仅在实测默认模型开销足够低时才调用，否则不自动调用，只保留种子标题。本期不提供独立的标题模型选择 UI。若某 CLI 无可用模型或调用失败，不影响会话。
 
 ### 并发、取消与失败
 
@@ -339,6 +345,24 @@ pub trait Provider {
 
 `apply_title_result` 必须在 engine 线程读取/写入 store；后台任务只把纯数据结果交回（沿用 `spawn(async move { ... store.apply_loaded_history(...) })` 的现有模式）。
 
+### Token 成本与硬约束
+
+**预期消耗（把 CLI 当裸模型调用时）**
+
+- 固定 prompt 约 150–200 tokens。
+- 自动精炼上下文：典型首轮用户消息 + 助手回复合计几百字符，约 150–500 tokens；按上限（800 + 600 字符）最坏中文约 1400 tokens、英文约 350 tokens。
+- 输出只有标题：约 10–40 tokens。
+- 合计典型 **200–600 tokens/会话**，最坏约 **1–1.5k tokens/会话**，且自动只跑一次。
+
+**真正的风险在 CLI 默认 Agent 模式**：如果直接启动默认 coding-agent 会话，即使禁用了工具，CLI 仍可能注入几千到上万 tokens 的 system prompt / 工具说明 / MCP 插件定义，标题调用就会比看起来贵很多，而且同样计入订阅用量或 API 账单。必须做到：
+
+1. **替换默认 system prompt**：Claude 用 `--system-prompt`、Pi 用 `--system-prompt`，把标题指令直接作为最小系统提示；Codex 用可覆盖的 instructions 配置（或确认其 `exec` 默认开销可接受）；无法覆盖/无法验证的 provider 不启用模型精炼，只保留种子标题。
+2. **彻底禁工具**：`--tools ""` / `--no-tools`，并关闭 MCP、插件、skills；不提供 workspace 工具，不读文件。
+3. **选最便宜的可用模型**：如果模型目录能识别到 `haiku` / `mini` / `flash` / `nano` 一类轻量模型，优先传给标题调用；识别不到就不自动调用（或只用已验证低成本的 provider 默认）。本期不加独立标题模型设置，但保留这个选择函数的位置。
+4. **限制输入/输出**：上下文按上面的 800/600 字符与 3000 字符总预算；不重试；自动每个会话只调用一次；手动重生成只在用户点击时调用。
+5. **先测量再启用**：实现后用各 CLI 的 usage 输出/账单观察一次标题调用的真实 token；确认「最小 system prompt 下 ≤1.5k input tokens」后才把该 provider 标为支持自动精炼。未验证的 provider 默认只走种子标题。
+6. **设置默认关闭**：`auto_title_summary = false`。用户可在设置里开启自动精炼；不想花 token 就只用零成本种子标题和手动「重新生成标题」。
+
 ### 持久化与兼容
 
 - `PersistedSession::Detailed` 增加可选 `title_source` / `title_stage`，缺省时：
@@ -351,11 +375,11 @@ pub trait Provider {
 
 ### 设置与 UI
 
-- `PersistedState` 增加 `auto_title_summary: Option<bool>`；未设置时默认 **true**。
+- `PersistedState` 增加 `auto_title_summary: Option<bool>`；未设置时默认 **false**（避免默认产生 token 消耗）。
 - Settings → General 增加一行开关（双语）：
-  - 英文：`Auto-name sessions` / 说明 `Use the session's agent once after the first reply to refine the title. Turn off to keep the first-message title.`
-  - 中文：`自动生成会话标题` / `首轮回复后使用当前会话的 Agent 精炼一次标题；关闭后只保留首条消息生成的标题。`
-  - 关闭时：仍生成即时种子标题；首轮后不调用模型。手动重生成仍可调用（若 provider 支持）。
+  - 英文：`Refine session titles with AI` / 说明 `After the first reply, use a small tool-free one-shot call to improve the title. Off by default to avoid extra token usage.`
+  - 中文：`使用 AI 精炼会话标题` / `首轮回复后发起一次轻量的无工具调用改进标题；默认关闭以避免额外 token 消耗。`
+  - 关闭时：仍生成即时种子标题；首轮后不调用模型。手动重生成仍可调用（若 provider 支持），并明确提示会发起一次模型调用。
 - 侧栏会话菜单（`session_menu`）在 Rename 之后加：
   - `Regenerate title` / `重新生成标题`；`title_pending` 时显示 `Generating title…` / `正在生成标题…` 且不可点；无消息或 provider 不支持时可隐藏或禁用并 tooltip 说明。
 - 生成中标题的视觉不用 shimmer（先做简单版）：种子标题已经稳定显示；可在会话 header 标题旁加一个很小的 spinner 或不做，待体验评审。侧栏行仍显示种子标题，结果回来直接替换。
@@ -388,8 +412,8 @@ pub trait Provider {
    - `TurnFinished` 后调度、`request id` 丢弃旧结果、超时/失败降级。
    - 侧栏菜单「重新生成标题」、失败 notice；设置开关。
 3. **阶段 3：质量与体验**
-   - 建立类似 `evals/thread-titles` 的小评测集（真实首轮对话/多轮转题/中文/附件/确认消息），对比种子 vs 精炼标题、记录失败率与延迟。
-   - 调整 prompt（必要时加入 `needs_refinement` 二次精炼或转题重生成）；再考虑标题模型配置、自定义指令。
+   - 建立类似 `evals/thread-titles` 的小评测集（真实首轮对话/多轮转题/中文/附件/确认消息），对比种子 vs 精炼标题、记录失败率、延迟和**真实 token 用量**。
+   - 调整 prompt（必要时加入 `needs_refinement` 二次精炼或转题重生成）；真实用量验证后再决定是否把自动精炼默认打开、标题模型配置、自定义指令。
 
 ### 验证重点
 

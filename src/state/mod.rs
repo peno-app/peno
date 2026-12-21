@@ -31,6 +31,7 @@ use crate::agent::events::{
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
+use crate::agent::title::{seed_title, TITLE_MAX_CHARS};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 use crate::i18n::{LanguagePreference, apply_language, tr};
 
@@ -42,6 +43,63 @@ pub enum SessionStatus {
     Idle,
     Running,
     WaitingPermission,
+}
+
+/// Where a session's displayed title came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TitleSource {
+    /// Still the default title (no message sent yet).
+    #[default]
+    Default,
+    /// Derived automatically from the conversation.
+    Auto,
+    /// Renamed by the user.
+    User,
+}
+
+impl TitleSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TitleSource::Default => "default",
+            TitleSource::Auto => "auto",
+            TitleSource::User => "user",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "auto" => Some(TitleSource::Auto),
+            "user" => Some(TitleSource::User),
+            _ => None,
+        }
+    }
+}
+
+/// How far automatic title generation has progressed for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TitleStage {
+    /// Heuristic seed title from the first message.
+    #[default]
+    Seed,
+    /// Final title (user rename, or a future automatic refinement).
+    Refined,
+}
+
+impl TitleStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TitleStage::Seed => "seed",
+            TitleStage::Refined => "refined",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "seed" => Some(TitleStage::Seed),
+            "refined" => Some(TitleStage::Refined),
+            _ => None,
+        }
+    }
 }
 
 /// One known agent provider and its local detection / enable state.
@@ -121,6 +179,10 @@ struct FinishedTurnMetrics {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionMeta {
     pub title: String,
+    /// Where the displayed title came from (guards history reload and renaming).
+    pub title_source: TitleSource,
+    /// Current automatic-title stage.
+    pub title_stage: TitleStage,
     pub status: SessionStatus,
     pub provider: ProviderKind,
     pub session_id: Option<String>,
@@ -216,8 +278,8 @@ pub struct SessionModel {
     pub stats: Signal<SessionStats>,
     /// Reasoning/thinking effort choices and the active selection.
     pub effort: Signal<EffortState>,
-    /// Custom title set from the sidebar; `None` uses the provider-derived title.
-    pub custom_title: Signal<Option<SharedString>>,
+    /// Whether a manual title regeneration is in flight.
+    pub title_pending: Signal<bool>,
 }
 
 impl PartialEq for SessionModel {
@@ -230,6 +292,17 @@ impl PartialEq for SessionModel {
 pub struct SessionEntry {
     pub id: SessionId,
     pub model: SessionModel,
+}
+
+/// A saved session being restored into a workspace.
+#[derive(Debug, Clone)]
+struct RestoredSession {
+    kind: ProviderKind,
+    id: String,
+    title: Option<String>,
+    title_source: TitleSource,
+    title_stage: TitleStage,
+    updated_at: u64,
 }
 
 impl PartialEq for WorkspaceModel {
@@ -344,6 +417,8 @@ pub(crate) struct SessionRuntime {
     turn_started_at: Option<Instant>,
     /// Effort passed when the current process was launched (launch-arg providers).
     spawned_effort: Option<String>,
+    /// Monotonic id of the latest title request; earlier results are dropped.
+    pub title_request: u64,
 }
 
 pub(crate) struct StoreInner {
@@ -363,6 +438,8 @@ pub(crate) struct StoreInner {
     pub theme: Signal<ThemePreference>,
     /// Interface language (Auto / English / Chinese).
     pub language: Signal<LanguagePreference>,
+    /// Whether to refine seed titles automatically after the first reply.
+    pub auto_title_summary: Signal<bool>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
@@ -450,6 +527,7 @@ impl Store {
             .as_deref()
             .and_then(LanguagePreference::from_name)
             .unwrap_or(LanguagePreference::Auto);
+        let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
         let owner = Owner::current();
         let store = Store {
             owner,
@@ -463,6 +541,7 @@ impl Store {
                 default_agent: signal(default_agent),
                 theme: signal(theme),
                 language: signal(language),
+                auto_title_summary: signal(auto_title_summary),
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -495,6 +574,7 @@ impl Store {
                 default_agent: signal(None),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
+                auto_title_summary: signal(false),
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
@@ -510,7 +590,7 @@ impl Store {
             if !path.is_dir() {
                 continue;
             }
-            let sessions: Vec<(ProviderKind, String, Option<String>, u64)> = workspace
+            let sessions: Vec<RestoredSession> = workspace
                 .sessions
                 .into_iter()
                 .filter(|session| !session.is_empty())
@@ -519,12 +599,36 @@ impl Store {
                         .provider_name()
                         .and_then(ProviderKind::from_name)
                         .unwrap_or(DEFAULT_PROVIDER);
-                    (
+                    let title = session
+                        .title()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                        .map(str::to_owned);
+                    // Older state files only persisted user-renamed titles, so a
+                    // titled entry without a source is a user title.
+                    let title_source = match session.title_source() {
+                        Some(name) => TitleSource::from_name(name).unwrap_or(TitleSource::User),
+                        None if title.is_some() => TitleSource::User,
+                        None => TitleSource::Default,
+                    };
+                    let title_stage = session
+                        .title_stage()
+                        .and_then(TitleStage::from_name)
+                        .unwrap_or_else(|| {
+                            if title_source == TitleSource::User {
+                                TitleStage::Refined
+                            } else {
+                                TitleStage::Seed
+                            }
+                        });
+                    RestoredSession {
                         kind,
-                        session.id().to_owned(),
-                        session.title().map(str::to_owned),
-                        session.updated_at(),
-                    )
+                        id: session.id().to_owned(),
+                        title,
+                        title_source,
+                        title_stage,
+                        updated_at: session.updated_at(),
+                    }
                 })
                 .collect();
             let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
@@ -655,6 +759,19 @@ impl Store {
 
     pub fn language_signal(&self) -> Signal<LanguagePreference> {
         self.inner.with(|i| i.language)
+    }
+
+    pub fn auto_title_summary_signal(&self) -> Signal<bool> {
+        self.inner.with(|i| i.auto_title_summary)
+    }
+
+    /// Enable or disable the one-shot automatic title refinement (off by default).
+    pub fn set_auto_title_summary(&self, enabled: bool) {
+        if self.auto_title_summary_signal().with_untracked(|current| *current) == enabled {
+            return;
+        }
+        self.auto_title_summary_signal().set(enabled);
+        self.save_state();
     }
 
     /// Set the interface language (Auto / English / Chinese), apply it and save it.
@@ -885,10 +1002,17 @@ impl Store {
             Some(index) => index,
             None => {
                 // First open: include each provider's existing sessions for this directory.
-                let mut sessions: Vec<(ProviderKind, String, Option<String>, u64)> = Vec::new();
+                let mut sessions: Vec<RestoredSession> = Vec::new();
                 for kind in provider::ALL_PROVIDERS {
                     for id in provider::provider(*kind).recent_sessions(&path, 20) {
-                        sessions.push((*kind, id, None, 0));
+                        sessions.push(RestoredSession {
+                            kind: *kind,
+                            id,
+                            title: None,
+                            title_source: TitleSource::Default,
+                            title_stage: TitleStage::Seed,
+                            updated_at: 0,
+                        });
                     }
                 }
                 self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false);
@@ -907,7 +1031,7 @@ impl Store {
     fn push_workspace(
         &self,
         path: PathBuf,
-        session_ids: Vec<(ProviderKind, String, Option<String>, u64)>,
+        session_ids: Vec<RestoredSession>,
         select: bool,
         icon: WorkspaceIcon,
         name: Option<String>,
@@ -916,14 +1040,16 @@ impl Store {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
-            .map(|(kind, stored_id, title, updated_at)| {
+            .map(|session| {
                 self.create_session_entry(
                     &path,
-                    Some(stored_id),
+                    Some(session.id),
                     false,
-                    kind,
-                    title,
-                    updated_at,
+                    session.kind,
+                    session.title,
+                    session.title_source,
+                    session.title_stage,
+                    session.updated_at,
                 )
             })
             .collect();
@@ -1030,19 +1156,24 @@ impl Store {
             true,
             kind,
             None,
+            TitleSource::Default,
+            TitleStage::Seed,
             now_unix_millis(),
         );
         workspace.sessions.update(|list| list.push(entry));
         entry
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_session_entry(
         &self,
         cwd: &Path,
         session_id: Option<String>,
         history_loaded: bool,
         kind: ProviderKind,
-        custom_title: Option<String>,
+        saved_title: Option<String>,
+        title_source: TitleSource,
+        title_stage: TitleStage,
         updated_at: u64,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
@@ -1054,22 +1185,23 @@ impl Store {
         });
         let default_title = match &session_id {
             Some(stored_id) => session_title(stored_id),
-            None => tr("New Session", "新建会话"),
+            None => tr("New Session", "新建会话").to_owned(),
         };
-        let custom_title: Option<SharedString> = custom_title
+        let saved_title = saved_title
             .map(|title| title.trim().to_owned())
-            .filter(|title| !title.is_empty())
-            .map(SharedString::from);
-        let title = custom_title
-            .as_ref()
-            .map(|title| title.to_string())
-            .unwrap_or(default_title);
+            .filter(|title| !title.is_empty());
+        let (title, title_source, title_stage) = match saved_title {
+            Some(title) if title_source != TitleSource::Default => (title, title_source, title_stage),
+            _ => (default_title, TitleSource::Default, TitleStage::Seed),
+        };
         let started = session_id.is_some();
         let default_effort = provider::provider(kind).default_effort_state();
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {
                 title,
+                title_source,
+                title_stage,
                 status: SessionStatus::Idle,
                 provider: kind,
                 session_id: session_id.clone(),
@@ -1093,7 +1225,7 @@ impl Store {
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
             effort: signal(default_effort),
-            custom_title: signal(custom_title),
+            title_pending: signal(false),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -1119,6 +1251,7 @@ impl Store {
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
                     spawned_effort: None,
+                    title_request: 0,
                 },
             );
         });
@@ -1240,7 +1373,7 @@ impl Store {
                 })
                 .collect()
         });
-        let history_title = items_title(&slots, &stored_id);
+        let history_title = items_title(&slots);
         let default_title = session_title(&stored_id);
         let meta = model.meta.get_untracked();
         let has_items = model.items.with_untracked(|list| !list.is_empty());
@@ -1252,10 +1385,16 @@ impl Store {
                 }
             });
             model.items.set(slots);
-            if model.custom_title.with_untracked(|title| title.is_none())
+            if meta.title_source == TitleSource::Default
                 && (meta.title == default_title || meta.title.is_empty())
             {
-                model.meta.update(|m| m.title = history_title);
+                if let Some(history_title) = history_title.clone() {
+                    model.meta.update(|m| {
+                        m.title = history_title;
+                        m.title_source = TitleSource::Auto;
+                        m.title_stage = TitleStage::Seed;
+                    });
+                }
             }
         } else {
             // A live message arrived while the transcript was loading: keep
@@ -1270,13 +1409,19 @@ impl Store {
                     rt.reducer.set_session_id(stored_id.clone());
                 }
             });
-            if model.custom_title.with_untracked(|title| title.is_none())
+            if meta.title_source == TitleSource::Default
                 && (meta.title == default_title
                     || meta.title.is_empty()
                     || meta.title == "New Session"
                     || meta.title == "新建会话")
             {
-                model.meta.update(|m| m.title = history_title);
+                if let Some(history_title) = history_title {
+                    model.meta.update(|m| {
+                        m.title = history_title;
+                        m.title_source = TitleSource::Auto;
+                        m.title_stage = TitleStage::Seed;
+                    });
+                }
             }
         }
     }
@@ -1409,8 +1554,8 @@ impl Store {
         self.save_state();
     }
 
-    /// Rename a session from the sidebar; the custom title is persisted in
-    /// `state.json` and kept across history reloads.
+    /// Rename a session from the sidebar. The user title is persisted in
+    /// `state.json` and locks out all automatic title updates.
     pub fn rename_session(&self, workspace: WorkspaceModel, id: SessionId, title: String) {
         let title = title.trim().to_owned();
         if title.is_empty() {
@@ -1422,18 +1567,175 @@ impl Store {
         else {
             return;
         };
-        let unchanged = entry.model.custom_title.with_untracked(|current| {
-            current.as_ref().map(|current| current.to_string()).as_deref() == Some(title.as_str())
+        let unchanged = entry.model.meta.with_untracked(|meta| {
+            meta.title == title && meta.title_source == TitleSource::User
         });
         if unchanged {
             return;
         }
-        entry.model.custom_title.set(Some(title.clone().into()));
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&id) {
+                rt.title_request = rt.title_request.wrapping_add(1);
+            }
+        });
+        entry.model.title_pending.set(false);
         entry.model.meta.update(|meta| {
             meta.title = title;
+            meta.title_source = TitleSource::User;
+            meta.title_stage = TitleStage::Refined;
             meta.updated_at = now_unix_millis();
         });
         self.save_state();
+    }
+
+    /// Ask the session's provider for a fresh title using the recent
+    /// conversation. Explicit user action; never triggered by sending a
+    /// message (automatic refinement is controlled by `auto_title_summary`).
+    pub fn regenerate_session_title(&self, workspace: WorkspaceModel, id: SessionId) -> bool {
+        let Some(entry) = workspace
+            .sessions
+            .with_untracked(|list| list.iter().copied().find(|entry| entry.id == id))
+        else {
+            return false;
+        };
+        let model = entry.model;
+        if model.title_pending.get_untracked() {
+            return false;
+        }
+        let Some((opening, recent)) = model
+            .items
+            .with_untracked(|slots| collect_title_material(slots))
+        else {
+            return false;
+        };
+        self.start_title_generation(id, model, opening, recent, false)
+    }
+
+    /// After a completed turn, refine a seed title once if the user opted in.
+    fn maybe_refine_title_after_turn(&self, id: SessionId, model: SessionModel) {
+        if !self.auto_title_summary_signal().get_untracked() {
+            return;
+        }
+        if model.title_pending.get_untracked() {
+            return;
+        }
+        let meta = model.meta.get_untracked();
+        if meta.title_source != TitleSource::Auto || meta.title_stage != TitleStage::Seed {
+            return;
+        }
+        let Some((opening, recent)) = model
+            .items
+            .with_untracked(|slots| collect_title_material(slots))
+        else {
+            return;
+        };
+        let _ = self.start_title_generation(id, model, opening, recent, true);
+    }
+
+    fn start_title_generation(
+        &self,
+        id: SessionId,
+        model: SessionModel,
+        opening: Option<String>,
+        recent: String,
+        automatic: bool,
+    ) -> bool {
+        if model.title_pending.get_untracked() {
+            return false;
+        }
+        let previous_title = model.meta.with_untracked(|meta| meta.title.clone());
+        let title_model = model
+            .models
+            .with_untracked(|models| crate::agent::title::pick_light_model(models));
+        let Some((kind, cwd, token)) = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&id)?;
+            if rt.model.title_pending.get_untracked() {
+                return None;
+            }
+            rt.title_request = rt.title_request.wrapping_add(1);
+            Some((rt.provider.kind(), rt.cwd.clone(), rt.title_request))
+        }) else {
+            return false;
+        };
+        let system = crate::agent::title::title_system_prompt();
+        let user = crate::agent::title::build_regenerate_user_prompt(
+            &previous_title,
+            opening.as_deref(),
+            &recent,
+        );
+        model.title_pending.set(true);
+        let store = *self;
+        // Attach the task to the root owner: the menu that starts a manual
+        // regeneration unmounts immediately, and a turn host may end too.
+        self.owner.run(|| {
+            spawn(async move {
+                let handle = background(async move {
+                    crate::agent::title::generate_title_once(
+                        kind,
+                        &cwd,
+                        title_model.as_ref(),
+                        &system,
+                        &user,
+                    )
+                    .await
+                });
+                let result = match handle.await {
+                    Ok(result) => result,
+                    Err(_) => Err("title generation task failed".to_owned()),
+                };
+                store.apply_title_result(id, token, result, automatic);
+            });
+        });
+        true
+    }
+
+    fn apply_title_result(
+        &self,
+        id: SessionId,
+        token: u64,
+        result: Result<String, String>,
+        automatic: bool,
+    ) {
+        let current = self
+            .inner
+            .with(|i| i.runtime.get(&id).map(|rt| rt.title_request));
+        if current != Some(token) {
+            return;
+        }
+        let Some(model) = self.session_model(id) else {
+            return;
+        };
+        model.title_pending.set(false);
+        match result {
+            Ok(title) => {
+                model.meta.update(|meta| {
+                    meta.title = title;
+                    meta.title_source = TitleSource::Auto;
+                    meta.title_stage = TitleStage::Refined;
+                });
+                self.save_state();
+            }
+            Err(error) => {
+                if automatic {
+                    // One automatic attempt per session: keep the seed title
+                    // and mark it refined so future turns do not retry.
+                    log::warn!("Automatic title refinement failed for session {id}: {error}");
+                    model.meta.update(|meta| meta.title_stage = TitleStage::Refined);
+                    self.save_state();
+                } else {
+                    log::warn!("Title regeneration failed for session {id}: {error}");
+                    self.push_notice(
+                        id,
+                        model,
+                        tr(
+                            "Couldn't regenerate the title. Kept the current title.",
+                            "未能重新生成标题，已保留原标题。",
+                        ),
+                        NoticeTone::Warning,
+                    );
+                }
+            }
+        }
     }
 
     /// Collapse or expand a workspace's session list; persisted in `state.json`.
@@ -1820,20 +2122,37 @@ impl Store {
         model
             .meta
             .update(|meta| meta.updated_at = now_unix_millis());
-        if model.custom_title.with_untracked(|title| title.is_none())
-            && (meta.title == "New Session"
-                || meta.title == "新建会话"
-                || meta.title.is_empty())
+        if model
+            .meta
+            .with_untracked(|meta| meta.title_source == TitleSource::Default)
         {
-            let title = if text.is_empty() {
+            let title = if !text.is_empty() {
+                seed_title(text, TITLE_MAX_CHARS)
+                    .or_else(|| {
+                        let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+                        Some(truncate_chars(line, TITLE_MAX_CHARS))
+                    })
+                    .or_else(|| {
+                        attachments
+                            .first()
+                            .and_then(|attachment| seed_title(&attachment.name, TITLE_MAX_CHARS))
+                    })
+            } else {
                 attachments
                     .first()
-                    .map(|attachment| attachment.name.clone())
-                    .unwrap_or_else(|| tr("New Session", "新建会话"))
-            } else {
-                truncate_chars(text, 28)
-            };
-            model.meta.update(|m| m.title = title);
+                    .and_then(|attachment| seed_title(&attachment.name, TITLE_MAX_CHARS))
+                    .or_else(|| {
+                        attachments
+                            .first()
+                            .map(|attachment| truncate_chars(&attachment.name, TITLE_MAX_CHARS))
+                    })
+            }
+            .unwrap_or_else(|| tr("New Session", "新建会话").to_owned());
+            model.meta.update(|m| {
+                m.title = title;
+                m.title_source = TitleSource::Auto;
+                m.title_stage = TitleStage::Seed;
+            });
         }
         // Start a process if none is running (passing --resume for restored sessions).
         let started = self.ensure_process(session_id);
@@ -2769,6 +3088,9 @@ impl Store {
             }
             // Persist when the session id changes / a new session finishes a turn.
             self.save_state();
+            if !finished.is_error {
+                self.maybe_refine_title_after_turn(session_id, model);
+            }
             let active = self.active_session().map(|s| s.id) == Some(session_id);
             let focused = window_state().map(|s| s.focused).unwrap_or(true);
             if !focused || !active {
@@ -3066,17 +3388,21 @@ impl Store {
                                 .filter_map(|entry| {
                                     entry.model.meta.with_untracked(|meta| {
                                         meta.session_id.clone().map(|id| {
+                                            let titled =
+                                                meta.title_source != TitleSource::Default;
                                             persist::PersistedSession::new(
                                                 meta.provider.as_str(),
                                                 id,
                                             )
-                                            .with_title(entry.model.custom_title.with_untracked(
-                                                |title| {
-                                                    title
-                                                        .as_ref()
-                                                        .map(|title| title.to_string())
-                                                },
-                                            ))
+                                            .with_title(
+                                                titled.then(|| meta.title.clone()),
+                                            )
+                                            .with_title_source(titled.then(|| {
+                                                meta.title_source.as_str().to_owned()
+                                            }))
+                                            .with_title_stage(titled.then(|| {
+                                                meta.title_stage.as_str().to_owned()
+                                            }))
                                             .with_updated_at(meta.updated_at)
                                         })
                                     })
@@ -3117,6 +3443,7 @@ impl Store {
                     .as_str()
                     .to_owned(),
             );
+            let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
             persist::PersistedState {
                 workspaces,
                 active_workspace,
@@ -3124,6 +3451,7 @@ impl Store {
                 default_agent,
                 theme,
                 language,
+                auto_title_summary,
             }
         });
         if let Err(error) = persist::save_to(&dir, &state) {
@@ -3256,18 +3584,105 @@ fn slot_for(model: SessionModel, id: u64) -> Option<ItemSlot> {
         .with_untracked(|list| list.get(id.saturating_sub(1) as usize).copied())
 }
 
-/// Title for a history timeline: use the first user message.
-fn items_title(slots: &[ItemSlot], claude_id: &str) -> String {
+const TITLE_OPENING_CHARS: usize = 300;
+const TITLE_USER_CHARS: usize = 300;
+const TITLE_ASSISTANT_CHARS: usize = 400;
+const TITLE_RECENT_MESSAGES: usize = 8;
+const TITLE_CONTEXT_CHARS: usize = 3000;
+
+/// Recent conversation material for a manual title regeneration:
+/// `(opening, recent)` where `opening` is only set when the first user
+/// message has fallen out of the recent window.
+fn collect_title_material(slots: &[ItemSlot]) -> Option<(Option<String>, String)> {
+    let mut messages: Vec<(&'static str, String)> = Vec::new();
+    let mut opening: Option<String> = None;
+    for slot in slots {
+        match slot.data.get_untracked() {
+            ItemData::User { text, attachments } => {
+                let clean_text = text.trim();
+                let attachment_names: Vec<&str> =
+                    attachments.iter().map(|attachment| attachment.name.as_str()).collect();
+                let mut content = clean_text.to_owned();
+                if !attachment_names.is_empty() {
+                    let names = attachment_names.join(", ");
+                    if content.is_empty() {
+                        content = format!("[Attachments: {names}]");
+                    } else {
+                        content.push_str(&format!("\n[Attachments: {names}]"));
+                    }
+                }
+                if content.trim().is_empty() {
+                    continue;
+                }
+                if opening.is_none() {
+                    opening = Some(if clean_text.is_empty() {
+                        format!("[Attachments: {}]", attachment_names.join(", "))
+                    } else {
+                        clean_text.chars().take(TITLE_OPENING_CHARS).collect()
+                    });
+                }
+                messages.push((
+                    "User",
+                    content.chars().take(TITLE_USER_CHARS).collect(),
+                ));
+            }
+            ItemData::Assistant { text, streaming } => {
+                let clean_text = text.trim();
+                if streaming || clean_text.is_empty() {
+                    continue;
+                }
+                messages.push((
+                    "Assistant",
+                    clean_text.chars().take(TITLE_ASSISTANT_CHARS).collect(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    if messages.is_empty() {
+        return None;
+    }
+    let start = messages.len().saturating_sub(TITLE_RECENT_MESSAGES);
+    let recent = messages[start..]
+        .iter()
+        .map(|(role, text)| format!("{role}: {text}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let recent = tail_chars(&recent, TITLE_CONTEXT_CHARS);
+    let opening = if start == 0 { None } else { opening };
+    Some((opening, recent))
+}
+
+fn tail_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        text.to_owned()
+    } else {
+        text.chars().skip(count - max).collect()
+    }
+}
+
+/// Title for a history timeline without a saved title: derive it from the
+/// first user message with the same rules as a live session.
+fn items_title(slots: &[ItemSlot]) -> Option<String> {
     for slot in slots {
         let data = slot.data.get_untracked();
-        if let ItemData::User { text, .. } = data {
-            let line = text.lines().next().unwrap_or("").trim();
-            if !line.is_empty() {
-                return truncate_chars(line, 28);
+        if let ItemData::User { text, attachments } = data {
+            if let Some(title) = seed_title(&text, TITLE_MAX_CHARS) {
+                return Some(title);
+            }
+            if let Some(title) = attachments
+                .iter()
+                .find_map(|attachment| seed_title(&attachment.name, TITLE_MAX_CHARS))
+            {
+                return Some(title);
+            }
+            if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+                return Some(truncate_chars(line, TITLE_MAX_CHARS));
             }
         }
     }
-    session_title(claude_id)
+    None
 }
 
 fn session_title(claude_id: &str) -> String {

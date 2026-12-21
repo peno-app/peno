@@ -76,6 +76,18 @@ impl ProviderKind {
     }
 }
 
+/// One-shot command that generates a short session title without opening a
+/// session or exposing tools.
+pub struct TitleInvocation {
+    /// Arguments passed to the provider CLI.
+    pub args: Vec<String>,
+    /// Text written to stdin; `None` closes stdin immediately.
+    pub stdin: Option<String>,
+    /// Whether the CLI writes its final answer to the output file passed to
+    /// `Provider::title_invocation` instead of stdout.
+    pub read_output_file: bool,
+}
+
 /// Stateful per-session decoder for a provider's stdout lines.
 ///
 /// Runs on the process supervisor task, so it must be `Send`.
@@ -244,6 +256,18 @@ pub trait Provider: Send + Sync {
         let mut sessions = self.list_sessions(cwd);
         sessions.truncate(limit);
         sessions
+    }
+
+    /// Build a lightweight, tool-free, no-session one-shot command used to
+    /// regenerate a session title. `None` when the provider cannot run one.
+    fn title_invocation(
+        &self,
+        _system: &str,
+        _user: &str,
+        _model: Option<&ModelInfo>,
+        _output_file: &str,
+    ) -> Option<TitleInvocation> {
+        None
     }
 
     /// Load saved history for `session_id`: a replayed reducer and timeline.

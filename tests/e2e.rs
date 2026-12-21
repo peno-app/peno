@@ -54,6 +54,7 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
     }
     let project =
@@ -209,11 +210,19 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         state.contains(project.to_string_lossy().as_ref()),
         "{state}"
     );
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
     {
         let mut app = start(&log2);
-        app.wait_for("Session 11111111").unwrap();
+        app.wait_for("Hello").unwrap();
+        assert!(
+            !app.screen().texts().iter().any(|t| *t == "Session 11111111"),
+            "restored title should be the seeded one: {:?}",
+            app.screen().texts()
+        );
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
@@ -355,11 +364,13 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(PI_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"pi\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
 
     // Second run: same data dir restores the Pi session; next send uses --session <id>.
     {
         let mut app = start(&log2);
-        app.wait_for("Session 22222222").unwrap();
+        app.wait_for("Hello").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -565,10 +576,12 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(CODEX_THREAD_ID), "{state}");
     assert!(state.contains("\"provider\": \"codex\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
 
     {
         let mut app = start(&log2);
-        app.wait_for("Session 33333333").unwrap();
+        app.wait_for("Hello").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codex.").unwrap();
@@ -1176,7 +1189,7 @@ fn restored_history_loads_in_background() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.wait_for("Session 33333333").unwrap();
+    app.wait_for("Old question").unwrap();
     app.wait_for("old answer").unwrap();
     assert!(
         app.screen().texts().iter().any(|t| *t == "old question"),
@@ -1334,10 +1347,12 @@ fn qoder_session_resumes_with_acp_session_load() {
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(QODER_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"qoder\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
 
     {
         let mut app = start(&log2);
-        app.wait_for("Session 77777777").unwrap();
+        app.wait_for("Hello").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -1485,10 +1500,12 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains(CODEBUDDY_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"codebuddy\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
 
     {
         let mut app = start(&log2);
-        app.wait_for("Session 77777777").unwrap();
+        app.wait_for("Hello").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1817,6 +1834,261 @@ fn sidebar_search_collapse_all_and_session_menu() {
 }
 
 #[test]
+fn manual_regenerate_title_uses_provider_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-title-regen-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-title-regen-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+
+        app.press("id:session-more-1").unwrap();
+        app.wait_for("Regenerate title").unwrap();
+        app.press("id:session-menu-regenerate-1").unwrap();
+        app.wait_for("Refined fake claude title").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        assert!(
+            state.contains("\"title\": \"Refined fake claude title\""),
+            "regenerated title saved: {state}"
+        );
+        assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+        assert!(state.contains("\"title_stage\": \"refined\""), "{state}");
+
+        let logged = std::fs::read_to_string(&log).unwrap_or_default();
+        let title_line = logged
+            .lines()
+            .find(|line| line.contains("--no-session-persistence"))
+            .expect("title invocation logged");
+        for flag in [
+            "--print",
+            "--output-format",
+            "--system-prompt",
+            "--no-session-persistence",
+            "--tools",
+            "<recent_conversation>",
+        ] {
+            assert!(title_line.contains(flag), "missing {flag}: {title_line}");
+        }
+        assert!(
+            title_line.contains("\"--\""),
+            "prompt must be separated from variadic --tools: {title_line}"
+        );
+    }
+    {
+        let mut app = start();
+        app.wait_for("Refined fake claude title").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn manual_regenerate_title_works_for_every_provider() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let cases = [
+        ("pi", "Hello, I'm fake pi.", "Idle · $0.001", "Refined fake pi title"),
+        ("codex", "Hello, I'm fake codex.", "Idle", "Refined fake codex title"),
+        (
+            "qoder",
+            "Hello, I'm fake qoder.",
+            "Idle",
+            "Refined fake qoder title",
+        ),
+        (
+            "codebuddy",
+            "Hello, I'm fake codebuddy.",
+            "Idle",
+            "Refined fake codebuddy title",
+        ),
+    ];
+    for (tag, greeting, idle, refined) in cases {
+        let (mut app, _project, _log) = start_app(&format!("title-{tag}"));
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press(&format!("id:agent-option-{tag}")).unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for(greeting).unwrap();
+        app.wait_for(idle).unwrap();
+
+        app.press("id:session-more-1").unwrap();
+        app.wait_for("Regenerate title").unwrap();
+        app.press("id:session-menu-regenerate-1").unwrap();
+        app.wait_for(refined).unwrap();
+    }
+}
+
+#[test]
+fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-title-auto-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-title-auto-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    let title_calls = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("--no-session-persistence"))
+            .count()
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        assert!(state.contains("\"title\": \"Hello\""), "{state}");
+        assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
+        assert!(state.contains("\"auto_title_summary\": false"), "{state}");
+        assert_eq!(title_calls(), 0, "automatic refinement must stay off by default");
+
+        app.press("id:settings-open").unwrap();
+        app.wait_for("Refine session titles with AI").unwrap();
+        app.press("id:setting-auto-title-summary").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        assert!(state.contains("\"auto_title_summary\": true"), "{state}");
+        app.press("id:settings-close").unwrap();
+    }
+    {
+        let mut app = start();
+        app.wait_for("Hello").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+        app.wait_for("Refined fake claude title").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        assert!(
+            state.contains("\"title\": \"Refined fake claude title\""),
+            "{state}"
+        );
+        assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+        assert!(state.contains("\"title_stage\": \"refined\""), "{state}");
+        assert_eq!(title_calls(), 1);
+
+        // Once refined, later turns do not call the model again.
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+        assert_eq!(title_calls(), 1);
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn manual_regenerate_title_failure_keeps_title() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("title-fail");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    app.wait_for("Hello").unwrap();
+
+    unsafe {
+        std::env::set_var("NSH_FAKE_TITLE_FAIL", "1");
+    }
+    app.press("id:session-more-1").unwrap();
+    app.wait_for("Regenerate title").unwrap();
+    app.press("id:session-menu-regenerate-1").unwrap();
+    app.wait_for("Couldn't regenerate the title. Kept the current title.")
+        .unwrap();
+    assert!(
+        app.screen().texts().iter().any(|text| *text == "Hello"),
+        "seed title should remain: {:?}",
+        app.screen().texts()
+    );
+    unsafe {
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+    }
+}
+
+#[test]
 fn session_rename_from_menu_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
@@ -1867,6 +2139,14 @@ fn session_rename_from_menu_persists() {
         app.wait_for("My Chat").unwrap();
         let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
         assert!(state.contains("\"title\": \"My Chat\""), "title saved: {state}");
+        assert!(
+            state.contains("\"title_source\": \"user\""),
+            "user title source saved: {state}"
+        );
+        assert!(
+            state.contains("\"title_stage\": \"refined\""),
+            "user title stage saved: {state}"
+        );
     }
     {
         let mut app = start();

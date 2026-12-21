@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{ModelInfo, PermissionOption};
-use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 
 pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
@@ -143,6 +143,36 @@ impl Provider for CodeBuddyProvider {
         true
     }
 
+    fn title_invocation(
+        &self,
+        system: &str,
+        user: &str,
+        model: Option<&ModelInfo>,
+        _output_file: &str,
+    ) -> Option<TitleInvocation> {
+        let mut args = vec![
+            "--print".to_owned(),
+            "--output-format".to_owned(),
+            "text".to_owned(),
+            "--no-session-persistence".to_owned(),
+            "--system-prompt".to_owned(),
+            system.to_owned(),
+            "--tools".to_owned(),
+            String::new(),
+        ];
+        if let Some(model) = model {
+            args.push("--model".to_owned());
+            args.push(model.id.clone());
+        }
+        args.push("--".to_owned());
+        args.push(user.to_owned());
+        Some(TitleInvocation {
+            args,
+            stdin: None,
+            read_output_file: false,
+        })
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -184,5 +214,27 @@ mod tests {
         assert!(line.contains("\"session/set_config_option\""));
         assert!(line.contains("\"thought_level\""));
         assert!(line.contains("\"high\""));
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_invocation_is_tool_free_and_ephemeral() {
+        let invocation = INSTANCE
+            .title_invocation("system prompt", "user prompt", None, "/tmp/out")
+            .expect("title invocation");
+        for flag in [
+            "--print",
+            "--output-format",
+            "--no-session-persistence",
+            "--system-prompt",
+            "--tools",
+        ] {
+            assert!(invocation.args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert!(invocation.args.contains(&"user prompt".to_owned()));
     }
 }

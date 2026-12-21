@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use super::events::ModelInfo;
-use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::CodexAdapter;
 
@@ -219,6 +219,40 @@ impl Provider for CodexProvider {
         None
     }
 
+    fn title_invocation(
+        &self,
+        system: &str,
+        user: &str,
+        model: Option<&ModelInfo>,
+        output_file: &str,
+    ) -> Option<TitleInvocation> {
+        let mut args = vec![
+            "exec".to_owned(),
+            "--ephemeral".to_owned(),
+            "--skip-git-repo-check".to_owned(),
+            "--sandbox".to_owned(),
+            "read-only".to_owned(),
+            "--color".to_owned(),
+            "never".to_owned(),
+            "--config".to_owned(),
+            "approval_policy=\"never\"".to_owned(),
+            "--config".to_owned(),
+            "model_reasoning_effort=\"low\"".to_owned(),
+        ];
+        if let Some(model) = model {
+            args.push("--model".to_owned());
+            args.push(model.id.clone());
+        }
+        args.push("--output-last-message".to_owned());
+        args.push(output_file.to_owned());
+        args.push("-".to_owned());
+        Some(TitleInvocation {
+            args,
+            stdin: Some(format!("{system}\n\n{user}")),
+            read_output_file: true,
+        })
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -333,5 +367,30 @@ mod tests {
 
         let models = parse(&INSTANCE.models_request_line());
         assert_eq!(models["method"], "model/list");
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_invocation_uses_ephemeral_read_only_exec() {
+        let model = ModelInfo::from_observed("gpt-mini");
+        let invocation = INSTANCE
+            .title_invocation("system prompt", "user prompt", Some(&model), "/tmp/out.txt")
+            .expect("codex title invocation");
+        assert_eq!(invocation.args.first().map(String::as_str), Some("exec"));
+        for flag in ["--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"] {
+            assert!(invocation.args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert!(invocation.args.contains(&"--output-last-message".to_owned()));
+        assert!(invocation.args.contains(&"/tmp/out.txt".to_owned()));
+        assert!(invocation.args.contains(&"gpt-mini".to_owned()));
+        assert!(invocation
+            .stdin
+            .as_deref()
+            .is_some_and(|text| text.contains("system prompt") && text.contains("user prompt")));
+        assert!(invocation.read_output_file);
     }
 }

@@ -170,6 +170,13 @@ def main():
     if log:
         with open(log, "a") as file:
             file.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    # One-shot title mode: --print without the stream-json input protocol.
+    if "--print" in sys.argv[1:] and "--input-format" not in sys.argv[1:]:
+        if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+            sys.stderr.write("fake title failure\n")
+            sys.exit(2)
+        print("Refined fake claude title")
+        return
     slow = float(os.environ.get("NSH_FAKE_CLAUDE_SLOW", "0.15") or "0.15")
     model = MODEL
     for line in sys.stdin:

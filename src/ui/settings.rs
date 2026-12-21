@@ -335,6 +335,109 @@ fn general_tab(store: Store) -> impl IntoElement {
                 )),
         ))
         .child(language_card(store))
+        .child(title_naming_card(store))
+}
+
+fn title_naming_card(store: Store) -> impl IntoElement {
+    let enabled = move || store.auto_title_summary_signal().get();
+    settings_card(
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(16.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Refine session titles with AI", "使用 AI 精炼会话标题"))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "After the first reply, make one lightweight tool-free call to improve the title. Off by default to avoid extra token usage.",
+                                "首轮回复后发起一次轻量的无工具调用改进标题；默认关闭以避免额外 token 消耗。",
+                            )
+                        })
+                            .text_size(px(12.5))
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(
+                view()
+                    .test_id("setting-auto-title-summary")
+                    .accessible(true)
+                    .role(AccessibilityRole::Button)
+                    .label(move || {
+                        format!(
+                            "{}: {}",
+                            tr("Refine session titles with AI", "使用 AI 精炼会话标题"),
+                            if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
+                        )
+                    })
+                    .accessibility_state(move || AccessibilityState {
+                        checked: Some(if enabled() {
+                            Checked::True
+                        } else {
+                            Checked::False
+                        }),
+                        ..AccessibilityState::default()
+                    })
+                    .flex_none()
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(move || {
+                        if enabled() {
+                            theme().primary
+                        } else {
+                            theme().border.opacity(0.55)
+                        }
+                    })
+                    .bg(move || {
+                        if enabled() {
+                            theme().primary.opacity(0.16)
+                        } else {
+                            theme().muted.opacity(0.45)
+                        }
+                    })
+                    .hover(|s| s.opacity(0.82))
+                    .transition_colors()
+                    .active(|s| s.opacity(0.65))
+                    .cursor_pointer()
+                    .on_press(move || {
+                        let next = !store.auto_title_summary_signal().get_untracked();
+                        store.set_auto_title_summary(next);
+                    })
+                    .child(
+                        text(move || {
+                            if enabled() {
+                                tr("On", "已开启")
+                            } else {
+                                tr("Off", "已关闭")
+                            }
+                        })
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if enabled() {
+                                    theme().primary
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                    ),
+            ),
+    )
 }
 
 fn language_card(store: Store) -> impl IntoElement {

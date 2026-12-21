@@ -10,7 +10,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
-use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::ClaudeAdapter;
 
@@ -182,6 +182,36 @@ impl Provider for ClaudeProvider {
         }
     }
 
+    fn title_invocation(
+        &self,
+        system: &str,
+        user: &str,
+        model: Option<&ModelInfo>,
+        _output_file: &str,
+    ) -> Option<TitleInvocation> {
+        let mut args = vec![
+            "--print".to_owned(),
+            "--output-format".to_owned(),
+            "text".to_owned(),
+            "--no-session-persistence".to_owned(),
+            "--system-prompt".to_owned(),
+            system.to_owned(),
+        ];
+        if let Some(model) = model {
+            args.push("--model".to_owned());
+            args.push(model.id.clone());
+        }
+        args.push("--tools".to_owned());
+        args.push(String::new());
+        args.push("--".to_owned());
+        args.push(user.to_owned());
+        Some(TitleInvocation {
+            args,
+            stdin: None,
+            read_output_file: false,
+        })
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -216,5 +246,25 @@ mod tests {
         assert_eq!(resumed[pos + 1], "abc-123");
         let effort = resumed.iter().position(|a| a == "--effort").unwrap();
         assert_eq!(resumed[effort + 1], "high");
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_invocation_is_tool_free_and_ephemeral() {
+        let model = ModelInfo::from_observed("haiku");
+        let invocation = INSTANCE
+            .title_invocation("system prompt", "user prompt", Some(&model), "/tmp/out")
+            .expect("claude title invocation");
+        assert!(invocation.args.contains(&"--print".to_owned()));
+        assert!(invocation.args.contains(&"--no-session-persistence".to_owned()));
+        assert!(invocation.args.contains(&"--system-prompt".to_owned()));
+        assert!(invocation.args.contains(&"--tools".to_owned()));
+        assert!(invocation.args.windows(2).any(|w| w == ["--model", "haiku"]));
+        assert!(invocation.args.contains(&"user prompt".to_owned()));
+        assert!(!invocation.read_output_file);
     }
 }

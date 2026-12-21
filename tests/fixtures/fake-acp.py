@@ -320,6 +320,16 @@ class Agent:
 
     def main(self):
         log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
+        if "--print" in sys.argv[1:] or "-p" in sys.argv[1:]:
+            if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+                sys.stderr.write("fake title failure\n")
+                sys.exit(2)
+            print(
+                "Refined fake qoder title"
+                if FLAVOR == "qoder"
+                else "Refined fake codebuddy title"
+            )
+            return
         for line in sys.stdin:
             line = line.strip()
             if not line:

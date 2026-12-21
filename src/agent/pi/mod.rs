@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::events::{AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo};
-use super::provider::{Provider, ProviderKind, SessionAdapter};
+use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use super::reducer::{Item, Reducer};
 use adapter::PiAdapter;
 
@@ -205,6 +205,38 @@ impl Provider for PiProvider {
         }
     }
 
+    fn title_invocation(
+        &self,
+        system: &str,
+        user: &str,
+        model: Option<&ModelInfo>,
+        _output_file: &str,
+    ) -> Option<TitleInvocation> {
+        let mut args = vec![
+            "--print".to_owned(),
+            "--mode".to_owned(),
+            "text".to_owned(),
+            "--no-session".to_owned(),
+            "--no-tools".to_owned(),
+            "--system-prompt".to_owned(),
+            system.to_owned(),
+        ];
+        if let Some(model) = model {
+            args.push("--model".to_owned());
+            args.push(match &model.provider {
+                Some(provider) => format!("{provider}/{}", model.id),
+                None => model.id.clone(),
+            });
+        }
+        args.push("--".to_owned());
+        args.push(user.to_owned());
+        Some(TitleInvocation {
+            args,
+            stdin: None,
+            read_output_file: false,
+        })
+    }
+
     fn list_sessions(&self, cwd: &Path) -> Vec<String> {
         history::list_sessions(cwd)
     }
@@ -271,5 +303,27 @@ mod tests {
         .unwrap();
         assert_eq!(effort["type"], "set_thinking_level");
         assert_eq!(effort["level"], "high");
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_invocation_disables_tools_and_sessions() {
+        let mut model = ModelInfo::from_observed("fake-pi-model");
+        model.provider = Some("fake".to_owned());
+        let invocation = INSTANCE
+            .title_invocation("system prompt", "user prompt", Some(&model), "/tmp/out")
+            .expect("pi title invocation");
+        for flag in ["--print", "--no-session", "--no-tools", "--system-prompt"] {
+            assert!(invocation.args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert!(invocation
+            .args
+            .windows(2)
+            .any(|w| w == ["--model", "fake/fake-pi-model"]));
+        assert!(invocation.args.contains(&"user prompt".to_owned()));
     }
 }

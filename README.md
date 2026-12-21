@@ -26,9 +26,11 @@ saved in `state.json`). Each workspace row also has a `⋯` More button that ope
 (rename the workspace, open its settings/icon picker, collapse or expand its sessions, or
 collapse/expand all workspaces); custom names are saved in `state.json`. Collapsed workspace rows
 show an attention/running badge when any session needs approval or is working, and each session row
-has a `⋯` actions menu (rename the session inline, copy session ID when saved, delete session).
-Session rows show relative last-activity time; custom session titles and timestamps are saved in
-`state.json`.
+has a `⋯` actions menu (rename the session inline, regenerate the title with a tool-free one-shot
+provider call, copy session ID when saved, delete session).
+Session rows show relative last-activity time; automatic titles (derived locally from the first
+user message, with no model call; the session menu can regenerate one on demand) and custom session
+titles, their source and timestamps are saved in `state.json`.
 The composer has an Agent selector (Claude Code / Pi / Codex / Qoder / CodeBuddy), shown only until the first message of a new
 session is sent, a Model selector listing the current agent's models (switchable at any time,
 including mid-session), and a Thinking effort selector for agents that expose reasoning levels
@@ -47,8 +49,9 @@ average/peak speed and cost; each finished turn's footer also shows its output t
 agent CLIs (`claude`, `pi`, `codex`, `qodercli`, `codebuddy`, honoring the `NSH_*_BIN` overrides), shows the detected list
 with a refresh action, and lets each agent be enabled or disabled. Disabled (or undetected) agents
 are filtered out of the composer's Agent selector. The panel also lets you pick the default Agent
-for new sessions (falling back to an available agent if it is disabled or undetected); these
-choices are saved in `state.json`. Tests
+for new sessions (falling back to an available agent if it is disabled or undetected), and has an
+off-by-default "Refine session titles with AI" switch that makes one lightweight tool-free call
+after a session's first completed reply to improve its seed title; choices are saved in `state.json`. Tests
 use `tests/fixtures/fake-claude.py`, `tests/fixtures/fake-pi.py`, `tests/fixtures/fake-codex.py`,
 `tests/fixtures/fake-qoder.py` and `tests/fixtures/fake-codebuddy.py` (both ACP wrappers run the
 shared `tests/fixtures/fake-acp.py`) as stand-ins and never invoke the real CLIs.

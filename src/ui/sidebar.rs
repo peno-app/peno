@@ -1364,6 +1364,7 @@ fn session_menu(
                         renaming.set(true);
                     },
                 ))
+                .child(session_regenerate_item(store, workspace, entry, menu_open))
                 .child(when(has_id, move || {
                     session_menu_item(
                         format!("session-menu-copy-id-{}", entry.id),
@@ -1390,6 +1391,56 @@ fn session_menu(
                         store.delete_session_in(workspace, entry.id);
                     },
                 )),
+        )
+}
+
+fn session_regenerate_item(
+    store: Store,
+    workspace: WorkspaceModel,
+    entry: SessionEntry,
+    menu_open: Signal<bool>,
+) -> impl IntoElement {
+    let model = entry.model;
+    view()
+        .test_id(&format!("session-menu-regenerate-{}", entry.id))
+        .accessible(true)
+        .role(AccessibilityRole::Menuitem)
+        .label(move || {
+            if model.title_pending.get() {
+                tr("Generating title…", "正在生成标题…")
+            } else {
+                tr("Regenerate title", "重新生成标题")
+            }
+        })
+        .w_full()
+        .flex_row()
+        .items_center()
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .opacity(move || if model.title_pending.get() { 0.55_f32 } else { 1.0_f32 })
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+        .transition_colors()
+        .active(|s| s.opacity(0.65))
+        .cursor_pointer()
+        .on_press(move || {
+            if model.title_pending.get_untracked() {
+                return;
+            }
+            menu_open.set(false);
+            store.regenerate_session_title(workspace, entry.id);
+        })
+        .child(
+            text(move || {
+                if model.title_pending.get() {
+                    tr("Generating title…", "正在生成标题…")
+                } else {
+                    tr("Regenerate title", "重新生成标题")
+                }
+            })
+            .text_size(px(13.0))
+            .text_color(move || theme().sidebar_foreground)
+            .truncate(),
         )
 }
 

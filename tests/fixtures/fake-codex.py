@@ -129,6 +129,23 @@ def run_turn(turn_id, text, cwd):
 
 def main():
     log({"argv": sys.argv[1:], "cwd": os.getcwd()})
+    if len(sys.argv) > 1 and sys.argv[1] == "exec":
+        sys.stdin.read()
+        if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+            sys.stderr.write("fake title failure\n")
+            sys.exit(2)
+        title = "Refined fake codex title"
+        args = sys.argv[2:]
+        output_path = None
+        for flag in ("-o", "--output-last-message"):
+            if flag in args and args.index(flag) + 1 < len(args):
+                output_path = args[args.index(flag) + 1]
+        if output_path:
+            with open(output_path, "w") as file:
+                file.write(title)
+        else:
+            print(title)
+        return
 
     def read_stdin():
         for line in sys.stdin:

@@ -26,6 +26,10 @@ pub struct PersistedState {
     /// (`None`: follow the system).
     #[serde(default)]
     pub language: Option<String>,
+    /// Whether to refine seed titles once after the first completed turn.
+    /// Absent or false keeps automatic model calls off.
+    #[serde(default)]
+    pub auto_title_summary: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -59,9 +63,16 @@ pub enum PersistedSession {
     Detailed {
         provider: Option<String>,
         id: String,
-        /// Custom session title; absent when the provider-derived title is used.
+        /// Session title; absent when only the provider-derived title is known.
         #[serde(default)]
         title: Option<String>,
+        /// Where `title` came from: `"auto"` or `"user"`; legacy entries with a
+        /// title and no source are user-renamed titles.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title_source: Option<String>,
+        /// Automation stage of an automatic title: `"seed"` or `"refined"`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title_stage: Option<String>,
         /// Last activity time (Unix milliseconds); 0 when unknown.
         #[serde(default)]
         updated_at: u64,
@@ -74,11 +85,13 @@ impl PersistedSession {
             provider: Some(provider.to_owned()),
             id: id.into(),
             title: None,
+            title_source: None,
+            title_stage: None,
             updated_at: 0,
         }
     }
 
-    /// The title the user gave this session, if any.
+    /// Set the saved title.
     pub fn with_title(mut self, title: Option<String>) -> Self {
         if let PersistedSession::Detailed {
             title: current, ..
@@ -89,11 +102,51 @@ impl PersistedSession {
         self
     }
 
-    /// The custom title the user gave this session, if any.
+    /// Set where the saved title came from (`"auto"` or `"user"`).
+    pub fn with_title_source(mut self, source: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            title_source: current,
+            ..
+        } = &mut self
+        {
+            *current = source;
+        }
+        self
+    }
+
+    /// Set the automatic title stage (`"seed"` or `"refined"`).
+    pub fn with_title_stage(mut self, stage: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            title_stage: current,
+            ..
+        } = &mut self
+        {
+            *current = stage;
+        }
+        self
+    }
+
+    /// The saved session title, if any.
     pub fn title(&self) -> Option<&str> {
         match self {
             PersistedSession::Legacy(_) => None,
             PersistedSession::Detailed { title, .. } => title.as_deref(),
+        }
+    }
+
+    /// The saved title source, if recorded.
+    pub fn title_source(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { title_source, .. } => title_source.as_deref(),
+        }
+    }
+
+    /// The saved title stage, if recorded.
+    pub fn title_stage(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { title_stage, .. } => title_stage.as_deref(),
         }
     }
 
@@ -173,6 +226,8 @@ mod tests {
                 sessions: vec![
                     PersistedSession::new("claude", "s1")
                         .with_title(Some("Chat".into()))
+                        .with_title_source(Some("user".into()))
+                        .with_title_stage(Some("refined".into()))
                         .with_updated_at(1234),
                     PersistedSession::new("pi", "s2"),
                 ],
@@ -185,6 +240,7 @@ mod tests {
             default_agent: Some("codex".into()),
             theme: Some("dark".into()),
             language: Some("zh".into()),
+            auto_title_summary: Some(true),
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
@@ -197,8 +253,11 @@ mod tests {
         let legacy = load_from(&dir);
         assert_eq!(legacy.workspaces[0].sessions.len(), 1);
         assert!(legacy.disabled_agents.is_empty());
+        assert_eq!(legacy.auto_title_summary, None);
         assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].title(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].title_source(), None);
         assert_eq!(legacy.default_agent, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
