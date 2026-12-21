@@ -1,9 +1,9 @@
 //! Left sidebar: collapsible workspace groups and their sessions.
 
 use nsh_base::theme;
-use nsh_base::tooltip;
+use nsh_base::{MenuEvent, MenuItemElement, menu, menu_item, menu_separator, tooltip};
 use nsh_core::element::desktop::title_bar;
-use nsh_core::element::{ImageSrc, Align, Placement, Points, input, overlay, svg};
+use nsh_core::element::{ImageSrc, Align, Placement, Points, input, svg};
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
@@ -461,7 +461,6 @@ fn workspace_block(
     let menu_open = signal(false);
     let renaming = signal(false);
     let rename_draft = signal(String::new());
-    let more_ref = element_ref();
     let name = move || workspace_display_name(&workspace);
     let attention_count = computed(move || {
         workspace
@@ -679,50 +678,14 @@ fn workspace_block(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(2.0))
-                        .child(
-                            view()
-                                .test_id(&format!("workspace-more-{index}"))
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || {
-                                    format!("{} {}", tr("More actions for", "更多操作："), name())
-                                })
-                                .accessibility_state(move || AccessibilityState {
-                                    expanded: Some(menu_open.get()),
-                                    has_popup: true,
-                                    ..AccessibilityState::default()
-                                })
-                                .element_ref(&more_ref)
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .rounded(px(8.0))
-                                .items_center()
-                                .justify_center()
-                                .opacity(0.0)
-                                .group_hover(|s| s.opacity(1.0))
-                                .group_focus_within(|s| s.opacity(1.0))
-                                .transition_opacity()
-                                .bg(move || {
-                                    if menu_open.get() {
-                                        theme().sidebar_foreground.opacity(0.08)
-                                    } else {
-                                        AdaptiveColor::TRANSPARENT
-                                    }
-                                })
-                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.6))
-                                .on_press(move || {
-                                    let next = !menu_open.get_untracked();
-                                    renaming.set(false);
-                                    menu_open.set(next);
-                                })
-                                .child(
-                                    view()
-                                        .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(MORE_ICON, 15.0)),
-                                ),
-                        )
+                        .child(workspace_more_menu(
+                            store,
+                            workspace,
+                            index,
+                            menu_open,
+                            renaming,
+                            rename_draft,
+                        ))
                         .child(
                             view()
                                 .test_id(&format!("workspace-new-session-{index}"))
@@ -754,20 +717,6 @@ fn workspace_block(
                 ),
         )
         .child(when(
-            move || menu_open.get(),
-            move || {
-                workspace_menu(
-                    store,
-                    workspace,
-                    index,
-                    menu_open,
-                    more_ref,
-                    renaming,
-                    rename_draft,
-                )
-            },
-        ))
-        .child(when(
             move || !collapsed.get(),
             move || {
                 view()
@@ -787,102 +736,124 @@ fn workspace_block(
         ))
 }
 
-fn workspace_menu(
+fn workspace_more_menu(
     store: Store,
     workspace: WorkspaceModel,
     index: usize,
     menu_open: Signal<bool>,
-    more_ref: ElementRef,
     renaming: Signal<bool>,
     rename_draft: Signal<String>,
 ) -> impl IntoElement {
-    let current_name = workspace
-        .name
-        .with_untracked(|name| name.as_ref().map(|name| name.to_string()))
-        .unwrap_or_else(|| {
-            let path = workspace.path.get_untracked();
-            std::path::Path::new(path.as_ref())
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string())
-        });
-    overlay()
-        .anchor(&more_ref)
+    let name = move || workspace_display_name(&workspace);
+    menu()
+        .open(move || menu_open.get())
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(open, _) = event {
+                menu_open.set(*open);
+                if *open {
+                    renaming.set(false);
+                }
+            }
+        })
         .placement(Placement::Bottom)
         .align(Align::End)
         .offset(Points(4.0))
-        .on_press_outside(move |_: &Point<Points>| menu_open.set(false))
-        .on_cancel(move || menu_open.set(false))
-        .child(
-            view()
-                .test_id(&format!("workspace-menu-{index}"))
-                .role(AccessibilityRole::Menu)
-                .w(px(210.0))
+        .popup_style(|s| {
+            s.w(px(210.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.45))
-                .bg(move || theme().card)
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card)
                 .shadow_md()
                 .flex_col()
                 .gap(px(2.0))
-                .child(workspace_menu_item(
-                    &format!("workspace-menu-rename-{index}"),
-                    "Rename",
-                    "重命名",
-                    move || {
+        })
+        .flex_none()
+        .trigger(
+            view()
+                .test_id(&format!("workspace-more-{index}"))
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || {
+                    format!("{} {}", tr("More actions for", "更多操作："), name())
+                })
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .opacity(0.0)
+                .group_hover(|s| s.opacity(1.0))
+                .group_focus_within(|s| s.opacity(1.0))
+                .transition_opacity()
+                .bg(move || {
+                    if menu_open.get() {
+                        theme().sidebar_foreground.opacity(0.08)
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
+                .cursor_pointer()
+                .active(|s| s.opacity(0.6))
+                .child(
+                    view()
+                        .text_color(move || theme().muted_foreground)
+                        .child(icon_sized(MORE_ICON, 15.0)),
+                ),
+        )
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("workspace-menu-rename-{index}"))
+                    .on_select(move || {
                         menu_open.set(false);
-                        rename_draft.set(current_name.clone());
+                        rename_draft.set(workspace_display_name(&workspace));
                         renaming.set(true);
-                    },
-                ))
-                .child(workspace_menu_item(
-                    &format!("workspace-menu-settings-{index}"),
-                    "Workspace settings",
-                    "工作区设置",
-                    move || {
+                    })
+                    .child(menu_item_label("Rename", "重命名", false)),
+            ),
+        )
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("workspace-menu-settings-{index}"))
+                    .on_select(move || {
                         menu_open.set(false);
-                        renaming.set(false);
                         store.open_workspace_settings(workspace.id);
-                    },
-                ))
-                .child(workspace_menu_divider())
-                .child(workspace_menu_item(
-                    &format!("workspace-menu-reveal-{index}"),
-                    "Reveal in Finder",
-                    "在访达中打开",
-                    move || {
+                    })
+                    .child(menu_item_label("Workspace settings", "工作区设置", false)),
+            ),
+        )
+        .child(menu_divider())
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("workspace-menu-reveal-{index}"))
+                    .on_select(move || {
                         menu_open.set(false);
                         let path = workspace.path.get_untracked().to_string();
                         spawn(async move {
                             let _ = reveal_path(path).await;
                         });
-                    },
-                )),
+                    })
+                    .child(menu_item_label("Reveal in Finder", "在访达中打开", false)),
+            ),
         )
 }
 
-fn workspace_menu_divider() -> impl IntoElement {
-    view()
+fn menu_divider() -> impl IntoElement {
+    menu_separator()
         .w_full()
         .h(px(1.0))
         .my(px(5.0))
         .bg(move || theme().border)
 }
 
-fn workspace_menu_item(
-    test_id: &str,
-    label_en: &'static str,
-    label_zh: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Menuitem)
-        .label(move || tr(label_en, label_zh))
-        .w_full()
+fn style_menu_item(item: MenuItemElement) -> MenuItemElement {
+    item.w_full()
         .flex_row()
         .items_center()
         .px(px(10.0))
@@ -892,13 +863,19 @@ fn workspace_menu_item(
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
-        .on_press(move || on_press())
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(13.0))
-                .text_color(move || theme().foreground)
-                .truncate(),
-        )
+}
+
+fn menu_item_label(label_en: &'static str, label_zh: &'static str, destructive: bool) -> impl IntoElement {
+    text(move || tr(label_en, label_zh))
+        .text_size(px(13.0))
+        .text_color(move || {
+            if destructive {
+                theme().destructive
+            } else {
+                theme().foreground
+            }
+        })
+        .truncate()
 }
 
 fn workspace_inline_rename_editor(
@@ -982,7 +959,6 @@ fn session_row(
             && workspace.active.get() == Some(entry.id)
     };
     let menu_open = signal(false);
-    let more_ref = element_ref();
     let renaming = signal(false);
     let rename_draft = signal(String::new());
     let spinning = computed(move || {
@@ -1102,66 +1078,13 @@ fn session_row(
                         .text_size(px(10.5))
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(
-                    view()
-                        .test_id(&format!("session-more-{}", entry.id))
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || {
-                            format!(
-                                "{} {}",
-                                tr("Session actions for", "会话操作："),
-                                model.meta.with(|meta| meta.title.clone())
-                            )
-                        })
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(menu_open.get()),
-                            has_popup: true,
-                            ..AccessibilityState::default()
-                        })
-                        .element_ref(&more_ref)
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.0)
-                        .group_hover(|s| s.opacity(1.0))
-                        .group_focus_within(|s| s.opacity(1.0))
-                        .transition_opacity()
-                        .bg(move || {
-                            if menu_open.get() {
-                                theme().muted
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .active(|s| s.opacity(0.5))
-                        .hover(|s| s.bg(move || theme().muted))
-                        .cursor_pointer()
-                        .on_press(move || {
-                            let next = !menu_open.get_untracked();
-                            menu_open.set(next);
-                        })
-                        .child(
-                            view()
-                                .text_color(move || theme().muted_foreground)
-                                .child(icon_sized(MORE_ICON, 13.0)),
-                        ),
-                )
-                .child(when(
-                    move || menu_open.get(),
-                    move || {
-                        session_menu(
-                            store,
-                            workspace,
-                            entry,
-                            menu_open,
-                            more_ref,
-                            renaming,
-                            rename_draft,
-                        )
-                    },
+                .child(session_actions_menu(
+                    store,
+                    workspace,
+                    entry,
+                    menu_open,
+                    renaming,
+                    rename_draft,
                 ))
         }))
 }
@@ -1321,162 +1244,142 @@ fn session_rename_button(
         )
 }
 
-fn session_menu(
+fn session_actions_menu(
     store: Store,
     workspace: WorkspaceModel,
     entry: SessionEntry,
     menu_open: Signal<bool>,
-    more_ref: ElementRef,
     renaming: Signal<bool>,
     rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let model = entry.model;
-    let has_id = model.meta.with(|meta| meta.session_id.is_some());
-    overlay()
-        .anchor(&more_ref)
+    menu()
+        .open(move || menu_open.get())
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(open, _) = event {
+                menu_open.set(*open);
+            }
+        })
         .placement(Placement::Bottom)
         .align(Align::End)
         .offset(Points(4.0))
-        .on_press_outside(move |_: &Point<Points>| menu_open.set(false))
-        .on_cancel(move || menu_open.set(false))
-        .child(
-            view()
-                .test_id(&format!("session-menu-{}", entry.id))
-                .role(AccessibilityRole::Menu)
-                .w(px(186.0))
+        .popup_style(|s| {
+            s.w(px(186.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.45))
-                .bg(move || theme().card)
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card)
                 .shadow_md()
                 .flex_col()
                 .gap(px(2.0))
-                .child(session_menu_item(
-                    format!("session-menu-rename-{}", entry.id),
-                    "Rename session",
-                    "重命名会话",
-                    false,
-                    move || {
+        })
+        .flex_none()
+        .trigger(
+            view()
+                .test_id(&format!("session-more-{}", entry.id))
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || {
+                    format!(
+                        "{} {}",
+                        tr("Session actions for", "会话操作："),
+                        model.meta.with(|meta| meta.title.clone())
+                    )
+                })
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .opacity(0.0)
+                .group_hover(|s| s.opacity(1.0))
+                .group_focus_within(|s| s.opacity(1.0))
+                .transition_opacity()
+                .bg(move || {
+                    if menu_open.get() {
+                        theme().muted
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .active(|s| s.opacity(0.5))
+                .hover(|s| s.bg(move || theme().muted))
+                .cursor_pointer()
+                .child(
+                    view()
+                        .text_color(move || theme().muted_foreground)
+                        .child(icon_sized(MORE_ICON, 13.0)),
+                ),
+        )
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("session-menu-rename-{}", entry.id))
+                    .on_select(move || {
                         menu_open.set(false);
                         rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
                         renaming.set(true);
-                    },
-                ))
-                .child(session_regenerate_item(store, workspace, entry, menu_open))
-                .child(when(has_id, move || {
-                    session_menu_item(
-                        format!("session-menu-copy-id-{}", entry.id),
-                        "Copy session ID",
-                        "复制会话 ID",
-                        false,
-                        move || {
+                    })
+                    .child(menu_item_label("Rename session", "重命名会话", false)),
+            ),
+        )
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("session-menu-regenerate-{}", entry.id))
+                    .disabled(move || model.title_pending.get())
+                    .opacity(move || if model.title_pending.get() { 0.55_f32 } else { 1.0_f32 })
+                    .on_select(move || {
+                        if model.title_pending.get_untracked() {
+                            return;
+                        }
+                        menu_open.set(false);
+                        store.regenerate_session_title(workspace, entry.id);
+                    })
+                    .child(
+                        text(move || {
+                            if model.title_pending.get() {
+                                tr("Generating title…", "正在生成标题…")
+                            } else {
+                                tr("Regenerate title", "重新生成标题")
+                            }
+                        })
+                        .text_size(px(13.0))
+                        .text_color(move || theme().sidebar_foreground)
+                        .truncate(),
+                    ),
+            ),
+        )
+        .child(when(
+            move || model.meta.with(|meta| meta.session_id.is_some()),
+            move || {
+                style_menu_item(
+                    menu_item()
+                        .test_id(&format!("session-menu-copy-id-{}", entry.id))
+                        .on_select(move || {
                             menu_open.set(false);
                             if let Some(id) =
                                 model.meta.with_untracked(|meta| meta.session_id.clone())
                             {
                                 let _ = set_clipboard_text(id);
                             }
-                        },
-                    )
-                }))
-                .child(session_menu_item(
-                    format!("session-menu-delete-{}", entry.id),
-                    "Delete session",
-                    "删除会话",
-                    true,
-                    move || {
+                        })
+                        .child(menu_item_label("Copy session ID", "复制会话 ID", false)),
+                )
+            },
+        ))
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("session-menu-delete-{}", entry.id))
+                    .destructive(true)
+                    .on_select(move || {
                         menu_open.set(false);
                         store.delete_session_in(workspace, entry.id);
-                    },
-                )),
-        )
-}
-
-fn session_regenerate_item(
-    store: Store,
-    workspace: WorkspaceModel,
-    entry: SessionEntry,
-    menu_open: Signal<bool>,
-) -> impl IntoElement {
-    let model = entry.model;
-    view()
-        .test_id(&format!("session-menu-regenerate-{}", entry.id))
-        .accessible(true)
-        .role(AccessibilityRole::Menuitem)
-        .label(move || {
-            if model.title_pending.get() {
-                tr("Generating title…", "正在生成标题…")
-            } else {
-                tr("Regenerate title", "重新生成标题")
-            }
-        })
-        .w_full()
-        .flex_row()
-        .items_center()
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .opacity(move || if model.title_pending.get() { 0.55_f32 } else { 1.0_f32 })
-        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .on_press(move || {
-            if model.title_pending.get_untracked() {
-                return;
-            }
-            menu_open.set(false);
-            store.regenerate_session_title(workspace, entry.id);
-        })
-        .child(
-            text(move || {
-                if model.title_pending.get() {
-                    tr("Generating title…", "正在生成标题…")
-                } else {
-                    tr("Regenerate title", "重新生成标题")
-                }
-            })
-            .text_size(px(13.0))
-            .text_color(move || theme().sidebar_foreground)
-            .truncate(),
-        )
-}
-
-fn session_menu_item(
-    test_id: String,
-    label_en: &'static str,
-    label_zh: &'static str,
-    destructive: bool,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(&test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Menuitem)
-        .label(move || tr(label_en, label_zh))
-        .w_full()
-        .flex_row()
-        .items_center()
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .on_press(move || on_press())
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(13.0))
-                .text_color(move || {
-                    if destructive {
-                        theme().destructive
-                    } else {
-                        theme().foreground
-                    }
-                })
-                .truncate(),
+                    })
+                    .child(menu_item_label("Delete session", "删除会话", true)),
+            ),
         )
 }
