@@ -6,6 +6,7 @@
 //! session directory encoding and small quirks.
 
 pub mod adapter;
+mod parse;
 pub mod protocol;
 
 pub use adapter::{AcpAdapter, AcpFlavor};
