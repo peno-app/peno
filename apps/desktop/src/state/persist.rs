@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::events::ModelInfo;
+
 pub const STATE_FILE: &str = "state.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -76,6 +78,12 @@ pub enum PersistedSession {
         /// Last activity time (Unix milliseconds); 0 when unknown.
         #[serde(default)]
         updated_at: u64,
+        /// Selected (or provider-reported) model, restored after restart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<ModelInfo>,
+        /// Selected reasoning/thinking effort id (e.g. "high"), restored after restart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
 }
 
@@ -88,6 +96,8 @@ impl PersistedSession {
             title_source: None,
             title_stage: None,
             updated_at: 0,
+            model: None,
+            effort: None,
         }
     }
 
@@ -168,6 +178,44 @@ impl PersistedSession {
         }
     }
 
+    /// Set the saved model selection.
+    pub fn with_model(mut self, model: Option<ModelInfo>) -> Self {
+        if let PersistedSession::Detailed {
+            model: current, ..
+        } = &mut self
+        {
+            *current = model;
+        }
+        self
+    }
+
+    /// The saved model selection, if recorded.
+    pub fn model(&self) -> Option<&ModelInfo> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { model, .. } => model.as_ref(),
+        }
+    }
+
+    /// Set the saved reasoning effort id.
+    pub fn with_effort(mut self, effort: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            effort: current, ..
+        } = &mut self
+        {
+            *current = effort;
+        }
+        self
+    }
+
+    /// The saved reasoning effort id, if recorded.
+    pub fn effort(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { effort, .. } => effort.as_deref(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             PersistedSession::Legacy(id) => id,
@@ -228,7 +276,18 @@ mod tests {
                         .with_title(Some("Chat".into()))
                         .with_title_source(Some("user".into()))
                         .with_title_stage(Some("refined".into()))
-                        .with_updated_at(1234),
+                        .with_updated_at(1234)
+                        .with_model(Some(crate::agent::events::ModelInfo {
+                            id: "sonnet".into(),
+                            provider: None,
+                            name: "Sonnet".into(),
+                            resolved: Some("claude-sonnet-4-5".into()),
+                            context_window: Some(200_000),
+                            credit_multiplier: Some("0.30x".into()),
+                            reasoning_efforts: Vec::new(),
+                            default_effort: None,
+                        }))
+                        .with_effort(Some("high".into())),
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),
@@ -258,6 +317,8 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].title(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].title_source(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].model(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
         assert_eq!(legacy.default_agent, None);
         let _ = std::fs::remove_dir_all(&dir);
     }

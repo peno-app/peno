@@ -1863,13 +1863,7 @@ fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {
 
 /// Whether `current` (the session's current/observed model) refers to `option`.
 fn same_model(current: &ModelInfo, option: &ModelInfo) -> bool {
-    if current.key() == option.key() || current.id == option.id {
-        return true;
-    }
-    match (&current.provider, &option.provider) {
-        (None, None) => option.resolved.as_deref() == Some(current.id.as_str()),
-        _ => false,
-    }
+    current.same_model(option)
 }
 
 fn model_display_name(model: &ModelInfo) -> String {

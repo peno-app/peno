@@ -312,6 +312,8 @@ struct RestoredSession {
     title_source: TitleSource,
     title_stage: TitleStage,
     updated_at: u64,
+    model: Option<ModelInfo>,
+    effort: Option<String>,
 }
 
 impl PartialEq for WorkspaceModel {
@@ -644,6 +646,8 @@ impl Store {
                         title_source,
                         title_stage,
                         updated_at: session.updated_at(),
+                        model: session.model().cloned(),
+                        effort: session.effort().map(str::to_owned),
                     }
                 })
                 .collect();
@@ -1073,6 +1077,8 @@ impl Store {
                             title_source: TitleSource::Default,
                             title_stage: TitleStage::Seed,
                             updated_at: 0,
+                            model: None,
+                            effort: None,
                         });
                     }
                 }
@@ -1111,6 +1117,8 @@ impl Store {
                     session.title_source,
                     session.title_stage,
                     session.updated_at,
+                    session.model,
+                    session.effort,
                 )
             })
             .collect();
@@ -1220,6 +1228,8 @@ impl Store {
             TitleSource::Default,
             TitleStage::Seed,
             now_unix_millis(),
+            None,
+            None,
         );
         workspace.sessions.update(|list| list.push(entry));
         entry
@@ -1236,6 +1246,8 @@ impl Store {
         title_source: TitleSource,
         title_stage: TitleStage,
         updated_at: u64,
+        saved_model: Option<ModelInfo>,
+        saved_effort: Option<String>,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -1256,7 +1268,25 @@ impl Store {
             _ => (default_title, TitleSource::Default, TitleStage::Seed),
         };
         let started = session_id.is_some();
-        let default_effort = provider::provider(kind).default_effort_state();
+        let mut effort_state = provider::provider(kind).default_effort_state();
+        if let Some(effort) = saved_effort.filter(|effort| !effort.is_empty()) {
+            let supported = effort_state.options.is_empty()
+                || effort_state
+                    .options
+                    .iter()
+                    .any(|option| option.id == effort);
+            if supported {
+                effort_state.selected = Some(effort);
+            }
+        }
+        // Observed Pi models carry no provider, and Pi's set_model needs one;
+        // the resumed Pi session keeps its model, and the catalog refreshes it.
+        let pending_model = saved_model.clone().filter(|model| {
+            kind != ProviderKind::Pi || model.provider.is_some()
+        });
+        let context_window = saved_model
+            .as_ref()
+            .and_then(|model| model.context_window);
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {
@@ -1267,10 +1297,10 @@ impl Store {
                 provider: kind,
                 session_id: session_id.clone(),
                 started,
-                model: None,
+                model: saved_model,
                 cost_usd: None,
                 context_tokens: None,
-                context_window: None,
+                context_window,
                 updated_at: if updated_at == 0 {
                     now_unix_millis()
                 } else {
@@ -1285,7 +1315,7 @@ impl Store {
             draft: signal(ComposerDraft::default()),
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
-            effort: signal(default_effort),
+            effort: signal(effort_state),
             title_pending: signal(false),
         });
         let mut reducer = Reducer::new();
@@ -1305,7 +1335,7 @@ impl Store {
                     generation,
                     history_loaded,
                     history_loading: false,
-                    pending_model: None,
+                    pending_model,
                     pending_texts: Vec::new(),
                     current_turn_id: None,
                     session_ready: false,
@@ -2627,27 +2657,29 @@ impl Store {
             return;
         }
         model.effort.update(|state| state.selected = effort.clone());
-        let Some(effort) = effort else { return };
-        let send = self.inner.with(|i| {
-            let rt = i.runtime.get(&session_id)?;
-            let process = rt.process.clone()?;
-            if rt.provider.defers_effort_until_session() && !rt.session_ready {
-                return None;
+        if let Some(effort) = effort.as_deref() {
+            let send = self.inner.with(|i| {
+                let rt = i.runtime.get(&session_id)?;
+                let process = rt.process.clone()?;
+                if rt.provider.defers_effort_until_session() && !rt.session_ready {
+                    return None;
+                }
+                let stored_id = rt
+                    .model
+                    .meta
+                    .get_untracked()
+                    .session_id
+                    .or_else(|| rt.reducer.session_id().map(str::to_owned));
+                let line = rt
+                    .provider
+                    .set_reasoning_effort_line(stored_id.as_deref(), effort)?;
+                Some((process, line))
+            });
+            if let Some((process, line)) = send {
+                process.send_line(line);
             }
-            let stored_id = rt
-                .model
-                .meta
-                .get_untracked()
-                .session_id
-                .or_else(|| rt.reducer.session_id().map(str::to_owned));
-            let line = rt
-                .provider
-                .set_reasoning_effort_line(stored_id.as_deref(), &effort)?;
-            Some((process, line))
-        });
-        if let Some((process, line)) = send {
-            process.send_line(line);
         }
+        self.save_state();
     }
 
     /// Select a model for the session (allowed at any time, including mid-turn).
@@ -2688,6 +2720,7 @@ impl Store {
             }
         });
         self.sync_effort_state(model);
+        self.save_state();
     }
 
     // --- Process events ---------------------------------------------------
@@ -2941,9 +2974,25 @@ impl Store {
         };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
+        let mut persist_selection = false;
         if let Some(models) = listed_models {
             model.models.set(models);
             model.models_loaded.set(true);
+            let current = model.meta.get_untracked().model;
+            if let Some(current) = current {
+                let resolved = model.models.with_untracked(|catalog| {
+                    catalog
+                        .iter()
+                        .find(|option| current.same_model(option))
+                        .cloned()
+                });
+                if let Some(resolved) = resolved {
+                    if resolved != current {
+                        model.meta.update(|m| m.model = Some(resolved));
+                        persist_selection = true;
+                    }
+                }
+            }
             self.sync_effort_state(model);
         }
         if let Some(commands) = listed_commands {
@@ -2951,12 +3000,15 @@ impl Store {
         }
         if let Some((options, selected, allow_default)) = listed_efforts {
             let existing = model.effort.with_untracked(|state| state.selected.clone());
-            let selected = match existing {
-                Some(current) if options.iter().any(|option| option.id == current) => {
-                    Some(current)
+            let selected = match &existing {
+                Some(current) if options.iter().any(|option| option.id == *current) => {
+                    Some(current.clone())
                 }
                 _ => selected,
             };
+            if existing != selected {
+                persist_selection = true;
+            }
             model.effort.set(EffortState {
                 options,
                 selected,
@@ -2964,6 +3016,12 @@ impl Store {
             });
         }
         if let Some(selected) = changed_effort {
+            let previous = model
+                .effort
+                .with_untracked(|state| state.selected.clone());
+            if previous != selected {
+                persist_selection = true;
+            }
             model
                 .effort
                 .update(|state| state.selected = selected);
@@ -2978,6 +3036,7 @@ impl Store {
         });
         if let Some(id) = learned_session_id {
             model.meta.update(|m| m.session_id = Some(id));
+            persist_selection = true;
         }
         if session_started {
             let apply_pending = self.inner.with(|i| {
@@ -3079,13 +3138,22 @@ impl Store {
         });
         if let Some(observed) = observed_model {
             if model.meta.get_untracked().model.is_none() {
-                model
-                    .meta
-                    .update(|m| m.model = Some(ModelInfo::from_observed(observed)));
+                let observed_info = ModelInfo::from_observed(observed);
+                let resolved = model.models.with_untracked(|catalog| {
+                    catalog
+                        .iter()
+                        .find(|option| observed_info.same_model(option))
+                        .cloned()
+                });
+                model.meta.update(|m| {
+                    m.model = Some(resolved.unwrap_or(observed_info));
+                });
+                persist_selection = true;
             }
             self.sync_effort_state(model);
         }
 
+        let mut saved_on_turn = false;
         if let Some(finished) = turn {
             let cost = finished.total_cost_usd;
             let context_tokens = finished.usage.context_tokens();
@@ -3178,6 +3246,7 @@ impl Store {
             }
             // Persist when the session id changes / a new session finishes a turn.
             self.save_state();
+            saved_on_turn = true;
             if !finished.is_error {
                 self.maybe_refine_title_after_turn(session_id, model);
             }
@@ -3193,6 +3262,9 @@ impl Store {
                 &format!("{name} {}", tr("finished a turn", "已完成本轮")),
                 &model.meta.get_untracked().title,
             );
+        }
+        if persist_selection && !saved_on_turn {
+            self.save_state();
         }
         true
     }
@@ -3476,6 +3548,10 @@ impl Store {
                             entries
                                 .iter()
                                 .filter_map(|entry| {
+                                    let effort = entry
+                                        .model
+                                        .effort
+                                        .with_untracked(|state| state.selected.clone());
                                     entry.model.meta.with_untracked(|meta| {
                                         meta.session_id.clone().map(|id| {
                                             let titled =
@@ -3494,6 +3570,8 @@ impl Store {
                                                 meta.title_stage.as_str().to_owned()
                                             }))
                                             .with_updated_at(meta.updated_at)
+                                            .with_model(meta.model.clone())
+                                            .with_effort(effort)
                                         })
                                     })
                                 })

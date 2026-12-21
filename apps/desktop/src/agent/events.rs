@@ -4,6 +4,7 @@
 //! into [`AgentEvent`]s. The generic [`Reducer`](super::reducer::Reducer) and
 //! everything above it (state, UI) only ever see these events.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::reducer::NoticeTone;
@@ -187,11 +188,13 @@ pub struct SlashCommand {
 }
 
 /// One selectable reasoning/thinking effort level.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffortOption {
     /// Wire value sent to the provider (`low`, `high`, `off`, `enabled`, ...).
+    #[serde(default)]
     pub id: String,
     /// Display name reported by the provider (may be localized again in the UI).
+    #[serde(default)]
     pub label: String,
 }
 
@@ -213,25 +216,33 @@ impl EffortState {
 }
 
 /// A model offered by a provider.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfo {
     /// Id passed to the provider when switching (Claude alias/value, Pi model id).
+    #[serde(default)]
     pub id: String,
     /// Provider name for providers that address models as `(provider, id)` (Pi).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     /// Display name.
+    #[serde(default)]
     pub name: String,
     /// Resolved model id reported by the provider for this entry (Claude).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
     /// Context window in tokens, when the provider reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
     /// Credit usage multiplier reported by subscription providers (e.g. Qoder's
     /// `0.30x Credit`, CodeBuddy's `x0.29 credits`), normalized as `0.30x`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credit_multiplier: Option<String>,
     /// Reasoning effort levels this model supports (Codex's
     /// `supportedReasoningEfforts`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning_efforts: Vec<EffortOption>,
     /// The model's default reasoning effort, when it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
 }
 
@@ -256,6 +267,17 @@ impl ModelInfo {
         match &self.provider {
             Some(provider) => format!("{provider}/{}", self.id),
             None => self.id.clone(),
+        }
+    }
+
+    /// Whether `self` (an observed or current model) refers to `option`.
+    pub fn same_model(&self, option: &ModelInfo) -> bool {
+        if self.key() == option.key() || self.id == option.id {
+            return true;
+        }
+        match (&self.provider, &option.provider) {
+            (None, None) => option.resolved.as_deref() == Some(self.id.as_str()),
+            _ => false,
         }
     }
 }

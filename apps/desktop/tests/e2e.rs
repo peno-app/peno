@@ -196,6 +196,14 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("Sonnet").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
@@ -213,11 +221,15 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
     assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"name\": \"Sonnet\""), "{state}");
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         assert!(
             !app.screen().texts().iter().any(|t| *t == "Session 11111111"),
             "restored title should be the seeded one: {:?}",
@@ -232,6 +244,16 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     assert!(
         first.contains("--resume") && first.contains("11111111-2222-4333-8444-555555555555"),
         "resume argv: {first}"
+    );
+    assert!(
+        first.contains("--effort") && first.contains("high"),
+        "resume effort argv: {first}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"control\": \"set_model\"") && line.contains("sonnet")),
+        "resume set_model: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -356,6 +378,15 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-pi").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        app.press("model-option-fake/fake-pi-two").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -366,11 +397,15 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     assert!(state.contains("\"provider\": \"pi\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"id\": \"fake-pi-two\""), "{state}");
 
     // Second run: same data dir restores the Pi session; next send uses --session <id>.
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -380,6 +415,14 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     assert!(
         first.contains("--session") && first.contains(PI_SESSION_ID),
         "resume argv: {first}"
+    );
+    assert!(
+        logged.contains("\"set_model\"") && logged.contains("fake-pi-two"),
+        "resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"set_thinking_level\"") && logged.contains("\"high\""),
+        "resume thinking level: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -568,6 +611,15 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-codex").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Codex Two").unwrap();
+        app.press("model-option-fake-codex-two").unwrap();
+        app.wait_for("Model: Fake Codex Two").unwrap();
+        app.wait_for("Thinking: Default ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codex.").unwrap();
@@ -578,10 +630,14 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     assert!(state.contains("\"provider\": \"codex\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"id\": \"fake-codex-two\""), "{state}");
 
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Codex Two").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codex.").unwrap();
@@ -593,6 +649,12 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
             .lines()
             .any(|line| line.contains("\"thread/resume\"") && line.contains(CODEX_THREAD_ID)),
         "thread/resume: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"turn/start\"")
+            && line.contains("fake-codex-two")
+            && line.contains("\"high\"")),
+        "resume turn/start model and effort: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -1359,6 +1421,15 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-qoder").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Qoder Two").unwrap();
+        app.press("model-option-fake-qoder-two").unwrap();
+        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -1369,10 +1440,14 @@ fn qoder_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"provider\": \"qoder\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"name\": \"Fake Qoder Two\""), "{state}");
 
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -1381,6 +1456,16 @@ fn qoder_session_resumes_with_acp_session_load() {
     assert!(
         logged.contains("\"method\": \"session/load\"") && logged.contains(QODER_SESSION_ID),
         "qoder resume log: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_model\"") && logged.contains("fake-qoder-two"),
+        "qoder resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_config_option\"")
+            && logged.contains("\"reasoning_effort\"")
+            && logged.contains("\"high\""),
+        "qoder resume effort: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -1514,6 +1599,15 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         app.wait_for("New Session").unwrap();
         app.press("id:agent-select").unwrap();
         app.press("id:agent-option-codebuddy").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake CB Two").unwrap();
+        app.press("model-option-fake-cb-two").unwrap();
+        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1524,10 +1618,14 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"provider\": \"codebuddy\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"name\": \"Fake CB Two\""), "{state}");
 
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1536,6 +1634,16 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     assert!(
         logged.contains("\"method\": \"session/load\"") && logged.contains(CODEBUDDY_SESSION_ID),
         "codebuddy resume log: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_model\"") && logged.contains("fake-cb-two"),
+        "codebuddy resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_config_option\"")
+            && logged.contains("\"thought_level\"")
+            && logged.contains("\"high\""),
+        "codebuddy resume effort: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
