@@ -461,8 +461,6 @@ fn workspace_block(
     index: usize,
     query: Signal<String>,
 ) -> impl IntoElement {
-    let active_index = store.active_workspace_index_signal();
-    let is_active = move || active_index.get() == Some(index);
     let collapsed = workspace.collapsed;
     let icon_picker_open = signal(false);
     let menu_open = signal(false);
@@ -526,13 +524,6 @@ fn workspace_block(
                         .px(px(4.0))
                         .rounded(px(12.0))
                         .border_curve(BorderCurve::Continuous)
-                        .bg(move || {
-                            if is_active() {
-                                theme().sidebar_foreground.opacity(0.07)
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
                         .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
                         .transition_colors()
                         .child(
@@ -569,13 +560,7 @@ fn workspace_block(
                                 .child(folder_chevron(collapsed))
                                 .child(
                                     view()
-                                        .text_color(move || {
-                                            if is_active() {
-                                                theme().sidebar_foreground
-                                            } else {
-                                                theme().muted_foreground
-                                            }
-                                        })
+                                        .text_color(move || theme().sidebar_foreground)
                                         .child(dynamic(move || match workspace.icon.get() {
                                             WorkspaceIcon::BuiltIn(id) => {
                                                 icon_sized(builtin_icon_info(&id).2, 18.0)
@@ -598,13 +583,7 @@ fn workspace_block(
                                         .flex_1()
                                         .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || {
-                                            if is_active() {
-                                                theme().sidebar_foreground
-                                            } else {
-                                                theme().muted_foreground
-                                            }
-                                        })
+                                        .text_color(move || theme().sidebar_foreground)
                                         .truncate(),
                                 )
                                 .child(when(
