@@ -1378,6 +1378,7 @@ fn agent_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl
                 session.meta.with(|meta| meta.provider.display_name())
             )))
         })
+        .item_class("rounded-[6px] focus:bg-accent")
         .popup_style(|s| {
             s.p(px(4.0))
                 .rounded(px(12.0))
@@ -1420,6 +1421,8 @@ fn agent_trigger(session: SessionModel) -> impl IntoElement {
         .border_1()
         .border_color(move || theme().border.opacity(0.30))
         .bg(move || theme().foreground.opacity(0.05))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
+        .transition_colors()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .child(dynamic(move || {
@@ -1566,6 +1569,7 @@ fn effort_select(store: Store, session: SessionModel, open: Signal<bool>) -> imp
                 selected_effort_label(&effort.get())
             )))
         })
+        .item_class("rounded-[6px] focus:bg-accent")
         .popup_style(|s| {
             s.p(px(4.0))
                 .rounded(px(12.0))
@@ -1607,6 +1611,8 @@ fn effort_select(store: Store, session: SessionModel, open: Signal<bool>) -> imp
                 .border_1()
                 .border_color(move || theme().border.opacity(0.30))
                 .bg(move || theme().foreground.opacity(0.05))
+                .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
+                .transition_colors()
                 .active(|s| s.opacity(0.7))
                 .cursor_pointer()
                 .child(
@@ -1722,6 +1728,7 @@ fn model_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl
                 current_model_label(session)
             )))
         })
+        .item_class("rounded-[6px] focus:bg-accent")
         .popup_style(|s| {
             s.p(px(4.0))
                 .rounded(px(12.0))
@@ -1763,6 +1770,8 @@ fn model_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl
                 .border_1()
                 .border_color(move || theme().border.opacity(0.30))
                 .bg(move || theme().foreground.opacity(0.05))
+                .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
+                .transition_colors()
                 .active(|s| s.opacity(0.7))
                 .cursor_pointer()
                 .child(
