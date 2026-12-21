@@ -850,6 +850,123 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 }
 
 #[test]
+fn default_model_for_new_sessions_follows_agent_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-default-model-data-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let pi_log = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-default-model-pi-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&pi_log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Model for New Sessions").unwrap();
+        app.press("id:default-model-select").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("id:default-model-option-sonnet").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // Existing sessions keep their model; new sessions use the default.
+        assert!(
+            app.screen().texts().iter().any(|t| t.contains("Model: Default")),
+            "existing session should keep the provider default model: {:?}",
+            app.screen().texts()
+        );
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+
+        // The model options follow the selected default agent.
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Model for New Sessions").unwrap();
+        app.press("id:default-agent-select").unwrap();
+        app.press("id:default-agent-pi").unwrap();
+        app.press("id:default-model-select").unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        assert!(
+            app.screen().texts().iter().all(|t| *t != "Sonnet"),
+            "Claude models should not appear for Pi: {:?}",
+            app.screen().texts()
+        );
+        app.press("id:default-model-option-fake/fake-pi-two").unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"default_models\""), "{state}");
+    assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
+    assert!(state.contains("fake-pi-two"), "{state}");
+    assert!(state.contains("sonnet"), "{state}");
+    let logged = std::fs::read_to_string(&pi_log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| line.contains("\"control\": \"set_model\"")
+            && line.contains("\"provider\": \"fake\"")
+            && line.contains("\"modelId\": \"fake-pi-two\"")),
+        "new Pi session should apply the default model: {logged}"
+    );
+
+    {
+        let mut app = start();
+        app.wait_for("Hello").unwrap();
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&pi_log);
+}
+
+#[test]
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(

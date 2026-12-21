@@ -122,6 +122,14 @@ impl AgentStatus {
     }
 }
 
+/// Model catalog loaded for a provider in Settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentModelCatalog {
+    pub models: Vec<ModelInfo>,
+    pub loaded: bool,
+    pub loading: bool,
+}
+
 /// Token speed and usage statistics for one session (resets when the app restarts).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionStats {
@@ -447,6 +455,11 @@ pub(crate) struct StoreInner {
     pub image_preview: Signal<Option<ImagePreview>>,
     /// Preferred provider for new sessions (None: automatic choice).
     pub default_agent: Signal<Option<ProviderKind>>,
+    /// Preferred model per provider for new sessions. A missing entry uses
+    /// the provider's default model.
+    pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    /// Model catalogs loaded for the Settings panel (per provider).
+    pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
     /// Appearance preference (System / Light / Dark).
     pub theme: Signal<ThemePreference>,
     /// Interface language (Auto / English / Chinese).
@@ -521,7 +534,7 @@ impl Store {
         } else {
             data_dir()
         };
-        let persisted = dir
+        let mut persisted = dir
             .as_ref()
             .map(|dir| persist::load_from(dir))
             .unwrap_or_default();
@@ -530,6 +543,13 @@ impl Store {
             .default_agent
             .as_deref()
             .and_then(ProviderKind::from_name);
+        let default_models = std::mem::take(&mut persisted.default_models)
+            .into_iter()
+            .filter_map(|(name, model)| {
+                let kind = ProviderKind::from_name(&name)?;
+                (!model.id.is_empty()).then_some((kind, model))
+            })
+            .collect::<HashMap<_, _>>();
         let theme = persisted
             .theme
             .as_deref()
@@ -553,6 +573,8 @@ impl Store {
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
+                default_models: signal(default_models),
+                agent_models: signal(HashMap::new()),
                 theme: signal(theme),
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
@@ -588,6 +610,8 @@ impl Store {
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(None),
+                default_models: signal(HashMap::new()),
+                agent_models: signal(HashMap::new()),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
@@ -773,6 +797,157 @@ impl Store {
         self.inner.with(|i| i.default_agent)
     }
 
+    pub fn default_models_signal(&self) -> Signal<HashMap<ProviderKind, ModelInfo>> {
+        self.inner.with(|i| i.default_models)
+    }
+
+    pub fn agent_models_signal(&self) -> Signal<HashMap<ProviderKind, AgentModelCatalog>> {
+        self.inner.with(|i| i.agent_models)
+    }
+
+    /// Default model chosen for `kind`, if any (reactive read).
+    pub fn default_model_for(&self, kind: ProviderKind) -> Option<ModelInfo> {
+        self.default_models_signal().get().get(&kind).cloned()
+    }
+
+    /// Reactive catalog for `kind` in the Settings panel.
+    pub fn agent_model_catalog(&self, kind: ProviderKind) -> AgentModelCatalog {
+        self.agent_models_signal()
+            .get()
+            .get(&kind)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Set or clear the default model used by new sessions of `kind`.
+    pub fn set_default_model(&self, kind: ProviderKind, model: Option<ModelInfo>) {
+        let mut changed = false;
+        self.default_models_signal().update(|models| match model {
+            Some(model) if !model.id.is_empty() => {
+                if models.get(&kind) != Some(&model) {
+                    models.insert(kind, model);
+                    changed = true;
+                }
+            }
+            _ => {
+                if models.remove(&kind).is_some() {
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            self.save_state();
+        }
+    }
+
+    /// Load the model catalog for `kind` once, using a short-lived provider
+    /// process; the result updates `agent_models_signal`.
+    pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
+        let needed = self.agent_models_signal().with_untracked(|catalogs| {
+            catalogs
+                .get(&kind)
+                .is_none_or(|entry| !entry.loaded && !entry.loading)
+        });
+        if !needed {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            let entry = catalogs.entry(kind).or_default();
+            if !entry.loaded && !entry.loading {
+                entry.loading = true;
+            }
+        });
+        let installed = self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .any(|status| status.kind == kind && status.installed)
+        });
+        if !installed {
+            self.apply_agent_models(kind, Vec::new());
+            return;
+        }
+        let cwd = self
+            .active_workspace()
+            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            .filter(|path| path.is_dir())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let prov = provider::provider(kind);
+        let program = detect::detected_path(kind)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| prov.program());
+        let adapter = prov.adapter(None);
+        let (handle, mut events) = spawn_process(
+            program,
+            prov.launch_args(None, None),
+            cwd.clone(),
+            adapter,
+        );
+        for line in prov.initial_lines(&cwd, None, None) {
+            handle.send_line(line);
+        }
+        if let Some(line) = prov.commands_request_line() {
+            handle.send_line(line);
+        }
+        let request = prov.models_request_line();
+        if !request.is_empty() {
+            handle.send_line(request);
+        }
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let task = background(async move {
+                    let deadline =
+                        tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+                    let mut models = Vec::new();
+                    loop {
+                        let remaining =
+                            deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match tokio::time::timeout(remaining, events.recv()).await {
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ProviderReady))) => {
+                                if let Some(line) = prov.session_open_line(&cwd, None) {
+                                    handle.send_line(line);
+                                }
+                            }
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ModelsListed {
+                                models: listed,
+                            }))) => {
+                                models = listed;
+                                break;
+                            }
+                            Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
+                                log::warn!(
+                                    "Failed to load models for {}: {error}",
+                                    kind.display_name()
+                                );
+                                break;
+                            }
+                            Ok(Some(RuntimeEvent::Exited(_))) | Ok(None) => break,
+                            Ok(Some(_)) => {}
+                            Err(_) => break,
+                        }
+                    }
+                    drop(handle);
+                    models
+                });
+                let models = task.await.unwrap_or_default();
+                store.apply_agent_models(kind, models);
+            });
+        });
+    }
+
+    fn apply_agent_models(&self, kind: ProviderKind, models: Vec<ModelInfo>) {
+        self.agent_models_signal().update(|catalogs| {
+            let entry = catalogs.entry(kind).or_default();
+            entry.models = models;
+            entry.loaded = true;
+            entry.loading = false;
+        });
+    }
+
     pub fn theme_signal(&self) -> Signal<ThemePreference> {
         self.inner.with(|i| i.theme)
     }
@@ -860,6 +1035,7 @@ impl Store {
     /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
     pub fn refresh_agents(&self) {
         let disabled = self.disabled_agent_names();
+        self.agent_models_signal().set(HashMap::new());
         self.agents_signal().set(detect_agent_statuses(&disabled));
         self.normalize_default_agent();
         self.ensure_unstarted_sessions_available();
@@ -1226,6 +1402,9 @@ impl Store {
 
     fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let default_model = self
+            .default_models_signal()
+            .with_untracked(|models| models.get(&kind).cloned());
         let entry = self.create_session_entry(
             &cwd,
             None,
@@ -1235,7 +1414,7 @@ impl Store {
             TitleSource::Default,
             TitleStage::Seed,
             now_unix_millis(),
-            None,
+            default_model,
             None,
         );
         workspace.sessions.update(|list| list.push(entry));
@@ -3606,6 +3785,12 @@ impl Store {
             let default_agent = i
                 .default_agent
                 .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
+            let default_models = i.default_models.with_untracked(|models| {
+                models
+                    .iter()
+                    .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
+                    .collect()
+            });
             let theme = Some(
                 i.theme
                     .with_untracked(|value| *value)
@@ -3624,6 +3809,7 @@ impl Store {
                 active_workspace,
                 disabled_agents,
                 default_agent,
+                default_models,
                 theme,
                 language,
                 auto_title_summary,

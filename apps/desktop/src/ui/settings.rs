@@ -10,6 +10,7 @@ use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
 
+use crate::agent::events::ModelInfo;
 use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{LanguagePreference, tr};
@@ -566,8 +567,337 @@ fn default_agent_card(store: Store) -> impl IntoElement {
     )
 }
 
-fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
+const DEFAULT_MODEL_VALUE: &str = "__default__";
+const LOADING_MODEL_VALUE: &str = "__loading__";
+
+fn default_model_card(store: Store) -> impl IntoElement {
+    let open = signal(false);
+    effect(move || {
+        let kind = store.effective_default_agent();
+        let _ = store.agent_models_signal().get();
+        store.ensure_agent_models_loaded(kind);
+    });
+    settings_card(
+        view()
+            .w_full()
+            .flex_col()
+            .gap(px(14.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Default Model for New Sessions", "新会话默认模型"))
+                            .role(AccessibilityRole::Header)
+                            .accessibility_level(2)
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "New sessions start with this model for the selected default agent. Existing sessions are unchanged.",
+                                "新会话将在所选默认智能体下默认使用此模型，现有会话不受影响。",
+                            )
+                        })
+                            .text_size(px(12.5))
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(default_model_select(store, open)),
+    )
+}
+
+fn default_model_select(store: Store, open: Signal<bool>) -> impl IntoElement {
+    select()
+        .w_full()
+        .items(move || {
+            let kind = store.effective_default_agent();
+            let catalog = store.agent_model_catalog(kind);
+            let mut items = vec![SelectItem::new(
+                DEFAULT_MODEL_VALUE,
+                tr("Default", "默认"),
+            )];
+            if catalog.loaded {
+                items.extend(catalog.models.into_iter().map(|model| {
+                    SelectItem::new(model.key(), model_option_title(&model))
+                }));
+            } else {
+                items.push(
+                    SelectItem::new(
+                        LOADING_MODEL_VALUE,
+                        tr("Loading models…", "正在加载模型…"),
+                    )
+                    .disabled(true),
+                );
+            }
+            items
+        })
+        .value(move || {
+            let kind = store.effective_default_agent();
+            let current = store.default_model_for(kind)?;
+            store
+                .agent_model_catalog(kind)
+                .models
+                .into_iter()
+                .find(|option| current.same_model(option))
+                .map(|option| SharedString::from(option.key()))
+        })
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(next, _) = event {
+                open.set(*next);
+                if *next {
+                    store.ensure_agent_models_loaded(store.effective_default_agent());
+                }
+            }
+        })
+        .on_change(move |value: &Option<SharedString>| {
+            let kind = store.effective_default_agent();
+            match value.as_deref() {
+                Some(DEFAULT_MODEL_VALUE) => store.set_default_model(kind, None),
+                Some(key) => {
+                    if let Some(model) = store
+                        .agent_model_catalog(kind)
+                        .models
+                        .into_iter()
+                        .find(|model| model.key() == key)
+                    {
+                        store.set_default_model(kind, Some(model));
+                    }
+                }
+                None => {}
+            }
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Default model", "默认模型"),
+                default_model_label(store)
+            )))
+        })
+        .item_class("rounded-[6px] focus:bg-accent")
+        .popup_style(|s| {
+            s.p(px(4.0))
+                .rounded(px(12.0))
+                .min_w(px(240.0))
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card.opacity(0.96))
+        })
+        .empty(
+            view().px(px(10.0)).py(px(10.0)).child(
+                text(move || {
+                    tr(
+                        "No models available. Keep the provider default.",
+                        "暂无可用模型，将使用智能体默认模型。",
+                    )
+                })
+                .text_size(px(12.5))
+                .text_color(move || theme().muted_foreground),
+            ),
+        )
+        .render_item(move |entry: &SelectEntry| {
+            if entry.value.as_ref() == DEFAULT_MODEL_VALUE {
+                return default_model_default_option(store);
+            }
+            let kind = store.effective_default_agent();
+            let model = store
+                .agent_model_catalog(kind)
+                .models
+                .into_iter()
+                .find(|model| model.key() == entry.value.as_ref());
+            match model {
+                Some(model) => default_model_option(store, model),
+                None => text(entry.title.clone()).into_element(),
+            }
+        })
+        .trigger(
+            view()
+                .test_id("default-model-select")
+                .w_full()
+                .h(px(40.0))
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border.opacity(0.55))
+                .bg(move || theme().background.opacity(0.75))
+                .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
+                .transition_colors()
+                .active(|s| s.opacity(0.75))
+                .cursor_pointer()
+                .child(dynamic(move || {
+                    let kind = store.effective_default_agent();
+                    agent_icon_tile(kind, 24.0).into_element()
+                }))
+                .child(
+                    text(move || default_model_label(store))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().card_foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(move || if open.get() { "▴" } else { "▾" })
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+}
+
+fn model_option_title(model: &ModelInfo) -> String {
+    match model.provider.clone().filter(|provider| !provider.is_empty()) {
+        Some(provider) => format!("{} ({provider})", model.name),
+        None => model.name.clone(),
+    }
+}
+
+fn model_label(model: &ModelInfo) -> String {
+    match &model.credit_multiplier {
+        Some(multiplier) => format!("{} · {multiplier}", model.name),
+        None => model.name.clone(),
+    }
+}
+
+fn default_model_label(store: Store) -> String {
+    let kind = store.effective_default_agent();
+    match store.default_model_for(kind) {
+        Some(model) => model_label(&model),
+        None => tr("Default", "默认"),
+    }
+}
+
+fn default_model_default_option(store: Store) -> AnyElement {
+    let selected = move || {
+        let kind = store.effective_default_agent();
+        store.default_model_for(kind).is_none()
+    };
     view()
+        .test_id("default-model-default")
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(9.0))
+        .rounded(px(8.0))
+        .bg(move || {
+            if selected() {
+                theme().secondary
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().muted))
+        .transition_colors()
+        .cursor_pointer()
+        .child(
+            text(move || tr("Default", "默认"))
+                .flex_1()
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().card_foreground),
+        )
+        .child(
+            text(move || tr("Provider default", "智能体默认"))
+                .text_size(px(11.5))
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            text(move || if selected() { "✓" } else { "" })
+                .text_size(px(13.0))
+                .text_color(move || theme().primary),
+        )
+        .into_element()
+}
+
+fn default_model_option(store: Store, model: ModelInfo) -> AnyElement {
+    let selected_bg = {
+        let model = model.clone();
+        move || {
+            let kind = store.effective_default_agent();
+            store
+                .default_model_for(kind)
+                .is_some_and(|current| current.same_model(&model))
+        }
+    };
+    let selected_check = {
+        let model = model.clone();
+        move || {
+            let kind = store.effective_default_agent();
+            store
+                .default_model_for(kind)
+                .is_some_and(|current| current.same_model(&model))
+        }
+    };
+    let provider = model.provider.clone().unwrap_or_default();
+    let mut row = view()
+        .test_id(&format!("default-model-option-{}", model.key()))
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(9.0))
+        .rounded(px(8.0))
+        .bg(move || {
+            if selected_bg() {
+                theme().secondary
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().muted))
+        .transition_colors()
+        .cursor_pointer()
+        .child(
+            text(model.name.clone())
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(13.0))
+                .text_color(move || theme().card_foreground)
+                .truncate(),
+        );
+    if let Some(multiplier) = model.credit_multiplier.clone() {
+        row = row.child(
+            view()
+                .test_id(&format!("default-model-multiplier-{}", model.key()))
+                .flex_none()
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .bg(move || theme().foreground.opacity(0.06))
+                .child(
+                    text(multiplier)
+                        .text_size(px(10.5))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        );
+    }
+    row.child(
+        text(provider)
+            .text_size(px(11.0))
+            .text_color(move || theme().muted_foreground),
+    )
+    .child(
+        text(move || if selected_check() { "✓" } else { "" })
+            .text_size(px(13.0))
+            .text_color(move || theme().primary),
+    )
+    .into_element()
+}
+
+fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {    view()
         .flex_none()
         .w(px(size))
         .h(px(size))
@@ -799,6 +1129,7 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
             "选择新会话的默认智能体，并管理本机已安装的命令行工具。",
         ))
         .child(default_agent_card(store))
+        .child(default_model_card(store))
         .child(
             view()
                 .w_full()

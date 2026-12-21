@@ -1,5 +1,6 @@
 //! `state.json`: persists workspaces and their sessions (Claude Code session ids).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,10 @@ pub struct PersistedState {
     /// Preferred agent provider for new sessions (e.g. `"pi"`).
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// Preferred model per agent provider for new sessions
+    /// (keyed by provider name, e.g. `{"pi": {...}}`).
+    #[serde(default)]
+    pub default_models: BTreeMap<String, ModelInfo>,
     /// Appearance preference: `"system"`, `"light"` or `"dark"`
     /// (`None`: follow the system).
     #[serde(default)]
@@ -297,6 +302,19 @@ mod tests {
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],
             default_agent: Some("codex".into()),
+            default_models: BTreeMap::from([(
+                "codex".into(),
+                crate::agent::events::ModelInfo {
+                    id: "gpt-x".into(),
+                    provider: None,
+                    name: "GPT X".into(),
+                    resolved: None,
+                    context_window: Some(128_000),
+                    credit_multiplier: None,
+                    reasoning_efforts: Vec::new(),
+                    default_effort: None,
+                },
+            )]),
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
@@ -320,6 +338,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].model(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
         assert_eq!(legacy.default_agent, None);
+        assert!(legacy.default_models.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
