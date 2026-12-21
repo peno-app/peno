@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
+use nsh_base::{SelectEntry, SelectEvent, SelectItem, button, select};
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
@@ -645,11 +645,9 @@ fn attach_button(
     notice: Signal<Option<String>>,
 ) -> impl IntoElement {
     let draft_sig = session.draft;
-    view()
+    button()
         .test_id("composer-attach")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr("Attach files", "添加文件"))
+        .accessibility_label(move || Some(SharedString::from(tr("Attach files", "添加文件"))))
         .flex_none()
         .w(px(26.0))
         .h(px(26.0))
@@ -751,15 +749,10 @@ fn trigger_menu(
                 format!("{label} — {detail}")
             };
             list = list.child(
-                view()
+                button()
                     .test_id(&test_id)
-                    .accessible(true)
-                    .role(AccessibilityRole::Button)
-                    .label(option_label)
-                    .accessibility_state(move || AccessibilityState {
-                        selected: is_selected,
-                        ..AccessibilityState::default()
-                    })
+                    .selected(is_selected)
+                    .accessibility_label(move || Some(SharedString::from(option_label.clone())))
                     .w_full()
                     .flex_row()
                     .items_center()
@@ -897,13 +890,16 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
                 ),
         )
         .child(
-            view()
+            button()
                 .test_id(&format!("attachment-remove-{id}"))
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label({
+                .accessibility_label({
                     let name = name_for_label;
-                    move || format!("{} {name}", tr("Remove attachment", "移除附件"))
+                    move || {
+                        Some(SharedString::from(format!(
+                            "{} {name}",
+                            tr("Remove attachment", "移除附件")
+                        )))
+                    }
                 })
                 .px(px(4.0))
                 .rounded(px(4.0))
@@ -1124,12 +1120,10 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
             move || git.is_some_and(|signal| signal.get().is_some()),
             move || {
                 let signal = git.expect("checked by when");
-                view()
+                button()
                     .test_id("composer-git-branch")
-                    .accessible(true)
-                    .role(AccessibilityRole::Button)
-                    .label(move || {
-                        if copied.get() {
+                    .accessibility_label(move || {
+                        Some(SharedString::from(if copied.get() {
                             tr("Branch copied", "分支已复制")
                         } else {
                             match signal.get() {
@@ -1140,7 +1134,7 @@ fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoElement {
                                 ),
                                 None => tr("Git branch", "Git 分支"),
                             }
-                        }
+                        }))
                     })
                     .min_w(px(0.0))
                     .flex_row()
@@ -1847,11 +1841,9 @@ fn current_model_label(session: SessionModel) -> String {
 
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);
-    view()
+    button()
         .test_id("composer-send")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr("Send", "发送"))
+        .accessibility_label(move || Some(SharedString::from(tr("Send", "发送"))))
         .disabled(move || !enabled())
         .flex_none()
         .px(px(18.0))
@@ -1888,11 +1880,9 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
 }
 
 fn stop_button(store: Store) -> impl IntoElement {
-    view()
+    button()
         .test_id("composer-stop")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr("Stop", "停止"))
+        .accessibility_label(move || Some(SharedString::from(tr("Stop", "停止"))))
         .flex_none()
         .px(px(18.0))
         .h(px(34.0))

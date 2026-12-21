@@ -1,7 +1,7 @@
 //! Left sidebar: collapsible workspace groups and their sessions.
 
 use nsh_base::theme;
-use nsh_base::{MenuEvent, MenuItemElement, menu, menu_item, menu_separator, tooltip};
+use nsh_base::{MenuEvent, MenuItemElement, button, menu, menu_item, menu_separator, tooltip};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, Align, Placement, Points, input, svg};
 use nsh_core::prelude::*;
@@ -120,16 +120,14 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(when(
                             move || !workspaces.get().is_empty(),
                             move || {
-                                view()
+                                button()
                                     .test_id("collapse-all-workspaces")
-                                    .accessible(true)
-                                    .role(AccessibilityRole::Button)
-                                    .label(move || {
-                                        if any_expanded.get() {
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(if any_expanded.get() {
                                             tr("Collapse all", "折叠全部")
                                         } else {
                                             tr("Expand all", "展开全部")
-                                        }
+                                        }))
                                     })
                                     .w(px(30.0))
                                     .h(px(30.0))
@@ -161,11 +159,11 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                             },
                         ))
                         .child(
-                            view()
+                            button()
                                 .test_id("open-folder")
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || tr("Open Folder", "打开文件夹"))
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(tr("Open Folder", "打开文件夹")))
+                                })
                                 .w(px(30.0))
                                 .h(px(30.0))
                                 .rounded(px(9.0))
@@ -187,11 +185,11 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 ),
                         )
                         .child(
-                            view()
+                            button()
                                 .test_id("settings-open")
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || tr("Settings", "设置"))
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(tr("Settings", "设置")))
+                                })
                                 .w(px(30.0))
                                 .h(px(30.0))
                                 .rounded(px(9.0))
@@ -268,11 +266,11 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(when(
                             move || !query.get().is_empty(),
                             move || {
-                                view()
+                                button()
                                     .test_id("sidebar-search-clear")
-                                    .accessible(true)
-                                    .role(AccessibilityRole::Button)
-                                    .label(move || tr("Clear search", "清除搜索"))
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(tr("Clear search", "清除搜索")))
+                                    })
                                     .w(px(16.0))
                                     .h(px(16.0))
                                     .rounded(px(4.0))
@@ -379,11 +377,11 @@ fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
             .text_center(),
         )
         .child(
-            view()
+            button()
                 .test_id("sidebar-search-empty-clear")
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || tr("Clear search", "清除搜索"))
+                .accessibility_label(move || {
+                    Some(SharedString::from(tr("Clear search", "清除搜索")))
+                })
                 .mt(px(2.0))
                 .px(px(10.0))
                 .py(px(5.0))
@@ -521,20 +519,15 @@ fn workspace_block(
                         .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
                         .transition_colors()
                         .child(
-                            view()
+                            button()
                                 .test_id(&format!("workspace-toggle-{index}"))
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || {
-                                    if collapsed.get() {
+                                .expanded(move || Some(!collapsed.get()))
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(if collapsed.get() {
                                         format!("{} {}", tr("Expand", "展开"), name())
                                     } else {
                                         format!("{} {}", tr("Collapse", "折叠"), name())
-                                    }
-                                })
-                                .accessibility_state(move || AccessibilityState {
-                                    expanded: Some(!collapsed.get()),
-                                    ..AccessibilityState::default()
+                                    }))
                                 })
                                 .flex_1()
                                 .min_w(px(0.0))
@@ -687,12 +680,14 @@ fn workspace_block(
                             rename_draft,
                         ))
                         .child(
-                            view()
+                            button()
                                 .test_id(&format!("workspace-new-session-{index}"))
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || {
-                                    format!("{} {}", tr("New session in", "在此项目中新建会话："), name())
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(format!(
+                                        "{} {}",
+                                        tr("New session in", "在此项目中新建会话："),
+                                        name()
+                                    )))
                                 })
                                 .w(px(28.0))
                                 .h(px(28.0))
@@ -973,7 +968,7 @@ fn session_row(
             spin.reset();
         }
     });
-    view()
+    button()
         .group()
         .w_full()
         .h(px(36.0))
@@ -981,24 +976,21 @@ fn session_row(
         .px(px(10.0))
         .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            let meta = model.meta.get();
-            let state = if model.attention.get() {
-                tr("waiting for you", "等待你处理")
-            } else {
-                match meta.status {
-                    SessionStatus::Running => tr("working", "运行中"),
-                    SessionStatus::WaitingPermission => tr("waiting for approval", "等待审批"),
-                    SessionStatus::Idle => tr("idle", "空闲"),
-                }
-            };
-            format!("{} ({state})", meta.title)
-        })
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
+        .selected(move || selected())
+        .accessibility_label(move || {
+            Some(SharedString::from({
+                let meta = model.meta.get();
+                let state = if model.attention.get() {
+                    tr("waiting for you", "等待你处理")
+                } else {
+                    match meta.status {
+                        SessionStatus::Running => tr("working", "运行中"),
+                        SessionStatus::WaitingPermission => tr("waiting for approval", "等待审批"),
+                        SessionStatus::Idle => tr("idle", "空闲"),
+                    }
+                };
+                format!("{} ({state})", meta.title)
+            }))
         })
         .flex_row()
         .items_center()
@@ -1209,11 +1201,9 @@ fn session_rename_button(
     primary: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
+    button()
         .test_id(&test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
+        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
         .w(px(20.0))
         .h(px(20.0))
         .rounded(px(5.0))

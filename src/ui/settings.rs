@@ -1,6 +1,7 @@
 //! Settings panel: General, Appearance and locally detected agents.
 
 use nsh_base::theme;
+use nsh_base::button;
 use nsh_base::{SelectEntry, SelectEvent, SelectItem, select, switch, toggle};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
@@ -56,11 +57,11 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                         .gap(px(12.0))
                         .window_drag(true)
                         .child(
-                            view()
+                            button()
                                 .test_id("settings-close")
-                                .accessible(true)
-                                .role(AccessibilityRole::Button)
-                                .label(move || tr("Done", "完成"))
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(tr("Done", "完成")))
+                                })
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
@@ -1167,11 +1168,9 @@ fn panel_button(
     primary: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
+    button()
         .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
+        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
         .px(px(16.0))
         .h(px(34.0))
         .rounded_full()

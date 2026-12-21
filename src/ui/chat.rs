@@ -6,6 +6,7 @@ use nsh_base::text_view::{
     Block, CodeBlock, Document, MarkdownOptions, TextViewClasses, TextViewCodeAction, TextViewLinks,
 };
 use nsh_base::theme;
+use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
@@ -91,10 +92,13 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                     .justify_center()
                     .pointer_events(PointerEvents::BoxNone)
                     .child(
-                        view()
-                            .accessible(true)
-                            .role(AccessibilityRole::Button)
-                            .label(move || tr("Jump to latest message", "跳到最新消息"))
+                        button()
+                            .accessibility_label(move || {
+                                Some(SharedString::from(tr(
+                                    "Jump to latest message",
+                                    "跳到最新消息",
+                                )))
+                            })
                             .flex_row()
                             .items_center()
                             .gap(px(5.0))
@@ -405,11 +409,9 @@ fn copy_action(
 ) -> impl IntoElement {
     let copied = signal(false);
     let generation = signal(0u32);
-    view()
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            if copied.get() {
+    button()
+        .accessibility_label(move || {
+            Some(SharedString::from(if copied.get() {
                 format!(
                     "{} — {}",
                     tr(label_en, label_zh),
@@ -417,7 +419,7 @@ fn copy_action(
                 )
             } else {
                 tr(label_en, label_zh)
-            }
+            }))
         })
         .px(px(6.0))
         .py(px(2.0))
@@ -528,18 +530,15 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
         .py(px(2.0))
         .flex_col()
         .child(
-            view()
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || match data.get() {
-                    ItemData::Thinking { streaming, .. } if streaming => {
-                        tr("Thinking…", "正在思考…")
-                    }
-                    _ => tr("Thought process", "思考过程"),
-                })
-                .accessibility_state(move || AccessibilityState {
-                    expanded: Some(open.get()),
-                    ..AccessibilityState::default()
+            button()
+                .expanded(move || Some(open.get()))
+                .accessibility_label(move || {
+                    Some(SharedString::from(match data.get() {
+                        ItemData::Thinking { streaming, .. } if streaming => {
+                            tr("Thinking…", "正在思考…")
+                        }
+                        _ => tr("Thought process", "思考过程"),
+                    }))
                 })
                 .flex_row()
                 .items_center()
@@ -649,22 +648,19 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                 .bg(move || theme().card)
                 .overflow_hidden()
                 .child(
-                    view()
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || match data.get() {
-                            ItemData::Tool(tool) => format!(
-                                "{} {} — {} ({})",
-                                tr("Tool", "工具"),
-                                tool.name,
-                                tool_summary(&tool),
-                                tool_status_label(tool.status)
-                            ),
-                            _ => String::new(),
-                        })
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(open.get()),
-                            ..AccessibilityState::default()
+                    button()
+                        .expanded(move || Some(open.get()))
+                        .accessibility_label(move || {
+                            Some(SharedString::from(match data.get() {
+                                ItemData::Tool(tool) => format!(
+                                    "{} {} — {} ({})",
+                                    tr("Tool", "工具"),
+                                    tool.name,
+                                    tool_summary(&tool),
+                                    tool_status_label(tool.status)
+                                ),
+                                _ => String::new(),
+                            }))
                         })
                         .w_full()
                         .flex_row()

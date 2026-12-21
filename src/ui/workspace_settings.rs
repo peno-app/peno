@@ -1,6 +1,7 @@
 //! Standalone workspace settings window: workspace identity and icon.
 
 use nsh_base::theme;
+use nsh_base::button;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
@@ -199,12 +200,11 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                 },
                                             ))
                                             .child(
-                                                view()
+                                                button()
                                                     .test_id("workspace-icon-discover")
-                                                    .accessible(true)
-                                                    .role(AccessibilityRole::Button)
-                                                    .label(move || {
-                                                        if busy.get() {
+                                                    .disabled(move || busy.get())
+                                                    .accessibility_label(move || {
+                                                        Some(SharedString::from(if busy.get() {
                                                             tr(
                                                                 "Fetching repository icon…",
                                                                 "正在获取仓库图标…",
@@ -214,7 +214,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                                 "Use repository icon",
                                                                 "使用仓库头像",
                                                             )
-                                                        }
+                                                        }))
                                                     })
                                                     .px(px(14.0))
                                                     .py(px(7.0))
@@ -239,9 +239,6 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                     .active(|s| s.opacity(0.65))
                                                     .cursor_pointer()
                                                     .on_press(move || {
-                                                        if busy.get_untracked() {
-                                                            return;
-                                                        }
                                                         busy.set(true);
                                                         notice.set(None);
                                                         spawn(async move {
@@ -308,11 +305,11 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                             .flex_row()
                             .justify_end()
                             .child(
-                                view()
+                                button()
                                     .test_id("workspace-settings-close")
-                                    .accessible(true)
-                                    .role(AccessibilityRole::Button)
-                                    .label(move || tr("Done", "完成"))
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(tr("Done", "完成")))
+                                    })
                                     .px(px(20.0))
                                     .h(px(36.0))
                                     .rounded_full()
@@ -350,14 +347,15 @@ fn builtin_icon_option(
             .with(|icon| matches!(icon, WorkspaceIcon::BuiltIn(current) if current == id))
     };
     let (label_en, label_zh, markup) = builtin_icon_info(id);
-    view()
+    button()
         .test_id(&format!("workspace-icon-option-{id}"))
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{} {}", tr("Use icon", "使用图标"), tr(label_en, label_zh)))
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
+        .selected(move || selected())
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{} {}",
+                tr("Use icon", "使用图标"),
+                tr(label_en, label_zh)
+            )))
         })
         .w(px(44.0))
         .h(px(44.0))
@@ -406,11 +404,9 @@ fn action_button(
     test_id: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
+    button()
         .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
+        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
         .px(px(14.0))
         .py(px(7.0))
         .rounded(px(10.0))

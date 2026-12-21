@@ -7,6 +7,7 @@ mod sidebar;
 mod workspace_settings;
 
 use nsh_base::theme;
+use nsh_base::button;
 use nsh_core::desktop::WindowPosition;
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
@@ -265,7 +266,7 @@ pub(crate) fn primary_button_with_label(
     accessibility_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
+    button()
         .px(px(18.0))
         .h(px(36.0))
         .rounded_full()
@@ -279,9 +280,7 @@ pub(crate) fn primary_button_with_label(
         .justify_center()
         .active(|s| s.opacity(0.8))
         .cursor_pointer()
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(accessibility_en, accessibility_zh))
+        .accessibility_label(move || Some(SharedString::from(tr(accessibility_en, accessibility_zh))))
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
@@ -297,7 +296,7 @@ pub(crate) fn ghost_button(
     label_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
+    button()
         .px(px(18.0))
         .h(px(36.0))
         .rounded_full()
@@ -311,9 +310,7 @@ pub(crate) fn ghost_button(
         .justify_center()
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
+        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
