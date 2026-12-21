@@ -163,11 +163,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                             any_expanded.get_untracked(),
                                         );
                                     })
-                                    .child(
-                                        view()
-                                            .text_color(move || theme().muted_foreground)
-                                            .child(icon_sized(COLLAPSE_ALL_ICON, 16.0)),
-                                    )
+                                    .child(collapse_all_icon(any_expanded))
                             },
                         ))
                         .child(
@@ -499,6 +495,33 @@ fn folder_chevron(collapsed: Signal<bool>) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground)
                 .bind_rotate(&angle),
         )
+}
+
+/// The header's collapse-all button icon (chevrons pointing inward);
+/// rotated 180° it becomes the expand-all icon (chevrons pointing outward),
+/// following whether any workspace is expanded.
+fn collapse_all_icon(any_expanded: Memo<bool>) -> impl IntoElement {
+    let angle = animated_value(if any_expanded.get_untracked() {
+        0.0
+    } else {
+        180.0
+    });
+    effect(move || {
+        let target = if any_expanded.get() { 0.0 } else { 180.0 };
+        if reduce_motion() {
+            angle.set(target);
+        } else {
+            let _ = angle.timing(target, 140.0, Easing::EaseOut);
+        }
+    });
+    view()
+        .w(px(16.0))
+        .h(px(16.0))
+        .items_center()
+        .justify_center()
+        .text_color(move || theme().muted_foreground)
+        .bind_rotate(&angle)
+        .child(icon_sized(COLLAPSE_ALL_ICON, 16.0))
 }
 
 fn workspace_block(

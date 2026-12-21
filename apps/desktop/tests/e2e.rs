@@ -2907,9 +2907,12 @@ fn sidebar_search_collapse_all_and_session_menu() {
     app.wait_for("New Session").unwrap();
 
     // Header collapse-all button folds every workspace and flips to expand-all.
+    app.wait_for("Collapse all").unwrap();
     app.press("id:collapse-all-workspaces").unwrap();
+    app.wait_for("Expand all").unwrap();
     app.wait_for("Expand project").unwrap();
     app.press("id:collapse-all-workspaces").unwrap();
+    app.wait_for("Collapse all").unwrap();
     app.wait_for("Collapse project").unwrap();
 
     // Sidebar search filters workspaces/sessions and can be cleared.
