@@ -2,7 +2,10 @@
 
 use nsh_base::theme;
 use nsh_base::button;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, select, switch, toggle};
+use nsh_base::{
+    SelectEntry, SelectEvent, SelectItem, radio, radio_group, select, switch, tab, tabs, toggle,
+};
+use nsh_core::geometry::Axis;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
@@ -132,7 +135,8 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .border_r_1()
         .border_r_color(move || theme().sidebar_border.opacity(0.55))
         .child(
-            view()
+            tabs()
+                .orientation(Axis::Vertical)
                 .w_full()
                 .flex_1()
                 .px(px(12.0))
@@ -147,23 +151,18 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
 }
 
 fn nav_item(
-    tab: Signal<SettingsTab>,
+    active: Signal<SettingsTab>,
     target: SettingsTab,
     label_en: &'static str,
     label_zh: &'static str,
     test_id: &'static str,
     icon_markup: &'static str,
 ) -> impl IntoElement {
-    let selected = move || tab.get() == target;
-    view()
+    let selected = move || active.get() == target;
+    tab()
         .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || tr(label_en, label_zh))
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
-        })
+        .selected(move || active.get() == target)
+        .on_press(move |_: &()| active.set(target))
         .w_full()
         .flex_row()
         .items_center()
@@ -191,7 +190,6 @@ fn nav_item(
         .transition_colors()
         .cursor_pointer()
         .active(|s| s.opacity(0.6))
-        .on_press(move || tab.set(target))
         .child(
             view()
                 .text_color(move || {
@@ -396,7 +394,9 @@ fn language_card(store: Store) -> impl IntoElement {
 }
 
 fn language_segmented(store: Store) -> impl IntoElement {
-    view()
+    radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label(move || Some(SharedString::from(tr("Language", "语言"))))
         .w_full()
         .flex_row()
         .gap(px(3.0))
@@ -436,20 +436,20 @@ fn language_segment(
     label_zh: &'static str,
 ) -> impl IntoElement {
     let selected = move || store.language_signal().get() == preference;
-    view()
+    radio()
         .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            format!(
+        .checked(move || store.language_signal().get() == preference)
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
                 "{}: {}",
                 tr("Language", "语言"),
                 tr(label_en, label_zh)
-            )
+            )))
         })
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
+        .on_change(move |checked: &bool| {
+            if *checked {
+                store.set_language(preference);
+            }
         })
         .flex_1()
         .flex_row()
@@ -477,7 +477,6 @@ fn language_segment(
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
-        .on_press(move || store.set_language(preference))
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(12.5))
@@ -727,7 +726,9 @@ fn appearance_tab(store: Store) -> impl IntoElement {
 }
 
 fn theme_segmented(store: Store) -> impl IntoElement {
-    view()
+    radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label(move || Some(SharedString::from(tr("Appearance", "外观"))))
         .w_full()
         .flex_row()
         .gap(px(3.0))
@@ -771,14 +772,20 @@ fn theme_segment(
     icon_markup: &'static str,
 ) -> impl IntoElement {
     let selected = move || store.theme_signal().get() == preference;
-    view()
+    radio()
         .test_id(test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{}: {}", tr("Appearance", "外观"), tr(label_en, label_zh)))
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
+        .checked(move || store.theme_signal().get() == preference)
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Appearance", "外观"),
+                tr(label_en, label_zh)
+            )))
+        })
+        .on_change(move |checked: &bool| {
+            if *checked {
+                store.set_theme(preference);
+            }
         })
         .flex_1()
         .flex_row()
@@ -807,7 +814,6 @@ fn theme_segment(
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
-        .on_press(move || store.set_theme(preference))
         .child(
             view()
                 .text_color(move || {

@@ -2,6 +2,7 @@
 
 use nsh_base::theme;
 use nsh_base::button;
+use nsh_base::{radio, radio_group};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
@@ -131,7 +132,13 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                     .flex_col()
                                     .gap(px(16.0))
                                     .child(
-                                        view()
+                                        radio_group()
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(tr(
+                                                    "Workspace icon",
+                                                    "工作区图标",
+                                                )))
+                                            })
                                             .w_full()
                                             .flex_row()
                                             .flex_wrap()
@@ -347,15 +354,20 @@ fn builtin_icon_option(
             .with(|icon| matches!(icon, WorkspaceIcon::BuiltIn(current) if current == id))
     };
     let (label_en, label_zh, markup) = builtin_icon_info(id);
-    button()
+    radio()
         .test_id(&format!("workspace-icon-option-{id}"))
-        .selected(move || selected())
+        .checked(move || selected())
         .accessibility_label(move || {
             Some(SharedString::from(format!(
                 "{} {}",
                 tr("Use icon", "使用图标"),
                 tr(label_en, label_zh)
             )))
+        })
+        .on_change(move |checked: &bool| {
+            if *checked {
+                store.set_workspace_icon_builtin(workspace.id, id);
+            }
         })
         .w(px(44.0))
         .h(px(44.0))
@@ -382,9 +394,6 @@ fn builtin_icon_option(
         .transition_colors()
         .active(|s| s.opacity(0.6))
         .cursor_pointer()
-        .on_press(move || {
-            store.set_workspace_icon_builtin(workspace.id, id);
-        })
         .child(
             view()
                 .text_color(move || {
