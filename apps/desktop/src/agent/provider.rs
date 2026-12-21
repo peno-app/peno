@@ -227,11 +227,13 @@ pub trait Provider: Send + Sync {
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String>;
 
     /// Wire line switching the reasoning effort for subsequent turns, when
-    /// the provider supports changing it live. `None` for providers whose
-    /// effort is carried by launch args or the next turn.
+    /// the provider supports changing it live. `config_id` is the live config
+    /// option id reported by ACP providers. `None` for providers whose effort
+    /// is carried by launch args or the next turn.
     fn set_reasoning_effort_line(
         &self,
         _session_id: Option<&str>,
+        _config_id: Option<&str>,
         _effort: &str,
     ) -> Option<String> {
         None
@@ -249,6 +251,12 @@ pub trait Provider: Send + Sync {
 
     /// Whether a live effort command must wait for the session handshake (ACP).
     fn defers_effort_until_session(&self) -> bool {
+        false
+    }
+
+    /// Whether the effort option is tied to the active model, so a model
+    /// switch invalidates the old options until the agent reports new ones.
+    fn effort_tracks_model_config(&self) -> bool {
         false
     }
 

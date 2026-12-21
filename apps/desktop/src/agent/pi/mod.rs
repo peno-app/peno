@@ -192,6 +192,7 @@ impl Provider for PiProvider {
     fn set_reasoning_effort_line(
         &self,
         _session_id: Option<&str>,
+        _config_id: Option<&str>,
         effort: &str,
     ) -> Option<String> {
         Some(encode(&json!({
@@ -215,6 +216,7 @@ impl Provider for PiProvider {
                 .collect(),
             selected: None,
             allow_default: false,
+            config_id: None,
         }
     }
 
@@ -312,7 +314,7 @@ mod tests {
         assert_eq!(set_model["modelId"], "m2");
 
         let effort: Value = serde_json::from_str(
-            &INSTANCE.set_reasoning_effort_line(None, "high").unwrap(),
+            &INSTANCE.set_reasoning_effort_line(None, None, "high").unwrap(),
         )
         .unwrap();
         assert_eq!(effort["type"], "set_thinking_level");

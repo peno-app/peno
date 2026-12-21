@@ -33,6 +33,7 @@ MODEL_TWO = "fake-qoder-two"
 FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
     "codebuddy" if "codebuddy" in os.path.basename(sys.argv[0]).lower() else "qoder"
 )
+CURRENT_MODEL = MODEL_TWO if FLAVOR == "qoder" else "fake-cb-model"
 
 LOG_PATH = os.environ.get("NSH_FAKE_ACP_LOG")
 _stdout_lock = threading.Lock()
@@ -121,7 +122,7 @@ def session_payload(session_id):
                 "id": "model",
                 "name": "Model",
                 "category": "model",
-                "currentValue": "fake-cb-model",
+                "currentValue": CURRENT_MODEL,
                 "options": [
                     {
                         "value": "fake-cb-model",
@@ -156,20 +157,22 @@ def session_payload(session_id):
         )
         modes["availableModes"].append({"id": "fullAccess", "name": "Full Access", "description": "skips all checks"})
     else:
-        config_options.append(
-            {
-                "type": "select",
-                "id": "reasoning_effort",
-                "name": "Reasoning Effort",
-                "category": "thought_level",
-                "currentValue": CURRENT_CONFIG.get("reasoning_effort", "medium"),
-                "options": [
-                    {"value": "low", "name": "Low"},
-                    {"value": "medium", "name": "Medium"},
-                    {"value": "high", "name": "High"},
-                ],
-            }
-        )
+        # Qoder only advertises reasoning_effort while a reasoning model is active.
+        if CURRENT_MODEL == MODEL_TWO:
+            config_options.append(
+                {
+                    "type": "select",
+                    "id": "reasoning_effort",
+                    "name": "Reasoning Effort",
+                    "category": "thought_level",
+                    "currentValue": CURRENT_CONFIG.get("reasoning_effort", "medium"),
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "medium", "name": "Medium"},
+                        {"value": "high", "name": "High"},
+                    ],
+                }
+            )
     return {
         "sessionId": session_id,
         "models": models_payload(),
@@ -430,12 +433,45 @@ class Agent:
             elif method == "session/prompt":
                 self.handle_prompt(msg)
             elif method == "session/set_model":
-                send({"jsonrpc": "2.0", "id": req_id, "result": {"modelId": params.get("modelId")}})
+                global CURRENT_MODEL
+                requested = params.get("modelId")
+                if requested and requested != CURRENT_MODEL:
+                    CURRENT_MODEL = requested
+                    if FLAVOR == "qoder":
+                        CURRENT_CONFIG.pop("reasoning_effort", None)
+                payload = session_payload(self.session_id)
+                notify_session_update(
+                    self.session_id,
+                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                )
+                send({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"modelId": CURRENT_MODEL, "configOptions": payload["configOptions"]},
+                })
             elif method == "session/set_mode":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/set_config_option":
                 config_id = params.get("configId")
                 value = params.get("value")
+                payload = session_payload(self.session_id)
+                valid_ids = {option.get("id") for option in payload["configOptions"]}
+                if config_id not in valid_ids:
+                    log({
+                        "control": "set_config_option_error",
+                        "configId": config_id,
+                        "value": value,
+                    })
+                    send({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {
+                            "code": -32602,
+                            "message": f"Invalid params: Unknown config option: {config_id}",
+                            "data": {"configId": config_id},
+                        },
+                    })
+                    continue
                 CURRENT_CONFIG[config_id] = value
                 log({
                     "control": "set_config_option",

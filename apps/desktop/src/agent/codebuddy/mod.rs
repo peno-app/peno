@@ -174,11 +174,12 @@ impl Provider for CodeBuddyProvider {
     fn set_reasoning_effort_line(
         &self,
         session_id: Option<&str>,
+        config_id: Option<&str>,
         effort: &str,
     ) -> Option<String> {
         Some(protocol::set_config_option_line(
             session_id?,
-            "thought_level",
+            config_id.unwrap_or("thought_level"),
             effort,
         ))
     }
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     fn effort_uses_thought_level_config_option() {
         let line = INSTANCE
-            .set_reasoning_effort_line(Some("cb-1"), "high")
+            .set_reasoning_effort_line(Some("cb-1"), None, "high")
             .unwrap();
         assert!(line.contains("\"session/set_config_option\""));
         assert!(line.contains("\"thought_level\""));

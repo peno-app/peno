@@ -825,7 +825,7 @@ fn mobile_test_with_ios_simulator() {
     let ticket = screen.texts().into_iter().find(|s| s.starts_with("test1:")).expect("test invitation");
     // Keep the single-use invitation off argv, the system clipboard and test logs.
     let launched = std::process::Command::new("xcrun")
-        .args(["simctl", "launch", "--terminate-running-process", &udid, "com.example.nativeagentmobile", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"])
+        .args(["simctl", "launch", "--terminate-running-process", &udid, "com.isaced.nativeagentmobile", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"])
         .env("SIMCTL_CHILD_NSH_RELAY_TEST_INVITATION", ticket)
         .status().unwrap();
     assert!(launched.success());
@@ -1381,6 +1381,71 @@ fn qoder_effort_uses_set_config_option() {
             && logged.contains("\"reasoning_effort\"")
             && logged.contains("\"high\""),
         "qoder effort config log: {logged}"
+    );
+}
+
+#[test]
+fn qoder_effort_follows_model_capabilities_and_restores_selection() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-qoder-models");
+    let log = acp_log("effort-qoder-models-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    // Switching to a non-reasoning model removes reasoning_effort from configOptions:
+    // Thinking disappears and no invalid config write is sent.
+    let before_non_reasoning = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder One").unwrap();
+    app.press("model-option-fake-qoder-one").unwrap();
+    app.wait_for("Model: Fake Qoder One · 0.30x").unwrap();
+    app.wait_for_gone("id:effort-select", std::time::Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| !text.contains("Unknown config option")),
+        "non-reasoning model showed config error: {:?}",
+        app.screen().texts()
+    );
+    let after_non_reasoning = std::fs::read_to_string(&log).unwrap_or_default();
+    let non_reasoning_log = &after_non_reasoning[before_non_reasoning..];
+    assert!(
+        !non_reasoning_log.contains("set_config_option"),
+        "non-reasoning model received effort write: {non_reasoning_log}"
+    );
+
+    // Switching back restores the remembered preference on the reasoning model.
+    let before_reasoning = after_non_reasoning.len();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder Two").unwrap();
+    app.press("model-option-fake-qoder-two").unwrap();
+    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+    let final_log = std::fs::read_to_string(&log).unwrap_or_default();
+    let reasoning_log = &final_log[before_reasoning..];
+    assert!(
+        reasoning_log.contains("\"control\": \"set_config_option\"")
+            && reasoning_log.contains("\"configId\": \"reasoning_effort\"")
+            && reasoning_log.contains("\"value\": \"high\""),
+        "reasoning model did not reapply effort: {reasoning_log}"
+    );
+    assert!(
+        !final_log.contains("set_config_option_error"),
+        "invalid config option write logged: {final_log}"
     );
 }
 

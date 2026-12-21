@@ -164,19 +164,17 @@ impl AcpAdapter {
                     return Vec::new();
                 };
                 let mut events = Vec::new();
+                let models = models_from_config_options(options);
+                if !models.is_empty() {
+                    events.push(AgentEvent::ModelsListed { models });
+                }
+                events.push(effort_event_from_config(options));
                 if let Some(model) = current_model_from_config(options) {
                     events.push(AgentEvent::SessionStarted {
                         session_id: None,
                         model: Some(model),
                         cwd: None,
                     });
-                }
-                let models = models_from_config_options(options);
-                if !models.is_empty() {
-                    events.push(AgentEvent::ModelsListed { models });
-                }
-                if let Some(effort) = effort_event_from_config(options) {
-                    events.push(effort);
                 }
                 events
             }
@@ -378,21 +376,19 @@ impl AcpAdapter {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 });
+            let models = models_from_result(&result);
+            if !models.is_empty() {
+                events.push(AgentEvent::ModelsListed { models });
+            }
+            if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
+                events.push(effort_event_from_config(options));
+            }
             if session_id.is_some() || model.is_some() {
                 events.push(AgentEvent::SessionStarted {
                     session_id,
                     model,
                     cwd: None,
                 });
-            }
-            let models = models_from_result(&result);
-            if !models.is_empty() {
-                events.push(AgentEvent::ModelsListed { models });
-            }
-            if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
-                if let Some(effort) = effort_event_from_config(options) {
-                    events.push(effort);
-                }
             }
             return events;
         }
@@ -764,18 +760,26 @@ fn parse_credit_multiplier(text: &str) -> Option<String> {
     None
 }
 
-/// A `thought_level` / `reasoning_effort` select option as an
-/// `AgentEvent::ReasoningEffortsListed`.
-fn effort_event_from_config(options: &[Value]) -> Option<AgentEvent> {
+/// A `thought_level` / `thinking` select option as a
+/// `AgentEvent::ReasoningEffortsListed`; an empty option list clears the
+/// current model's effort choices.
+fn effort_event_from_config(options: &[Value]) -> AgentEvent {
     let option = options.iter().find(|option| {
         option.get("category").and_then(Value::as_str) == Some("thought_level")
+            || (option.get("category").and_then(Value::as_str) == Some("thinking")
+                && option.get("type").and_then(Value::as_str) == Some("select"))
             || matches!(
                 option.get("id").and_then(Value::as_str),
                 Some("reasoning_effort") | Some("thought_level")
             )
-    })?;
+    });
+    let config_id = option
+        .and_then(|option| option.get("id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     let choices: Vec<EffortOption> = option
-        .get("options")
+        .and_then(|option| option.get("options"))
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -799,18 +803,24 @@ fn effort_event_from_config(options: &[Value]) -> Option<AgentEvent> {
         })
         .unwrap_or_default();
     if choices.is_empty() {
-        return None;
+        return AgentEvent::ReasoningEffortsListed {
+            config_id: None,
+            options: Vec::new(),
+            selected: None,
+            allow_default: false,
+        };
     }
     let selected = option
-        .get("currentValue")
+        .and_then(|option| option.get("currentValue"))
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    Some(AgentEvent::ReasoningEffortsListed {
+    AgentEvent::ReasoningEffortsListed {
+        config_id,
         options: choices,
         selected,
         allow_default: false,
-    })
+    }
 }
 
 fn current_model_from_config(options: &[Value]) -> Option<String> {
@@ -919,8 +929,42 @@ mod tests {
         );
         assert!(events.iter().any(|event| matches!(
             event,
-            AgentEvent::ReasoningEffortsListed { options, selected, allow_default }
-                if options.len() == 3 && selected.as_deref() == Some("high") && !allow_default
+            AgentEvent::ReasoningEffortsListed { config_id, options, selected, allow_default }
+                if config_id.as_deref() == Some("reasoning_effort")
+                    && options.len() == 3
+                    && selected.as_deref() == Some("high")
+                    && !allow_default
+        )));
+    }
+
+    #[test]
+    fn effort_config_id_follows_the_advertised_option() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = adapter.parse_line(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"effortLevel","name":"Effort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}}"#,
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+                if config_id.as_deref() == Some("effortLevel")
+                    && options.len() == 2
+                    && selected.as_deref() == Some("high")
+        )));
+    }
+
+    #[test]
+    fn missing_thought_level_option_clears_effort_choices() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = adapter.parse_line(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"mode","name":"Mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"}]}]}}}"#,
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ReasoningEffortsListed { config_id, options, selected, allow_default }
+                if config_id.is_none()
+                    && options.is_empty()
+                    && selected.is_none()
+                    && !allow_default
         )));
     }
 

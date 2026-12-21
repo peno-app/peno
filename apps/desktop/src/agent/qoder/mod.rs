@@ -178,16 +178,21 @@ impl Provider for QoderProvider {
     fn set_reasoning_effort_line(
         &self,
         session_id: Option<&str>,
+        config_id: Option<&str>,
         effort: &str,
     ) -> Option<String> {
         Some(protocol::set_config_option_line(
             session_id?,
-            "reasoning_effort",
+            config_id.unwrap_or("reasoning_effort"),
             effort,
         ))
     }
 
     fn defers_effort_until_session(&self) -> bool {
+        true
+    }
+
+    fn effort_tracks_model_config(&self) -> bool {
         true
     }
 
@@ -254,6 +259,19 @@ mod tests {
         assert_eq!(args, vec!["--acp", "--permission-mode", "default"]);
         assert!(!args.contains(&"--verbose".to_owned()));
         assert!(!args.contains(&"--permission-prompt-tool".to_owned()));
+    }
+
+    #[test]
+    fn effort_line_uses_the_reported_config_id() {
+        let line = INSTANCE
+            .set_reasoning_effort_line(Some("sid-1"), Some("custom_effort"), "high")
+            .unwrap();
+        assert!(line.contains("\"configId\":\"custom_effort\""), "{line}");
+        assert!(line.contains("\"value\":\"high\""), "{line}");
+        let fallback = INSTANCE
+            .set_reasoning_effort_line(Some("sid-1"), None, "low")
+            .unwrap();
+        assert!(fallback.contains("\"configId\":\"reasoning_effort\""), "{fallback}");
     }
 
     #[test]

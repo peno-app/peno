@@ -209,6 +209,7 @@ impl Provider for ClaudeProvider {
             ],
             selected: None,
             allow_default: true,
+            config_id: None,
         }
     }
 

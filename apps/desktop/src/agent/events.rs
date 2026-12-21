@@ -207,6 +207,9 @@ pub struct EffortState {
     /// Whether a `Default` (leave the provider/model default in charge) choice
     /// is offered alongside the options.
     pub allow_default: bool,
+    /// ACP `configOptions` id that owns the effort select (e.g.
+    /// `reasoning_effort`, `thought_level`, `effortLevel`).
+    pub config_id: Option<String>,
 }
 
 impl EffortState {
@@ -395,7 +398,9 @@ pub enum AgentEvent {
     /// The provider answered with its model catalog.
     ModelsListed { models: Vec<ModelInfo> },
     /// The provider reported the reasoning effort choices for the current model.
+    /// Empty `options` means the current model exposes no effort config option.
     ReasoningEffortsListed {
+        config_id: Option<String>,
         options: Vec<EffortOption>,
         selected: Option<String>,
         allow_default: bool,

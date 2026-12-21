@@ -2833,12 +2833,18 @@ impl Store {
         // sent right after startup; ACP waits for SessionStarted.
         if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
             let selected = self.inner.with(|i| {
-                i.runtime
-                    .get(&session_id)
-                    .and_then(|rt| rt.model.effort.get_untracked().selected.clone())
+                let state = i
+                    .runtime
+                    .get(&session_id)?
+                    .model
+                    .effort
+                    .get_untracked();
+                state.selected.map(|effort| (effort, state.config_id))
             });
-            if let Some(effort) = selected {
-                if let Some(line) = prov.set_reasoning_effort_line(resume.as_deref(), &effort) {
+            if let Some((effort, config_id)) = selected {
+                if let Some(line) =
+                    prov.set_reasoning_effort_line(resume.as_deref(), config_id.as_deref(), &effort)
+                {
                     handle.send_line(line);
                 }
             }
@@ -3141,6 +3147,7 @@ impl Store {
         if state.selected == effort {
             return;
         }
+        let config_id = state.config_id.clone();
         model.effort.update(|state| state.selected = effort.clone());
         if let Some(effort) = effort.as_deref() {
             let send = self.inner.with(|i| {
@@ -3155,9 +3162,11 @@ impl Store {
                     .get_untracked()
                     .session_id
                     .or_else(|| rt.reducer.session_id().map(str::to_owned));
-                let line = rt
-                    .provider
-                    .set_reasoning_effort_line(stored_id.as_deref(), effort)?;
+                let line = rt.provider.set_reasoning_effort_line(
+                    stored_id.as_deref(),
+                    config_id.as_deref(),
+                    effort,
+                )?;
                 Some((process, line))
             });
             if let Some((process, line)) = send {
@@ -3198,12 +3207,19 @@ impl Store {
             }
         });
         let chosen_window = chosen.context_window;
+        let provider_kind = model.meta.get_untracked().provider;
         model.meta.update(|m| {
             m.model = Some(chosen);
             if let Some(window) = chosen_window {
                 m.context_window = Some(window);
             }
         });
+        if provider::provider(provider_kind).effort_tracks_model_config() {
+            model.effort.update(|state| {
+                state.options.clear();
+                state.config_id = None;
+            });
+        }
         self.sync_effort_state(model);
         self.save_state();
     }
@@ -3440,7 +3456,13 @@ impl Store {
             AgentEvent::TurnStarted { turn_id } => Some(turn_id.clone()),
             _ => None,
         };
-        let session_started = matches!(&event, AgentEvent::SessionStarted { .. });
+        let session_started = matches!(
+            &event,
+            AgentEvent::SessionStarted {
+                session_id: Some(_),
+                ..
+            }
+        );
         let listed_models = match &event {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
@@ -3451,10 +3473,16 @@ impl Store {
         };
         let listed_efforts = match &event {
             AgentEvent::ReasoningEffortsListed {
+                config_id,
                 options,
                 selected,
                 allow_default,
-            } => Some((options.clone(), selected.clone(), *allow_default)),
+            } => Some((
+                config_id.clone(),
+                options.clone(),
+                selected.clone(),
+                *allow_default,
+            )),
             _ => None,
         };
         let changed_effort = match &event {
@@ -3487,22 +3515,62 @@ impl Store {
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);
         }
-        if let Some((options, selected, allow_default)) = listed_efforts {
+        if let Some((config_id, options, server_selected, allow_default)) = listed_efforts {
             let existing = model.effort.with_untracked(|state| state.selected.clone());
-            let selected = match &existing {
-                Some(current) if options.iter().any(|option| option.id == *current) => {
-                    Some(current.clone())
+            let selected = if options.is_empty() {
+                existing.clone()
+            } else {
+                match &existing {
+                    Some(current) if options.iter().any(|option| option.id == *current) => {
+                        Some(current.clone())
+                    }
+                    _ => server_selected.clone(),
                 }
-                _ => selected,
             };
             if existing != selected {
                 persist_selection = true;
             }
+            let should_apply = !options.is_empty()
+                && selected
+                    .as_deref()
+                    .is_some_and(|id| options.iter().any(|option| option.id == id))
+                && selected != server_selected;
             model.effort.set(EffortState {
                 options,
-                selected,
+                selected: selected.clone(),
                 allow_default,
+                config_id,
             });
+            if should_apply {
+                if let Some(effort) = selected {
+                    let send = self.inner.with(|i| {
+                        let rt = i.runtime.get(&session_id)?;
+                        let process = rt.process.clone()?;
+                        if !rt.provider.defers_effort_until_session() || !rt.session_ready {
+                            return None;
+                        }
+                        let state = rt.model.effort.get_untracked();
+                        if !state.supports(&effort) {
+                            return None;
+                        }
+                        let stored_id = rt
+                            .model
+                            .meta
+                            .get_untracked()
+                            .session_id
+                            .or_else(|| rt.reducer.session_id().map(str::to_owned))?;
+                        let line = rt.provider.set_reasoning_effort_line(
+                            Some(&stored_id),
+                            state.config_id.as_deref(),
+                            &effort,
+                        )?;
+                        Some((process, line))
+                    });
+                    if let Some((process, line)) = send {
+                        process.send_line(line);
+                    }
+                }
+            }
         }
         if let Some(selected) = changed_effort {
             let previous = model
@@ -3547,13 +3615,17 @@ impl Store {
                     }
                     _ => None,
                 };
-                let effort_line = if rt.provider.defers_effort_until_session() {
-                    match (
-                        rt.model.effort.get_untracked().selected.clone(),
-                        id.as_deref(),
-                    ) {
-                        (Some(effort), Some(id)) => {
-                            rt.provider.set_reasoning_effort_line(Some(id), &effort)
+                let effort_line = if rt.provider.defers_effort_until_session()
+                    && (model_line.is_none() || !rt.provider.effort_tracks_model_config())
+                {
+                    let state = rt.model.effort.get_untracked();
+                    match (state.selected.clone(), id.as_deref()) {
+                        (Some(effort), Some(id)) if state.supports(&effort) => {
+                            rt.provider.set_reasoning_effort_line(
+                                Some(id),
+                                state.config_id.as_deref(),
+                                &effort,
+                            )
                         }
                         _ => None,
                     }
@@ -4005,6 +4077,7 @@ impl Store {
             options,
             selected,
             allow_default: true,
+            config_id: None,
         });
     }
 

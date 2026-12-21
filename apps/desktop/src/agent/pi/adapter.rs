@@ -191,6 +191,7 @@ impl PiAdapter {
                     return Vec::new();
                 }
                 vec![AgentEvent::ReasoningEffortsListed {
+                    config_id: None,
                     options: levels,
                     selected: self.thinking_level.clone(),
                     allow_default: false,
@@ -841,8 +842,15 @@ mod tests {
         );
         assert!(events.iter().any(|event| matches!(
             event,
-            AgentEvent::ReasoningEffortsListed { options, selected, allow_default }
-                if options.len() == 4 && selected.as_deref() == Some("medium") && !allow_default
+            AgentEvent::ReasoningEffortsListed {
+                config_id,
+                options,
+                selected,
+                allow_default,
+            } if config_id.is_none()
+                && options.len() == 4
+                && selected.as_deref() == Some("medium")
+                && !allow_default
         )));
         assert!(matches!(
             events.last(),
