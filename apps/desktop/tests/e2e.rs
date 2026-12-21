@@ -809,6 +809,26 @@ fn system_menu_shortcuts_open_settings_and_create_sessions() {
     // New Session (Cmd+N) appends and selects another session.
     app.press_key("cmd+n").unwrap();
     app.wait_for("id:session-more-2").unwrap();
+
+    // Workspace > Collapse/Expand All Workspaces (Cmd+Shift+E) toggles every
+    // workspace and flips its own label.
+    app.press_key("cmd+shift+e").unwrap();
+    app.wait_for("Expand all").unwrap();
+    app.wait_for_gone("id:session-more-2", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("cmd+shift+e").unwrap();
+    app.wait_for("Collapse all").unwrap();
+    app.wait_for("id:session-more-2").unwrap();
+
+    // View > Search Workspaces & Sessions (Cmd+K) focuses the sidebar search;
+    // Escape clears the query only while it has the focus.
+    app.type_text("id:sidebar-search", "zzz-no-match").unwrap();
+    app.wait_for("No matches").unwrap();
+    app.type_text(input_selector(), "draft").unwrap();
+    app.press_key("cmd+k").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("No matches", std::time::Duration::from_secs(2))
+        .unwrap();
 }
 
 // --- Settings: agent detection and enable/disable ---------------------------
@@ -2963,6 +2983,12 @@ fn sidebar_right_click_opens_workspace_and_session_menus() {
         .unwrap();
     app.press("id:session-rename-save-1").unwrap();
     app.wait_for("Context Chat").unwrap();
+
+    // The workspace context menu can start a new session directly.
+    app.right_click("id:workspace-toggle-0").unwrap();
+    app.wait_for("New session").unwrap();
+    app.press("id:workspace-menu-new-session-0").unwrap();
+    app.wait_for("id:session-more-2").unwrap();
 }
 
 #[test]

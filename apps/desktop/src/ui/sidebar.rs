@@ -10,7 +10,7 @@ use nsh_core::element::{ImageSrc, Align, Placement, Points, input, svg};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
-use crate::i18n::tr;
+use crate::i18n::{reveal_label_en_zh, tr};
 use crate::state::{
     SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel, clamp_sidebar_width,
 };
@@ -75,6 +75,13 @@ pub fn sidebar(store: Store) -> impl IntoElement {
     let drag_width = signal(None::<f32>);
     let current_width = move || drag_width.get().unwrap_or_else(|| width.get());
     let query = signal(String::new());
+    let search_ref = element_ref();
+    effect(move || {
+        if store.sidebar_search_focus_request_signal().get() {
+            store.clear_sidebar_search_focus_request();
+            search_ref.focus();
+        }
+    });
     let filtered = computed(move || {
         let q = query.get().trim().to_lowercase();
         workspaces
@@ -238,6 +245,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .border_curve(BorderCurve::Continuous)
                         .border_1()
                         .border_color(move || theme().sidebar_border.opacity(0.30))
+                        .focus_within(|s| s.border_color(move || theme().primary.opacity(0.65)))
                         .bg(move || theme().sidebar_foreground.opacity(0.06))
                         .child(
                             view()
@@ -247,6 +255,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(
                             input()
                                 .test_id("sidebar-search")
+                                .element_ref(&search_ref)
                                 .accessible(true)
                                 .role(AccessibilityRole::Search)
                                 .label(move || {
@@ -926,10 +935,23 @@ fn workspace_menu_items(
     renaming: Signal<bool>,
     rename_draft: Signal<String>,
 ) -> impl IntoElement {
+    let (reveal_en, reveal_zh) = reveal_label_en_zh(try_os());
     view()
         .w_full()
         .flex_col()
         .gap(px(2.0))
+        .child(
+            style_menu_item(
+                menu_item()
+                    .test_id(&format!("workspace-menu-new-session-{index}"))
+                    .on_select(move || {
+                        menu_open.set(false);
+                        store.new_session_in_workspace(workspace);
+                    })
+                    .child(menu_item_label("New session", "新建会话", false)),
+            ),
+        )
+        .child(menu_divider())
         .child(
             style_menu_item(
                 menu_item()
@@ -965,7 +987,7 @@ fn workspace_menu_items(
                             let _ = reveal_path(path).await;
                         });
                     })
-                    .child(menu_item_label("Reveal in Finder", "在访达中打开", false)),
+                    .child(menu_item_label(reveal_en, reveal_zh, false)),
             ),
         )
 }

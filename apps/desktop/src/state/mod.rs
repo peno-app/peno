@@ -487,6 +487,8 @@ pub(crate) struct StoreInner {
     pub settings_tab: Signal<SettingsTab>,
     /// One-shot request from the menu to start renaming a session inline.
     pub session_rename_request: Signal<Option<SessionId>>,
+    /// One-shot request from the menu to focus the sidebar search input.
+    pub sidebar_search_focus_request: Signal<bool>,
     /// Workspace id whose standalone settings window is open.
     pub workspace_settings: Signal<Option<WorkspaceId>>,
     /// Image shown in the full-window viewer, if any.
@@ -625,6 +627,7 @@ impl Store {
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
                 session_rename_request: signal(None),
+                sidebar_search_focus_request: signal(false),
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
@@ -665,6 +668,7 @@ impl Store {
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
                 session_rename_request: signal(None),
+                sidebar_search_focus_request: signal(false),
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(None),
@@ -1141,6 +1145,21 @@ impl Store {
     /// Clear a pending inline-rename request once the row handled it.
     pub fn clear_session_rename_request(&self) {
         self.session_rename_request_signal().set(None);
+    }
+
+    /// Reactive one-shot request to focus the sidebar search input.
+    pub fn sidebar_search_focus_request_signal(&self) -> Signal<bool> {
+        self.inner.with(|i| i.sidebar_search_focus_request)
+    }
+
+    /// Ask the sidebar to focus its search input.
+    pub fn request_sidebar_search_focus(&self) {
+        self.sidebar_search_focus_request_signal().set(true);
+    }
+
+    /// Clear a pending search focus request once the sidebar handled it.
+    pub fn clear_sidebar_search_focus_request(&self) {
+        self.sidebar_search_focus_request_signal().set(false);
     }
 
     pub fn toggle_settings(&self) {

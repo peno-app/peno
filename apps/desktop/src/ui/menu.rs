@@ -3,9 +3,10 @@
 
 use nsh_core::desktop::MenuRole;
 use nsh_core::element::desktop::{MenuItem, set_application_menu};
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
-use crate::i18n::{LanguagePreference, chinese};
+use crate::i18n::{LanguagePreference, chinese, reveal_label_en_zh};
 use crate::state::{SessionStatus, SettingsTab, Store, ThemePreference};
 
 /// Actions the application menu can run, shared with future shortcuts and the
@@ -14,6 +15,7 @@ use crate::state::{SessionStatus, SettingsTab, Store, ThemePreference};
 pub(crate) enum MenuCommand {
     NewSession,
     OpenFolder,
+    SearchSessions,
     Settings(SettingsTab),
     WorkspaceSettings,
     RevealWorkspace,
@@ -50,6 +52,7 @@ pub(crate) enum MenuEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MenuState {
     pub chinese: bool,
+    pub os: Option<Os>,
     pub has_workspace: bool,
     pub has_workspaces: bool,
     pub has_session: bool,
@@ -68,6 +71,11 @@ impl MenuState {
         } else {
             en.to_owned()
         }
+    }
+
+    fn reveal_label(&self) -> String {
+        let (en, zh) = reveal_label_en_zh(self.os);
+        self.label(en, zh)
     }
 
     fn item(
@@ -109,6 +117,7 @@ fn capture(store: Store) -> MenuState {
     let theme = store.theme_signal().get();
     MenuState {
         chinese: chinese(),
+        os: try_os(),
         has_workspace: workspace.is_some(),
         has_workspaces: !workspaces.is_empty(),
         has_session: meta.is_some(),
@@ -265,19 +274,18 @@ pub(crate) fn model(state: &MenuState, macos: bool) -> Vec<MenuEntry> {
                 state.has_workspace,
                 None,
             ),
-            state.item(
-                MenuCommand::RevealWorkspace,
-                "Reveal in Finder",
-                "在访达中打开",
-                None,
-                state.has_workspace,
-                None,
-            ),
+            MenuEntry::Item {
+                command: Some(MenuCommand::RevealWorkspace),
+                label: state.reveal_label(),
+                shortcut: None,
+                enabled: state.has_workspace,
+                checked: None,
+            },
             MenuEntry::Separator,
             MenuEntry::Item {
                 command: Some(MenuCommand::ToggleCollapseAll),
                 label: collapse_label,
-                shortcut: None,
+                shortcut: Some("mod+shift+e"),
                 enabled: state.has_workspaces,
                 checked: None,
             },
@@ -339,6 +347,15 @@ pub(crate) fn model(state: &MenuState, macos: bool) -> Vec<MenuEntry> {
     menus.push(MenuEntry::Submenu {
         label: state.label("View", "视图"),
         items: vec![
+            state.item(
+                MenuCommand::SearchSessions,
+                "Search Workspaces & Sessions…",
+                "搜索工作区与会话…",
+                Some("mod+k"),
+                true,
+                None,
+            ),
+            MenuEntry::Separator,
             MenuEntry::Submenu {
                 label: state.label("Theme", "主题"),
                 items: theme_items,
@@ -389,6 +406,7 @@ fn dispatch(store: Store, command: MenuCommand) {
     match command {
         MenuCommand::NewSession => store.new_session(),
         MenuCommand::OpenFolder => store.open_folder_dialog(),
+        MenuCommand::SearchSessions => store.request_sidebar_search_focus(),
         MenuCommand::Settings(tab) => store.open_settings_at(tab),
         MenuCommand::WorkspaceSettings => {
             if let Some(workspace) = store.active_workspace() {
@@ -435,6 +453,7 @@ mod tests {
     fn state() -> MenuState {
         MenuState {
             chinese: false,
+            os: Some(Os::MacOs),
             has_workspace: false,
             has_workspaces: false,
             has_session: false,
@@ -595,6 +614,39 @@ mod tests {
             panic!("collapse");
         };
         assert!(enabled);
+    }
+
+    #[test]
+    fn reveal_label_and_sidebar_shortcuts_follow_platform() {
+        let mut state = state();
+        let menus = model(&state, true);
+        find_item(&menus, "Reveal in Finder");
+        let MenuEntry::Item {
+            command,
+            shortcut,
+            enabled,
+            ..
+        } = find_item(&menus, "Search Workspaces & Sessions…")
+        else {
+            panic!("search item");
+        };
+        assert_eq!(*command, Some(MenuCommand::SearchSessions));
+        assert_eq!(*shortcut, Some("mod+k"));
+        assert!(*enabled);
+        let MenuEntry::Item {
+            command, shortcut, ..
+        } = find_item(&menus, "Expand All Workspaces")
+        else {
+            panic!("collapse item");
+        };
+        assert_eq!(*command, Some(MenuCommand::ToggleCollapseAll));
+        assert_eq!(*shortcut, Some("mod+shift+e"));
+
+        state.os = Some(Os::Windows);
+        find_item(&model(&state, true), "Reveal in Explorer");
+        state.os = Some(Os::Linux);
+        state.chinese = true;
+        find_item(&model(&state, true), "在文件管理器中显示");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Interface language: English and Simplified Chinese, or follow the system.
 
-use nsh_core::platform::Locale;
+use nsh_core::platform::{Locale, Os};
 use nsh_core::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,42 @@ pub fn tr(en: &'static str, zh: &'static str) -> String {
     }
 }
 
+/// Platform-appropriate label for revealing a workspace folder in the
+/// system file manager: (English, Chinese).
+pub fn reveal_label_en_zh(os: Option<Os>) -> (&'static str, &'static str) {
+    match os {
+        Some(Os::Windows) => ("Reveal in Explorer", "在资源管理器中显示"),
+        Some(Os::Linux) => ("Show in File Manager", "在文件管理器中显示"),
+        _ => ("Reveal in Finder", "在访达中打开"),
+    }
+}
+
 /// Apply a language preference to the surface.
 pub fn apply_language(preference: LanguagePreference) {
     nsh_core::i18n::set_locale(preference.locale());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reveal_label_follows_platform() {
+        assert_eq!(
+            reveal_label_en_zh(Some(Os::MacOs)),
+            ("Reveal in Finder", "在访达中打开")
+        );
+        assert_eq!(
+            reveal_label_en_zh(Some(Os::Windows)),
+            ("Reveal in Explorer", "在资源管理器中显示")
+        );
+        assert_eq!(
+            reveal_label_en_zh(Some(Os::Linux)),
+            ("Show in File Manager", "在文件管理器中显示")
+        );
+        assert_eq!(
+            reveal_label_en_zh(Some(Os::Ios)),
+            ("Reveal in Finder", "在访达中打开")
+        );
+    }
 }
