@@ -8,6 +8,7 @@ use std::time::Duration;
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::GlassEffect;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
@@ -73,10 +74,12 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
         .test_id("permission-bar")
         .role(AccessibilityRole::Alert)
         .w_full()
-        .rounded(px(14.0))
+        .rounded(px(18.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().destructive.opacity(0.4))
-        .bg(move || theme().card)
+        .border_color(move || theme().destructive.opacity(0.35))
+        .bg(move || theme().card.opacity(0.88))
+        .shadow_sm()
         .px(px(14.0))
         .py(px(12.0))
         .flex_col()
@@ -337,19 +340,21 @@ fn input_card(
     view()
         .w_full()
         .rounded(px(24.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {
             if drag_active.get() {
                 theme().primary
             } else {
-                theme().border.opacity(0.55)
+                theme().border.opacity(0.28)
             }
         })
-        .glass_effect(nsh_core::GlassEffect::Regular)
-        .backdrop_blur(px(24.0))
-        .backdrop_saturate(1.5)
-        .bg(move || theme().card.opacity(0.62))
-        .shadow_md()
+        .glass_effect(GlassEffect::Regular)
+        .backdrop_blur(px(20.0))
+        .backdrop_saturate(1.4)
+        .glass_tint_color(move || Some(theme().card.opacity(0.32)))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .shadow_sm()
         .flex_col()
         .on_file_drag_enter(move |_event: &FileDragEvent| {
             drag_active.set(true);
@@ -951,7 +956,7 @@ fn status_strip(
         .px(px(16.0))
         .py(px(9.0))
         .border_t_1()
-        .border_t_color(move || theme().border.opacity(0.55))
+        .border_t_color(move || theme().border.opacity(0.25))
         .flex_row()
         .items_center()
         .justify_between()
@@ -1355,9 +1360,10 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.7))
-        .bg(move || theme().background.opacity(0.55))
+        .border_color(move || theme().border.opacity(0.30))
+        .bg(move || theme().foreground.opacity(0.05))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1509,9 +1515,10 @@ fn effort_button(
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.7))
-        .bg(move || theme().background.opacity(0.55))
+        .border_color(move || theme().border.opacity(0.30))
+        .bg(move || theme().foreground.opacity(0.05))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1656,9 +1663,10 @@ fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.7))
-        .bg(move || theme().background.opacity(0.55))
+        .border_color(move || theme().border.opacity(0.30))
+        .bg(move || theme().foreground.opacity(0.05))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || {
@@ -1823,14 +1831,17 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         .label(move || tr("Send", "发送"))
         .disabled(move || !enabled())
         .flex_none()
-        .px(px(16.0))
-        .py(px(8.0))
-        .rounded(px(11.0))
+        .px(px(18.0))
+        .h(px(34.0))
+        .rounded_full()
+        .border_curve(BorderCurve::Circular)
+        .items_center()
+        .justify_center()
         .bg(move || {
             if enabled() {
-                theme().primary
+                theme().primary.opacity(0.90)
             } else {
-                theme().muted
+                theme().foreground.opacity(0.07)
             }
         })
         .opacity(move || if enabled() { 1.0_f32 } else { 0.55_f32 })
@@ -1860,12 +1871,15 @@ fn stop_button(store: Store) -> impl IntoElement {
         .role(AccessibilityRole::Button)
         .label(move || tr("Stop", "停止"))
         .flex_none()
-        .px(px(16.0))
-        .py(px(8.0))
-        .rounded(px(11.0))
+        .px(px(18.0))
+        .h(px(34.0))
+        .rounded_full()
+        .border_curve(BorderCurve::Circular)
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
+        .border_color(move || theme().border.opacity(0.30))
+        .bg(move || theme().foreground.opacity(0.04))
+        .items_center()
+        .justify_center()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || store.stop_active())

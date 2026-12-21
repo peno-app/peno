@@ -1,10 +1,9 @@
 //! Settings panel: General, Appearance and locally detected agents.
 
 use nsh_base::theme;
-use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use nsh_core::Checked;
+use nsh_core::{Checked, GlassEffect};
 
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{LanguagePreference, tr};
@@ -35,69 +34,72 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
         .w_full()
         .h_full()
         .min_w(px(0.0))
-        .flex_col()
-        .child(
-            view()
-                .w_full()
-                .flex_none()
-                .h(px(48.0))
-                .pl(move || title_bar().left + px(14.0))
-                .pr(px(20.0))
-                .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .window_drag(true)
-                .child(
-                    view()
-                        .test_id("settings-close")
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || tr("Back", "返回"))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(10.0))
-                        .hover(|s| s.bg(move || theme().muted.opacity(0.7)))
-                        .transition_colors()
-                        .active(|s| s.opacity(0.7))
-                        .cursor_pointer()
-                        .on_press(move || store.close_settings())
-                        .child(
-                            text("←")
-                                .text_size(px(14.0))
-                                .text_color(move || theme().muted_foreground),
-                        )
-                        .child(
-                            text(move || tr("Back", "返回"))
-                                .text_size(px(13.0))
-                                .text_color(move || theme().foreground),
-                        ),
-                )
-                .child(
-                    text(move || tr("Settings", "设置"))
-                        .role(AccessibilityRole::Header)
-                        .accessibility_level(1)
-                        .text_size(px(15.5))
-                        .font_weight(FontWeight::SEMIBOLD),
-                ),
-        )
+        .flex_row()
+        .child(settings_nav(tab))
         .child(
             view()
                 .flex_1()
-                .w_full()
-                .min_h(px(0.0))
-                .flex_row()
-                .overflow_hidden()
-                .child(settings_nav(tab))
+                .min_w(px(0.0))
+                .h_full()
+                .flex_col()
+                .bg(move || theme().background)
+                .child(
+                    view()
+                        .w_full()
+                        .flex_none()
+                        .h(px(48.0))
+                        .px(px(20.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .window_drag(true)
+                        .child(
+                            view()
+                                .test_id("settings-close")
+                                .accessible(true)
+                                .role(AccessibilityRole::Button)
+                                .label(move || tr("Back", "返回"))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .px(px(14.0))
+                                .h(px(34.0))
+                                .rounded_full()
+                                .border_curve(BorderCurve::Circular)
+                                .backdrop_blur(px(20.0))
+                                .backdrop_saturate(1.4)
+                                .glass_effect(GlassEffect::Regular.interactive())
+                                .glass_tint_color(move || Some(theme().foreground.opacity(0.06)))
+                                .bg(AdaptiveColor::TRANSPARENT)
+                                .active(|s| s.opacity(0.75))
+                                .cursor_pointer()
+                                .on_press(move || store.close_settings())
+                                .child(
+                                    text("←")
+                                        .text_size(px(14.0))
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                                .child(
+                                    text(move || tr("Back", "返回"))
+                                        .text_size(px(13.0))
+                                        .text_color(move || theme().foreground),
+                                ),
+                        )
+                        .child(
+                            text(move || tr("Settings", "设置"))
+                                .role(AccessibilityRole::Header)
+                                .accessibility_level(1)
+                                .text_size(px(15.5))
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
+                )
                 .child(
                     scroll().flex_1().w_full().child(
                         view()
                             .w_full()
-                            .max_w(px(820.0))
+                            .max_w(px(780.0))
                             .px(px(36.0))
-                            .py(px(30.0))
+                            .py(px(28.0))
                             .flex_col()
                             .gap(px(22.0))
                             .child(when(
@@ -119,22 +121,36 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
 
 fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
     view()
-        .w(px(214.0))
+        .w(px(228.0))
         .flex_none()
         .h_full()
-        .px(px(12.0))
-        .py(px(16.0))
         .flex_col()
-        .gap(px(4.0))
-        .glass_effect(nsh_core::GlassEffect::Regular)
-        .backdrop_blur(px(28.0))
-        .backdrop_saturate(1.6)
-        .bg(move || theme().sidebar.opacity(0.62))
+        .glass_effect(GlassEffect::Regular)
+        .backdrop_blur(px(24.0))
+        .backdrop_saturate(1.4)
+        .glass_tint_color(move || Some(theme().sidebar.opacity(0.22)))
+        .bg(move || theme().sidebar.opacity(0.32))
         .border_r_1()
-        .border_r_color(move || theme().border.opacity(0.45))
-        .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
-        .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
-        .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
+        .border_r_color(move || theme().sidebar_border.opacity(0.25))
+        .child(
+            view()
+                .w_full()
+                .h(px(48.0))
+                .flex_none()
+                .window_drag(true),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_1()
+                .px(px(12.0))
+                .py(px(10.0))
+                .flex_col()
+                .gap(px(4.0))
+                .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
+                .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
+                .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON)),
+        )
 }
 
 fn nav_item(
@@ -162,22 +178,23 @@ fn nav_item(
         .px(px(12.0))
         .py(px(9.0))
         .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {
             if selected() {
-                theme().border.opacity(0.45)
+                theme().border.opacity(0.30)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
         .bg(move || {
             if selected() {
-                theme().background.opacity(0.82)
+                theme().foreground.opacity(0.08)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(|s| s.bg(move || theme().muted.opacity(0.6)))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.05)))
         .transition_colors()
         .cursor_pointer()
         .active(|s| s.opacity(0.6))
@@ -236,12 +253,10 @@ fn settings_card(content: impl IntoElement) -> impl IntoElement {
     view()
         .w_full()
         .rounded(px(18.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.55))
-        .glass_effect(nsh_core::GlassEffect::Regular)
-        .backdrop_blur(px(24.0))
-        .backdrop_saturate(1.5)
-        .bg(move || theme().card.opacity(0.64))
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().card.opacity(0.82))
         .overflow_hidden()
         .child(content)
 }
@@ -840,12 +855,10 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .px(px(16.0))
         .py(px(14.0))
         .rounded(px(15.0))
+        .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.55))
-        .glass_effect(nsh_core::GlassEffect::Regular)
-        .backdrop_blur(px(20.0))
-        .backdrop_saturate(1.5)
-        .bg(move || theme().card.opacity(0.62))
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().card.opacity(0.80))
         .child(
             view()
                 .w(px(32.0))
@@ -1003,32 +1016,31 @@ fn panel_button(
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(move || tr(label_en, label_zh))
-        .px(px(14.0))
-        .py(px(8.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(move || {
-            if primary {
-                theme().primary
+        .px(px(16.0))
+        .h(px(34.0))
+        .rounded_full()
+        .border_curve(BorderCurve::Circular)
+        .backdrop_blur(px(20.0))
+        .backdrop_saturate(1.4)
+        .glass_effect(GlassEffect::Regular.interactive())
+        .glass_tint_color(move || {
+            Some(if primary {
+                theme().primary.opacity(0.78)
             } else {
-                theme().border.opacity(0.7)
-            }
+                theme().foreground.opacity(0.06)
+            })
         })
-        .bg(move || {
-            if primary {
-                theme().primary
-            } else {
-                theme().card.opacity(0.72)
-            }
-        })
-        .hover(|s| s.opacity(0.85))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .items_center()
+        .justify_center()
+        .hover(|s| s.opacity(0.88))
         .transition_colors()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if primary {

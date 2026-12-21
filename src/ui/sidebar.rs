@@ -88,11 +88,12 @@ pub fn sidebar(store: Store) -> impl IntoElement {
         .flex_none()
         .flex_col()
         .glass_effect(nsh_core::GlassEffect::Regular)
-        .backdrop_blur(px(28.0))
-        .backdrop_saturate(1.6)
-        .bg(move || theme().sidebar.opacity(0.62))
+        .backdrop_blur(px(24.0))
+        .backdrop_saturate(1.4)
+        .glass_tint_color(move || Some(theme().sidebar.opacity(0.22)))
+        .bg(move || theme().sidebar.opacity(0.32))
         .border_r_1()
-        .border_r_color(move || theme().sidebar_border.opacity(0.45))
+        .border_r_color(move || theme().sidebar_border.opacity(0.25))
         .child(
             view()
                 .flex_none()
@@ -133,7 +134,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     .rounded(px(8.0))
                                     .items_center()
                                     .justify_center()
-                                    .hover(|s| s.bg(move || theme().sidebar_accent))
+                                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                     .transition_colors()
                                     .active(|s| s.opacity(0.6))
                                     .cursor_pointer()
@@ -162,7 +163,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .py(px(5.0))
                                 .rounded(px(9.0))
                                 .active(|s| s.opacity(0.6))
-                                .hover(|s| s.bg(move || theme().sidebar_accent))
+                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                 .transition_colors()
                                 .cursor_pointer()
                                 .on_press(move || store.open_folder_dialog())
@@ -188,7 +189,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .rounded(px(8.0))
                                 .items_center()
                                 .justify_center()
-                                .hover(|s| s.bg(move || theme().sidebar_accent))
+                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                 .transition_colors()
                                 .active(|s| s.opacity(0.6))
                                 .cursor_pointer()
@@ -216,10 +217,10 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .px(px(11.0))
                         .py(px(7.0))
                         .rounded(px(12.0))
+                        .border_curve(BorderCurve::Continuous)
                         .border_1()
-                        .border_color(move || theme().sidebar_border.opacity(0.7))
-                        .bg(move || theme().background.opacity(0.55))
-                        .shadow_sm()
+                        .border_color(move || theme().sidebar_border.opacity(0.30))
+                        .bg(move || theme().sidebar_foreground.opacity(0.06))
                         .child(
                             view()
                                 .text_color(move || theme().muted_foreground)
@@ -265,7 +266,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     .rounded(px(4.0))
                                     .items_center()
                                     .justify_center()
-                                    .hover(|s| s.bg(move || theme().sidebar_accent))
+                                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                     .cursor_pointer()
                                     .on_press(move || query.set(String::new()))
                                     .child(
@@ -342,7 +343,7 @@ fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
                 .w(px(36.0))
                 .h(px(36.0))
                 .rounded(px(10.0))
-                .bg(move || theme().sidebar_accent)
+                .bg(move || theme().sidebar_foreground.opacity(0.07))
                 .items_center()
                 .justify_center()
                 .text_color(move || theme().muted_foreground)
@@ -377,7 +378,7 @@ fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(move || theme().sidebar_border)
-                .hover(|s| s.bg(move || theme().sidebar_accent))
+                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                 .transition_colors()
                 .cursor_pointer()
                 .on_press(move || query.set(String::new()))
@@ -401,7 +402,7 @@ fn sidebar_hint() -> impl IntoElement {
                 .w(px(36.0))
                 .h(px(36.0))
                 .rounded(px(10.0))
-                .bg(move || theme().sidebar_accent)
+                .bg(move || theme().sidebar_foreground.opacity(0.07))
                 .items_center()
                 .justify_center()
                 .text_color(move || theme().muted_foreground)
@@ -553,7 +554,7 @@ fn workspace_block(
                         .rounded(px(8.0))
                         .items_center()
                         .justify_center()
-                        .hover(|s| s.bg(move || theme().sidebar_accent))
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                         .transition_colors()
                         .cursor_pointer()
                         .active(|s| s.opacity(0.6))
@@ -602,12 +603,12 @@ fn workspace_block(
                         .gap(px(3.0))
                         .bg(move || {
                             if is_active() {
-                                theme().sidebar_accent
+                                theme().sidebar_foreground.opacity(0.09)
                             } else {
                                 AdaptiveColor::TRANSPARENT
                             }
                         })
-                        .hover(|s| s.bg(move || theme().sidebar_accent))
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                         .transition_colors()
                         .cursor_pointer()
                         .on_press(move || store.open_workspace_at(index))
@@ -769,12 +770,12 @@ fn workspace_block(
                         .justify_center()
                         .bg(move || {
                             if menu_open.get() {
-                                theme().sidebar_accent
+                                theme().sidebar_foreground.opacity(0.08)
                             } else {
                                 AdaptiveColor::TRANSPARENT
                             }
                         })
-                        .hover(|s| s.bg(move || theme().sidebar_accent))
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                         .transition_colors()
                         .cursor_pointer()
                         .active(|s| s.opacity(0.6))
@@ -803,7 +804,7 @@ fn workspace_block(
                         .justify_center()
                         .cursor_pointer()
                         .active(|s| s.opacity(0.6))
-                        .hover(|s| s.bg(move || theme().sidebar_accent))
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                         .transition_colors()
                         .on_press(move || store.new_session_in_workspace(workspace))
                         .child(
@@ -897,13 +898,15 @@ fn workspace_menu(
                 .w(px(210.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.6))
+                .border_color(move || theme().border.opacity(0.30))
                 .glass_effect(nsh_core::GlassEffect::Regular)
                 .backdrop_blur(px(24.0))
-                .backdrop_saturate(1.5)
-                .bg(move || theme().background.opacity(0.82))
-                .shadow_lg()
+                .backdrop_saturate(1.4)
+                .glass_tint_color(move || Some(theme().background.opacity(0.58)))
+                .bg(AdaptiveColor::TRANSPARENT)
+                .shadow_sm()
                 .flex_col()
                 .gap(px(2.0))
                 .child(workspace_menu_item(
@@ -977,7 +980,7 @@ fn workspace_menu_item(
         .px(px(10.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().sidebar_accent))
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
@@ -1015,8 +1018,8 @@ fn workspace_rename_panel(
         .py(px(12.0))
         .rounded(px(12.0))
         .border_1()
-        .border_color(move || theme().sidebar_border)
-        .bg(move || theme().card)
+        .border_color(move || theme().sidebar_border.opacity(0.4))
+        .bg(move || theme().sidebar_foreground.opacity(0.05))
         .flex_col()
         .gap(px(8.0))
         .child(
@@ -1160,8 +1163,8 @@ fn workspace_icon_picker(
         .py(px(12.0))
         .rounded(px(12.0))
         .border_1()
-        .border_color(move || theme().sidebar_border)
-        .bg(move || theme().card)
+        .border_color(move || theme().sidebar_border.opacity(0.4))
+        .bg(move || theme().sidebar_foreground.opacity(0.05))
         .flex_col()
         .gap(px(8.0))
         .child(
@@ -1468,14 +1471,14 @@ fn session_row(
         .gap(px(8.0))
         .bg(move || {
             if selected() {
-                theme().sidebar_accent
+                theme().sidebar_foreground.opacity(0.09)
             } else if model.attention.get() {
                 theme().primary.opacity(0.08)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(|s| s.bg(move || theme().sidebar_accent.opacity(0.7)))
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.04)))
         .transition_colors()
         .cursor_pointer()
         .on_press(move || {
@@ -1763,13 +1766,15 @@ fn session_menu(
                 .w(px(186.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.6))
+                .border_color(move || theme().border.opacity(0.30))
                 .glass_effect(nsh_core::GlassEffect::Regular)
                 .backdrop_blur(px(24.0))
-                .backdrop_saturate(1.5)
-                .bg(move || theme().background.opacity(0.82))
-                .shadow_lg()
+                .backdrop_saturate(1.4)
+                .glass_tint_color(move || Some(theme().background.opacity(0.58)))
+                .bg(AdaptiveColor::TRANSPARENT)
+                .shadow_sm()
                 .flex_col()
                 .gap(px(2.0))
                 .child(session_menu_item(
@@ -1830,7 +1835,7 @@ fn session_menu_item(
         .px(px(10.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().sidebar_accent))
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()

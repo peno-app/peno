@@ -6,6 +6,7 @@ pub mod i18n;
 pub mod state;
 pub mod ui;
 
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
@@ -25,10 +26,21 @@ pub fn App() -> impl IntoElement {
         width: px(1180.0),
         height: px(780.0),
     };
+    let mut bar = TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(48.0));
+    bar.controls_offset = Some(Point {
+        x: Points(17.0),
+        y: Points(17.0),
+    });
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(bar);
+    attributes.transparent = Some(true);
     app_window()
         .id("main")
         .title("Native Agent IDE")
         .default_size(size)
         .restore_bounds(true)
+        .attributes(attributes)
         .content(move || ui::shell(store))
 }

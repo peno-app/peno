@@ -6,23 +6,15 @@ mod settings;
 mod sidebar;
 
 use nsh_base::theme;
-use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
+use nsh_core::{GlassEffect, LiveRegion};
 
 use crate::i18n::tr;
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
-    // Custom title bar (leaves room for the traffic lights on macOS).
-    let mut bar = TitleBarOptions::default();
-    bar.style = TitleBarStyle::Hidden;
-    bar.height = Some(px(44.0));
-    let mut attributes = WindowAttributes::default();
-    attributes.title_bar = Some(bar);
-    current_window().set(attributes);
     current_window().on_focus_change(move |focused| store.on_window_focus(focused));
 
     view()
@@ -30,10 +22,7 @@ pub fn shell(store: Store) -> impl IntoElement {
         .w_full()
         .h_full()
         .flex_col()
-        .bg_linear_to_br()
-        .gradient_from(move || theme().background)
-        .gradient_via(move || theme().muted.opacity(0.75))
-        .gradient_to(move || theme().primary.opacity(0.10))
+        .bg(AdaptiveColor::TRANSPARENT)
         .text_color(move || theme().foreground)
         .child(
             dynamic(move || {
@@ -59,6 +48,7 @@ fn main_pane(store: Store) -> impl IntoElement {
         .h_full()
         .min_w(px(0.0))
         .flex_col()
+        .bg(move || theme().background)
         .child(dynamic(move || {
             let Some(workspace) = store.active_workspace() else {
                 return empty_state(store).into_element();
@@ -237,11 +227,18 @@ pub(crate) fn primary_button_with_label(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     view()
-        .px(px(14.0))
-        .py(px(8.0))
-        .rounded(move || theme().radius)
-        .bg(move || theme().primary)
-        .active(|s| s.opacity(0.75))
+        .px(px(18.0))
+        .h(px(36.0))
+        .rounded_full()
+        .border_curve(BorderCurve::Circular)
+        .backdrop_blur(px(20.0))
+        .backdrop_saturate(1.4)
+        .glass_effect(GlassEffect::Regular.interactive())
+        .glass_tint_color(move || Some(theme().primary.opacity(0.78)))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .items_center()
+        .justify_center()
+        .active(|s| s.opacity(0.8))
         .cursor_pointer()
         .accessible(true)
         .role(AccessibilityRole::Button)
@@ -250,7 +247,7 @@ pub(crate) fn primary_button_with_label(
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().primary_foreground),
         )
 }
@@ -262,13 +259,18 @@ pub(crate) fn ghost_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     view()
-        .px(px(12.0))
-        .py(px(8.0))
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .active(|s| s.opacity(0.7))
+        .px(px(18.0))
+        .h(px(36.0))
+        .rounded_full()
+        .border_curve(BorderCurve::Circular)
+        .backdrop_blur(px(20.0))
+        .backdrop_saturate(1.4)
+        .glass_effect(GlassEffect::Regular.interactive())
+        .glass_tint_color(move || Some(theme().foreground.opacity(0.06)))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .items_center()
+        .justify_center()
+        .active(|s| s.opacity(0.75))
         .cursor_pointer()
         .accessible(true)
         .role(AccessibilityRole::Button)
@@ -276,6 +278,8 @@ pub(crate) fn ghost_button(
         .on_press(move || on_press())
         .child(
             text(move || tr(label_en, label_zh))
-                .text_size(px(13.0)),
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground),
         )
 }
