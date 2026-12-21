@@ -8,7 +8,6 @@ use std::time::Duration;
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_core::element::{ImageSrc, input, svg};
-use nsh_core::GlassEffect;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
@@ -346,14 +345,10 @@ fn input_card(
             if drag_active.get() {
                 theme().primary
             } else {
-                theme().border.opacity(0.28)
+                theme().border.opacity(0.45)
             }
         })
-        .glass_effect(GlassEffect::Regular)
-        .backdrop_blur(px(20.0))
-        .backdrop_saturate(1.4)
-        .glass_tint_color(move || Some(theme().card.opacity(0.32)))
-        .bg(AdaptiveColor::TRANSPARENT)
+        .bg(move || theme().card)
         .shadow_sm()
         .flex_col()
         .on_file_drag_enter(move |_event: &FileDragEvent| {
