@@ -640,6 +640,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("Codex").unwrap();
     app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
         .unwrap();
+    app.press_key("escape").unwrap();
 
     // Re-enable Pi in Settings; it becomes selectable again.
     app.press("id:settings-open").unwrap();

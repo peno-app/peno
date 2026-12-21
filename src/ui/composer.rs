@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
+use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
@@ -25,14 +26,6 @@ use crate::state::{
     SessionStatus, Store,
 };
 use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    None,
-    Agent,
-    Model,
-    Effort,
-}
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
 const GIT_BRANCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>"#;
@@ -265,7 +258,7 @@ fn handle_submit(
     store: Store,
     session: SessionModel,
     draft_sig: Signal<ComposerDraft>,
-    menu: Signal<Menu>,
+    model_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
@@ -292,7 +285,7 @@ fn handle_submit(
                             draft.caret = 0;
                         });
                         store.ensure_models_loaded(session.id);
-                        menu.set(Menu::Model);
+                        model_open.set(true);
                         input_ref.focus();
                         return;
                     }
@@ -314,7 +307,7 @@ fn handle_submit(
                     draft.caret = 0;
                 });
                 store.ensure_models_loaded(session.id);
-                menu.set(Menu::Model);
+                model_open.set(true);
                 input_ref.focus();
                 return;
             }
@@ -330,12 +323,16 @@ fn input_card(
 ) -> impl IntoElement {
     let draft_sig = session.draft;
     let height = signal(px(0.0));
-    let menu = signal(Menu::None);
+    let agent_open = signal(false);
+    let model_open = signal(false);
+    let effort_open = signal(false);
     // Opening the standalone Settings window closes any composer menu left open
     // in the main window.
     effect(move || {
         if store.settings_open_signal().get() {
-            menu.set(Menu::None);
+            agent_open.set(false);
+            model_open.set(false);
+            effort_open.set(false);
         }
     });
     let highlight = signal(0usize);
@@ -410,18 +407,6 @@ fn input_card(
                 .pb(px(10.0))
                 .flex_col()
                 .gap(px(10.0))
-                .child(when(
-                    move || menu.get() == Menu::Agent,
-                    move || menu_panel(agent_menu(store, session, menu)),
-                ))
-                .child(when(
-                    move || menu.get() == Menu::Model,
-                    move || menu_panel(model_menu(store, session, menu)),
-                ))
-                .child(when(
-                    move || menu.get() == Menu::Effort,
-                    move || menu_panel(effort_menu(store, session, menu)),
-                ))
                 .child(trigger_menu(
                     store,
                     session,
@@ -587,7 +572,7 @@ fn input_card(
                                 store,
                                 session,
                                 draft_sig,
-                                menu,
+                                model_open,
                                 highlight,
                                 dismissed,
                                 input_ref,
@@ -616,15 +601,15 @@ fn input_card(
                         .child(attach_button(store, session, notice))
                         .child(when(
                             move || !session.meta.with(|meta| meta.started),
-                            move || agent_button(session, menu),
+                            move || agent_select(store, session, agent_open),
                         ))
-                        .child(model_button(store, session, menu))
+                        .child(model_select(store, session, model_open))
                         .child(when(
                             move || {
                                 session.effort.with(|state| !state.options.is_empty())
                                     || !session.models_loaded.get()
                             },
-                            move || effort_button(store, session, menu),
+                            move || effort_select(store, session, effort_open),
                         )),
                 )
                 .child(
@@ -1343,22 +1328,74 @@ fn context_ring_markup(pct: Option<u8>) -> String {
     )
 }
 
-/// Selector button shown only before the first message: the agent is locked
+/// Agent selector shown only before the first message: the agent is locked
 /// once a session starts.
-fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
+fn agent_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
+    select()
+        .items(move || {
+            store
+                .agents_signal()
+                .get()
+                .into_iter()
+                .filter(|status| status.selectable())
+                .map(|status| SelectItem::new(status.kind.as_str(), status.kind.display_name()))
+                .collect::<Vec<_>>()
+        })
+        .value(move || {
+            Some(SharedString::from(
+                session.meta.with(|meta| meta.provider.as_str()),
+            ))
+        })
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .on_change(move |value: &Option<SharedString>| {
+            if let Some(kind) = value.as_deref().and_then(ProviderKind::from_name) {
+                store.set_session_provider(session.id, kind);
+            }
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Agent", "智能体"),
+                session.meta.with(|meta| meta.provider.display_name())
+            )))
+        })
+        .popup_style(|s| {
+            s.p(px(4.0))
+                .rounded(px(12.0))
+                .min_w(px(200.0))
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card.opacity(0.96))
+        })
+        .empty(
+            view().px(px(10.0)).py(px(10.0)).child(
+                text(move || {
+                    tr(
+                        "No agents available. Check Settings.",
+                        "没有可用的智能体，请检查设置。",
+                    )
+                })
+                .text_size(px(12.0))
+                .text_color(move || theme().muted_foreground),
+            ),
+        )
+        .render_item(move |entry: &SelectEntry| {
+            let Some(kind) = ProviderKind::from_name(&entry.value) else {
+                return text(entry.title.clone()).into_element();
+            };
+            agent_option(session, kind)
+        })
+        .trigger(agent_trigger(session))
+}
+
+fn agent_trigger(session: SessionModel) -> impl IntoElement {
     view()
         .test_id("agent-select")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            let name = session.meta.with(|meta| meta.provider.display_name());
-            format!("{}: {name}", tr("Agent", "智能体"))
-        })
-        .accessibility_state(move || AccessibilityState {
-            expanded: Some(menu.get() == Menu::Agent),
-            has_popup: true,
-            ..AccessibilityState::default()
-        })
         .flex_row()
         .items_center()
         .gap(px(6.0))
@@ -1371,14 +1408,6 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
         .bg(move || theme().foreground.opacity(0.05))
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || {
-            let next = if menu.get() == Menu::Agent {
-                Menu::None
-            } else {
-                Menu::Agent
-            };
-            menu.set(next);
-        })
         .child(dynamic(move || {
             let kind = session.meta.with(|meta| meta.provider);
             svg(ImageSrc::svg_markup(provider_icon(kind)))
@@ -1400,40 +1429,7 @@ fn agent_button(session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
         )
 }
 
-fn agent_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_col()
-        .gap(px(2.0))
-        .child(each(
-            move || {
-                store
-                    .agents_signal()
-                    .get()
-                    .into_iter()
-                    .filter(|status| status.selectable())
-                    .map(|status| status.kind)
-                    .collect::<Vec<_>>()
-            },
-            |kind: &ProviderKind| kind.as_str(),
-            move |kind, _| agent_option(store, session, menu, kind.get()),
-        ))
-        .child(when(
-            move || {
-                store
-                    .agents_signal()
-                    .with(|list| !list.iter().any(|status| status.selectable()))
-            },
-            move || menu_hint("No agents available. Check Settings.", "没有可用的智能体，请检查设置。"),
-        ))
-}
-
-fn agent_option(
-    store: Store,
-    session: SessionModel,
-    menu: Signal<Menu>,
-    kind: ProviderKind,
-) -> impl IntoElement {
+fn agent_option(session: SessionModel, kind: ProviderKind) -> AnyElement {
     let is_current = move || session.meta.with(|meta| meta.provider == kind);
     view()
         .test_id(match kind {
@@ -1442,13 +1438,6 @@ fn agent_option(
             ProviderKind::Codex => "agent-option-codex",
             ProviderKind::Qoder => "agent-option-qoder",
             ProviderKind::CodeBuddy => "agent-option-codebuddy",
-        })
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{} {}", tr("Select agent", "选择智能体"), kind.display_name()))
-        .accessibility_state(move || AccessibilityState {
-            selected: is_current(),
-            ..AccessibilityState::default()
         })
         .w_full()
         .flex_row()
@@ -1464,12 +1453,7 @@ fn agent_option(
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || {
-            store.set_session_provider(session.id, kind);
-            menu.set(Menu::None);
-        })
         .child(
             view()
                 .flex_row()
@@ -1488,6 +1472,7 @@ fn agent_option(
                 .text_size(px(12.0))
                 .text_color(move || theme().primary),
         )
+        .into_element()
 }
 
 fn effort_label(id: &str, fallback: &str) -> String {
@@ -1517,124 +1502,123 @@ fn selected_effort_label(state: &EffortState) -> String {
     }
 }
 
-fn effort_button(
-    store: Store,
-    session: SessionModel,
-    menu: Signal<Menu>,
-) -> impl IntoElement {
+const DEFAULT_EFFORT_VALUE: &str = "__default__";
+
+fn effort_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
     let effort = session.effort;
-    view()
-        .test_id("effort-select")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            let label = selected_effort_label(&effort.get());
-            format!("{}: {label}", tr("Thinking", "思考程度"))
+    select()
+        .items(move || {
+            let state = effort.get();
+            let mut items = Vec::new();
+            if state.allow_default {
+                items.push(SelectItem::new(
+                    DEFAULT_EFFORT_VALUE,
+                    tr("Default", "默认"),
+                ));
+            }
+            items.extend(state.options.into_iter().map(|option| {
+                let label = effort_label(&option.id, &option.label);
+                SelectItem::new(option.id, label)
+            }));
+            items
         })
-        .accessibility_state(move || AccessibilityState {
-            expanded: Some(menu.get() == Menu::Effort),
-            has_popup: true,
-            ..AccessibilityState::default()
+        .value(move || {
+            effort.with(|state| match &state.selected {
+                Some(id) => Some(SharedString::from(id.clone())),
+                None if state.allow_default => Some(SharedString::from(DEFAULT_EFFORT_VALUE)),
+                None => None,
+            })
         })
-        .min_w(px(0.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(10.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.30))
-        .bg(move || theme().foreground.opacity(0.05))
-        .active(|s| s.opacity(0.7))
-        .cursor_pointer()
-        .on_press(move || {
-            if menu.get() == Menu::Effort {
-                menu.set(Menu::None);
-            } else {
-                if effort.with(|state| state.options.is_empty()) {
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(next, _) = event {
+                open.set(*next);
+                if *next && effort.with(|state| state.options.is_empty()) {
                     store.ensure_models_loaded(session.id);
                 }
-                menu.set(Menu::Effort);
             }
         })
-        .child(
+        .on_change(move |value: &Option<SharedString>| {
+            let next = match value.as_deref() {
+                Some(DEFAULT_EFFORT_VALUE) | None => None,
+                Some(id) => Some(id.to_owned()),
+            };
+            store.set_session_effort(session.id, next);
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Thinking", "思考程度"),
+                selected_effort_label(&effort.get())
+            )))
+        })
+        .popup_style(|s| {
+            s.p(px(4.0))
+                .rounded(px(12.0))
+                .min_w(px(160.0))
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card.opacity(0.96))
+        })
+        .empty(view().px(px(10.0)).py(px(10.0)).child(
             text(move || {
-                format!(
-                    "{}: {} ▾",
-                    tr("Thinking", "思考程度"),
-                    selected_effort_label(&effort.get())
-                )
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().foreground)
-            .truncate(),
-        )
-}
-
-fn effort_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
-    let state = session.effort;
-    view()
-        .w_full()
-        .flex_col()
-        .gap(px(2.0))
-        .child(when(
-            move || state.with(|state| state.options.is_empty()),
-            move || {
                 if session.models_loaded.get() {
-                    menu_hint(
+                    tr(
                         "No thinking effort options for this model",
                         "当前模型没有思考程度选项",
                     )
                 } else {
-                    menu_hint("Loading effort levels…", "正在加载思考程度…")
+                    tr("Loading effort levels…", "正在加载思考程度…")
                 }
-            },
+            })
+            .text_size(px(12.5))
+            .text_color(move || theme().muted_foreground),
         ))
-        .child(when(
-            move || state.with(|state| state.allow_default),
-            move || {
-                effort_option(store, session, menu, None, tr("Default", "默认"))
-            },
-        ))
-        .child(each(
-            move || state.with(|state| state.options.clone()),
-            |option: &crate::agent::events::EffortOption| option.id.clone(),
-            move |option, _| {
-                let option = option.get();
-                effort_option(
-                    store,
-                    session,
-                    menu,
-                    Some(option.id.clone()),
-                    effort_label(&option.id, &option.label),
-                )
-            },
-        ))
+        .render_item(move |entry: &SelectEntry| {
+            let value = if entry.value.as_ref() == DEFAULT_EFFORT_VALUE {
+                None
+            } else {
+                Some(entry.value.to_string())
+            };
+            effort_option(session, value, entry.title.to_string())
+        })
+        .trigger(
+            view()
+                .test_id("effort-select")
+                .min_w(px(0.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(10.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border.opacity(0.30))
+                .bg(move || theme().foreground.opacity(0.05))
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
+                .child(
+                    text(move || {
+                        format!(
+                            "{}: {} ▾",
+                            tr("Thinking", "思考程度"),
+                            selected_effort_label(&effort.get())
+                        )
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || theme().foreground)
+                    .truncate(),
+                ),
+        )
 }
 
-fn effort_option(
-    store: Store,
-    session: SessionModel,
-    menu: Signal<Menu>,
-    value: Option<String>,
-    label: String,
-) -> impl IntoElement {
-    let value_press = value.clone();
-    let value_bg = value.clone();
-    let value_check = value.clone();
-    let value_state = value.clone();
+fn effort_option(session: SessionModel, value: Option<String>, label: String) -> AnyElement {
     let test_id = match &value {
         Some(id) => format!("effort-option-{id}"),
         None => "effort-option-default".to_owned(),
     };
+    let value_bg = value.clone();
+    let value_check = value;
     view()
         .test_id(&test_id)
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(format!("{} {label}", tr("Select effort", "选择思考程度")))
-        .accessibility_state(move || AccessibilityState {
-            selected: session.effort.with(|state| state.selected == value_state),
-            ..AccessibilityState::default()
-        })
         .w_full()
         .flex_row()
         .items_center()
@@ -1649,12 +1633,7 @@ fn effort_option(
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || {
-            store.set_session_effort(session.id, value_press.clone());
-            menu.set(Menu::None);
-        })
         .child(
             text(label)
                 .text_size(px(13.0))
@@ -1671,107 +1650,130 @@ fn effort_option(
             .text_size(px(12.0))
             .text_color(move || theme().primary),
         )
+        .into_element()
 }
 
-fn model_button(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
-    view()
-        .test_id("model-select")
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{}: {}", tr("Model", "模型"), current_model_label(session)))
-        .accessibility_state(move || AccessibilityState {
-            expanded: Some(menu.get() == Menu::Model),
-            has_popup: true,
-            ..AccessibilityState::default()
+fn model_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
+    select()
+        .items(move || {
+            session
+                .models
+                .get()
+                .into_iter()
+                .map(|model| {
+                    let title = match model.provider.clone().filter(|provider| !provider.is_empty()) {
+                        Some(provider) => format!("{} ({provider})", model.name),
+                        None => model.name.clone(),
+                    };
+                    SelectItem::new(model.key(), title)
+                })
+                .collect::<Vec<_>>()
         })
-        .min_w(px(0.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(10.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.30))
-        .bg(move || theme().foreground.opacity(0.05))
-        .active(|s| s.opacity(0.7))
-        .cursor_pointer()
-        .on_press(move || {
-            if menu.get() == Menu::Model {
-                menu.set(Menu::None);
-            } else {
-                store.ensure_models_loaded(session.id);
-                menu.set(Menu::Model);
+        .value(move || {
+            let current = session.meta.get().model;
+            let current = current?;
+            session
+                .models
+                .get()
+                .into_iter()
+                .find(|option| same_model(&current, option))
+                .map(|option| SharedString::from(option.key()))
+        })
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(next, _) = event {
+                open.set(*next);
+                if *next {
+                    store.ensure_models_loaded(session.id);
+                }
             }
         })
-        .child(
+        .on_change(move |value: &Option<SharedString>| {
+            let Some(key) = value.as_deref() else {
+                return;
+            };
+            if let Some(model) = session
+                .models
+                .get()
+                .into_iter()
+                .find(|model| model.key() == key)
+            {
+                store.set_session_model(session.id, model);
+            }
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Model", "模型"),
+                current_model_label(session)
+            )))
+        })
+        .popup_style(|s| {
+            s.p(px(4.0))
+                .rounded(px(12.0))
+                .min_w(px(240.0))
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card.opacity(0.96))
+        })
+        .empty(view().px(px(10.0)).py(px(10.0)).child(
+            text(move || {
+                if session.models_loaded.get() {
+                    tr("No models available", "暂无可用模型")
+                } else {
+                    tr("Loading models…", "正在加载模型…")
+                }
+            })
+            .text_size(px(12.5))
+            .text_color(move || theme().muted_foreground),
+        ))
+        .render_item(move |entry: &SelectEntry| {
+            let model = session
+                .models
+                .get()
+                .into_iter()
+                .find(|model| model.key() == entry.value.as_ref());
+            match model {
+                Some(model) => model_option(session, model),
+                None => text(entry.title.clone()).into_element(),
+            }
+        })
+        .trigger(
             view()
+                .test_id("model-select")
+                .min_w(px(0.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(10.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border.opacity(0.30))
+                .bg(move || theme().foreground.opacity(0.05))
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
                 .child(
-                    text(move || format!("{}: {}", tr("Model", "模型"), current_model_label(session)))
+                    view().child(
+                        text(move || {
+                            format!(
+                                "{}: {}",
+                                tr("Model", "模型"),
+                                current_model_label(session)
+                            )
+                        })
                         .text_size(px(12.0))
                         .text_color(move || theme().foreground)
                         .truncate(),
+                    ),
                 ),
         )
 }
 
-fn model_menu(store: Store, session: SessionModel, menu: Signal<Menu>) -> impl IntoElement {
-    let models = session.models;
-    let loaded = session.models_loaded;
-    view()
-        .w_full()
-        .flex_col()
-        .gap(px(2.0))
-        .child(
-            when(
-                move || !loaded.get(),
-                move || menu_hint("Loading models…", "正在加载模型…"),
-            ),
-        )
-        .child(
-            when(
-                move || loaded.get() && models.with(Vec::is_empty),
-                move || menu_hint("No models available", "暂无可用模型"),
-            ),
-        )
-        .child(each(
-            move || models.get(),
-            |model: &ModelInfo| model.key(),
-            move |model, _| model_option(store, session, menu, model.get()),
-        ))
-}
-
-fn menu_hint(text_en: &'static str, text_zh: &'static str) -> impl IntoElement {
-    view().px(px(8.0)).py(px(6.0)).child(
-        text(move || tr(text_en, text_zh))
-            .text_size(px(12.0))
-            .text_color(move || theme().muted_foreground),
-    )
-}
-
-fn model_option(
-    store: Store,
-    session: SessionModel,
-    menu: Signal<Menu>,
-    model: ModelInfo,
-) -> impl IntoElement {
-    let option_for_press = model.clone();
+fn model_option(session: SessionModel, model: ModelInfo) -> AnyElement {
     let option_bg = model.clone();
     let option_check = model.clone();
-    let option_check_state = model.clone();
     let provider = model.provider.clone().unwrap_or_default();
-    let option_label = if provider.is_empty() {
-        model.name.clone()
-    } else {
-        format!("{} ({provider})", model.name)
-    };
     view()
         .test_id(&format!("model-option-{}", model.key()))
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || format!("{} {option_label}", tr("Select model", "选择模型")))
-        .accessibility_state(move || AccessibilityState {
-            selected: option_is_current(session, &option_check_state),
-            ..AccessibilityState::default()
-        })
         .w_full()
         .flex_row()
         .items_center()
@@ -1786,12 +1788,7 @@ fn model_option(
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || {
-            store.set_session_model(session.id, option_for_press.clone());
-            menu.set(Menu::None);
-        })
         .child(
             text(model.name.clone())
                 .flex_1()
@@ -1815,6 +1812,7 @@ fn model_option(
             .text_size(px(12.0))
             .text_color(move || theme().primary),
         )
+        .into_element()
 }
 
 fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {
