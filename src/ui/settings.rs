@@ -128,10 +128,10 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .glass_effect(GlassEffect::Regular)
         .backdrop_blur(px(24.0))
         .backdrop_saturate(1.4)
-        .glass_tint_color(move || Some(theme().sidebar.opacity(0.22)))
-        .bg(move || theme().sidebar.opacity(0.32))
+        .glass_tint_color(move || Some(theme().sidebar.opacity(0.35)))
+        .bg(move || theme().sidebar.opacity(0.62))
         .border_r_1()
-        .border_r_color(move || theme().sidebar_border.opacity(0.25))
+        .border_r_color(move || theme().sidebar_border.opacity(0.35))
         .child(
             view()
                 .w_full()
