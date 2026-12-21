@@ -3,7 +3,7 @@
 use nsh_base::theme;
 use nsh_base::button;
 use nsh_base::{
-    SelectEntry, SelectEvent, SelectItem, radio, radio_group, select, switch, tab, tabs, toggle,
+    SelectEntry, SelectEvent, SelectItem, radio, radio_group, select, switch, tab, tabs,
 };
 use nsh_core::geometry::Axis;
 use nsh_core::element::{ImageSrc, svg};
@@ -271,9 +271,9 @@ fn title_naming_card(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                toggle()
+                switch()
                     .test_id("setting-auto-title-summary")
-                    .pressed(enabled)
+                    .checked(enabled)
                     .on_change(move |next: &bool| store.set_auto_title_summary(*next))
                     .accessibility_label(move || {
                         Some(SharedString::from(format!(
@@ -283,46 +283,25 @@ fn title_naming_card(store: Store) -> impl IntoElement {
                         )))
                     })
                     .flex_none()
-                    .px(px(14.0))
-                    .py(px(8.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(move || {
-                        if enabled() {
-                            theme().primary
-                        } else {
-                            theme().border.opacity(0.55)
-                        }
-                    })
-                    .bg(move || {
-                        if enabled() {
-                            theme().primary.opacity(0.16)
-                        } else {
-                            theme().muted.opacity(0.45)
-                        }
-                    })
-                    .hover(|s| s.opacity(0.82))
-                    .transition_colors()
-                    .active(|s| s.opacity(0.65))
                     .cursor_pointer()
-                    .child(
-                        text(move || {
-                            if enabled() {
-                                tr("On", "已开启")
-                            } else {
-                                tr("Off", "已关闭")
-                            }
-                        })
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                if enabled() {
-                                    theme().primary
-                                } else {
-                                    theme().muted_foreground
-                                }
-                            }),
-                    ),
+                    .track_style(|s| {
+                        s.w(px(40.0))
+                            .h(px(22.0))
+                            .rounded(px(11.0))
+                            .p(px(2.0))
+                            .flex_row()
+                            .items_center()
+                            .bg(theme().muted)
+                            .checked(|s| s.bg(theme().primary))
+                    })
+                    .thumb_style(|s| {
+                        s.w(px(18.0))
+                            .h(px(18.0))
+                            .rounded(px(9.0))
+                            .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
+                            .ml(px(0.0))
+                            .checked(|s| s.ml(px(18.0)))
+                    }),
             ),
     )
 }
