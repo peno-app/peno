@@ -96,7 +96,6 @@ native-agent-ide/
   docs/
     architecture.md         # This document
     claude-stream-json.md
-    session-title-plan.md
   tests/                    # Cross-process integration tests (unit/in-process tests live with code)
   scripts/                  # Build, packaging, service installers, dev helpers
   README.md
