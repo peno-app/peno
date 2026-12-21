@@ -1,0 +1,471 @@
+# native-agent-ide Architecture
+
+> Status: target architecture, 2026-12-21 (revised after a review against the current repository).
+> The repo today is still a single NSH Rust app; this document describes the destination and the
+> phased path to get there. It is the reference for the daemon, relay, protocol and mobile work.
+
+## Goals
+
+- Keep everything that works today: native desktop UI, five local agent CLIs (Claude Code, Pi,
+  Codex, Qoder, CodeBuddy), streaming timelines, approvals, session resume, workspaces.
+- Let agents keep running when the desktop window is closed.
+- Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
+- Make the UI replaceable: desktop and mobile are both clients of the same daemon protocol.
+- Offer an official hosted relay with zero setup, and allow self-hosted relays with the same
+  open-source binary. The relay must never be able to read session content.
+- No accounts required for the MVP.
+
+## System overview
+
+Three layers, three processes:
+
+| Layer | Process | Tech | Responsibility |
+|---|---|---|---|
+| Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
+| Mobile UI (later) | `apps/mobile` | NSH mobile if validated, else native | Same client role as desktop, connects through the relay. |
+| Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, outbound relay links, E2EE, pairing. |
+| Relay | `relay` | Go static binary + SQLite | Pairing, connection splicing, control plane, frame forwarding, APNs push (optional capability). Never parses business frames. |
+
+Design principles:
+
+- **The daemon outlives the UI.** Closing the window or quitting the desktop app does not stop
+  agents. State lives in the daemon, never in a window. This is what makes phone remote control
+  possible at all.
+- **The UI is only a client.** Desktop and mobile speak the same application protocol to the
+  daemon. If NSH fails validation, desktop can switch to pure Swift without touching the daemon.
+- **The relay only passes messages.** Desktop daemon and phone both dial out to the relay (WSS
+  443); the relay splices the two sessions and forwards frames. Business frames are end-to-end
+  encrypted; the relay sees only ciphertext and minimal routing metadata.
+- **Same relay binary for hosted and self-hosted.** Official relay = the open-source binary with
+  hosted config, APNs credentials, monitoring and backups. Self-hosters run the same binary with
+  their own config.
+- **No accounts to start.** Pairing uses a one-time code plus public-key pinning. Accounts, if
+  ever added, are an official-relay feature (billing/quotas); the protocol does not depend on them.
+
+## Stack and language decisions
+
+| Component | Choice | Why |
+|---|---|---|
+| Local daemon | **Rust** (not Go) | Reuse `src/agent/` (~9.2k LOC: 5 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
+| Desktop UI | **Keep NSH Rust components** | `src/ui/` is already ~6.1k LOC of Rust nsh components (`App.test.tsx` is only a smoke test for the Rust root). No TSX rewrite. Rust can use Unix domain sockets / Windows named pipes directly; NSH's JS `net` module only supports TCP `connect({host, port})` with string writes, which would constrain a TSX local client. When TSX work is not required, batching is still used for remote/mobile streams. |
+| Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
+| Protocol types | **Rust crate as source of truth** + hand-synced TS for mobile | Daemon and desktop are both Rust and share `protocol/rust` directly. Mobile gets `protocol/ts`. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
+
+The key split: **Rust for anything that touches agent protocols, session state or UI; Go only for
+the relay; TypeScript only for the mobile client's protocol types.**
+
+## Directory layout
+
+```
+native-agent-ide/
+  apps/
+    desktop/                # NSH desktop UI; only UIs live under apps/
+      src/                  # existing Rust nsh UI + client-side state
+      tests/                # existing e2e.rs + fixtures/ (in-process/desktop tests)
+      Cargo.toml
+      Cargo.lock
+      nsh.json
+      tsconfig.json
+      App.test.tsx
+    mobile/                 # later: NSH mobile or native; don't create until Phase 3
+  daemon/                   # Rust local daemon (extracted from existing src/agent + state)
+    src/
+      agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, acp
+      session/              # session state, event normalization, persistence, resync snapshots
+      approval/             # approval policy, permission-gate, pi extension
+      api/                  # transport-agnostic command/event dispatcher
+      local/                # UDS / named-pipe server for the desktop UI
+      link/                 # outbound relay connections (one per relay), pairing, E2EE, device keys
+      workspace/            # workspaces, file index, attachments, git status
+      settings/             # provider detection, enabled/default agents, config
+    Cargo.toml
+  relay/                    # Go relay, blind forwarder
+    cmd/relayd/             # Entrypoint and config loading
+    internal/
+      control/              # envelope/control codec, handshake, limits
+      pairing/              # pairing codes, device registration, revocation
+      splice/               # connection splicing, forwarding, backpressure
+      push/                 # APNs push (optional capability)
+      store/                # SQLite schema, migrations, admin queries
+    go.mod
+  protocol/
+    frames.md               # Human-readable spec: envelope, control, app frames
+    rust/                   # Rust crate: app frames + envelope/control
+    ts/                     # TS types for the mobile client
+    fixtures/               # Golden frames for conformance tests across Rust/Go/TS
+  docs/
+    architecture.md         # This document
+    claude-stream-json.md
+    session-title-plan.md
+  tests/                    # Cross-process integration tests (unit/in-process tests live with code)
+  scripts/                  # Build, packaging, service installers, dev helpers
+  README.md
+```
+
+Rationale:
+
+1. **`apps/` holds only UIs.** Daemon and relay are peers at the root: independent processes,
+   independent builds, independent deploys. Split by process boundary, not by feature.
+2. **Existing tests move with the code.** `tests/e2e.rs` resolves fixtures via
+   `CARGO_MANIFEST_DIR/tests/fixtures`, so `e2e.rs` and `fixtures/` must move to
+   `apps/desktop/tests/` when `Cargo.toml` moves. Root `tests/` is then free for cross-process
+   suites.
+3. **`daemon` has an `api/` layer.** Both `local/` (desktop) and `link/` (phone via relay) are
+   transports that call the same `api` dispatcher. Otherwise desktop and mobile behavior diverge.
+4. **`workspace/` and `settings/` are part of the daemon**, because sessions, file mentions,
+   attachments and provider detection must be consistent across clients.
+5. **`protocol/` is split by audience.** Envelope/control messages are shared by daemon, relay and
+   clients; app frames are only between UI and daemon and are never parsed by the relay.
+6. **`harness/` means one subpackage per provider.** Protocol quirks stay sealed inside adapters,
+   which expose only normalized events. Adding a provider = adding a subpackage; the session layer
+   does not change.
+
+## Current repo to target mapping
+
+| Today | Target |
+|---|---|
+| `src/lib.rs`, `src/ui/`, `src/i18n.rs` | `apps/desktop/src/` (UI stays; state becomes a daemon client) |
+| `src/agent/*` (providers, reducer, events, runtime, detect) | `daemon/src/agent/` and `daemon/src/settings/` |
+| `src/state/mod.rs` (Store, processes, permissions, persistence) | Split into `daemon/src/session/`, `approval/`, `api/`, plus client state in `apps/desktop` |
+| `src/state/persist.rs` (`state.json`) | Daemon persistence with a migration from `state.json`; UI-local preferences stay local |
+| `tests/e2e.rs`, `tests/fixtures/` | `apps/desktop/tests/` during Phase 0; fixtures reused as daemon harness contract tests |
+| `nsh.json`, `tsconfig.json`, `Cargo.toml`, `Cargo.lock`, `App.test.tsx` | `apps/desktop/` |
+
+## Delivery phases
+
+### Phase 0 — Repository restructure (no behavior change)
+
+1. `git mv src/ Cargo.toml Cargo.lock nsh.json tsconfig.json App.test.tsx apps/desktop/`.
+2. `git mv tests/e2e.rs tests/fixtures apps/desktop/tests/` and fix path assumptions.
+3. Update `.gitignore` (`.nsh/` per app, `target/`, Go binaries, `*.db*`, `.DS_Store`), README
+   commands (run `nsh ...` from `apps/desktop` or via `scripts/`), and add `scripts/` wrappers.
+4. Create `daemon/`, `relay/`, `protocol/` with READMEs only; write `protocol/frames.md` skeleton.
+5. Verify: `cargo test`, `nsh check`, `nsh test`, `nsh package` all work from `apps/desktop`, and
+   the app runs unchanged.
+
+### Phase 1 — Rust daemon extraction and desktop cut-over (local only)
+
+1. Create the daemon crate; move `src/agent/` in as the harness layer; extract session,
+   approval, persistence and process supervision from `src/state/`.
+2. Add `api/` and `local/` (UDS on macOS/Linux with 0600 permissions and peer-uid checks; named
+   pipe on Windows). Define app frames + envelope in `protocol/rust` and `frames.md`.
+3. Desktop becomes a daemon client: connect/subscribe/command; daemon-owned state; UI-local
+   preferences stay in the UI; migrate existing `state.json` (workspaces, sessions, titles,
+   agent settings) into daemon persistence.
+4. Adapt e2e tests to run through the daemon; keep provider/golden-JSONL tests as daemon tests.
+5. Exit criteria: all five providers pass e2e through the daemon; closing and reopening the
+   desktop window does not interrupt a running turn; approvals still work; NSH kill-criteria
+   benchmarks still pass. Relay is not involved yet.
+
+### Phase 2 — Relay, pairing and remote control
+
+1. Build the Go relay: control envelope, pairing, splice/backpressure, store, push capability,
+   config, deployment docs and self-host kit.
+2. Build daemon `link/`: device keys, E2EE, pairing QR + SAS, multiple relay connections,
+   reconnect/resync, push trigger requests.
+3. Add desktop pairing UI: show QR, show/confirm SAS, list paired phones, revoke.
+4. Tests: pairing expiry/rate limits, splice, backpressure/coalescing, reconnect/resync, E2EE
+   fixtures, revocation, self-host smoke via Docker Compose.
+5. Exit criteria: a scripted or mobile client pairs through an official or self-hosted relay,
+   watches a session stream, sends a prompt and answers an approval while the desktop window is
+   closed.
+
+### Phase 3 — Mobile app
+
+1. Validate mobile runtime capabilities first (QR scanning, APNs push, background reconnect,
+   attachments); if NSH mobile cannot cover them, use a native client — the protocol is unaffected.
+2. Implement pairing by QR, session list, streaming timeline, approvals, prompt entry,
+   attachments and push handling using `protocol/ts`.
+3. Exit criteria: daily-use remote control, including background push and reconnect/resync.
+
+## Local daemon design
+
+### Harness integration (observed 2026-12-20/21)
+
+| Provider | Launch | Transport | Session topology | Approvals | History / resume |
+|---|---|---|---|---|---|
+| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
+| Pi | `pi --mode rpc` | stdin/stdout JSONL commands + events | One process per session; needs a process pool and reaping | No built-in per-call approval; inject a permission-gate extension via `pi -e` that intercepts `tool_call` + `ctx.ui.confirm` and emits blocking `extension_ui_request` | `~/.pi/agent/sessions/...`, `--session <id>` |
+| Codex | `codex app-server` | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
+| Qoder | `qodercli --acp --permission-mode auto` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.qoder/projects/...` |
+| CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options) | `~/.codebuddy/projects/...` |
+
+Qoder and CodeBuddy share the ACP module. Any provider-specific behavior stays inside its adapter;
+the session layer sees only normalized events (messages, tool calls, approval requests, file
+changes, usage, titles).
+
+### Process supervision and lifecycle
+
+- The daemon spawns and owns every harness subprocess: stdin writes, line reading, stderr capture,
+  exit/reap, stop/kill, and process-group cleanup.
+- Pi's one-process-per-session topology requires a supervisor that tracks many children without
+  leaking zombies; Codex shares one process across threads.
+- **Daemon crash or restart:** in-flight turns are interrupted and marked as such; sessions remain
+  resumable via their persisted provider session id. Stale child processes from the previous
+  daemon instance are found and cleaned up on startup (pid/journal tracking).
+- **Daemon as a login service:** separate binary installed to start at login (launchd LaunchAgent,
+  systemd user unit, Windows service/startup task), with a single-instance lock. The desktop app
+  may spawn it on demand during development, but remote control must work with the desktop app
+  closed. Daemon and desktop app upgrade independently; the protocol handshake negotiates
+  versions.
+- **Host availability:** remote control works only while the host machine is awake and online.
+  Optional keep-awake while turns are active is a product decision (default off); this limitation
+  is stated in product docs.
+
+### State ownership
+
+| Owner | State |
+|---|---|
+| Daemon | Workspaces, sessions, provider session ids, titles, timelines/reducer state, context/token usage, pending approvals, agent settings (detected/disabled/default), per-session drafts, attachment metadata and files, workspace file index, git branch, local API state |
+| Client (desktop / mobile) | Theme, language, window geometry, sidebar layout, selected session, scroll position, transient input/menu state |
+
+UI preferences stay on the device. Anything that must look the same from the phone and the
+desktop lives in the daemon. Existing `state.json` fields are split along these lines; daemon-owned
+fields are migrated once during Phase 1.
+
+### Persistence and resync
+
+- Daemon persistence is the authority for session metadata, timelines and settings. Provider
+  native history files remain the source for past turns and are loaded lazily; the daemon keeps a
+  normalized timeline cache/snapshot so a late-joining phone can reconstruct a session without
+  rereading provider transcripts. The exact store (SQLite recommended; schema and event-log
+  retention to be decided) and the one-time `state.json` migration are defined in Phase 1.
+- Every session has a monotonic sequence number. Clients subscribe with `since_seq`; the daemon
+  replies with a snapshot or the missed deltas. On any gap or reconnect the client requests a
+  snapshot. Reliable frames are never dropped; droppable deltas may be dropped and recovered this
+  way.
+
+### Multi-client semantics
+
+- Commands carry a client-generated request id; the daemon deduplicates and returns the result.
+- An approval has one id and one resolution. The first valid response wins; the resolution is
+  broadcast to all subscribed clients, and late responses get `already_resolved`.
+- Session events are broadcast to all subscribed clients; each client owns its local view state.
+- Approval policy lives in `approval/`. Remote clients may have a stricter policy than local ones
+  (for example, the phone cannot grant "always allow" by default; configurable — see Open
+  decisions).
+
+### Local IPC and key storage
+
+- Local API listens on a Unix domain socket in the user's runtime/data directory (0600) on
+  macOS/Linux and a named pipe on Windows; peer credentials are checked. Loopback TCP is not used
+  by default. (If a JS/TSX client ever needs the daemon, revisit: NSH JS net only supports TCP
+  host/port and string writes, so that path would need loopback TCP + token + capability allowlist
+  validation or a native host bridge.)
+- The daemon's device keypair and paired-phone public keys are stored locally. Private keys go in
+  the OS keychain (macOS Keychain, Windows DPAPI/CNG, Linux Secret Service) with a 0600 file
+  fallback. The relay only ever sees public keys and hashed bearer tokens.
+
+## Protocol
+
+Single source of truth: `protocol/frames.md`, with `protocol/rust` (daemon, desktop, relay
+control), `protocol/ts` (mobile) and `protocol/fixtures/` (golden frames). Types are synced by hand
+with the spec as arbiter; golden fixtures are run against every implementation so drift fails CI.
+The handshake carries a protocol/control version; desktop and daemon upgrade independently, and
+self-hosted relays may lag. Minimum-version mismatches produce an explicit error, not a hang.
+
+### Two layers
+
+1. **Envelope and control frames** — visible to the relay. Pairing code register/claim, splice
+   binding, hello/version, heartbeat, push token registration, push request, unpair/revoke,
+   capacity/quota errors and close codes. The outer envelope exposes only what the relay needs
+   (version, type, `droppable`, opaque routing identifiers). No business content.
+2. **Application frames** — end-to-end encrypted between daemon and client. Commands (send
+   prompt, stop, respond to approval, rename, delete, subscribe), events (normalized agent events,
+   timeline changes, approval requests/resolutions, session state, usage), snapshots, attachment
+   transfer. The relay never parses these.
+
+### Reliability classes and batching
+
+- **Reliable frames** (commands, approvals, messages, tool results, session state changes) must be
+  delivered; if a client's send queue is full the relay disconnects it and the client resyncs.
+- **Droppable frames** (streaming text/thinking/tool-call deltas) are marked in the outer
+  envelope so the relay can coalesce or drop them under backpressure without decrypting. Sequence
+  numbers live inside the encrypted payload for replay/tamper protection; gap detection triggers
+  a snapshot resync.
+- The daemon batches high-frequency deltas over a 16–50 ms window before pushing (never token by
+  token). This protects remote links and any future TSX/QuickJS client bridge.
+- Binary attachments (images/files from phone or desktop) are chunked with size limits and
+  hashes; frames stay in the application layer and are E2EE. Limits and chunking live in
+  `frames.md`.
+
+## Pairing, device identity and E2EE
+
+### QR payload
+
+The desktop shows a QR containing: relay URL (wss), desktop device id, one-time pairing code,
+desktop public-key fingerprint, protocol/control version and optional display name. The phone
+connects to that relay URL after scanning; no global relay setting is required on the phone.
+
+### Mutual authentication
+
+- The phone pins the desktop public key from the QR; every frame must match it. This stops the
+  relay from impersonating the desktop.
+- The desktop must also authenticate the phone's public key. A phone key relayed without
+  authentication lets the relay impersonate the phone to the desktop. Pairing therefore shows a
+  short authentication string (SAS) on both devices for confirmation, or uses a PAKE exchange.
+  "Desktop shows a final confirmation" means both devices compare the same short code.
+- Pairing codes are single-use, expire in minutes, and are rate-limited on the relay by code and
+  by source. The desktop shows the pairing and the SAS; the user confirms on both sides.
+- Pairings are bound to `(desktop, phone, relay_url)`. A daemon's `link` supports multiple relay
+  connections; one phone can pair with several desktops and vice versa. Switching relay means
+  re-pairing. The mobile UI shows whether a pairing uses the official relay or a self-hosted one.
+
+### E2EE requirements (exact suite to be locked in `frames.md`)
+
+- Mutual authentication as above (QR pinning + SAS/PAKE).
+- Session key agreement with forward secrecy; AEAD for all application frames.
+- Sequence numbers and replay protection inside the encrypted payload; the relay cannot reorder,
+  drop or inject reliably-delivered frames without detection.
+- Key rotation/rekeying and clean revocation.
+
+### Revocation and trust model
+
+- Unpair from desktop: remove local pairing, revoke the device on every relay the pairing uses,
+  and close active splices. Lost phone: revoke its tokens on the relay; the next connection from
+  that device is rejected. Self-hosted admins get an admin CLI for the same operation.
+- E2EE protects content from the relay (official included). The relay still sees metadata: IP
+  addresses, connection times, frame sizes and which devices are paired. Official relay logs are
+  minimized and retention documented; self-hosting is the way to avoid even that metadata.
+
+## Relay design (Go)
+
+### Implementation
+
+- Stdlib `net/http` + a lightweight WebSocket library (`coder/websocket`); no web framework.
+  TLS via built-in `autocert` or a Caddy/reverse-proxy front. HTTP/2 comes from stdlib for APNs.
+- SQLite via a pure-Go driver (`modernc.org/sqlite`) with `CGO_ENABLED=0`; single-writer access,
+  schema migrations, documented backups. Single instance at MVP (SQLite); hosted scale-out to
+  Postgres later if needed.
+- Deployment: single static binary + systemd, Docker image and Compose file, health endpoint.
+
+### Forwarding, backpressure and reconnect
+
+- Cap every connection's send queue. When full: coalesce/drop frames marked `droppable` in the
+  envelope; for reliable frames, disconnect and let the client resync. Never let one slow client
+  consume memory.
+- Cap frame size, connections per device and per IP; add idle/read timeouts.
+- WebSocket ping/pong for liveness; reconnect with the device token and re-splice; application
+  sequence numbers detect gaps and trigger snapshot resync (daemon is authoritative).
+
+### Control plane
+
+- Pairing code register (daemon) / claim (phone), splice binding, hello/version and capability
+  negotiation (e.g. `push: supported`), heartbeat.
+- Push token register/update from the phone; push request from the daemon. A push request carries
+  only what the relay needs to route and wake (device/pairing id + opaque or generic payload),
+  never business plaintext.
+- Unpair/revoke from either side; the relay revokes tokens, drops active splices and rejects
+  future connections.
+- Quota/limit failures are control-level errors or close codes, never business frames, so
+  self-hosted relays without quotas can ignore them.
+
+### Store (starting schema)
+
+- `devices` (id, role host|mobile, public key, name, created_at, revoked_at)
+- `pairings` (id, host_id, mobile_id, created_at, revoked_at)
+- `pairing_codes` (code hash, host_id, expires_at, used_at, attempts)
+- `push_tokens` (device_id, platform, token, updated_at)
+- revocation state via `revoked_at` columns plus a revoked-token table as needed
+
+Device bearer tokens are stored hashed; only public keys are stored; APNs tokens are
+access-restricted. The schema supports M:N pairings from day one even if the MVP UI only exposes
+1:1.
+
+### APNs push as an optional capability
+
+- Token-based APNs auth (`.p8` JWT via ES256) over HTTP/2; coalesce and rate-limit pushes; skip
+  push when the phone currently has an active splice.
+- Payload policy (content-free wake-up vs. E2EE-encrypted preview) is an open decision; in both
+  cases the relay does not read business content.
+- The relay advertises push support during hello. The official relay holds APNs credentials;
+  self-hosted relays support push only if configured with their own credentials (or a future
+  official push gateway).
+
+### Abuse resistance and operations
+
+- Rate-limit pairing attempts, cap connections per device/IP, cap frame size and queue depth,
+  limit push frequency; the relay is a public service and is designed as scanned-from-day-one.
+- Minimize logs; never log frame payloads. Health/metrics endpoints; backups of SQLite; version
+  upgrades keep control compatibility with the previous protocol version.
+
+## Official hosted relay and self-hosting
+
+- **Same binary, configuration-driven.** Official relay = hosted infrastructure, official APNs
+  credentials, monitoring, backups and abuse operations; later quotas/billing, implemented only in
+  the relay's control layer. Self-hosters run the same binary with their own domain, database path
+  and limits. The protocol has no official-only special cases.
+- **Self-host requirements:** `wss://` with valid TLS (Caddy example or built-in autocert; no
+  certificate-bypass option in clients), config for listen address, public URL, DB path, limits,
+  log level and optional own APNs credentials; Docker/systemd/Compose files; health endpoint;
+  migrations/backup docs; admin CLI for listing/revoking devices.
+- **Push limitation:** the official iOS/Android app receives push only through the official relay
+  (or a future optional push gateway), because APNs/FCM credentials belong to the official app.
+  Self-hosted relays work without push: clients reconnect and resync when foregrounded, and the
+  mobile UI states whether the current relay supports push.
+- **No call-home:** except the deferred optional push gateway, the relay does not call any official
+  service; daemon and mobile do not hardcode the official relay as the only option (it is only a
+  suggested default).
+- **Version skew:** self-hosters may run older relay versions; hello negotiates the control
+  protocol and reports an explicit minimum-version error when incompatible. Control-plane
+  stability is the point of keeping the relay blind to the business protocol.
+- **Conformance kit:** run `protocol/fixtures/` control-frame tests and local splice tests against
+  every relay build (including self-host smoke in CI) so self-hosted and official do not drift.
+
+## Mobile app (later)
+
+- Validate NSH mobile capabilities before committing to the framework: QR scanning, APNs/FCM push,
+  background reconnect, attachment picking, secure key storage. If any fails, build a native
+  client; the protocol does not depend on the framework.
+- The mobile client consumes `protocol/ts`, stores pairings locally (each with its relay URL),
+  shows the relay identity (official vs self-hosted) and its push capability, registers push
+  tokens, reconnects/resyncs on foreground, uploads attachments in chunks, and renders approvals.
+- Remote-only features stay out of the daemon protocol design: no desktop-only assumptions.
+
+## NSH usage boundaries
+
+- NSH owns UI only: session list, message stream, diffs, approval dialogs, composer. It subscribes
+  to the daemon event stream over local IPC and applies fine-grained events to signals; streaming
+  deltas update only the corresponding nodes.
+- UI plugins (sandboxed `.nshpkg`) cover only the UI plugin layer; agent-capability plugins
+  (MCP/skills) and harness adapters live in the daemon. No plugins in the MVP.
+- How agents develop with NSH: read docs indexed by `nsh.dev/llms.txt` (every page has a `.md`
+  version), rely on generated types plus `nsh check` / `nsh test` / `nsh trace` for
+  self-verification. The project `AGENTS.md` should state: read the docs first, signals are not
+  hooks, run `nsh check` before delivering.
+
+### NSH kill-criteria tests (run before investing further in the desktop UI)
+
+1. Virtual scrolling frame rate with 10,000 messages.
+2. CPU usage and scroll-anchor stability at 100 tokens/s streaming.
+3. Chinese IME composition without dropped characters.
+4. Cross-line selection and copy in long code blocks.
+
+If any fails: NSH is limited to mobile-only, or desktop switches to pure Swift. The daemon,
+protocol and relay are unaffected.
+
+## Testing and verification
+
+- Unit tests live with code. Existing `tests/e2e.rs` + fake CLIs move to
+  `apps/desktop/tests/` in Phase 0 and are adapted to go through the daemon in Phase 1;
+  provider fixtures and golden JSONL become harness contract tests shared by the daemon.
+- `protocol/fixtures/` golden frames are tested by every implementation (Rust, Go, TS) to catch
+  hand-sync drift.
+- Root `tests/` holds cross-process suites: daemon + client, relay pairing/splice/backpressure/
+  limit/revocation, E2EE pairing/SAS flow, self-host Docker Compose smoke.
+- `nsh check` / `nsh test` / `cargo test` stay the default gates; benchmark the NSH kill criteria
+  when touching chat rendering or streaming.
+
+## Open decisions
+
+- Exact E2EE primitives and handshake (e.g. Noise XX / X25519 + HKDF + AEAD) and SAS vs PAKE.
+- Push payload policy (content-free wake vs encrypted preview) and whether/when to add an official
+  push gateway for self-hosted relays.
+- Mobile runtime: NSH mobile validation outcome vs native client.
+- Daemon store format/schema (SQLite recommended), event-log retention, attachment storage limits
+  and transfer chunk size.
+- Whether remote clients may resolve "allow for session/always" approvals (default: remote may
+  allow once/deny only, configurable policy).
+- Keep-awake while turns are active (default off).
+- Local IPC framing (length-prefixed vs JSONL); whether desktop UI ever moves to TSX (not planned).
+- Relay scale-out beyond a single SQLite instance if the hosted service grows.
