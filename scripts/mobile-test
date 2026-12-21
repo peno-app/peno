@@ -100,6 +100,23 @@ if ! command -v nsh >/dev/null 2>&1; then
 fi
 command -v nsh >/dev/null 2>&1 || fail 'NSH installation completed, but nsh is not available in ~/.local/bin or ~/.nsh/bin.'
 
+if command -v rustup >/dev/null 2>&1; then
+    selected_toolchain=
+    for toolchain in $(rustup toolchain list | awk '{print $1}'); do
+        if RUSTUP_TOOLCHAIN="$toolchain" cargo metadata --manifest-path "$ROOT/apps/desktop/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1 \
+            && RUSTUP_TOOLCHAIN="$toolchain" cargo metadata --manifest-path "$ROOT/apps/mobile/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1; then
+            selected_toolchain=$toolchain
+        fi
+    done
+    [ -n "$selected_toolchain" ] || fail 'No installed Rust toolchain supports the project manifests. Install Rust 1.85 or newer with rustup.'
+    RUSTUP_TOOLCHAIN=$selected_toolchain
+    export RUSTUP_TOOLCHAIN
+    printf 'Using Rust toolchain %s for desktop and iOS builds.\n' "$RUSTUP_TOOLCHAIN"
+else
+    cargo metadata --manifest-path "$ROOT/apps/desktop/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1 \
+        || fail 'The active Cargo is too old for Rust 2024. Install Rust 1.85 or newer with rustup.'
+fi
+
 mkdir -p "$STATE_DIR"
 if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
     printf 'Reusing the relay already running at %s\n' "$RELAY_URL"

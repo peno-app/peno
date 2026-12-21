@@ -29,7 +29,7 @@ For a one-command desktop + iOS simulator setup, run this from the repo root:
 scripts/mobile-test
 ```
 
-If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon release and verifies it against the SHA-256 digest published in GitHub release metadata before installing it.
+If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon release and verifies it against the SHA-256 digest published in GitHub release metadata before installing it. It also selects the newest installed Rust toolchain that supports the desktop and mobile Rust 2024 manifests.
 
 It builds and starts the local relay, then launches the desktop app and the mobile app in a
 booted iPhone simulator. The terminal prints the relay address (`ws://127.0.0.1:8080/v1/ws`);
