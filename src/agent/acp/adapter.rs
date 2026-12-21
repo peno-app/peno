@@ -43,6 +43,10 @@ pub struct AcpAdapter {
     loading_history: bool,
     started_text: HashSet<String>,
     started_thinking: HashSet<String>,
+    /// Incremented whenever a tool call or a new turn separates assistant text
+    /// blocks, so a provider reusing (or omitting) `messageId` cannot merge a
+    /// final reply into the preamble that appeared before the tools.
+    block_epoch: u64,
 }
 
 impl AcpAdapter {
@@ -52,6 +56,7 @@ impl AcpAdapter {
             loading_history: resume,
             started_text: HashSet::new(),
             started_thinking: HashSet::new(),
+            block_epoch: 0,
         }
     }
 
@@ -89,6 +94,7 @@ impl AcpAdapter {
                     return Vec::new();
                 }
                 let (name, input) = tool_name_and_input(update);
+                self.block_epoch = self.block_epoch.wrapping_add(1);
                 let mut events = vec![AgentEvent::ToolCall {
                     tool_use_id: tool_use_id.to_owned(),
                     name,
@@ -113,6 +119,7 @@ impl AcpAdapter {
                 };
                 let status = update.get("status").and_then(Value::as_str).unwrap_or("");
                 if status == "completed" || status == "failed" {
+                    self.block_epoch = self.block_epoch.wrapping_add(1);
                     vec![AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
                         content: content_text(update),
@@ -188,7 +195,7 @@ impl AcpAdapter {
             })
             .unwrap_or("default");
         let prefix = if assistant { "acp-text" } else { "acp-thought" };
-        let key = format!("{prefix}:{message_id}");
+        let key = format!("{prefix}:{message_id}:{}", self.block_epoch);
         let (started, start, delta) = if assistant {
             (
                 &mut self.started_text,
@@ -260,6 +267,7 @@ impl AcpAdapter {
             .get("toolCallId")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        self.block_epoch = self.block_epoch.wrapping_add(1);
         vec![AgentEvent::PermissionRequest {
             request_id,
             raw_id: Some(raw_id),
@@ -325,6 +333,7 @@ impl AcpAdapter {
             if id.starts_with(protocol::PROMPT_ID_PREFIX) {
                 self.started_text.clear();
                 self.started_thinking.clear();
+                self.block_epoch = self.block_epoch.wrapping_add(1);
                 return vec![AgentEvent::TurnFinished(TurnFinished {
                     subtype: "error".to_owned(),
                     is_error: true,
@@ -387,6 +396,7 @@ impl AcpAdapter {
         if id.starts_with(protocol::PROMPT_ID_PREFIX) {
             self.started_text.clear();
             self.started_thinking.clear();
+            self.block_epoch = self.block_epoch.wrapping_add(1);
             let stop_reason = result
                 .get("stopReason")
                 .and_then(Value::as_str)
@@ -906,6 +916,34 @@ mod tests {
         assert_eq!(calls[0].0, "Bash");
         assert_eq!(calls[0].1, serde_json::json!({"command":"echo hi","description":"Echo hi"}));
         assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolResult { content, .. } if content.contains("Stdout: hi"))), "{events:#?}");
+    }
+
+    #[test]
+    fn splits_assistant_text_around_tool_calls() {
+        use crate::agent::reducer::{Item, replay};
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"before"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"Bash","kind":"execute","rawInput":{"command":"ls"},"_meta":{"qoder":{"toolName":"Bash"}}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"after"}}}}"#,
+            ],
+        );
+        let starts: Vec<&String> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::TextStart { key } => Some(key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 2, "{events:#?}");
+        assert_ne!(starts[0], starts[1], "text blocks must not share a key");
+        let (_, items) = replay(events);
+        assert!(matches!(&items[0], Item::Assistant { text, .. } if text == "before"), "{items:#?}");
+        assert!(matches!(&items[1], Item::Tool { .. }), "{items:#?}");
+        assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "after"), "{items:#?}");
     }
 
     #[test]
