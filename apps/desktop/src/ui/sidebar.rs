@@ -1003,6 +1003,16 @@ fn session_row(
     let menu_open = signal(false);
     let renaming = signal(false);
     let rename_draft = signal(String::new());
+    let rename_request = store.session_rename_request_signal();
+    effect(move || {
+        if rename_request.get() == Some(entry.id) {
+            store.clear_session_rename_request();
+            if !renaming.get_untracked() {
+                rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
+                renaming.set(true);
+            }
+        }
+    });
     let spinning = computed(move || {
         !model.attention.get()
             && matches!(model.meta.get().status, SessionStatus::Running)

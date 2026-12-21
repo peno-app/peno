@@ -40,6 +40,13 @@ fn fake_codebuddy() -> PathBuf {
 }
 
 fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
+    start_app_with_os(tag, None)
+}
+
+fn start_app_with_os(
+    tag: &str,
+    os: Option<nsh_core::platform::Os>,
+) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
@@ -67,6 +74,9 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         width: px(1180.0),
         height: px(780.0),
     };
+    if let Some(os) = os {
+        config.environment.os = os;
+    }
     let mut app = Headless::start(config).expect("start headless app");
     app.on_pick_paths(vec![project.clone()]).unwrap();
     (app, project, log)
@@ -694,6 +704,32 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         "resume turn/start model and effort: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+// --- Application menu shortcuts --------------------------------------------
+
+#[test]
+fn system_menu_shortcuts_open_settings_and_create_sessions() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("menu-shortcuts", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Settings… in the application menu (Cmd+, on macOS) opens the standalone
+    // Settings window on General.
+    app.press_key("cmd+,").unwrap();
+    app.wait_for("id:settings-nav-general").unwrap();
+    app.wait_for("General").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings-nav-general", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // New Session (Cmd+N) appends and selects another session.
+    app.press_key("cmd+n").unwrap();
+    app.wait_for("id:session-more-2").unwrap();
 }
 
 // --- Settings: agent detection and enable/disable ---------------------------

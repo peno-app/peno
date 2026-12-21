@@ -37,6 +37,8 @@ and `NSH_CODEBUDDY_BIN` override the executable paths.
   regenerate title, delete, resume from provider history.
 - **Settings** — detect and enable/disable local agent CLIs, choose the default agent, theme and
   language.
+- **System menu (macOS)** — Settings (⌘,), New Session (⌘N), Open Folder (⌘O), session and
+  workspace actions, and theme/language choices with live check marks.
 
 ## Layout
 

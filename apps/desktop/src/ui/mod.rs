@@ -2,6 +2,7 @@
 
 mod chat;
 mod composer;
+mod menu;
 mod settings;
 mod sidebar;
 mod workspace_settings;
@@ -18,6 +19,7 @@ use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
+    menu::install(store);
     current_window().on_focus_change(move |focused| store.on_window_focus(focused));
 
     view()

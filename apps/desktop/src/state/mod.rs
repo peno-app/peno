@@ -21,6 +21,7 @@ use std::time::Instant;
 use nsh_core::element::desktop::window_state;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::notifications::Notification;
+use nsh_core::{DialogButton, DialogButtonStyle};
 use nsh_core::prelude::*;
 use serde_json::Value;
 
@@ -464,6 +465,10 @@ pub(crate) struct StoreInner {
     pub agents: Signal<Vec<AgentStatus>>,
     /// Whether the settings panel is shown instead of the workspace.
     pub settings_open: Signal<bool>,
+    /// Tab selected in the Settings window.
+    pub settings_tab: Signal<SettingsTab>,
+    /// One-shot request from the menu to start renaming a session inline.
+    pub session_rename_request: Signal<Option<SessionId>>,
     /// Workspace id whose standalone settings window is open.
     pub workspace_settings: Signal<Option<WorkspaceId>>,
     /// Image shown in the full-window viewer, if any.
@@ -497,6 +502,14 @@ pub struct Store {
     /// Dynamically created signals (new workspaces, sessions, items) are owned by the
     /// root component's owner, not by short-lived event-handler or task owners.
     owner: Owner,
+}
+
+/// Tab selected in the standalone Settings window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    Agents,
 }
 
 /// Appearance preference chosen in Settings.
@@ -591,6 +604,8 @@ impl Store {
                 file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
+                settings_tab: signal(SettingsTab::General),
+                session_rename_request: signal(None),
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
@@ -629,6 +644,8 @@ impl Store {
                 file_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
+                settings_tab: signal(SettingsTab::General),
+                session_rename_request: signal(None),
                 workspace_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(None),
@@ -1055,19 +1072,66 @@ impl Store {
         self.save_state();
     }
 
+    pub fn settings_tab_signal(&self) -> Signal<SettingsTab> {
+        self.inner.with(|i| i.settings_tab)
+    }
+
+    /// Select a tab in the Settings window.
+    pub fn set_settings_tab(&self, tab: SettingsTab) {
+        self.settings_tab_signal().set(tab);
+    }
+
     pub fn open_settings(&self) {
+        self.set_settings_tab(SettingsTab::General);
+        self.settings_open_signal().set(true);
+    }
+
+    /// Open the Settings window on `tab`.
+    pub fn open_settings_at(&self, tab: SettingsTab) {
+        self.set_settings_tab(tab);
         self.settings_open_signal().set(true);
     }
 
     pub fn close_settings(&self) {
         self.settings_open_signal().set(false);
+        // Reopening from the sidebar starts on General, as before the tab
+        // moved into Store state; the menu selects its tab explicitly.
+        self.settings_tab_signal().set(SettingsTab::General);
+    }
+
+    /// Reactive one-shot request to start renaming a session inline.
+    pub fn session_rename_request_signal(&self) -> Signal<Option<SessionId>> {
+        self.inner.with(|i| i.session_rename_request)
+    }
+
+    /// Ask the sidebar to start renaming the active session inline.
+    pub fn request_rename_active_session(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        if workspace.collapsed.get_untracked() {
+            self.set_workspace_collapsed(workspace.id, false);
+        }
+        self.session_rename_request_signal().set(Some(session.id));
+    }
+
+    /// Clear a pending inline-rename request once the row handled it.
+    pub fn clear_session_rename_request(&self) {
+        self.session_rename_request_signal().set(None);
     }
 
     pub fn toggle_settings(&self) {
         let open = self
             .settings_open_signal()
             .with_untracked(|open| *open);
-        self.settings_open_signal().set(!open);
+        if open {
+            self.close_settings();
+        } else {
+            self.open_settings();
+        }
     }
 
     /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
@@ -1808,6 +1872,49 @@ impl Store {
         self.delete_session_in(workspace, id);
     }
 
+    /// Ask for confirmation with the system alert, then delete the active session.
+    pub fn confirm_delete_active_session(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        let session_id = session.id;
+        let title = session
+            .meta
+            .with_untracked(|meta| meta.title.clone());
+        let store = *self;
+        spawn(async move {
+            let answer = nsh_core::element::dialog(AlertDialogRequest {
+                id: 0,
+                title: Some(tr("Delete session?", "删除会话？")),
+                message: Some(if crate::i18n::chinese() {
+                    format!("“{title}”将被永久删除，此操作无法撤销。")
+                } else {
+                    format!("“{title}” will be permanently deleted. This cannot be undone.")
+                }),
+                buttons: vec![
+                    DialogButton {
+                        text: tr("Cancel", "取消"),
+                        style: DialogButtonStyle::Cancel,
+                    },
+                    DialogButton {
+                        text: tr("Delete", "删除"),
+                        style: DialogButtonStyle::Destructive,
+                    },
+                ],
+                cancelable: true,
+                sheet: false,
+                input: None,
+            })
+            .await;
+            if answer.index == 1 {
+                store.delete_session_in(workspace, session_id);
+            }
+        });
+    }
+
     // --- Workspace icons --------------------------------------------------
 
     pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
@@ -2093,6 +2200,14 @@ impl Store {
         }
         workspace.collapsed.set(collapsed);
         self.save_state();
+    }
+
+    /// Whether any workspace currently shows its session list (tracked for menus).
+    pub fn any_workspace_expanded(&self) -> bool {
+        self.workspaces_signal()
+            .get()
+            .iter()
+            .any(|workspace| !workspace.collapsed.get())
     }
 
     /// Collapse or expand every workspace's session list; persisted in `state.json`.
