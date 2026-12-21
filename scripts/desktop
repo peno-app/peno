@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run a command inside apps/desktop.
+# Usage: scripts/desktop nsh run
+#        scripts/desktop cargo test
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root/apps/desktop"
+exec "$@"

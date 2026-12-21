@@ -6,18 +6,20 @@ workspaces, with streaming Markdown, tool-call cards, approvals, attachments and
 
 ## Run and test
 
+Run these from `apps/desktop/` (or use the `scripts/desktop` wrapper from the repo root):
+
 ```sh
-nsh run                      # launch the desktop app (AppKit window on macOS)
-cargo test                   # unit tests + tests/e2e.rs against fake CLIs
-nsh test                     # same as above plus the App.test.tsx TSX smoke test
-nsh check                    # cargo check + TypeScript type check
-nsh package --target macos   # package the app
+scripts/desktop nsh run                      # launch the desktop app (AppKit window on macOS)
+scripts/desktop cargo test                   # unit tests + tests/e2e.rs against fake CLIs
+scripts/desktop nsh test                     # same as above plus the App.test.tsx TSX smoke test
+scripts/desktop nsh check                    # cargo check + TypeScript type check
+scripts/desktop nsh package --target macos   # package the app
 ```
 
 At least one supported CLI must be installed and signed in: `claude` (Claude Code), `pi`,
 `codex`, `qodercli` or `codebuddy`. Tests never invoke the real CLIs: they use the fake CLIs in
-`tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`, `NSH_QODER_BIN` and
-`NSH_CODEBUDDY_BIN` override the executable paths.
+`apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`, `NSH_QODER_BIN`
+and `NSH_CODEBUDDY_BIN` override the executable paths.
 
 ## Features
 
@@ -39,12 +41,17 @@ At least one supported CLI must be installed and signed in: `claude` (Claude Cod
 ## Layout
 
 ```
-src/lib.rs                 Root component App (window, Store context)
-src/agent/                 Provider-neutral AgentEvent/Provider trait, reducer, process runtime;
+apps/desktop/src/lib.rs    Root component App (window, Store context)
+apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, process runtime;
                            per-provider modules (claude, pi, codex, qoder, codebuddy) + shared acp/
-src/state/                 Store: workspaces, sessions, timeline items, approvals, drafts, persistence
-src/ui/                    Title bar, sidebar, chat timeline, composer, approval bar, settings
-tests/e2e.rs               End-to-end flow using fake CLIs (tests/fixtures/)
+apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
+apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
+apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
+daemon/                    Planned Rust local daemon (see docs/architecture.md)
+relay/                     Planned Go relay server (see docs/architecture.md)
+protocol/                  Protocol spec (frames.md) and planned Rust/TS types + fixtures
+tests/                     Cross-process integration tests (placeholder)
+scripts/desktop            Run a command inside apps/desktop
 docs/architecture.md       Target architecture: Rust daemon, Go relay, protocol, mobile
 docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
 ```
