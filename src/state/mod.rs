@@ -1069,7 +1069,11 @@ impl Store {
                 cost_usd: None,
                 context_tokens: None,
                 context_window: None,
-                updated_at,
+                updated_at: if updated_at == 0 {
+                    now_unix_millis()
+                } else {
+                    updated_at
+                },
             }),
             items: signal(Vec::new()),
             permission: signal(None),

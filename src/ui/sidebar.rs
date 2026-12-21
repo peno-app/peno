@@ -524,7 +524,7 @@ fn workspace_block(
                         .items_center()
                         .gap(px(2.0))
                         .px(px(4.0))
-                        .rounded(px(10.0))
+                        .rounded(px(12.0))
                         .border_curve(BorderCurve::Continuous)
                         .bg(move || {
                             if is_active() {
@@ -555,9 +555,9 @@ fn workspace_block(
                                 .min_w(px(0.0))
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
-                                .px(px(8.0))
-                                .py(px(7.0))
+                                .gap(px(9.0))
+                                .px(px(10.0))
+                                .py(px(11.0))
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.7))
                                 .on_press(move || {
@@ -578,25 +578,25 @@ fn workspace_block(
                                         })
                                         .child(dynamic(move || match workspace.icon.get() {
                                             WorkspaceIcon::BuiltIn(id) => {
-                                                icon_sized(builtin_icon_info(&id).2, 17.0)
+                                                icon_sized(builtin_icon_info(&id).2, 18.0)
                                                     .into_element()
                                             }
                                             WorkspaceIcon::Image(path) => view()
-                                                .w(px(17.0))
-                                                .h(px(17.0))
+                                                .w(px(18.0))
+                                                .h(px(18.0))
                                                 .rounded(px(5.0))
                                                 .overflow_hidden()
-                                                .child(image(path).w(px(17.0)).h(px(17.0)))
+                                                .child(image(path).w(px(18.0)).h(px(18.0)))
                                                 .into_element(),
                                             WorkspaceIcon::None => {
-                                                icon_sized(FOLDER_ICON, 17.0).into_element()
+                                                icon_sized(FOLDER_ICON, 18.0).into_element()
                                             }
                                         })),
                                 )
                                 .child(
                                     text(name)
                                         .flex_1()
-                                        .text_size(px(13.5))
+                                        .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             if is_active() {
@@ -688,9 +688,9 @@ fn workspace_block(
                                     ..AccessibilityState::default()
                                 })
                                 .element_ref(&more_ref)
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded(px(7.0))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded(px(8.0))
                                 .items_center()
                                 .justify_center()
                                 .opacity(0.0)
@@ -726,9 +726,9 @@ fn workspace_block(
                                 .label(move || {
                                     format!("{} {}", tr("New session in", "在此项目中新建会话："), name())
                                 })
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded(px(7.0))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded(px(8.0))
                                 .items_center()
                                 .justify_center()
                                 .opacity(0.0)
@@ -774,12 +774,11 @@ fn workspace_block(
             move || !collapsed.get(),
             move || {
                 view()
-                    .w_full()
-                    .pl(px(24.0))
-                    .pr(px(8.0))
+                    .pl(px(22.0))
                     .pb(px(8.0))
                     .pt(px(2.0))
-                    .ml(px(12.0))
+                    .ml(px(14.0))
+                    .mr(px(10.0))
                     .border_l_1()
                     .border_l_color(move || theme().sidebar_border.opacity(0.6))
                     .child(each(
@@ -1379,7 +1378,8 @@ fn session_row(
         .h(px(36.0))
         .my(px(2.0))
         .px(px(10.0))
-        .rounded(px(9.0))
+        .rounded(px(12.0))
+        .border_curve(BorderCurve::Continuous)
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(move || {
@@ -1474,7 +1474,7 @@ fn session_row(
                 .child(
                     text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
                         .flex_none()
-                        .text_size(px(9.5))
+                        .text_size(px(10.5))
                         .text_color(move || theme().muted_foreground),
                 )
                 .child(
@@ -1549,18 +1549,40 @@ fn format_relative_time(timestamp_ms: u64) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);
+    let chinese = crate::i18n::chinese();
     if now <= timestamp_ms {
-        return tr("now", "刚刚").to_string();
+        return tr("just now", "刚刚").to_string();
     }
     let seconds = (now - timestamp_ms) / 1000;
     if seconds < 60 {
-        tr("now", "刚刚").to_string()
+        tr("just now", "刚刚").to_string()
     } else if seconds < 3600 {
-        format!("{}m", seconds / 60)
+        let minutes = seconds / 60;
+        if chinese {
+            format!("{minutes} 分钟前")
+        } else if minutes == 1 {
+            "1 min ago".to_string()
+        } else {
+            format!("{minutes} mins ago")
+        }
     } else if seconds < 86_400 {
-        format!("{}h", seconds / 3600)
+        let hours = seconds / 3600;
+        if chinese {
+            format!("{hours} 小时前")
+        } else if hours == 1 {
+            "1 hour ago".to_string()
+        } else {
+            format!("{hours} hours ago")
+        }
     } else {
-        format!("{}d", seconds / 86_400)
+        let days = seconds / 86_400;
+        if chinese {
+            format!("{days} 天前")
+        } else if days == 1 {
+            "1 day ago".to_string()
+        } else {
+            format!("{days} days ago")
+        }
     }
 }
 
