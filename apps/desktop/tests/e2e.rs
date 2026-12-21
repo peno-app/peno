@@ -1801,6 +1801,118 @@ fn restored_history_loads_in_background() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-switch-scroll-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let codex_home = data_dir.join("codex-home");
+    let rollout_dir = codex_home.join("sessions/2026/01/01");
+    std::fs::create_dir_all(&rollout_dir).unwrap();
+    let cwd = project.to_string_lossy().to_string();
+    let sessions = [
+        ("11111111-2222-4333-8444-555555555551", "alpha", "Alpha"),
+        ("11111111-2222-4333-8444-555555555552", "beta", "Beta"),
+    ];
+    for (id, prefix, _title) in sessions {
+        let mut lines = vec![format!(
+            r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":{}}}}}"#,
+            serde_json::to_string(&cwd).unwrap()
+        )];
+        for i in 0..40 {
+            lines.push(format!(
+                r#"{{"type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{prefix} question {i}"}}]}}}}"#
+            ));
+            lines.push(format!(
+                r#"{{"type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{prefix} answer {i}"}}]}}}}"#
+            ));
+        }
+        std::fs::write(
+            rollout_dir.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl")),
+            lines.join("\n"),
+        )
+        .unwrap();
+    }
+    let state = serde_json::json!({
+        "workspaces": [{
+            "path": project.to_string_lossy(),
+            "sessions": [
+                {"provider": "codex", "id": sessions[0].0, "title": sessions[0].2},
+                {"provider": "codex", "id": sessions[1].0, "title": sessions[1].2},
+            ],
+        }],
+        "active_workspace": 0,
+    });
+    std::fs::write(
+        data_dir.join("state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::set_var("CODEX_HOME", &codex_home);
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    let animated_scroll = |app: &Headless| {
+        app.screen().commands().iter().any(|(_, command)| {
+            matches!(
+                command,
+                nsh_core::Command::ScrollTo {
+                    animated: true,
+                    ..
+                }
+            )
+        })
+    };
+
+    app.wait_for("alpha answer 39").unwrap();
+    app.clear_commands();
+    app.press("Beta").unwrap();
+    app.wait_for("beta answer 39").unwrap();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    assert!(
+        !animated_scroll(&app),
+        "switching to another session animated its scroll: {:?}",
+        app.screen().commands()
+    );
+
+    app.clear_commands();
+    app.press("Alpha").unwrap();
+    app.wait_for("alpha answer 39").unwrap();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    assert!(
+        !animated_scroll(&app),
+        "switching back animated the scroll: {:?}",
+        app.screen().commands()
+    );
+
+    unsafe {
+        std::env::remove_var("CODEX_HOME");
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 // --- Qoder provider (ACP) ---------------------------------------------------
 
 const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";

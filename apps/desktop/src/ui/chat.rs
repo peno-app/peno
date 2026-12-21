@@ -38,6 +38,10 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     let workspace = store.session_cwd(session.id).unwrap_or_default();
     let scroll_ref = element_ref();
     let at_end = signal(true);
+    // Arm big-step follow animations only after the first content is laid
+    // out, so opening a session jumps to the latest message instead of
+    // animating the transcript filling in.
+    let follow_animated = signal(false);
     let pending = computed(move || {
         session.meta.with(|meta| meta.status) == SessionStatus::Running
             && !session.active_output.get()
@@ -89,8 +93,13 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
             .estimated_item_size(px(56.0))
             .initial_scroll_at_end()
             .follow_end(px(FOLLOW_THRESHOLD))
-            .follow_end_animated(true)
+            .follow_end_animated(follow_animated)
             .element_ref(&scroll_ref)
+            .on_content_size_change(move |_: &Size<Points>| {
+                if !follow_animated.get_untracked() && items.with_untracked(Vec::len) > 0 {
+                    follow_animated.set(true);
+                }
+            })
             .on_scroll(move |event: &ScrollEvent| {
                 let distance =
                     event.content_size.height.0 - (event.offset.y.0 + event.size.height.0);
