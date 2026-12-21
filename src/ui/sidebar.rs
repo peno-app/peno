@@ -811,13 +811,9 @@ fn workspace_menu(
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.30))
-                .glass_effect(nsh_core::GlassEffect::Regular)
-                .backdrop_blur(px(24.0))
-                .backdrop_saturate(1.4)
-                .glass_tint_color(move || Some(theme().background.opacity(0.58)))
-                .bg(AdaptiveColor::TRANSPARENT)
-                .shadow_sm()
+                .border_color(move || theme().border.opacity(0.45))
+                .bg(move || theme().card)
+                .shadow_md()
                 .flex_col()
                 .gap(px(2.0))
                 .child(workspace_menu_item(
@@ -891,7 +887,7 @@ fn workspace_menu_item(
         .px(px(10.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
@@ -899,7 +895,7 @@ fn workspace_menu_item(
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))
-                .text_color(move || theme().sidebar_foreground)
+                .text_color(move || theme().foreground)
                 .truncate(),
         )
 }
@@ -1707,13 +1703,9 @@ fn session_menu(
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || theme().border.opacity(0.30))
-                .glass_effect(nsh_core::GlassEffect::Regular)
-                .backdrop_blur(px(24.0))
-                .backdrop_saturate(1.4)
-                .glass_tint_color(move || Some(theme().background.opacity(0.58)))
-                .bg(AdaptiveColor::TRANSPARENT)
-                .shadow_sm()
+                .border_color(move || theme().border.opacity(0.45))
+                .bg(move || theme().card)
+                .shadow_md()
                 .flex_col()
                 .gap(px(2.0))
                 .child(session_menu_item(
@@ -1774,7 +1766,7 @@ fn session_menu_item(
         .px(px(10.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
@@ -1786,7 +1778,7 @@ fn session_menu_item(
                     if destructive {
                         theme().destructive
                     } else {
-                        theme().sidebar_foreground
+                        theme().foreground
                     }
                 })
                 .truncate(),
