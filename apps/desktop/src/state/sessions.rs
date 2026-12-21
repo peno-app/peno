@@ -1,5 +1,6 @@
 //! Session lifecycle: creating, selecting, loading history and deleting sessions.
 
+use super::titles::{items_title, session_title};
 use super::*;
 
 impl Store {
