@@ -850,6 +850,13 @@ impl Store {
         self.settings_open_signal().set(false);
     }
 
+    pub fn toggle_settings(&self) {
+        let open = self
+            .settings_open_signal()
+            .with_untracked(|open| *open);
+        self.settings_open_signal().set(!open);
+    }
+
     /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
     pub fn refresh_agents(&self) {
         let disabled = self.disabled_agent_names();

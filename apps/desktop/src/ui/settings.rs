@@ -60,38 +60,6 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                         .gap(px(12.0))
                         .window_drag(true)
                         .child(
-                            button()
-                                .test_id("settings-close")
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(tr("Done", "完成")))
-                                })
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .px(px(14.0))
-                                .h(px(34.0))
-                                .rounded_full()
-                                .border_curve(BorderCurve::Circular)
-                                .backdrop_blur(px(20.0))
-                                .backdrop_saturate(1.4)
-                                .glass_effect(GlassEffect::Regular.interactive())
-                                .glass_tint_color(move || Some(theme().foreground.opacity(0.06)))
-                                .bg(AdaptiveColor::TRANSPARENT)
-                                .active(|s| s.opacity(0.75))
-                                .cursor_pointer()
-                                .on_press(move || store.close_settings())
-                                .child(
-                                    text("✓")
-                                        .text_size(px(13.0))
-                                        .text_color(move || theme().muted_foreground),
-                                )
-                                .child(
-                                    text(move || tr("Done", "完成"))
-                                        .text_size(px(13.0))
-                                        .text_color(move || theme().foreground),
-                                ),
-                        )
-                        .child(
                             text(move || tr("Settings", "设置"))
                                 .role(AccessibilityRole::Header)
                                 .accessibility_level(1)

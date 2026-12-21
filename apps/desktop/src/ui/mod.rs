@@ -8,7 +8,7 @@ mod workspace_settings;
 
 use nsh_base::theme;
 use nsh_base::button;
-use nsh_core::desktop::WindowPosition;
+use nsh_core::desktop::{WindowAttributes, WindowPosition};
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use nsh_core::{GlassEffect, LiveRegion};
@@ -46,6 +46,11 @@ pub fn shell(store: Store) -> impl IntoElement {
                     height: px(620.0),
                 })
                 .title(move || tr("Settings", "设置"))
+                .attributes({
+                    let mut attributes = WindowAttributes::default();
+                    attributes.close_on_escape = Some(true);
+                    attributes
+                })
                 .open(move || store.settings_open_signal().get())
                 .on_open_change(move |event| {
                     if !event.open {

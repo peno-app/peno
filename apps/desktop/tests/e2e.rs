@@ -675,6 +675,11 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.wait_for("Detected").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Done" && *t != "完成"),
+        "settings changes apply immediately without a Done button: {:?}",
+        app.screen().texts()
+    );
     // Settings opens as its own window, so the main workspace stays on screen.
     assert!(
         app.screen().texts().iter().any(|t| *t == "New Session"),
@@ -695,8 +700,9 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
     app.wait_for("Disabled").unwrap();
-    app.press("id:settings-close").unwrap();
-    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
 
     app.press("id:agent-select").unwrap();
     app.wait_for("Codex").unwrap();
@@ -709,8 +715,9 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
-    app.press("id:settings-close").unwrap();
-    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-pi").unwrap();
     assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
@@ -817,8 +824,9 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:default-agent-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
-        app.press("id:settings-close").unwrap();
-        app.wait_for("Open Folder").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
 
         // The existing session keeps its agent; only new sessions use the default.
         assert!(
@@ -878,8 +886,9 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:appearance-dark").unwrap();
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();
-    app.press("id:settings-close").unwrap();
-    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-appearance", std::time::Duration::from_secs(2))
+        .unwrap();
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"theme\": \"dark\""), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -926,14 +935,18 @@ fn language_switching_and_auto_persist() {
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
         assert!(app.screen().texts().iter().any(|t| *t == "设置"));
-        app.press("id:settings-close").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
         app.wait_for("打开文件夹").unwrap();
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-en").unwrap();
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
-        app.press("id:settings-close").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
         app.wait_for("Open Folder").unwrap();
 
         app.press("id:settings-open").unwrap();
@@ -2229,7 +2242,9 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         app.press("id:setting-auto-title-summary").unwrap();
         let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
         assert!(state.contains("\"auto_title_summary\": true"), "{state}");
-        app.press("id:settings-close").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-general", std::time::Duration::from_secs(2))
+            .unwrap();
     }
     {
         let mut app = start();

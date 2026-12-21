@@ -203,7 +203,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .tooltip(tooltip().child(icon_tooltip(move || {
                                     tr("Settings", "设置")
                                 })))
-                                .on_press(move || store.open_settings())
+                                .on_press(move || store.toggle_settings())
                                 .child(
                                     view()
                                         .text_color(move || theme().muted_foreground)
