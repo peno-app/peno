@@ -181,7 +181,10 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     app.press("Allow Once").unwrap();
     app.wait_for("Created note.txt.").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
         "permission bar should be gone"
     );
 
@@ -284,7 +287,10 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
     assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
     assert!(state.contains("\"effort\": \"high\""), "{state}");
-    assert!(state.contains("\"permission_mode\": \"full-access\""), "{state}");
+    assert!(
+        state.contains("\"permission_mode\": \"full-access\""),
+        "{state}"
+    );
     assert!(state.contains("\"name\": \"Sonnet\""), "{state}");
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
@@ -295,7 +301,10 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Thinking: High ▾").unwrap();
         app.wait_for("Permissions: Full access ▾").unwrap();
         assert!(
-            !app.screen().texts().iter().any(|t| *t == "Session 11111111"),
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|t| *t == "Session 11111111"),
             "restored title should be the seeded one: {:?}",
             app.screen().texts()
         );
@@ -810,10 +819,15 @@ fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
     let (mut app, _, _) = start_app("mobile-test");
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
+    app.wait_for_gone("id:desktop-probe-start", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press("id:desktop-diagnostics").unwrap();
     app.clear("id:desktop-relay-url").unwrap();
-    app.type_text("id:desktop-relay-url", "http://localhost").unwrap();
+    app.type_text("id:desktop-relay-url", "http://localhost")
+        .unwrap();
     app.press("id:desktop-probe-start").unwrap();
-    app.wait_for("Use wss://host/v1/ws, or ws:// for local testing only.").unwrap();
+    app.wait_for("Use wss://host/v1/ws, or ws:// for local testing only.")
+        .unwrap();
     app.wait_for("id:desktop-probe-start").unwrap();
 }
 
@@ -822,23 +836,137 @@ fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
 #[ignore = "requires relayd on localhost:8080 and the mobile development app installed in the selected simulator"]
 fn mobile_test_with_ios_simulator() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let udid = std::env::var("NSH_TEST_SIMULATOR").expect("Set NSH_TEST_SIMULATOR to a booted simulator UDID");
+    let udid = std::env::var("NSH_TEST_SIMULATOR")
+        .expect("Set NSH_TEST_SIMULATOR to a booted simulator UDID");
     let (mut app, _, _) = start_app("mobile-ios");
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:desktop-diagnostics").unwrap();
     app.press("id:desktop-probe-start").unwrap();
     app.wait_for("id:desktop-probe-copy").unwrap();
     let screen = app.screen();
-    let ticket = screen.texts().into_iter().find(|s| s.starts_with("test1:")).expect("test invitation");
+    let ticket = screen
+        .texts()
+        .into_iter()
+        .find(|s| s.starts_with("test1:"))
+        .expect("test invitation");
     // Keep the single-use invitation off argv, the system clipboard and test logs.
     let launched = std::process::Command::new("xcrun")
-        .args(["simctl", "launch", "--terminate-running-process", &udid, "com.isaced.nativeagentmobile", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"])
+        .args([
+            "simctl",
+            "launch",
+            "--terminate-running-process",
+            &udid,
+            "com.example.nativeagentmobile",
+            "-AppleLanguages",
+            "(zh-Hans)",
+            "-AppleLocale",
+            "zh_CN",
+        ])
         .env("SIMCTL_CHILD_NSH_RELAY_TEST_INVITATION", ticket)
-        .status().unwrap();
+        .status()
+        .unwrap();
     assert!(launched.success());
     // Don't print a screen dump containing an unconsumed invitation on timeout.
-    assert!(app.wait_for_within("Phone round trip passed", std::time::Duration::from_secs(45)).is_ok());
+    assert!(
+        app.wait_for_within(
+            "Phone round trip passed",
+            std::time::Duration::from_secs(45)
+        )
+        .is_ok()
+    );
     assert!(!app.screen().texts().iter().any(|s| s.starts_with("test1:")));
+}
+
+#[test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
+    use nsh_app_native_agent_mobile::App as Phone;
+    use std::time::Duration;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut desktop, _, _) = start_app("mobile-sessions");
+    desktop.wait_for("Open Folder").unwrap();
+    desktop.press("Open Folder").unwrap();
+    desktop.wait_for("New Session").unwrap();
+    desktop
+        .type_text(input_selector(), "desktop question")
+        .unwrap();
+    desktop.submit(input_selector()).unwrap();
+    desktop.wait_for("Received: desktop question").unwrap();
+    desktop.press("id:settings-open").unwrap();
+    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:share-start").unwrap();
+    desktop.wait_for("id:share-copy").unwrap();
+    desktop.press("id:share-copy").unwrap();
+    let ticket = desktop
+        .screen()
+        .clipboard()
+        .expect("session invitation")
+        .to_owned();
+    assert!(ticket.starts_with("chat1:"));
+    let mut phone =
+        Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Phone>())).unwrap();
+    phone.wait_for("id:chat-invite").unwrap();
+    phone.set_clipboard(Some(ticket));
+    phone.press("id:chat-paste").unwrap();
+    phone.press("id:chat-connect").unwrap();
+    phone.wait_for("id:chat-confirm").unwrap();
+    desktop.wait_for("id:share-allow").unwrap();
+    let desktop_screen = desktop.screen();
+    let sas = desktop_screen
+        .texts()
+        .into_iter()
+        .find(|s| {
+            s.len() == 9
+                && s.as_bytes()[4] == b' '
+                && s.replace(' ', "").bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .unwrap();
+    assert!(phone.screen().texts().contains(&sas));
+    desktop.press("id:share-allow").unwrap();
+    phone.press("id:chat-confirm").unwrap();
+    phone.wait_for("id:chat-open-1").unwrap();
+    desktop.wait_for("id:share-disconnect").unwrap();
+    desktop.press("id:settings-open").unwrap();
+    desktop
+        .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))
+        .unwrap();
+    phone.press("id:chat-open-1").unwrap();
+    phone.wait_for("desktop question").unwrap();
+    phone.wait_for("Received: desktop question").unwrap();
+    // Follow-ups go to the same desktop session, with approvals resolved only on the Mac.
+    phone
+        .type_text("id:chat-input", "please write note.txt")
+        .unwrap();
+    phone.press("id:chat-send").unwrap();
+    desktop.wait_for("Approval required").unwrap();
+    phone.wait_for("Claude Code · Approve on desktop").unwrap();
+    desktop.press("Deny").unwrap();
+    phone.wait_for("Okay, cancelled the write.").unwrap();
+    desktop.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    desktop.press("id:permission-select").unwrap();
+    desktop.wait_for("Full access").unwrap();
+    desktop.press("id:permission-option-full-access").unwrap();
+    desktop.wait_for("Permissions: Full access ▾").unwrap();
+    phone
+        .wait_for_gone("id:chat-input", Duration::from_secs(3))
+        .unwrap();
+    phone.press("id:chat-back").unwrap();
+    phone.wait_for("id:chat-new").unwrap();
+    phone.press("id:chat-new").unwrap();
+    phone.wait_for("id:chat-input").unwrap();
+    phone.type_text("id:chat-input", "from the phone").unwrap();
+    phone.press("id:chat-send").unwrap();
+    phone.wait_for("Received: from the phone").unwrap();
+    desktop.wait_for("id:session-more-2").unwrap();
+    phone.press("id:chat-back").unwrap();
+    phone.wait_for("id:chat-open-2").unwrap();
+    phone.press("id:chat-open-2").unwrap();
+    phone.wait_for("from the phone").unwrap();
+    phone.wait_for("Received: from the phone").unwrap();
+    desktop.press("id:share-disconnect").unwrap();
+    phone.wait_for("id:chat-connect").unwrap();
+    assert!(!phone.screen().texts().contains(&"from the phone"));
 }
 
 #[test]
@@ -856,7 +984,10 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("Local Agents").unwrap();
     app.wait_for("Detected").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "Done" && *t != "完成"),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Done" && *t != "完成"),
         "settings changes apply immediately without a Done button: {:?}",
         app.screen().texts()
     );
@@ -875,7 +1006,12 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("codex-cli 0.174.0").unwrap();
     app.wait_for("fake-qoder 2.1.0").unwrap();
     app.wait_for("codebuddy 3.4.5").unwrap();
-    assert!(app.screen().texts().iter().any(|t| t.contains("Default Agent for New Sessions")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Default Agent for New Sessions"))
+    );
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
@@ -1088,7 +1224,10 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 
         // Existing sessions keep their model; new sessions use the default.
         assert!(
-            app.screen().texts().iter().any(|t| t.contains("Model: Default")),
+            app.screen()
+                .texts()
+                .iter()
+                .any(|t| t.contains("Model: Default")),
             "existing session should keep the provider default model: {:?}",
             app.screen().texts()
         );
@@ -1108,7 +1247,8 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
             "Claude models should not appear for Pi: {:?}",
             app.screen().texts()
         );
-        app.press("id:default-model-option-fake/fake-pi-two").unwrap();
+        app.press("id:default-model-option-fake/fake-pi-two")
+            .unwrap();
         app.wait_for("Fake Pi Two").unwrap();
         app.press("id:settings-open").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
@@ -1129,9 +1269,11 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
     assert!(state.contains("sonnet"), "{state}");
     let logged = std::fs::read_to_string(&pi_log).unwrap_or_default();
     assert!(
-        logged.lines().any(|line| line.contains("\"control\": \"set_model\"")
-            && line.contains("\"provider\": \"fake\"")
-            && line.contains("\"modelId\": \"fake-pi-two\"")),
+        logged
+            .lines()
+            .any(|line| line.contains("\"control\": \"set_model\"")
+                && line.contains("\"provider\": \"fake\"")
+                && line.contains("\"modelId\": \"fake-pi-two\"")),
         "new Pi session should apply the default model: {logged}"
     );
 
@@ -1149,10 +1291,8 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 #[test]
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-appearance-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-appearance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1189,8 +1329,11 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();
     app.press("id:settings-open").unwrap();
-    app.wait_for_gone("id:settings-nav-appearance", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:settings-nav-appearance",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"theme\": \"dark\""), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -1199,10 +1342,8 @@ fn appearance_setting_switches_and_persists() {
 #[test]
 fn language_switching_and_auto_persist() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-language-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-language-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1592,10 +1733,8 @@ fn workspace_icon_uploads_a_local_image() {
 #[test]
 fn restored_history_loads_in_background() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-history-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-history-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1875,7 +2014,6 @@ fn qoder_session_resumes_with_acp_session_load() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
-
 // --- CodeBuddy provider (ACP) ----------------------------------------------
 
 const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
@@ -1892,7 +2030,12 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
 
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
-    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: CodeBuddy")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: CodeBuddy"))
+    );
     app.wait_for("Permissions: Ask for approval ▾").unwrap();
 
     // Model catalog from ACP session/new (and out-of-order config_option_update).
@@ -1907,50 +2050,71 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake codebuddy.").unwrap();
     app.wait_for("Idle").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
     assert!(
-        first.contains("\"--acp\"") && first.contains("\"--permission-mode\"") && first.contains("\"default\""),
+        first.contains("\"--acp\"")
+            && first.contains("\"--permission-mode\"")
+            && first.contains("\"default\""),
         "codebuddy argv: {first}"
     );
-    assert!(logged.contains("\"session/set_model\"") && logged.contains("fake-cb-two"), "codebuddy set_model log: {logged}");
-    assert!(!logged.contains("replayed old reply"), "history replay must not reach the timeline");
+    assert!(
+        logged.contains("\"session/set_model\"") && logged.contains("fake-cb-two"),
+        "codebuddy set_model log: {logged}"
+    );
+    assert!(
+        !logged.contains("replayed old reply"),
+        "history replay must not reach the timeline"
+    );
 
     // Allow once with legacy CodeBuddy option kinds selects allow_once.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.wait_for("Write").unwrap();
     app.press("Allow Once").unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(after[before..].contains("\"permission_option\": \"allow_once\""), "legacy allow log: {after}");
+    assert!(
+        after[before..].contains("\"permission_option\": \"allow_once\""),
+        "legacy allow log: {after}"
+    );
 
     // Always-allow uses allow_session when offered.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Always Allow for Session").unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(after[before..].contains("\"permission_option\": \"allow_session\""), "legacy always log: {after}");
+    assert!(
+        after[before..].contains("\"permission_option\": \"allow_session\""),
+        "legacy always log: {after}"
+    );
 
     // Deny selects the reject option.
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-codebuddy").unwrap();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
     app.wait_for("Okay, cancelled the write.").unwrap();
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(logged.contains("\"permission_option\": \"deny\""), "legacy deny log: {logged}");
+    assert!(
+        logged.contains("\"permission_option\": \"deny\""),
+        "legacy deny log: {logged}"
+    );
 
     // Cancellation through ACP session/cancel.
     app.type_text(input_selector(), "slow hello").unwrap();
@@ -1960,19 +2124,31 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.wait_for("Stopped").unwrap();
     app.wait_for("Send").unwrap();
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(logged.contains("\"method\": \"session/cancel\""), "cancel log: {logged}");
+    assert!(
+        logged.contains("\"method\": \"session/cancel\""),
+        "cancel log: {logged}"
+    );
 }
 
 #[test]
 fn codebuddy_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-data-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-data-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-r1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-codebuddy-r2-{}.log", std::process::id()));
+    let log1 = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-r1-{}.log",
+        std::process::id()
+    ));
+    let log2 = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-r2-{}.log",
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {
@@ -2079,7 +2255,10 @@ fn composer_shows_git_branch_and_context_usage() {
         texts.iter().any(|t| *t == "feat/composer"),
         "branch chip: {texts:?}"
     );
-    assert!(texts.iter().any(|t| *t == "6%"), "context percent: {texts:?}");
+    assert!(
+        texts.iter().any(|t| *t == "6%"),
+        "context percent: {texts:?}"
+    );
 }
 
 #[test]
@@ -2101,7 +2280,9 @@ fn assistant_markdown_code_blocks_render_with_header() {
         "code block language label: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| t.contains("main") || t.contains("println")),
+        texts
+            .iter()
+            .any(|t| t.contains("main") || t.contains("println")),
         "highlighted code content: {texts:?}"
     );
     assert!(
@@ -2158,7 +2339,8 @@ fn composer_local_slash_commands_and_model_menu() {
     // `/context` answers locally.
     app.type_text(input_selector(), "/context").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("No context data yet — send a message first.").unwrap();
+    app.wait_for("No context data yet — send a message first.")
+        .unwrap();
 
     // `/model` opens the model menu instead of sending.
     app.type_text(input_selector(), "/model").unwrap();
@@ -2212,7 +2394,11 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
     {
         let mut app = start();
         app.wait_for("id:sidebar-resize-handle").unwrap();
-        assert!((width(&app) - 296.0).abs() < 1.0, "initial width {}", width(&app));
+        assert!(
+            (width(&app) - 296.0).abs() < 1.0,
+            "initial width {}",
+            width(&app)
+        );
 
         app.drag(
             "id:sidebar-resize-handle",
@@ -2220,7 +2406,11 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             DragOptions::default(),
         )
         .unwrap();
-        assert!((width(&app) - 376.0).abs() < 2.0, "widened width {}", width(&app));
+        assert!(
+            (width(&app) - 376.0).abs() < 2.0,
+            "widened width {}",
+            width(&app)
+        );
 
         app.drag(
             "id:sidebar-resize-handle",
@@ -2228,7 +2418,11 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             DragOptions::default(),
         )
         .unwrap();
-        assert!((width(&app) - 220.0).abs() < 1.0, "min width {}", width(&app));
+        assert!(
+            (width(&app) - 220.0).abs() < 1.0,
+            "min width {}",
+            width(&app)
+        );
 
         app.drag(
             "id:sidebar-resize-handle",
@@ -2236,7 +2430,11 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             DragOptions::default(),
         )
         .unwrap();
-        assert!((width(&app) - 520.0).abs() < 1.0, "max width {}", width(&app));
+        assert!(
+            (width(&app) - 520.0).abs() < 1.0,
+            "max width {}",
+            width(&app)
+        );
 
         app.drag(
             "id:sidebar-resize-handle",
@@ -2244,17 +2442,27 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             DragOptions::default(),
         )
         .unwrap();
-        assert!((width(&app) - 376.0).abs() < 2.0, "final width {}", width(&app));
+        assert!(
+            (width(&app) - 376.0).abs() < 2.0,
+            "final width {}",
+            width(&app)
+        );
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
-    let saved = parsed["sidebar_width"].as_f64().expect("sidebar_width saved");
+    let saved = parsed["sidebar_width"]
+        .as_f64()
+        .expect("sidebar_width saved");
     assert!((saved - 376.0).abs() < 2.0, "saved width {saved}: {state}");
 
     {
         let mut app = start();
         app.wait_for("id:sidebar-resize-handle").unwrap();
-        assert!((width(&app) - 376.0).abs() < 2.0, "restored width {}", width(&app));
+        assert!(
+            (width(&app) - 376.0).abs() < 2.0,
+            "restored width {}",
+            width(&app)
+        );
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -2373,7 +2581,8 @@ fn composer_attachments_send_paths_and_images() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    app.on_pick_paths(vec![notes.clone(), image.clone()]).unwrap();
+    app.on_pick_paths(vec![notes.clone(), image.clone()])
+        .unwrap();
     app.press("id:composer-attach").unwrap();
     app.wait_for("notes.txt").unwrap();
     app.wait_for("shot.png").unwrap();
@@ -2383,7 +2592,10 @@ fn composer_attachments_send_paths_and_images() {
     app.wait_for("Received: check these").unwrap();
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(logged.contains("@notes.txt"), "file path attached: {logged}");
+    assert!(
+        logged.contains("@notes.txt"),
+        "file path attached: {logged}"
+    );
     assert!(
         logged.contains("\"type\": \"image\"") && logged.contains("\"media_type\": \"image/png\""),
         "image content block sent: {logged}"
@@ -2424,7 +2636,8 @@ fn images_open_in_full_window_viewer() {
         .unwrap();
 
     // The sent user bubble keeps a clickable thumbnail.
-    app.type_text(input_selector(), "please show a screenshot").unwrap();
+    app.type_text(input_selector(), "please show a screenshot")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Here is the screenshot.").unwrap();
     app.wait_for("label:View image shot.png").unwrap();
@@ -2451,7 +2664,8 @@ fn images_open_in_full_window_viewer() {
 
     // A workspace-relative Markdown image resolves against the session cwd
     // and opens in the same viewer when pressed.
-    app.type_text(input_selector(), "please draw a diagram").unwrap();
+    app.type_text(input_selector(), "please draw a diagram")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Here is the diagram:").unwrap();
     app.wait_for("id:markdown-image").unwrap();
@@ -2527,11 +2741,15 @@ fn workspace_more_menu_renames_and_collapses() {
     app.press("Rename").unwrap();
     app.wait_for("Save").unwrap();
     app.clear("id:workspace-rename-input").unwrap();
-    app.type_text("id:workspace-rename-input", "Demo Project").unwrap();
+    app.type_text("id:workspace-rename-input", "Demo Project")
+        .unwrap();
     app.press("Save").unwrap();
     app.wait_for("Demo Project").unwrap();
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"name\": \"Demo Project\""), "name saved: {state}");
+    assert!(
+        state.contains("\"name\": \"Demo Project\""),
+        "name saved: {state}"
+    );
 
     // The workspace row toggles its session list inline.
     app.press("id:workspace-toggle-0").unwrap();
@@ -2600,10 +2818,8 @@ fn sidebar_search_collapse_all_and_session_menu() {
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-title-regen-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-title-regen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -2690,8 +2906,18 @@ fn manual_regenerate_title_uses_provider_and_persists() {
 fn manual_regenerate_title_works_for_every_provider() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let cases = [
-        ("pi", "Hello, I'm fake pi.", "Idle · $0.001", "Refined fake pi title"),
-        ("codex", "Hello, I'm fake codex.", "Idle", "Refined fake codex title"),
+        (
+            "pi",
+            "Hello, I'm fake pi.",
+            "Idle · $0.001",
+            "Refined fake pi title",
+        ),
+        (
+            "codex",
+            "Hello, I'm fake codex.",
+            "Idle",
+            "Refined fake codex title",
+        ),
         (
             "qoder",
             "Hello, I'm fake qoder.",
@@ -2727,10 +2953,8 @@ fn manual_regenerate_title_works_for_every_provider() {
 #[test]
 fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-title-auto-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-title-auto-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -2784,7 +3008,11 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         assert!(state.contains("\"title\": \"Hello\""), "{state}");
         assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
         assert!(state.contains("\"auto_title_summary\": false"), "{state}");
-        assert_eq!(title_calls(), 0, "automatic refinement must stay off by default");
+        assert_eq!(
+            title_calls(),
+            0,
+            "automatic refinement must stay off by default"
+        );
 
         app.press("id:settings-open").unwrap();
         app.wait_for("Refine session titles with AI").unwrap();
@@ -2900,11 +3128,15 @@ fn session_rename_from_menu_persists() {
         app.wait_for("Rename session").unwrap();
         app.press("Rename session").unwrap();
         app.clear("id:session-rename-input-1").unwrap();
-        app.type_text("id:session-rename-input-1", "My Chat").unwrap();
+        app.type_text("id:session-rename-input-1", "My Chat")
+            .unwrap();
         app.press("id:session-rename-save-1").unwrap();
         app.wait_for("My Chat").unwrap();
         let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-        assert!(state.contains("\"title\": \"My Chat\""), "title saved: {state}");
+        assert!(
+            state.contains("\"title\": \"My Chat\""),
+            "title saved: {state}"
+        );
         assert!(
             state.contains("\"title_source\": \"user\""),
             "user title source saved: {state}"

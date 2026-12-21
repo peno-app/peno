@@ -20,6 +20,7 @@ use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
     menu::install(store);
+    let share = settings::Share::new();
     current_window().on_focus_change(move |focused| store.on_window_focus(focused));
 
     view()
@@ -59,7 +60,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                         store.close_settings();
                     }
                 })
-                .content(move || settings::settings_panel(store)),
+                .content(move || settings::settings_panel(store, share)),
         )
         .child(
             nsh_core::element::desktop::window()
@@ -87,6 +88,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                     view().into_element()
                 }),
         )
+        .child(share.indicator())
         .child(image_viewer(store))
 }
 

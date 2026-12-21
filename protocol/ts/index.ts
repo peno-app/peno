@@ -63,3 +63,36 @@ export type RelayResponse = Envelope & (
   | { type: "error"; error: ErrorCode; pairing_id?: string }
   | Forwarded
 );
+
+// Session v1 application frames, never part of the relay envelope.
+export const MAX_PROMPT_BYTES = 16 * 1024;
+export const MAX_FRAME_BYTES = 60 * 1024;
+
+export type Query = { id: number; command: Command };
+
+export type Command =
+  | { type: "list" }
+  | { type: "open"; session: number }
+  | { type: "new" }
+  | { type: "send"; session: number; text: string };
+
+// A zero reply indicates an unsolicited change to the current view.
+export type Update = { reply: number; view: View };
+
+export type View =
+  | { type: "sessions"; workspace: string; agent: string | null; sessions: Session[]; truncated: boolean }
+  | { type: "conversation"; session: Session; messages: Message[]; truncated: boolean }
+  | { type: "error"; reason: Problem };
+
+export type Session = {
+  id: number;
+  title: string;
+  agent: string;
+  status: Status;
+  writable: boolean;
+};
+
+export type Status = "loading" | "idle" | "running" | "approval";
+export type Message = { id: number; role: MessageRole; text: string };
+export type MessageRole = "user" | "assistant" | "tool" | "notice";
+export type Problem = "missing" | "read_only" | "busy" | "invalid_prompt" | "no_agent";

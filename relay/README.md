@@ -4,7 +4,8 @@ Single-instance Go relay for the [v1 control protocol](../protocol/frames.md). A
 and mobile client each open an outbound WSS connection. The relay authenticates each socket,
 coordinates pairing and forwards opaque envelopes. It does **not** implement endpoint key
 verification, encryption, agent execution, message storage or replay. Use synthetic payloads
-until the daemon and phone implement QR pinning, SAS and E2EE. TLS alone is not E2EE.
+for diagnostics or the endpoints' confirmed, encrypted foreground session link for chats.
+TLS alone is not E2EE.
 
 ## Local integration
 

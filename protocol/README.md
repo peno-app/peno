@@ -3,8 +3,8 @@
 Shared contract for the daemon, relay and clients. `frames.md` is the human-readable spec and
 single source of truth; implementations live alongside the code that uses them.
 
-Relay control v1 is available for integration. Application frames and endpoint encryption are
-still pending.
+Relay control v1 and foreground session v1 are available for integration. Session commands and
+snapshots use a separate, mutually confirmed Noise link. Persistent pairing and daemon IPC are pending.
 
 ```
 frames.md     # envelope/control and application frame spec

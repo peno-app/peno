@@ -10,7 +10,9 @@ futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
 native-agent-protocol = { path = "../../protocol/rust" }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde = "1"
 serde_json = "1"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 url = "2"

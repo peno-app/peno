@@ -1,4 +1,5 @@
-//! One-shot relay diagnostics with a desktop peer or a local test host.
+//! Desktop sessions over a confirmed link, plus separate one-shot diagnostics.
+mod chat;
 mod i18n;
 use relay_probe as probe;
 
@@ -342,16 +343,26 @@ pub fn App() -> impl IntoElement {
         report,
         cancel: stored(None),
     };
+    let diagnostics = signal(false);
+    let chat = chat::Chat::new(model.address);
     // The opt-in integration test launches the simulator app with a one-use invitation.
     // Never accept a relay URL or a command from the environment.
     #[cfg(all(target_os = "ios", target_env = "sim"))]
     if app_info().is_some_and(|info| info.development)
         && let Ok(ticket) = std::env::var("NSH_RELAY_TEST_INVITATION")
     {
+        diagnostics.set(true);
         model.desktop.set(true);
         model.ticket.set(ticket);
         model.run();
     }
+    view().flex_1().bg(PAPER).pt_safe_area().pl_safe_area().pr_safe_area().pb_keyboard()
+        .child(when(move || !diagnostics.get(), move || chat.screen(diagnostics)))
+        .child(when(move || diagnostics.get(), move || diagnostic_screen(model, diagnostics)))
+}
+
+fn diagnostic_screen(model: Model, diagnostics: Signal<bool>) -> impl IntoElement {
+    let report = model.report;
     let content = view().w_full().max_w(px(540.0)).px(px(22.0)).pt(px(14.0)).pb_safe_area_plus(px(24.0)).gap(px(16.0))
         .child(view().gap(px(6.0))
             .child(text("NATIVE AGENT  /  NSH").font_family("monospace").font_weight(FontWeight::SEMIBOLD).letter_spacing(px(1.3)).text_size(px(12.0)).text_color(BLUE))
@@ -375,11 +386,9 @@ pub fn App() -> impl IntoElement {
                 .text_size(px(13.0)).line_height(px(19.0)).text_color(MUTED)));
     view()
         .flex_1()
-        .bg(PAPER)
-        .pt_safe_area()
-        .pl_safe_area()
-        .pr_safe_area()
-        .pb_keyboard()
+        .child(button().test_id("back-to-chat").h(px(44.)).px(px(22.)).justify_center().disabled(move || model.running())
+            .on_press(move || { model.ticket.set(String::new()); model.report.set(Report::default()); diagnostics.set(false); })
+            .child(text(move || tr("‹ Connect desktop", "‹ 连接桌面")).text_color(BLUE)))
         .child(
             scroll()
                 .flex_1()

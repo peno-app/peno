@@ -1,4 +1,79 @@
-use crate::probe::Failure;
+use crate::probe::{
+    Failure,
+    app::{Problem, Status},
+};
+
+pub fn invitation_error(ticket: &str) -> &'static str {
+    if ticket.trim().is_empty() {
+        tr(
+            "Paste a session invitation from your desktop first.",
+            "请先粘贴桌面端的会话邀请。",
+        )
+    } else if ticket.trim().starts_with("test1:") {
+        tr(
+            "This is a test invitation. On desktop, cancel the test and choose Create session invitation.",
+            "这是测试邀请。请在桌面取消测试，点击「生成会话邀请」，再复制会话邀请。",
+        )
+    } else {
+        tr(
+            "Paste the entire invitation starting with chat1:, not the relay address.",
+            "请粘贴以 chat1: 开头的完整会话邀请，而不是中继地址。",
+        )
+    }
+}
+
+pub fn link_error(error: Failure) -> &'static str {
+    match error {
+        Failure::Invitation => tr(
+            "Invitation expired, already used, or from another relay. Create a new session invitation.",
+            "会话邀请已过期、已使用或来自其他中继。请核对中继后重新生成会话邀请。",
+        ),
+        Failure::Timeout => tr(
+            "Connection timed out. Create a new invitation.",
+            "连接超时，请重新生成会话邀请。",
+        ),
+        Failure::Mismatch | Failure::Protocol => tr(
+            "Could not verify this desktop. Check the address and invitation.",
+            "无法验证桌面端，请检查中继地址和会话邀请。",
+        ),
+        Failure::Transport | Failure::Cancelled => tr(
+            "Disconnected. Check the desktop and relay, then use a new invitation.",
+            "连接已断开，请检查桌面端和中继，使用新邀请重新连接。",
+        ),
+        _ => problem(error),
+    }
+}
+
+pub fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Idle => tr("Ready", "就绪"),
+        Status::Approval => tr("Approve on desktop", "请在桌面审批"),
+        Status::Running => tr("Working…", "处理中…"),
+        Status::Loading => tr("Loading history…", "正在加载历史…"),
+    }
+}
+
+pub fn request_error(error: Problem) -> &'static str {
+    match error {
+        Problem::Missing => tr("This session is no longer available.", "此会话已不可用。"),
+        Problem::ReadOnly => tr(
+            "Read only. Enable the agent and use Ask mode on the desktop to send messages.",
+            "此会话只读。请在桌面启用智能体，并使用支持审批的询问模式。",
+        ),
+        Problem::Busy => tr(
+            "Wait for the current turn to finish before sending.",
+            "请等待当前回复结束后再发送。",
+        ),
+        Problem::InvalidPrompt => tr(
+            "Enter a message of up to 16 KiB.",
+            "请输入不超过 16 KiB 的消息。",
+        ),
+        Problem::NoAgent => tr(
+            "Enable an agent with Ask mode on the desktop to start a session.",
+            "请在桌面端启用支持询问模式的智能体，再新建会话。",
+        ),
+    }
+}
 use nsh_core::prelude::locale;
 
 pub fn tr(en: &'static str, zh: &'static str) -> &'static str {

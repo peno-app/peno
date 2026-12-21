@@ -7,10 +7,32 @@ use nsh_testing::Headless;
 
 fn screen(url: &str) -> Headless {
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
+    app.wait_for("Connect desktop").unwrap();
+    app.press("id:show-diagnostics").unwrap();
     app.wait_for("Relay test").unwrap();
     app.clear("id:relay-url").unwrap();
     app.type_text("id:relay-url", url).unwrap();
     app
+}
+
+#[test]
+fn diagnostics_cannot_grant_access_to_chats() {
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    app.press("id:chat-connect").unwrap();
+    app.wait_for("Paste a session invitation from your desktop first.")
+        .unwrap();
+    app.set_clipboard(Some("test1:not-a-session-invitation".to_owned()));
+    app.press("id:chat-paste").unwrap();
+    app.wait_for("This is a test invitation. On desktop, cancel the test and choose Create session invitation.").unwrap();
+    app.type_text("id:chat-invite", "ws://127.0.0.1").unwrap();
+    app.press("id:chat-connect").unwrap();
+    app.wait_for("Paste the entire invitation starting with chat1:, not the relay address.")
+        .unwrap();
+    app.press("id:show-diagnostics").unwrap();
+    app.wait_for("id:run-probe").unwrap();
+    app.press("id:back-to-chat").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
 }
 
 #[test]

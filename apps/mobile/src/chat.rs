@@ -1,0 +1,725 @@
+//! Foreground session client. The desktop owns session identity, prompts and history.
+use super::*;
+use crate::i18n::{link_error, request_error, status_label};
+use probe::{
+    app::{
+        Command, MAX_PROMPT_BYTES, Message, Problem, Query, Role, Session, Status, Update, View,
+    },
+    sessions,
+};
+use tokio::sync::mpsc;
+
+#[derive(Clone, PartialEq)]
+enum Phase {
+    Offline,
+    Connecting,
+    Verify(String),
+    Waiting,
+    Online,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Chat {
+    owner: Owner,
+    address: Signal<String>,
+    invitation: Signal<String>,
+    phase: Signal<Phase>,
+    cancel: Stored<Option<oneshot::Sender<()>>>,
+    approval: Stored<Option<oneshot::Sender<()>>>,
+    commands: Stored<Option<mpsc::Sender<Command>>>,
+    workspace: Signal<String>,
+    agent: Signal<Option<String>>,
+    sessions: Signal<Vec<Session>>,
+    current: Signal<Option<Session>>,
+    messages: Signal<Vec<Message>>,
+    truncated: Signal<bool>,
+    pending: Signal<bool>,
+    error: Signal<String>,
+    draft: Signal<String>,
+    drafts: Stored<std::collections::HashMap<u64, String>>,
+}
+
+impl Chat {
+    pub(super) fn new(address: Signal<String>) -> Self {
+        Self {
+            owner: Owner::current(),
+            address,
+            invitation: signal(String::new()),
+            phase: signal(Phase::Offline),
+            cancel: stored(None),
+            approval: stored(None),
+            commands: stored(None),
+            workspace: signal(String::new()),
+            agent: signal(None),
+            sessions: signal(vec![]),
+            current: signal(None),
+            messages: signal(vec![]),
+            truncated: signal(false),
+            pending: signal(false),
+            error: signal(String::new()),
+            draft: signal(String::new()),
+            drafts: stored(Default::default()),
+        }
+    }
+
+    fn connect(self) {
+        if self.phase.get_untracked() != Phase::Offline {
+            return;
+        }
+        dismiss_keyboard();
+        let address = self.address.get_untracked();
+        let ticket = self.invitation.get_untracked();
+        if !sessions::is_session_invitation(&ticket) {
+            self.error
+                .set(crate::i18n::invitation_error(&ticket).into());
+            return;
+        }
+        self.invitation.set(String::new());
+        self.error.set(String::new());
+        self.phase.set(Phase::Connecting);
+        let (cancel, stop) = oneshot::channel();
+        self.cancel.replace(Some(cancel));
+        self.owner.run(|| {
+            spawn(async move {
+                let result = tokio::select! {
+                    biased;
+                    _ = stop => Ok(()),
+                    result = self.run(&address, &ticket) => result,
+                };
+                self.approval.replace(None);
+                self.cancel.replace(None);
+                self.commands.replace(None);
+                self.phase.set(Phase::Offline);
+                self.current.set(None);
+                self.sessions.set(Vec::new());
+                self.messages.set(Vec::new());
+                self.workspace.set(String::new());
+                self.agent.set(None);
+                self.draft.set(String::new());
+                self.drafts.with(|drafts| drafts.clear());
+                self.pending.set(false);
+                self.error.set(
+                    result
+                        .err()
+                        .map(|e| link_error(e).to_owned())
+                        .unwrap_or_default(),
+                );
+            });
+        });
+    }
+
+    fn disconnect(self) {
+        if let Some(tx) = self.cancel.replace(None) {
+            let _ = tx.send(());
+        }
+    }
+
+    async fn run(self, address: &str, ticket: &str) -> Result<(), Failure> {
+        let mut link = sessions::phone(address, ticket, |code, tx| {
+            self.approval.replace(Some(tx));
+            self.phase.set(Phase::Verify(code));
+        })
+        .await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        self.commands.replace(Some(tx));
+        let mut id = 0;
+        let mut pending = None;
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            tokio::select! {
+                Some(command) = rx.recv(), if pending.is_none() => {
+                    id += 1;
+                    let sent = matches!(command, Command::Send { .. });
+                    link.send(&Query { id, command }).await?;
+                    pending = Some(sent);
+                    deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                }
+                result = link.recv() => {
+                    let Update { reply, view } = result?;
+                    if reply != 0 {
+                        if reply != id || pending.is_none() { return Err(Failure::Protocol); }
+                        if pending.take() == Some(true) && !matches!(view, View::Error { .. }) {
+                            self.draft.set(String::new());
+                        }
+                        self.pending.set(false);
+                    }
+                    self.apply(view);
+                }
+                _ = tokio::time::sleep_until(deadline), if pending.is_some() || self.phase.get_untracked() != Phase::Online => return Err(Failure::Timeout),
+            }
+        }
+    }
+
+    fn apply(self, view: View) {
+        match view {
+            View::Sessions {
+                workspace,
+                agent,
+                sessions,
+                truncated,
+            } => {
+                self.workspace.set(workspace);
+                self.agent.set(agent);
+                self.sessions.set(sessions);
+                if let Some(session) = self.current.get_untracked() {
+                    let text = self.draft.get_untracked();
+                    if !text.is_empty() {
+                        self.drafts.with(|drafts| {
+                            drafts.insert(session.id, text);
+                        });
+                    }
+                    self.draft.set(String::new());
+                }
+                self.current.set(None);
+                self.messages.set(Vec::new());
+                self.truncated.set(truncated);
+                self.phase.set(Phase::Online);
+            }
+            View::Conversation {
+                session,
+                messages,
+                truncated,
+            } => {
+                self.truncated.set(truncated);
+                if self.current.with_untracked(|v| v.as_ref().map(|s| s.id)) != Some(session.id) {
+                    self.draft.set(
+                        self.drafts
+                            .with(|drafts| drafts.remove(&session.id).unwrap_or_default()),
+                    );
+                }
+                self.messages.set(messages);
+                self.current.set(Some(session));
+            }
+            View::Error { reason } => {
+                self.error.set(request_error(reason).to_owned());
+                if reason == Problem::Missing {
+                    self.current.set(None);
+                    self.messages.set(vec![]);
+                    self.draft.set(String::new());
+                    self.sessions.set(Vec::new());
+                    self.request(Command::List {});
+                }
+            }
+        }
+    }
+
+    fn request(self, command: Command) {
+        if self.pending.get_untracked() {
+            return;
+        }
+        self.error.set(String::new());
+        if self
+            .commands
+            .with(|tx| tx.as_ref().is_some_and(|tx| tx.try_send(command).is_ok()))
+        {
+            self.pending.set(true);
+        } else {
+            self.error.set(link_error(Failure::Transport).to_owned());
+        }
+    }
+
+    fn send(self) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        if !s.writable || s.status != Status::Idle {
+            return;
+        }
+        let text = self.draft.get_untracked().trim().to_owned();
+        if text.is_empty() || text.len() > MAX_PROMPT_BYTES {
+            self.error
+                .set(request_error(Problem::InvalidPrompt).to_owned());
+            return;
+        }
+        self.request(Command::Send {
+            session: s.id,
+            text,
+        });
+    }
+
+    fn error_view(self) -> impl IntoElement {
+        when(
+            move || !self.error.get().is_empty(),
+            move || {
+                text(move || self.error.get())
+                    .test_id("chat-error")
+                    .text_size(px(14.))
+                    .text_color(RED)
+                    .py(px(8.))
+            },
+        )
+    }
+
+    pub(super) fn screen(self, diagnostics: Signal<bool>) -> impl IntoElement {
+        view().flex_1().w_full().items_center().child(
+            view()
+                .w_full()
+                .flex_1()
+                .max_w(px(620.))
+                .pb_safe_area_plus(px(10.))
+                .child(when(
+                    move || self.phase.get() != Phase::Online,
+                    move || self.pairing(diagnostics),
+                ))
+                .child(when(
+                    move || self.phase.get() == Phase::Online,
+                    move || {
+                        view()
+                            .flex_1()
+                            .w_full()
+                            .child(when(
+                                move || self.current.with(Option::is_none),
+                                move || self.index(),
+                            ))
+                            .child(when(
+                                move || self.current.with(Option::is_some),
+                                move || self.conversation(),
+                            ))
+                    },
+                )),
+        )
+    }
+
+    fn pairing(self, diagnostics: Signal<bool>) -> impl IntoElement {
+        let idle = move || self.phase.get() == Phase::Offline;
+        scroll().flex_1().w_full().keyboard_taps(KeyboardTaps::Handled).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+            .child(view().w_full().px(px(22.)).pt(px(28.)).gap(px(18.))
+                .child(text("NATIVE AGENT  /  NSH").font_family("monospace").text_size(px(12.)).text_color(BLUE))
+                .child(text(move || tr("Connect desktop", "连接桌面")).text_size(px(31.)).font_weight(FontWeight::BOLD).text_color(INK))
+                .child(when(idle, move || {
+                    view().gap(px(14.))
+                        .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create and copy a session invitation.", "在电脑上打开项目，前往「设置 → 手机联测」，生成并复制会话邀请。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
+                        .child(view().rounded(px(16.)).bg(PANEL).px(px(16.)).py(px(14.)).gap(px(7.))
+                            .child(label(|| tr("Relay address", "中继地址")))
+                            .child(input().test_id("chat-relay").label(move || tr("Relay address", "中继地址"))
+                                .value(move || self.address.get()).on_change(move |s: &str| self.address.set(s.into()))
+                                .keyboard_type(KeyboardType::Url).auto_capitalize(AutoCapitalize::None).auto_correct(false)
+                                .h(px(44.)).text_size(px(14.)).font_family("monospace").text_color(INK).border_b_1().border_color(MUTED.opacity(0.2)))
+                            .child(view().flex_row().items_center().justify_between()
+                                .child(label(|| tr("Session invitation", "会话邀请")))
+                                .child(link("chat-paste", || tr("Paste", "粘贴"), move || {
+                                    let answer = clipboard_text();
+                                    self.owner.run(|| { spawn(async move {
+                                        let pasted = answer.await;
+                                        if !idle() || diagnostics.get_untracked() { return; }
+                                        if sessions::is_session_invitation(&pasted) {
+                                            self.invitation.set(pasted.trim().to_owned());
+                                            self.error.set(String::new());
+                                        } else {
+                                            self.invitation.set(String::new());
+                                            self.error.set(crate::i18n::invitation_error(&pasted).into());
+                                        }
+                                    }); });
+                                })))
+                            .child(input().test_id("chat-invite").label(move || tr("Session invitation", "会话邀请"))
+                                .placeholder(move || tr("Paste chat1:… from your desktop", "粘贴以 chat1: 开头的邀请"))
+                                .masked(true).auto_correct(false).auto_capitalize(AutoCapitalize::None).max_length(256)
+                                .value(move || self.invitation.get()).on_change(move |s: &str| { self.invitation.set(s.into()); self.error.set(String::new()); })
+                                .on_submit(move |_: &str| self.connect()).h(px(44.)).text_color(INK).text_size(px(16.))))
+                        .child(action("chat-connect", || tr("Connect", "连接"), move || self.connect()))
+                        .child(self.error_view())
+                        .child(link("show-diagnostics", || tr("Test connection only", "仅测试连接"), move || { self.invitation.set(String::new()); diagnostics.set(true); }))
+                }))
+                .child(when(move || !idle(), move || {
+                    view().gap(px(14.))
+                        .child(text(move || match self.phase.get() {
+                            Phase::Verify(_) => tr("Compare this code with your desktop. Confirm on both devices only if they match.", "请与桌面核对验证码，仅在一致时于两端确认。"),
+                            Phase::Waiting => tr("Waiting for desktop confirmation…", "等待桌面端确认…"),
+                            _ => tr("Connecting…", "正在连接…"),
+                        }).text_size(px(16.)).text_color(MUTED))
+                        .child(when(move || matches!(self.phase.get(), Phase::Verify(_)), move || {
+                            view().gap(px(20.))
+                                .child(text(move || match self.phase.get() { Phase::Verify(code) => code, _ => String::new() })
+                                    .test_id("chat-code").font_family("monospace").font_weight(FontWeight::BOLD).text_size(px(36.)).text_color(INK).text_center().py(px(20.)))
+                                .child(action("chat-confirm", || tr("Codes match", "验证码一致，确认连接"), move || {
+                                    if let Some(tx) = self.approval.replace(None) { self.phase.set(Phase::Waiting); let _ = tx.send(()); }
+                                }))
+                        }))
+                        .child(link("chat-cancel", || tr("Cancel", "取消"), move || self.disconnect()))
+                }))
+            )
+    }
+
+    fn index(self) -> impl IntoElement {
+        view()
+            .w_full()
+            .flex_1()
+            .px(px(20.))
+            .gap(px(10.))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(view().w(px(8.)).h(px(8.)).rounded_full().bg(GREEN))
+                    .child(
+                        text(move || self.workspace.get())
+                            .flex_1()
+                            .truncate()
+                            .font_family("monospace")
+                            .text_size(px(14.))
+                            .text_color(INK),
+                    )
+                    .child(link(
+                        "chat-disconnect",
+                        || tr("Disconnect", "断开连接"),
+                        move || self.disconnect(),
+                    )),
+            )
+            .child(
+                text(move || tr("Sessions", "会话"))
+                    .test_id("chat-sessions")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(31.))
+                    .text_color(INK),
+            )
+            .child(when(
+                move || self.truncated.get(),
+                move || label(|| tr("Recent sessions only", "仅显示最近会话")),
+            ))
+            .child(
+                scroll().flex_1().w_full().child(
+                    view()
+                        .w_full()
+                        .rounded(px(16.))
+                        .bg(PANEL)
+                        .child(when(
+                            move || self.sessions.with(Vec::is_empty),
+                            move || {
+                                text(move || {
+                                    tr(
+                                        "No sessions yet. Start one below.",
+                                        "还没有会话，点击下方按钮开始。",
+                                    )
+                                })
+                                .p(px(20.))
+                                .text_color(MUTED)
+                            },
+                        ))
+                        .child(each(
+                            self.sessions,
+                            |s: &Session| s.id,
+                            move |row, _| {
+                                let id = row.get_untracked().id;
+                                button()
+                                    .test_id(&format!("chat-open-{id}"))
+                                    .w_full()
+                                    .px(px(15.))
+                                    .py(px(14.))
+                                    .gap(px(5.))
+                                    .border_b_1()
+                                    .border_color(MUTED.opacity(0.13))
+                                    .active(|s| s.bg(BLUE.opacity(0.08)))
+                                    .on_press(move || self.request(Command::Open { session: id }))
+                                    .child(
+                                        text(move || row.get().title)
+                                            .truncate()
+                                            .text_size(px(17.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(INK),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap(px(10.))
+                                            .items_center()
+                                            .child(
+                                                text(move || row.get().agent)
+                                                    .text_size(px(13.))
+                                                    .text_color(MUTED),
+                                            )
+                                            .child(
+                                                text(move || status_label(row.get().status))
+                                                    .text_size(px(13.))
+                                                    .text_color(move || tint(row.get().status)),
+                                            ),
+                                    )
+                            },
+                        )),
+                ),
+            )
+            .child(self.error_view())
+            .child(when(
+                move || self.agent.get().is_some(),
+                move || {
+                    action(
+                        "chat-new",
+                        move || {
+                            format!(
+                                "＋  {}  ·  {}",
+                                tr("New session", "新建会话"),
+                                self.agent.get().unwrap_or_default()
+                            )
+                        },
+                        move || self.request(Command::New {}),
+                    )
+                },
+            ))
+            .child(when(
+                move || self.agent.get().is_none(),
+                move || label(|| request_error(Problem::NoAgent)),
+            ))
+    }
+
+    fn conversation(self) -> impl IntoElement {
+        let writable = move || {
+            self.current
+                .with(|s| s.as_ref().is_some_and(|s| s.writable))
+        };
+        let available = move || {
+            !self.pending.get()
+                && self.current.with(|s| {
+                    s.as_ref()
+                        .is_some_and(|s| s.writable && s.status == Status::Idle)
+                })
+        };
+        view()
+            .w_full()
+            .flex_1()
+            .child(
+                view()
+                    .w_full()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .bg(PANEL)
+                    .border_b_1()
+                    .border_color(MUTED.opacity(0.14))
+                    .flex_row()
+                    .gap(px(14.))
+                    .items_center()
+                    .child(link(
+                        "chat-back",
+                        || tr("‹ Sessions", "‹ 会话"),
+                        move || {
+                            dismiss_keyboard();
+                            self.request(Command::List {});
+                        },
+                    ))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap(px(3.))
+                            .child(
+                                text(move || {
+                                    self.current.get().map(|s| s.title).unwrap_or_default()
+                                })
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(16.))
+                                .truncate()
+                                .text_color(INK),
+                            )
+                            .child(
+                                text(move || {
+                                    self.current
+                                        .get()
+                                        .map(|s| {
+                                            format!("{} · {}", s.agent, status_label(s.status))
+                                        })
+                                        .unwrap_or_default()
+                                })
+                                .test_id("chat-status")
+                                .text_size(px(13.))
+                                .text_color(move || {
+                                    self.current.get().map(|s| tint(s.status)).unwrap_or(MUTED)
+                                }),
+                            ),
+                    ),
+            )
+            .child(when(
+                move || self.truncated.get(),
+                move || {
+                    view().px(px(16.)).pt(px(8.)).child(label(|| {
+                        tr("Showing recent text only", "仅显示最近的文字内容")
+                    }))
+                },
+            ))
+            .child(
+                list(
+                    move || self.messages.with(Vec::len),
+                    move |at| {
+                        // One memo per recycled row: a streaming update must not remount the whole list.
+                        let row = computed(move || {
+                            self.messages.with(|rows| rows.get(at.index()).cloned())
+                        });
+                        let kind = computed(move || row.with(|item| item.as_ref().map(|r| r.role)));
+                        view()
+                            .w_full()
+                            .px(px(16.))
+                            .py(px(10.))
+                            .child(dynamic(move || {
+                                let role = kind.get();
+                                let user = role == Some(Role::User);
+                                let note = matches!(role, Some(Role::Notice | Role::Tool));
+                                view()
+                                    .w_full()
+                                    .gap(px(6.))
+                                    .pl(px(if user { 24. } else { 0. }))
+                                    .child(
+                                        text(move || match role {
+                                            Some(Role::User) => tr("You", "你"),
+                                            Some(Role::Tool) => tr("Tool", "工具"),
+                                            Some(Role::Notice) => tr("Notice", "提示"),
+                                            _ => tr("Assistant", "助手"),
+                                        })
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if user { BLUE } else { MUTED }),
+                                    )
+                                    .child(
+                                        text(move || row.get().map(|r| r.text).unwrap_or_default())
+                                            .selectable(true)
+                                            .text_size(px(if note { 14. } else { 16. }))
+                                            .line_height(px(24.))
+                                            .text_color(if note { MUTED } else { INK })
+                                            .p(px(if user { 12. } else { 0. }))
+                                            .rounded(px(14.))
+                                            .bg(if user {
+                                                BLUE.opacity(0.09)
+                                            } else {
+                                                AdaptiveColor::TRANSPARENT
+                                            }),
+                                    )
+                            }))
+                    },
+                )
+                .estimated_item_size(px(92.))
+                .follow_end(px(96.))
+                .flex_1()
+                .w_full()
+                .empty(view().px(px(18.)).py(px(30.)).child(label(|| {
+                    tr(
+                        "Send a message to start this session.",
+                        "发送消息，开始这次会话。",
+                    )
+                }))),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .px(px(14.))
+                    .pt(px(8.))
+                    .gap(px(6.))
+                    .child(self.error_view())
+                    .child(when(
+                        move || !writable(),
+                        move || label(|| request_error(Problem::ReadOnly)),
+                    ))
+                    .child(when(writable, move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .bg(PANEL)
+                            .rounded(px(18.))
+                            .p(px(7.))
+                            .gap(px(8.))
+                            .child(
+                                input()
+                                    .test_id("chat-input")
+                                    .label(move || tr("Message", "消息"))
+                                    .placeholder(move || {
+                                        tr("Message the agent…", "给智能体发消息…")
+                                    })
+                                    .value(move || self.draft.get())
+                                    .on_change(move |s: &str| self.draft.set(s.into()))
+                                    .readonly(move || self.pending.get())
+                                    .multiline(true)
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h(px(56.))
+                                    .px(px(8.))
+                                    .text_color(INK)
+                                    .text_size(px(16.)),
+                            )
+                            .child(
+                                button()
+                                    .test_id("chat-send")
+                                    .h(px(44.))
+                                    .px(px(16.))
+                                    .rounded(px(14.))
+                                    .items_center()
+                                    .justify_center()
+                                    .disabled(move || {
+                                        !available() || self.draft.with(|s| s.trim().is_empty())
+                                    })
+                                    .bg(move || {
+                                        if available() && self.draft.with(|s| !s.trim().is_empty())
+                                        {
+                                            BLUE_BUTTON
+                                        } else {
+                                            MUTED.opacity(0.22)
+                                        }
+                                    })
+                                    .on_press(move || self.send())
+                                    .child(
+                                        text(move || tr("Send", "发送"))
+                                            .text_color(move || {
+                                                if available()
+                                                    && self.draft.with(|s| !s.trim().is_empty())
+                                                {
+                                                    WHITE
+                                                } else {
+                                                    MUTED
+                                                }
+                                            })
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    ),
+                            )
+                    })),
+            )
+    }
+}
+
+const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
+fn tint(status: Status) -> AdaptiveColor {
+    match status {
+        Status::Idle => MUTED,
+        Status::Running => GREEN,
+        Status::Loading => BLUE,
+        Status::Approval => RED,
+    }
+}
+fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
+    text(name).text_size(px(14.)).text_color(MUTED)
+}
+fn action<S: Into<SharedString> + 'static>(
+    id: &'static str,
+    name: impl Fn() -> S + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .h(px(50.))
+        .w_full()
+        .rounded(px(14.))
+        .items_center()
+        .justify_center()
+        .bg(BLUE_BUTTON)
+        .active(|s| s.opacity(0.78))
+        .on_press(press)
+        .child(
+            text(move || name().into())
+                .text_size(px(16.))
+                .text_color(WHITE)
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+}
+fn link(
+    id: &'static str,
+    name: impl Fn() -> &'static str + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .h(px(44.))
+        .items_center()
+        .justify_center()
+        .active(|s| s.opacity(0.65))
+        .on_press(press)
+        .child(
+            text(name)
+                .text_size(px(15.))
+                .text_color(BLUE)
+                .font_weight(FontWeight::MEDIUM),
+        )
+}

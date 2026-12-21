@@ -1,7 +1,7 @@
 # Protocol frames (draft)
 
-> Status: relay control v1 for integration. Application frames and endpoint cryptography
-> are still drafts. This is the wire specification for [`docs/architecture.md`](../docs/architecture.md);
+> Status: relay control v1 and foreground sessions v1. The persistent daemon protocol
+> is still a draft. This is the wire specification for [`docs/architecture.md`](../docs/architecture.md);
 > the Rust/TS types and golden fixtures in this directory must follow it.
 
 ## Transport overview
@@ -73,7 +73,42 @@ slow consumer or restart) reconnect with backoff, authenticate, list and re-spli
 
 ## Application frames (E2EE)
 
-Daemon ↔ client commands, events, snapshots and attachment chunks. Never parsed by the relay.
+### Foreground sessions v1
+
+The running desktop is the temporary host. Use **only** a dedicated session invitation
+`chat1:<host-id>:<host-public-key>:<relay-code>:<secret>` delivered privately, never logged.
+Both endpoints generate fresh X25519 key pairs per connection. The final field is 32 random
+bytes (unpadded base64url), never sent to the relay. The phone checks the host ID and public
+key against the invitation. Both bind their peer's advertised key as the Noise remote static.
+
+Before `pair_confirm`, exchange `Noise_KKpsk0_25519_ChaChaPoly_SHA256` via `pair_handshake`
+(phone initiates, no handshake payload; PSK is the invitation secret). Prologue: the UTF-8
+lines `sessions-v1`, normalized relay URL, host ID, phone ID, pairing ID separated by LF,
+no final LF. The Android emulator alias `ws://10.0.2.2:port` maps to Mac loopback. Display the
+first four handshake hash bytes as eight uppercase hex digits. Each user must compare and
+confirm before their endpoint sends `pair_confirm`. After splicing, both first send and verify
+the encrypted literal `sessions-v1:confirmed` before exchanging any app data. Relay status is
+not proof of user confirmation. Noise transport uses ordered implicit counters, one message
+per reliable `data` frame; reject unexpected routes, authentication failures and malformed data.
+Never resume or replay on a different connection. Disconnect drops the keys and best-effort
+revokes the disposable registration. Production device enrollment remains separate.
+
+Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
+[golden frames](fixtures/sessions-v1.jsonl) and [Rust types](rust/src/app.rs).
+
+- Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request.
+  Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
+  `open` takes a numeric `session`, `new` creates one with the default eligible agent, and
+  `send` takes the open `session` and nonblank `text` (up to 16 KiB). No arbitrary paths,
+  permissions, tools or approval commands. Only active Ask-capable providers in Ask mode
+  are writable. Session IDs are scoped to the workspace shared at invitation creation.
+- Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
+  changed snapshots. `sessions` shows up to 96 most recently active rows. `conversation` shows
+  up to 96 recent text items, at most 24 KiB encoded text per item, preserving the tail. Views
+  indicate truncation. Status is `loading`, `idle`, `running` or `approval`. `error` carries a
+  typed reason. No thinking, attachment bytes, tool inputs or tool results are shared.
+
+### Future daemon frames
 
 TBD:
 
@@ -96,8 +131,8 @@ TBD:
 ## Pairing and E2EE
 
 The QR must bind the WSS URL, host id, one-time code, host key fingerprint and version.
-TBD at the endpoints: exact QR encoding, SAS verification flow, handshake/keys, AEAD suite,
-replay protection and rekeying. Until implemented, use synthetic ciphertext only for integration.
+Persistent device enrollment, QR encoding, reconnect and rekeying remain open. Use the
+foreground session protocol above or synthetic packets; never send plaintext app data.
 The disposable `apps/relay-probe` diagnostic uses synthetic identities in the desktop and mobile
 apps or on the same device. Its local invitation format (`test1:<synthetic_host_key>:<code>`) is
 not a wire frame. The diagnostic marker and automatic confirmations are not authentication and
@@ -106,5 +141,5 @@ See `docs/architecture.md` for the required trust model.
 
 ## Fixtures
 
-`fixtures/relay-v1.jsonl` exercises the control layer; application fixtures will follow the
-endpoint specification.
+`fixtures/relay-v1.jsonl` exercises the control layer. `fixtures/sessions-v1.jsonl` covers
+foreground session queries and updates before encryption.

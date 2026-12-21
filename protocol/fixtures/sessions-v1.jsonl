@@ -1,0 +1,14 @@
+{"id":1,"command":{"type":"list"}}
+{"reply":1,"view":{"type":"sessions","workspace":"example","agent":"claude","sessions":[{"id":7,"title":"Check tests","agent":"claude","status":"idle","writable":true},{"id":8,"title":"Review changes","agent":"codex","status":"running","writable":false},{"id":9,"title":"Update dependencies","agent":"qoder","status":"approval","writable":false},{"id":10,"title":"Explore project","agent":"pi","status":"loading","writable":false}],"truncated":true}}
+{"id":2,"command":{"type":"open","session":7}}
+{"reply":2,"view":{"type":"conversation","session":{"id":7,"title":"Check tests","agent":"claude","status":"idle","writable":true},"messages":[],"truncated":false}}
+{"id":3,"command":{"type":"send","session":7,"text":"Run tests.\nSummarize failures."}}
+{"reply":3,"view":{"type":"conversation","session":{"id":7,"title":"Check tests","agent":"claude","status":"running","writable":false},"messages":[{"id":1,"role":"user","text":"Run tests.\nSummarize failures."}],"truncated":false}}
+{"reply":0,"view":{"type":"conversation","session":{"id":7,"title":"Check tests","agent":"claude","status":"idle","writable":true},"messages":[{"id":2,"role":"tool","text":"Run tests"},{"id":3,"role":"assistant","text":"All tests passed."},{"id":4,"role":"notice","text":"Turn complete."}],"truncated":true}}
+{"id":4,"command":{"type":"new"}}
+{"reply":4,"view":{"type":"error","reason":"no_agent"}}
+{"reply":0,"view":{"type":"sessions","workspace":"example","agent":null,"sessions":[],"truncated":false}}
+{"reply":5,"view":{"type":"error","reason":"missing"}}
+{"reply":6,"view":{"type":"error","reason":"read_only"}}
+{"reply":7,"view":{"type":"error","reason":"busy"}}
+{"reply":8,"view":{"type":"error","reason":"invalid_prompt"}}

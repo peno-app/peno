@@ -57,12 +57,13 @@ impl State {
     }
 }
 
-pub(super) fn panel() -> impl IntoElement {
+pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl IntoElement {
     let owner = Owner::current();
-    let address = signal(relay_probe::DEFAULT_URL.to_owned());
+    let address = share.address;
+    let diagnostics = signal(false);
     let state = signal(State::Idle);
     let cancel = stored(None::<oneshot::Sender<()>>);
-    let busy = move || state.with(State::busy);
+    let busy = move || diagnostics.get() && state.with(State::busy);
     let start = move || {
         if busy() {
             return;
@@ -101,17 +102,26 @@ pub(super) fn panel() -> impl IntoElement {
     };
     view().gap(px(18.0))
         .child(section_header("Mobile test", "手机联测",
-            "Use the same relay on both devices. Only test packets are exchanged, never sessions or commands.",
-            "两端使用同一个中继，仅收发测试包，不传输会话或命令。"))
+            "Use the same relay on both devices. Share one workspace, or run a connection test only.",
+            "两端使用同一个中继。可以共享一个工作区的会话，或仅测试连接。"))
         .child(settings_card(view().p(px(18.0)).gap(px(14.0))
             .child(text(move || tr("Relay address", "中继地址")).font_weight(FontWeight::MEDIUM))
             .child(input().test_id("desktop-relay-url").label(move || tr("Relay address", "中继地址"))
-                .value(move || address.get()).readonly(busy).auto_correct(false).auto_capitalize(AutoCapitalize::None)
+                .value(move || address.get()).readonly(move || busy() || share.busy()).auto_correct(false).auto_capitalize(AutoCapitalize::None)
                 .font_family("monospace").text_size(px(13.0)).text_color(move || theme().foreground)
                 .h(px(38.0)).px(px(12.0)).rounded(px(9.0)).bg(move || theme().background)
                 .border_1().border_color(move || theme().border).focus(|s| s.border_color(move || theme().primary))
-                .on_change(move |s: &str| { address.set(s.to_owned()); state.set(State::Idle); })
-                .on_submit(move |_: &str| start()))
+                .on_change(move |s: &str| { address.set(s.to_owned()); state.set(State::Idle); }))))
+        .child(when(move || !busy(), move || share.card(store)))
+        .child(when(move || !share.busy(), move || nsh_base::collapsible()
+            .open(diagnostics)
+            .child(nsh_base::button().test_id("desktop-diagnostics").expanded(move || Some(diagnostics.get()))
+                .h(px(34.)).justify_center().cursor_pointer()
+                .on_press(move || { if busy() { stop(); } diagnostics.update(|open| *open = !*open); })
+                .child(text(move || if diagnostics.get() { tr("Hide diagnostics", "收起连接诊断") } else { tr("Connection diagnostics only · No session access", "连接诊断 · 仅测试网络，不共享会话") })
+                    .text_size(px(13.)).text_color(move || theme().muted_foreground)))
+            .content(settings_card(view().p(px(18.0)).gap(px(12.0))
+            .child(text(move || tr("Connection test only · No sessions", "仅测试连接 · 不共享会话")).font_weight(FontWeight::MEDIUM))
             .child(text(move || state.with(State::message)).test_id("desktop-probe-status")
                 .text_size(px(13.0)).text_color(move || theme().foreground))
             .child(when(move || matches!(state.get(), State::Waiting(_)), move || {
@@ -126,5 +136,5 @@ pub(super) fn panel() -> impl IntoElement {
                         if let State::Waiting(value) = state.get() { let _ = set_clipboard_text(value); }
                     })
                 }))
-                .child(when(busy, move || panel_button("Cancel", "取消", "desktop-probe-stop", false, stop))))))
+                .child(when(busy, move || panel_button("Cancel", "取消", "desktop-probe-stop", false, stop))))))))
 }

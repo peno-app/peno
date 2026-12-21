@@ -1,5 +1,6 @@
-//! Disposable relay diagnostics shared by the two NSH clients. This is NOT
-//! device authentication: no agent data, external payloads or saved credentials.
+//! Shared WebSocket transport. Diagnostic identities never carry session data.
+pub use native_agent_protocol::app;
+pub mod sessions;
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -131,12 +132,17 @@ async fn read(socket: &mut Socket) -> Result<Response> {
 
 async fn register(socket: &mut Socket, role: Role) -> Result<String> {
     let key = sample(MARKER)?;
+    register_key(socket, role, &key, "NSH relay probe").await?;
+    Ok(key)
+}
+
+async fn register_key(socket: &mut Socket, role: Role, key: &str, name: &str) -> Result<String> {
     send(
         socket,
         Request::Hello(Hello::Register {
             role,
-            public_key: key.clone(),
-            name: Some("NSH relay probe".into()),
+            public_key: key.into(),
+            name: Some(name.into()),
         }),
     )
     .await?;
@@ -146,7 +152,7 @@ async fn register(socket: &mut Socket, role: Role) -> Result<String> {
             role: actual,
             token: Some(token),
             ..
-        } if role == actual && !device_id.is_empty() && !token.is_empty() => Ok(key),
+        } if role == actual && !device_id.is_empty() && !token.is_empty() => Ok(device_id),
         _ => Err(Failure::Protocol),
     }
 }
@@ -215,6 +221,10 @@ async fn bind(socket: &mut Socket, role: Role, pinned: Option<&str>) -> Result<S
             return Err(Failure::Mismatch);
         }
     }
+    splice(socket, id).await
+}
+
+async fn splice(socket: &mut Socket, id: String) -> Result<String> {
     send(
         socket,
         Request::Splice {

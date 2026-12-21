@@ -28,19 +28,55 @@ test("relay v1 sample identifiers and opaque values use the expected encodings",
 });
 
 test("relay v1 fixtures satisfy the wire types and round-trip", async () => {
+  await checkFixtures(expected, `
+    type Frame = Wire.RelayRequest | Wire.RelayResponse;
+    type Missing = AssertNever<Exclude<Frame["type"], Fixture["type"]>>;
+    type MissingError = AssertNever<Exclude<Wire.ErrorCode, Extract<Fixture, {type: "error"}>["error"]>>;
+  `);
+});
+
+test("session v1 fixtures satisfy the wire types and round-trip", async () => {
+  const fixture = new URL("../fixtures/sessions-v1.jsonl", import.meta.url);
+  const frames = readFileSync(fixture, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+  await checkFixtures(frames, `
+    type Frame = Wire.Query | Wire.Update;
+    type Commands = Extract<Fixture, Wire.Query>["command"];
+    type Views = Extract<Fixture, Wire.Update>["view"];
+    type Sessions = Extract<Views, {type: "sessions"}>["sessions"][number];
+    type Messages = Extract<Views, {type: "conversation"}>["messages"][number];
+    type MissingCommand = AssertNever<Exclude<Wire.Command["type"], Commands["type"]>>;
+    type MissingView = AssertNever<Exclude<Wire.View["type"], Views["type"]>>;
+    type MissingStatus = AssertNever<Exclude<Wire.Status, Sessions["status"]>>;
+    type MissingRole = AssertNever<Exclude<Wire.MessageRole, Messages["role"]>>;
+    type MissingProblem = AssertNever<Exclude<Wire.Problem, Extract<Views, {type: "error"}>["reason"]>>;
+
+    // @ts-expect-error Unexpected query field.
+    const extraQuery: Wire.Query = { id: 1, command: { type: "list" }, extra: true };
+    // @ts-expect-error List takes no session.
+    const extraCommand: Wire.Query = { id: 1, command: { type: "list", session: 7 } };
+    // @ts-expect-error Send requires text.
+    const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
+    // @ts-expect-error Unknown command.
+    const unknown: Wire.Query = { id: 1, command: { type: "delete", session: 7 } };
+    // @ts-expect-error Unexpected update field.
+    const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
+    // @ts-expect-error Unexpected view field.
+    const extraView: Wire.Update = { reply: 1, view: { type: "error", reason: "busy", extra: true } };
+  `);
+});
+
+async function checkFixtures(expected, checks) {
   const protocol = fileURLToPath(new URL("./index.ts", import.meta.url));
-  const dir = mkdtempSync(join(tmpdir(), "relay-v1-"));
+  const dir = mkdtempSync(join(tmpdir(), "protocol-v1-"));
   try {
     // Check the actual JSON literals, not JSON.parse's untyped result.
     const source = join(dir, "frames.mts");
     writeFileSync(source, `
-      import type { ErrorCode, RelayRequest, RelayResponse } from ${JSON.stringify(protocol)};
-      type Frame = RelayRequest | RelayResponse;
+      import type * as Wire from ${JSON.stringify(protocol)};
       export const frames = [${expected.map(frame => JSON.stringify(frame)).join(",\n")}] satisfies Frame[];
       type Fixture = typeof frames[number];
       type AssertNever<T extends never> = T;
-      type Missing = AssertNever<Exclude<Frame["type"], Fixture["type"]>>;
-      type MissingError = AssertNever<Exclude<ErrorCode, Extract<Fixture, {type: "error"}>["error"]>>;
+      ${checks}
     `);
     execFileSync("tsc", ["--strict", "--exactOptionalPropertyTypes", "--noEmit",
       "--allowImportingTsExtensions", "--module", "nodenext", source], { stdio: "inherit" });
@@ -49,4 +85,4 @@ test("relay v1 fixtures satisfy the wire types and round-trip", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}

@@ -1,6 +1,8 @@
 //! Settings panel: preferences, locally detected agents and mobile diagnostics.
 
 mod mobile_test;
+mod share;
+pub(crate) use share::Share;
 
 use nsh_base::theme;
 use nsh_base::button;
@@ -28,7 +30,7 @@ fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup)).flex_none().w(px(14.0)).h(px(14.0))
 }
 
-pub fn settings_panel(store: Store) -> impl IntoElement {
+pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
     let agents = store.agents_signal();
     let tab = store.settings_tab_signal();
     view()
@@ -86,7 +88,7 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                             ))
                             .child(when(
                                 move || tab.get() == SettingsTab::MobileTest,
-                                mobile_test::panel,
+                                move || mobile_test::panel(store, share),
                             )),
                     ),
                 ),

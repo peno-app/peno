@@ -3,7 +3,8 @@
 > Status: target architecture, 2026-12-21 (revised after a review against the current repository).
 > The desktop still runs as a single NSH Rust app. The standalone [Go relay](../relay/README.md)
 > and [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
-> Daemon/mobile integration, authenticated endpoint pairing and application E2EE are still planned.
+> A foreground, one-workspace session link runs in the desktop process with a one-use Noise
+> pairing. The independent daemon, persistent pairing and background reconnect remain planned.
 
 ## Goals
 
@@ -23,7 +24,7 @@ Three layers, three processes:
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
 | Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
-| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android MVP) | Synthetic relay diagnostics today; a daemon client later. |
+| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android MVP) | Foreground workspace sessions and relay diagnostics today; a daemon client later. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, outbound relay links, E2EE, pairing. |
 | Relay | `relay` | Go static binary + SQLite | Pairing, connection splicing, control plane, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
@@ -68,8 +69,8 @@ native-agent-ide/
       nsh.json
       tsconfig.json
       App.test.tsx
-    mobile/                 # NSH Rust relay test now; remote control in Phase 3
-    relay-probe/            # disposable relay diagnostic shared by both UIs
+    mobile/                 # foreground workspace sessions and diagnostics
+    relay-probe/            # shared WebSocket plumbing, session links and isolated probes
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
       agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, acp
@@ -435,9 +436,18 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 ## Mobile app
 
-The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) tests relay v1 with an independent
-host in desktop settings, or with both endpoints on the phone. `apps/relay-probe` is a shared
-Rust diagnostic library, not a background service. Both endpoints register disposable identities,
+The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) connects to one explicitly
+shared workspace using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
+`apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. No permanent keys or
+pairings are saved. The desktop window owns the opt-in link even when Settings closes; the UI
+engine task checks membership and Ask policy against `Store`, uses the existing provider-neutral
+history and send paths and sends only changed, bounded text snapshots (sampled every 160 ms).
+Selection and drafts are independent on the phone. Tool approvals remain desktop-only.
+This does not yet run outside the desktop process. Leaving the app or losing the connection
+requires a fresh invitation. The relay contract is unchanged.
+
+Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
+phone. Both diagnostic endpoints register disposable identities,
 pair and splice, then each verifies its own 32-byte test packet. The invitation pins the synthetic
 host marker and key; it is not authenticated pairing. No agent data is accepted. Test tokens are
 not saved; revocation is best effort. This is not a daemon connection.

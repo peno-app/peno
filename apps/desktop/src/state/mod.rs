@@ -10,6 +10,7 @@ pub mod persist;
 
 pub mod composer;
 mod git;
+pub(crate) mod mobile;
 pub use composer::{Attachment, ComposerDraft};
 pub use git::GitCheckout;
 
