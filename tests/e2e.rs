@@ -1020,7 +1020,9 @@ fn workspace_builtin_icon_persists_across_restarts() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:workspace-icon-0").unwrap();
+        app.press("id:workspace-more-0").unwrap();
+        app.wait_for("Workspace settings").unwrap();
+        app.press("Workspace settings").unwrap();
         app.wait_for("Workspace icon").unwrap();
         app.press("id:workspace-icon-option-rocket").unwrap();
         app.wait_for_gone(
@@ -1035,7 +1037,9 @@ fn workspace_builtin_icon_persists_across_restarts() {
     {
         let mut app = start();
         app.wait_for("New Session").unwrap();
-        app.press("id:workspace-icon-0").unwrap();
+        app.press("id:workspace-more-0").unwrap();
+        app.wait_for("Workspace settings").unwrap();
+        app.press("Workspace settings").unwrap();
         app.wait_for("Workspace icon").unwrap();
         // A saved icon makes the picker offer Clear.
         app.wait_for("Clear").unwrap();
@@ -1088,7 +1092,9 @@ fn workspace_icon_uploads_a_local_image() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:workspace-icon-0").unwrap();
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Workspace settings").unwrap();
     app.wait_for("Workspace icon").unwrap();
     app.on_pick_paths(vec![image]).unwrap();
     app.press("id:workspace-icon-upload").unwrap();
