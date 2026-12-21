@@ -1,0 +1,85 @@
+//! Shared headless app setup for the end-to-end tests.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+
+use nsh_app_native_agent_ide::App;
+
+pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+pub(super) fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+pub(super) fn fake_claude() -> PathBuf {
+    fixture("fake-claude.py")
+}
+
+pub(super) fn fake_pi() -> PathBuf {
+    fixture("fake-pi.py")
+}
+
+pub(super) fn fake_codex() -> PathBuf {
+    fixture("fake-codex.py")
+}
+
+pub(super) fn fake_qoder() -> PathBuf {
+    fixture("fake-qoder.py")
+}
+
+pub(super) fn fake_codebuddy() -> PathBuf {
+    fixture("fake-codebuddy.py")
+}
+
+pub(super) fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
+    start_app_with_os(tag, None)
+}
+
+pub(super) fn start_app_with_os(
+    tag: &str,
+    os: Option<nsh_core::platform::Os>,
+) -> (Headless, PathBuf, PathBuf) {
+    let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
+        std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
+    }
+    let project =
+        std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    if let Some(os) = os {
+        config.environment.os = os;
+    }
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project.clone()]).unwrap();
+    (app, project, log)
+}
+
+pub(super) fn input_selector() -> &'static str {
+    "id:composer-input"
+}

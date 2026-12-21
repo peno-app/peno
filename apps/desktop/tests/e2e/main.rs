@@ -1,0 +1,327 @@
+//! End-to-end (headless): open folder -> new session -> streaming reply -> permission
+//! approval -> deny -> stop, plus the Pi provider flow. `tests/fixtures/fake-claude.py`
+//! and `tests/fixtures/fake-pi.py` stand in for the real CLIs.
+
+use std::path::PathBuf;
+
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::{DialogAnswer, Headless};
+
+use nsh_app_native_agent_ide::App;
+
+mod composer;
+mod providers;
+mod settings;
+mod sidebar;
+mod titles;
+mod workspace;
+
+mod support;
+
+use support::*;
+
+#[test]
+fn opens_folder_and_streams_a_reply() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("basic");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "hello"),
+        "user message: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("$0.001")),
+        "turn footer: {texts:?}"
+    );
+
+    // First launch of the session: argv must not contain --resume.
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(!first.contains("--resume"), "first launch argv: {first}");
+    assert!(first.contains("--permission-prompt-tool"), "argv: {first}");
+    assert!(
+        first.contains("\"--permission-mode\"") && first.contains("\"default\""),
+        "default ask permission mode: {first}"
+    );
+}
+
+#[test]
+fn pending_assistant_indicator_shows_before_first_streamed_output() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("pending");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_FIRST_DELAY", "1.2");
+    }
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    // A left-aligned waiting bubble appears immediately after sending.
+    app.wait_for("id:assistant-pending").unwrap();
+    app.wait_for("Waiting for Claude Code…").unwrap();
+
+    // Once the first streamed block starts, the bubble gives way to the reply.
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for_gone("id:assistant-pending", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Waiting for Claude Code…"),
+        "waiting bubble should be gone after the reply: {:?}",
+        app.screen().texts()
+    );
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
+    }
+}
+
+#[test]
+fn permission_allow_runs_tool_and_deny_cancels() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("permission");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // 1) Allow once. The default permission mode is Ask for approval;
+    //    canceling the Full access confirmation keeps it.
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
+        "permission bar should be gone"
+    );
+
+    // 2) Deny: in a new session
+    app.press("id:workspace-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Okay, cancelled the write.").unwrap();
+}
+
+#[test]
+fn stop_button_interrupts_a_running_turn() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("stop");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // While running, the stop button shows up; pressing it sends interrupt and ends the turn.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+}
+
+#[test]
+fn persists_workspace_and_resumes_with_resume_flag() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-agent-ide-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-resume1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-resume2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    // First run: open the folder, send a message, wait for the turn to end.
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("Sonnet").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+        app.press("id:permission-select").unwrap();
+        app.wait_for("Full access").unwrap();
+        app.press("id:permission-option-full-access").unwrap();
+        app.wait_for("Permissions: Full access ▾").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(
+        state.contains("11111111-2222-4333-8444-555555555555"),
+        "{state}"
+    );
+    assert!(
+        state.contains(project.to_string_lossy().as_ref()),
+        "{state}"
+    );
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(
+        state.contains("\"permission_mode\": \"full-access\""),
+        "{state}"
+    );
+    assert!(state.contains("\"name\": \"Sonnet\""), "{state}");
+
+    // Second run: same data directory, workspace and session still there; next send uses --resume.
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.wait_for("Permissions: Full access ▾").unwrap();
+        assert!(
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|t| *t == "Session 11111111"),
+            "restored title should be the seeded one: {:?}",
+            app.screen().texts()
+        );
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("--resume") && first.contains("11111111-2222-4333-8444-555555555555"),
+        "resume argv: {first}"
+    );
+    assert!(
+        first.contains("--effort") && first.contains("high"),
+        "resume effort argv: {first}"
+    );
+    assert!(
+        first.contains("\"--permission-mode\"") && first.contains("\"bypassPermissions\""),
+        "resume full-access argv: {first}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"control\": \"set_model\"") && line.contains("sonnet")),
+        "resume set_model: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+// --- Pi provider -----------------------------------------------------------
+
+// --- Codex provider ---------------------------------------------------------
+
+// --- Application menu shortcuts --------------------------------------------
+
+#[test]
+fn system_menu_shortcuts_open_settings_and_create_sessions() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("menu-shortcuts", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Settings… in the application menu (Cmd+, on macOS) opens the standalone
+    // Settings window on General.
+    app.press_key("cmd+,").unwrap();
+    app.wait_for("id:settings-nav-general").unwrap();
+    app.wait_for("General").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings-nav-general", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // New Session (Cmd+N) appends and selects another session.
+    app.press_key("cmd+n").unwrap();
+    app.wait_for("id:session-more-2").unwrap();
+
+    // Workspace > Collapse/Expand All Workspaces (Cmd+Shift+E) toggles every
+    // workspace and flips its own label.
+    app.press_key("cmd+shift+e").unwrap();
+    app.wait_for("Expand all").unwrap();
+    app.wait_for_gone("id:session-more-2", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("cmd+shift+e").unwrap();
+    app.wait_for("Collapse all").unwrap();
+    app.wait_for("id:session-more-2").unwrap();
+
+    // View > Search Workspaces & Sessions (Cmd+K) focuses the sidebar search;
+    // Escape clears the query only while it has the focus.
+    app.type_text("id:sidebar-search", "zzz-no-match").unwrap();
+    app.wait_for("No matches").unwrap();
+    app.type_text(input_selector(), "draft").unwrap();
+    app.press_key("cmd+k").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("No matches", std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
+// --- Settings: agent detection and enable/disable ---------------------------
+
+// --- Qoder provider (ACP) ---------------------------------------------------
+
+// --- CodeBuddy provider (ACP) ----------------------------------------------

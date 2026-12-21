@@ -1,0 +1,607 @@
+//! Settings, appearance, language and mobile diagnostics end-to-end tests.
+
+use super::support::*;
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::{DialogAnswer, Headless};
+use nsh_app_native_agent_ide::App;
+
+#[test]
+fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app("mobile-test");
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-mobile").unwrap();
+    app.wait_for_gone("id:desktop-probe-start", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press("id:desktop-diagnostics").unwrap();
+    app.clear("id:desktop-relay-url").unwrap();
+    app.type_text("id:desktop-relay-url", "http://localhost")
+        .unwrap();
+    app.press("id:desktop-probe-start").unwrap();
+    app.wait_for("Use wss://host/v1/ws, or ws:// for local testing only.")
+        .unwrap();
+    app.wait_for("id:desktop-probe-start").unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires relayd on localhost:8080 and the mobile development app installed in the selected simulator"]
+fn mobile_test_with_ios_simulator() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let udid = std::env::var("NSH_TEST_SIMULATOR")
+        .expect("Set NSH_TEST_SIMULATOR to a booted simulator UDID");
+    let (mut app, _, _) = start_app("mobile-ios");
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:desktop-diagnostics").unwrap();
+    app.press("id:desktop-probe-start").unwrap();
+    app.wait_for("id:desktop-probe-copy").unwrap();
+    let screen = app.screen();
+    let ticket = screen
+        .texts()
+        .into_iter()
+        .find(|s| s.starts_with("test1:"))
+        .expect("test invitation");
+    // Keep the single-use invitation off argv, the system clipboard and test logs.
+    let launched = std::process::Command::new("xcrun")
+        .args([
+            "simctl",
+            "launch",
+            "--terminate-running-process",
+            &udid,
+            "com.example.nativeagentmobile",
+            "-AppleLanguages",
+            "(zh-Hans)",
+            "-AppleLocale",
+            "zh_CN",
+        ])
+        .env("SIMCTL_CHILD_NSH_RELAY_TEST_INVITATION", ticket)
+        .status()
+        .unwrap();
+    assert!(launched.success());
+    // Don't print a screen dump containing an unconsumed invitation on timeout.
+    assert!(
+        app.wait_for_within(
+            "Phone round trip passed",
+            std::time::Duration::from_secs(45)
+        )
+        .is_ok()
+    );
+    assert!(!app.screen().texts().iter().any(|s| s.starts_with("test1:")));
+}
+
+#[test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
+    use nsh_app_native_agent_mobile::App as Phone;
+    use std::time::Duration;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut desktop, _, _) = start_app("mobile-sessions");
+    desktop.wait_for("Open Folder").unwrap();
+    desktop.press("Open Folder").unwrap();
+    desktop.wait_for("New Session").unwrap();
+    desktop
+        .type_text(input_selector(), "desktop question")
+        .unwrap();
+    desktop.submit(input_selector()).unwrap();
+    desktop.wait_for("Received: desktop question").unwrap();
+    desktop.press("id:settings-open").unwrap();
+    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:share-start").unwrap();
+    desktop.wait_for("id:share-copy").unwrap();
+    desktop.press("id:share-copy").unwrap();
+    let ticket = desktop
+        .screen()
+        .clipboard()
+        .expect("session invitation")
+        .to_owned();
+    assert!(ticket.starts_with("chat1:"));
+    let mut phone =
+        Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Phone>())).unwrap();
+    phone.wait_for("id:chat-invite").unwrap();
+    phone.set_clipboard(Some(ticket));
+    phone.press("id:chat-paste").unwrap();
+    phone.press("id:chat-connect").unwrap();
+    phone.wait_for("id:chat-confirm").unwrap();
+    desktop.wait_for("id:share-allow").unwrap();
+    let desktop_screen = desktop.screen();
+    let sas = desktop_screen
+        .texts()
+        .into_iter()
+        .find(|s| {
+            s.len() == 9
+                && s.as_bytes()[4] == b' '
+                && s.replace(' ', "").bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .unwrap();
+    assert!(phone.screen().texts().contains(&sas));
+    desktop.press("id:share-allow").unwrap();
+    phone.press("id:chat-confirm").unwrap();
+    phone.wait_for("id:chat-open-1").unwrap();
+    desktop.wait_for("id:share-disconnect").unwrap();
+    desktop.press("id:settings-open").unwrap();
+    desktop
+        .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))
+        .unwrap();
+    phone.press("id:chat-open-1").unwrap();
+    phone.wait_for("desktop question").unwrap();
+    phone.wait_for("Received: desktop question").unwrap();
+    // Follow-ups go to the same desktop session, with approvals resolved only on the Mac.
+    phone
+        .type_text("id:chat-input", "please write note.txt")
+        .unwrap();
+    phone.press("id:chat-send").unwrap();
+    desktop.wait_for("Approval required").unwrap();
+    phone.wait_for("Claude Code · Approve on desktop").unwrap();
+    desktop.press("Deny").unwrap();
+    phone.wait_for("Okay, cancelled the write.").unwrap();
+    desktop.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    desktop.press("id:permission-select").unwrap();
+    desktop.wait_for("Full access").unwrap();
+    desktop.press("id:permission-option-full-access").unwrap();
+    desktop.wait_for("Permissions: Full access ▾").unwrap();
+    phone
+        .wait_for_gone("id:chat-input", Duration::from_secs(3))
+        .unwrap();
+    phone.press("id:chat-back").unwrap();
+    phone.wait_for("id:chat-new").unwrap();
+    phone.press("id:chat-new").unwrap();
+    phone.wait_for("id:chat-input").unwrap();
+    phone.type_text("id:chat-input", "from the phone").unwrap();
+    phone.press("id:chat-send").unwrap();
+    phone.wait_for("Received: from the phone").unwrap();
+    desktop.wait_for("id:session-more-2").unwrap();
+    phone.press("id:chat-back").unwrap();
+    phone.wait_for("id:chat-open-2").unwrap();
+    phone.press("id:chat-open-2").unwrap();
+    phone.wait_for("from the phone").unwrap();
+    phone.wait_for("Received: from the phone").unwrap();
+    desktop.press("id:share-disconnect").unwrap();
+    phone.wait_for("id:chat-connect").unwrap();
+    assert!(!phone.screen().texts().contains(&"from the phone"));
+}
+
+#[test]
+fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("settings");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Open Settings: all three fake CLIs are detected locally.
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.wait_for("Detected").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Done" && *t != "完成"),
+        "settings changes apply immediately without a Done button: {:?}",
+        app.screen().texts()
+    );
+    // Settings opens as its own window, so the main workspace stays on screen.
+    assert!(
+        app.screen().texts().iter().any(|t| *t == "New Session"),
+        "main workspace should stay visible behind the settings window"
+    );
+    let texts = app.screen().texts();
+    assert!(texts.iter().any(|t| *t == "Claude Code"), "{texts:?}");
+    assert!(texts.iter().any(|t| *t == "Pi"), "{texts:?}");
+    assert!(texts.iter().any(|t| *t == "Codex"), "{texts:?}");
+    assert!(texts.iter().all(|t| *t != "Not detected"), "{texts:?}");
+    app.wait_for("fake-claude 1.4.2 (Claude Code)").unwrap();
+    app.wait_for("fake-pi 0.30.1").unwrap();
+    app.wait_for("codex-cli 0.174.0").unwrap();
+    app.wait_for("fake-qoder 2.1.0").unwrap();
+    app.wait_for("codebuddy 3.4.5").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Default Agent for New Sessions"))
+    );
+
+    // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
+    app.press("id:agent-toggle-pi").unwrap();
+    app.wait_for("Disabled").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.wait_for("Codex").unwrap();
+    app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("escape").unwrap();
+
+    // Re-enable Pi in Settings; it becomes selectable again.
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.press("id:agent-toggle-pi").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+}
+
+#[test]
+fn disabled_agent_persists_across_restarts() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-settings-data-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Local Agents").unwrap();
+        app.press("id:agent-toggle-pi").unwrap();
+        app.wait_for("Disabled").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"disabled_agents\""), "{state}");
+    assert!(state.contains("\"pi\""), "{state}");
+
+    {
+        let mut app = start();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.wait_for("Codex").unwrap();
+        app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
+            .unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn default_agent_for_new_sessions_can_be_set_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-default-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
+        app.press("id:default-agent-select").unwrap();
+        app.press("id:default-agent-pi").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // The existing session keeps its agent; only new sessions use the default.
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .any(|t| t.contains("Agent: Claude Code"))
+        );
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
+
+    {
+        let mut app = start();
+        // A fresh session in the restored workspace starts on the saved default agent.
+        app.wait_for("Agent: Pi ▾").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn default_model_for_new_sessions_follows_agent_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-default-model-data-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let pi_log = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-default-model-pi-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&pi_log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Model for New Sessions").unwrap();
+        app.press("id:default-model-select").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("id:default-model-option-sonnet").unwrap();
+        app.wait_for("Sonnet").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // Existing sessions keep their model; new sessions use the default.
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .any(|t| t.contains("Model: Default")),
+            "existing session should keep the provider default model: {:?}",
+            app.screen().texts()
+        );
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Model: Sonnet").unwrap();
+
+        // The model options follow the selected default agent.
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Model for New Sessions").unwrap();
+        app.press("id:default-agent-select").unwrap();
+        app.press("id:default-agent-pi").unwrap();
+        app.press("id:default-model-select").unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        assert!(
+            app.screen().texts().iter().all(|t| *t != "Sonnet"),
+            "Claude models should not appear for Pi: {:?}",
+            app.screen().texts()
+        );
+        app.press("id:default-model-option-fake/fake-pi-two")
+            .unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"default_models\""), "{state}");
+    assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
+    assert!(state.contains("fake-pi-two"), "{state}");
+    assert!(state.contains("sonnet"), "{state}");
+    let logged = std::fs::read_to_string(&pi_log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"control\": \"set_model\"")
+                && line.contains("\"provider\": \"fake\"")
+                && line.contains("\"modelId\": \"fake-pi-two\"")),
+        "new Pi session should apply the default model: {logged}"
+    );
+
+    {
+        let mut app = start();
+        app.wait_for("Hello").unwrap();
+        app.press("id:workspace-new-session-0").unwrap();
+        app.wait_for("Agent: Pi ▾").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&pi_log);
+}
+
+#[test]
+fn appearance_setting_switches_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-appearance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-appearance").unwrap();
+    app.wait_for("Theme").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Preview"),
+        "appearance should not show a separate preview card: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:appearance-dark").unwrap();
+    app.press("id:appearance-light").unwrap();
+    app.press("id:appearance-dark").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone(
+        "id:settings-nav-appearance",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"theme\": \"dark\""), "{state}");
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn language_switching_and_auto_persist() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-language-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for("Settings").unwrap();
+        app.press("id:language-zh").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("新会话默认智能体").unwrap();
+        assert!(app.screen().texts().iter().any(|t| *t == "设置"));
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+        app.wait_for("打开文件夹").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-en").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+        app.wait_for("Open Folder").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-zh").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("新会话默认智能体").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"language\": \"zh\""), "{state}");
+
+    {
+        let mut app = start();
+        app.wait_for("打开文件夹").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.press("id:language-auto").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("Default Agent for New Sessions").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"language\": \"auto\""), "{state}");
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

@@ -1,0 +1,1064 @@
+//! Provider end-to-end tests: Claude, Pi, Codex, Qoder and CodeBuddy.
+
+use std::path::PathBuf;
+
+use super::support::*;
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::{DialogAnswer, Headless};
+use nsh_app_native_agent_ide::App;
+
+static PI_SESSION_ID: &str = "22222222-3333-4444-8555-666666666666";
+
+fn pi_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_PI_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn pi_provider_chats_runs_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("pi");
+    let log = pi_log("pi-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Pick Pi in the composer before the first message.
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| !t.contains("Permissions:")),
+        "Pi has no approval protocol, so no permission selector: {:?}",
+        app.screen().texts()
+    );
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    // The agent is locked once the first message is sent.
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(first.contains("\"--mode\", \"rpc\""), "pi argv: {first}");
+    assert!(
+        !first.contains("--session"),
+        "new session must not resume: {first}"
+    );
+
+    // Models of the agent can be picked (and switched mid-session).
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Pi Two").unwrap();
+    app.press("model-option-fake/fake-pi-two").unwrap();
+    app.wait_for("Model: Fake Pi Two").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_model\"") && logged.contains("\"fake-pi-two\""),
+        "pi set_model log: {logged}"
+    );
+
+    // Tool call + result render as a card and the follow-up text arrives.
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "Wrote note.txt"),
+        "tool row: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.starts_with("Thought for")),
+        "thinking row shows duration: {texts:?}"
+    );
+    // Tool rows stay collapsed until pressed, then reveal their output block.
+    app.press("Wrote note.txt").unwrap();
+    app.wait_for("File created: note.txt").unwrap();
+
+    // Stop a slow turn: Pi receives `abort` and the turn settles as interrupted.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+}
+
+#[test]
+fn pi_session_persists_and_resumes_with_session_flag() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-pi-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-agent-ide-pi-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-agent-ide-pi-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_PI_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    // First run: pick Pi, create a session, chat.
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-pi").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Pi Two").unwrap();
+        app.press("model-option-fake/fake-pi-two").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(PI_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"pi\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"id\": \"fake-pi-two\""), "{state}");
+
+    // Second run: same data dir restores the Pi session; next send uses --session <id>.
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Pi Two").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake pi.").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("--session") && first.contains(PI_SESSION_ID),
+        "resume argv: {first}"
+    );
+    assert!(
+        logged.contains("\"set_model\"") && logged.contains("fake-pi-two"),
+        "resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"set_thinking_level\"") && logged.contains("\"high\""),
+        "resume thinking level: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn model_selector_lists_and_switches_models_mid_session() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("models");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // The new session starts on Claude Code and offers no switch after the first message.
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Claude Code"))
+    );
+
+    // Open the model menu: loads the catalog from the CLI.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Sonnet").unwrap();
+    app.press("Sonnet").unwrap();
+    app.wait_for("Model: Sonnet").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // Switch mid-session.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Haiku").unwrap();
+    app.press("Haiku").unwrap();
+    app.wait_for("Model: Haiku").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"set_model\"") && line.contains("\"sonnet\"")),
+        "claude set_model sonnet log: {logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"set_model\"") && line.contains("\"haiku\"")),
+        "claude set_model haiku log: {logged}"
+    );
+}
+
+static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
+
+fn codex_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_CODEX_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn codex_provider_chats_approves_switches_models_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codex");
+    let log = codex_log("codex-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Pick Codex in the composer before the first message.
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codex").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Codex"))
+    );
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+
+    // Model catalog and switching before the first message.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Codex Two").unwrap();
+    app.press("model-option-fake-codex-two").unwrap();
+    app.wait_for("Model: Fake Codex Two").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake codex.").unwrap();
+    app.wait_for("Idle").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // Approval flow: shell tool card + approval bar, then allow.
+    app.type_text(input_selector(), "please write note")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.wait_for("shell").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+
+    // Full access: the next spawn resumes with danger-full-access and
+    // approval requests are accepted without showing the bar.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.type_text(input_selector(), "please write note again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
+        "full access should not show the approval bar"
+    );
+
+    // Stop a slow turn: Codex receives turn/interrupt and settles as interrupted.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(first.contains("app-server"), "codex argv: {first}");
+    assert!(
+        logged.contains("\"thread/start\""),
+        "thread/start: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"thread/start\"")
+            && line.contains("\"approvalPolicy\": \"on-request\"")
+            && line.contains("\"sandbox\": \"read-only\"")
+            && line.contains("\"approvalsReviewer\": \"user\"")),
+        "ask permission policy: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"thread/resume\"")
+            && line.contains("\"approvalPolicy\": \"never\"")
+            && line.contains("\"sandbox\": \"danger-full-access\"")),
+        "full access permission policy: {logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"turn/start\"") && line.contains("fake-codex-two")),
+        "turn/start with model: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"accept\"")),
+        "approval accepted: {logged}"
+    );
+    assert!(
+        logged.contains("turn/interrupt"),
+        "interrupt request: {logged}"
+    );
+}
+
+#[test]
+fn codex_session_persists_and_resumes_with_thread_resume() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CODEX_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-codex").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Codex Two").unwrap();
+        app.press("model-option-fake-codex-two").unwrap();
+        app.wait_for("Model: Fake Codex Two").unwrap();
+        app.wait_for("Thinking: Default ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake codex.").unwrap();
+        app.wait_for("Idle").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(CODEX_THREAD_ID), "{state}");
+    assert!(state.contains("\"provider\": \"codex\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"id\": \"fake-codex-two\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Codex Two").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake codex.").unwrap();
+        app.wait_for("Idle").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"thread/resume\"") && line.contains(CODEX_THREAD_ID)),
+        "thread/resume: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains("\"turn/start\"")
+            && line.contains("fake-codex-two")
+            && line.contains("\"high\"")),
+        "resume turn/start model and effort: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn claude_effort_selection_launches_with_effort() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("effort-claude");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("Thinking: Default ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"--effort\"") && line.contains("\"high\"")),
+        "claude effort argv: {logged}"
+    );
+}
+
+#[test]
+fn pi_thinking_level_switches_live() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-pi");
+    let log = pi_log("effort-pi-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_thinking_level\"") && logged.contains("\"high\""),
+        "pi thinking level log: {logged}"
+    );
+}
+
+#[test]
+fn codex_effort_is_sent_with_turn_start() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-codex");
+    let log = codex_log("effort-codex-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codex").unwrap();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Codex Two").unwrap();
+    app.press("model-option-fake-codex-two").unwrap();
+    app.wait_for("Model: Fake Codex Two").unwrap();
+    app.wait_for("Thinking: Default ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake codex.").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| line.contains("\"turn/start\"")
+            && line.contains("\"effort\"")
+            && line.contains("\"high\"")),
+        "codex turn/start effort: {logged}"
+    );
+}
+
+#[test]
+fn qoder_effort_uses_set_config_option() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-qoder");
+    let log = acp_log("effort-qoder-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"set_config_option\"")
+            && logged.contains("\"reasoning_effort\"")
+            && logged.contains("\"high\""),
+        "qoder effort config log: {logged}"
+    );
+}
+
+#[test]
+fn qoder_effort_follows_model_capabilities_and_restores_selection() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("effort-qoder-models");
+    let log = acp_log("effort-qoder-models-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Thinking: Medium ▾").unwrap();
+    app.press("id:effort-select").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+
+    // Switching to a non-reasoning model removes reasoning_effort from configOptions:
+    // Thinking disappears and no invalid config write is sent.
+    let before_non_reasoning = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder One").unwrap();
+    app.press("model-option-fake-qoder-one").unwrap();
+    app.wait_for("Model: Fake Qoder One · 0.30x").unwrap();
+    app.wait_for_gone("id:effort-select", std::time::Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| !text.contains("Unknown config option")),
+        "non-reasoning model showed config error: {:?}",
+        app.screen().texts()
+    );
+    let after_non_reasoning = std::fs::read_to_string(&log).unwrap_or_default();
+    let non_reasoning_log = &after_non_reasoning[before_non_reasoning..];
+    assert!(
+        !non_reasoning_log.contains("set_config_option"),
+        "non-reasoning model received effort write: {non_reasoning_log}"
+    );
+
+    // Switching back restores the remembered preference on the reasoning model.
+    let before_reasoning = after_non_reasoning.len();
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder Two").unwrap();
+    app.press("model-option-fake-qoder-two").unwrap();
+    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+    app.wait_for("Thinking: High ▾").unwrap();
+    let final_log = std::fs::read_to_string(&log).unwrap_or_default();
+    let reasoning_log = &final_log[before_reasoning..];
+    assert!(
+        reasoning_log.contains("\"control\": \"set_config_option\"")
+            && reasoning_log.contains("\"configId\": \"reasoning_effort\"")
+            && reasoning_log.contains("\"value\": \"high\""),
+        "reasoning model did not reapply effort: {reasoning_log}"
+    );
+    assert!(
+        !final_log.contains("set_config_option_error"),
+        "invalid config option write logged: {final_log}"
+    );
+}
+
+const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+
+fn acp_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_ACP_LOG", &path);
+    }
+    path
+}
+
+#[test]
+fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("qoder");
+    let log = acp_log("qoder-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-qoder").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: Qoder"))
+    );
+
+    // Models come from ACP session/new; switching before the first message is
+    // applied with session/set_model once the session id exists.
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake Qoder Two").unwrap();
+    app.wait_for("id:model-multiplier-fake-qoder-two").unwrap();
+    app.wait_for("1.50x").unwrap();
+    app.press("model-option-fake-qoder-two").unwrap();
+    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Idle").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("\"--acp\"")
+            && first.contains("\"--permission-mode\"")
+            && first.contains("\"default\""),
+        "qoder argv: {first}"
+    );
+    assert!(
+        logged.contains("\"session/set_model\"") && logged.contains("fake-qoder-two"),
+        "qoder set_model log: {logged}"
+    );
+    assert!(
+        !logged.contains("replayed old reply"),
+        "history replay must not reach the timeline"
+    );
+
+    // Tool approval: allow once selects proceed_once and runs the tool.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"proceed_once\""),
+        "permission allow log: {after}"
+    );
+
+    // Full access auto-answers ACP permission requests without the approval bar.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.wait_for("Full access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
+        "full access should not show the approval bar"
+    );
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"proceed_always\""),
+        "full access auto allow log: {after}"
+    );
+
+    // Stop a slow turn: ACP session/cancel ends with a cancelled prompt response.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after.contains("\"method\": \"session/cancel\""),
+        "cancel log: {after}"
+    );
+}
+
+#[test]
+fn qoder_session_resumes_with_acp_session_load() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-agent-ide-qoder-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_ACP_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-qoder").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake Qoder Two").unwrap();
+        app.press("model-option-fake-qoder-two").unwrap();
+        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake qoder.").unwrap();
+        app.wait_for("Idle").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(QODER_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"qoder\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"name\": \"Fake Qoder Two\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake qoder.").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged.contains("\"method\": \"session/load\"") && logged.contains(QODER_SESSION_ID),
+        "qoder resume log: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_model\"") && logged.contains("fake-qoder-two"),
+        "qoder resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_config_option\"")
+            && logged.contains("\"reasoning_effort\"")
+            && logged.contains("\"high\""),
+        "qoder resume effort: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+
+#[test]
+fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codebuddy");
+    let log = acp_log("codebuddy-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codebuddy").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Agent: CodeBuddy"))
+    );
+    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+
+    // Model catalog from ACP session/new (and out-of-order config_option_update).
+    app.press("id:model-select").unwrap();
+    app.wait_for("Fake CB Two").unwrap();
+    app.wait_for("id:model-multiplier-fake-cb-two").unwrap();
+    app.wait_for("1.20x").unwrap();
+    app.press("model-option-fake-cb-two").unwrap();
+    app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake codebuddy.").unwrap();
+    app.wait_for("Idle").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("\"--acp\"")
+            && first.contains("\"--permission-mode\"")
+            && first.contains("\"default\""),
+        "codebuddy argv: {first}"
+    );
+    assert!(
+        logged.contains("\"session/set_model\"") && logged.contains("fake-cb-two"),
+        "codebuddy set_model log: {logged}"
+    );
+    assert!(
+        !logged.contains("replayed old reply"),
+        "history replay must not reach the timeline"
+    );
+
+    // Allow once with legacy CodeBuddy option kinds selects allow_once.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.wait_for("Write").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"allow_once\""),
+        "legacy allow log: {after}"
+    );
+
+    // Always-allow uses allow_session when offered.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Always Allow for Session").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"allow_session\""),
+        "legacy always log: {after}"
+    );
+
+    // Deny selects the reject option.
+    app.press("id:workspace-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-codebuddy").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Okay, cancelled the write.").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"permission_option\": \"deny\""),
+        "legacy deny log: {logged}"
+    );
+
+    // Cancellation through ACP session/cancel.
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"method\": \"session/cancel\""),
+        "cancel log: {logged}"
+    );
+}
+
+#[test]
+fn codebuddy_session_resumes_with_acp_session_load() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-data-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-r1-{}.log",
+        std::process::id()
+    ));
+    let log2 = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-codebuddy-r2-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_ACP_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:agent-select").unwrap();
+        app.press("id:agent-option-codebuddy").unwrap();
+        app.press("id:model-select").unwrap();
+        app.wait_for("Fake CB Two").unwrap();
+        app.press("model-option-fake-cb-two").unwrap();
+        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+        app.wait_for("Thinking: Medium ▾").unwrap();
+        app.press("id:effort-select").unwrap();
+        app.wait_for("High").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake codebuddy.").unwrap();
+        app.wait_for("Idle").unwrap();
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains(CODEBUDDY_SESSION_ID), "{state}");
+    assert!(state.contains("\"provider\": \"codebuddy\""), "{state}");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    assert!(state.contains("\"title_source\": \"auto\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    assert!(state.contains("\"name\": \"Fake CB Two\""), "{state}");
+
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+        app.wait_for("Thinking: High ▾").unwrap();
+        app.type_text(input_selector(), "hello again").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake codebuddy.").unwrap();
+    }
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    assert!(
+        logged.contains("\"method\": \"session/load\"") && logged.contains(CODEBUDDY_SESSION_ID),
+        "codebuddy resume log: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_model\"") && logged.contains("fake-cb-two"),
+        "codebuddy resume set_model: {logged}"
+    );
+    assert!(
+        logged.contains("\"method\": \"session/set_config_option\"")
+            && logged.contains("\"thought_level\"")
+            && logged.contains("\"high\""),
+        "codebuddy resume effort: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
