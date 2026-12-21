@@ -488,10 +488,17 @@ fn folder_chevron(collapsed: Signal<bool>) -> impl IntoElement {
             let _ = angle.timing(target, 140.0, Easing::EaseOut);
         }
     });
-    text("▾")
-        .text_size(px(10.0))
-        .text_color(move || theme().muted_foreground)
-        .bind_rotate(&angle)
+    view()
+        .w(px(10.0))
+        .h(px(10.0))
+        .items_center()
+        .justify_center()
+        .child(
+            text("▾")
+                .text_size(px(10.0))
+                .text_color(move || theme().muted_foreground)
+                .bind_rotate(&angle),
+        )
 }
 
 fn workspace_block(
@@ -760,10 +767,10 @@ fn workspace_block(
             move || !collapsed.get(),
             move || {
                 view()
-                    .pl(px(22.0))
+                    .pl(px(11.0))
                     .pb(px(8.0))
                     .pt(px(2.0))
-                    .ml(px(14.0))
+                    .ml(px(27.0))
                     .mr(px(10.0))
                     .border_l_1()
                     .border_l_color(move || theme().sidebar_border.opacity(0.6))
