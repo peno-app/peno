@@ -25,11 +25,19 @@ pub enum ToolStatus {
     Done,
     /// Execution failed (`is_error`).
     Failed,
+    /// The turn ended or the transcript was replayed before a result was recorded.
+    Interrupted,
 }
 
 impl ToolStatus {
     pub fn is_terminal(self) -> bool {
-        matches!(self, ToolStatus::Done | ToolStatus::Failed | ToolStatus::Denied)
+        matches!(
+            self,
+            ToolStatus::Done
+                | ToolStatus::Failed
+                | ToolStatus::Denied
+                | ToolStatus::Interrupted
+        )
     }
 }
 
@@ -209,15 +217,20 @@ impl Timeline {
     }
 }
 
-/// Replay a sequence of agent events through a fresh reducer.
+/// Replay a sequence of agent events through a fresh reducer. A persisted
+/// transcript can end mid-call; leftover tools and streams are closed so the
+/// restored timeline never keeps spinning.
 pub fn replay(events: impl IntoIterator<Item = AgentEvent>) -> (Reducer, Vec<Item>) {
     let mut reducer = Reducer::new();
     let mut timeline = Timeline::default();
     for event in events {
         timeline.apply(&reducer.apply(event));
     }
+    timeline.apply(&reducer.interrupt_unfinished(HISTORY_INTERRUPTED));
     (reducer, timeline.items)
 }
+
+const HISTORY_INTERRUPTED: &str = "Interrupted before a result was recorded";
 
 /// Reducer: tracks streaming state and translates agent events into timeline changes.
 #[derive(Debug, Default)]
@@ -273,17 +286,46 @@ impl Reducer {
     }
 
     /// The user sent a message with attachments: show it immediately.
+    /// Anything still open from an earlier turn is closed as interrupted first.
     pub fn user_message_with_attachments(
         &mut self,
         text: &str,
         attachments: Vec<MessageAttachment>,
     ) -> Vec<Change> {
+        let mut changes = self.interrupt_unfinished(HISTORY_INTERRUPTED);
         let id = self.alloc();
-        vec![Change::Append(Item::User {
+        changes.push(Change::Append(Item::User {
             id,
             text: text.to_owned(),
             attachments,
-        })]
+        }));
+        changes
+    }
+
+    /// Close streaming blocks and tools that never received a result. Used at
+    /// message boundaries and after replaying a persisted transcript.
+    pub fn interrupt_unfinished(&mut self, result: &str) -> Vec<Change> {
+        let mut changes = Vec::new();
+        for id in self.streaming.drain(..) {
+            changes.push(Change::StopStreaming { id });
+        }
+        let mut ids: Vec<ItemId> = self.open_tools.drain(..).collect();
+        for (_, id) in self.permissions.drain() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        for id in ids {
+            changes.push(Change::Tool {
+                id,
+                status: ToolStatus::Interrupted,
+                result: Some(result.to_owned()),
+                images: None,
+                is_error: false,
+            });
+        }
+        self.blocks.clear();
+        changes
     }
 
     /// The user decided on a permission request (allow / deny).
@@ -315,7 +357,9 @@ impl Reducer {
         for id in self.streaming.drain(..) {
             changes.push(Change::StopStreaming { id });
         }
+        let mut pending_ids: Vec<ItemId> = Vec::new();
         for (_, id) in self.permissions.drain() {
+            pending_ids.push(id);
             changes.push(Change::Tool {
                 id,
                 status: ToolStatus::Denied,
@@ -325,12 +369,15 @@ impl Reducer {
             });
         }
         for id in self.open_tools.clone() {
+            if pending_ids.contains(&id) {
+                continue;
+            }
             changes.push(Change::Tool {
                 id,
-                status: ToolStatus::Denied,
+                status: ToolStatus::Interrupted,
                 result: Some("Stopped".to_owned()),
                 images: None,
-                is_error: true,
+                is_error: false,
             });
         }
         self.open_tools.clear();
@@ -555,7 +602,9 @@ impl Reducer {
             changes.push(Change::StopStreaming { id });
         }
         // Permission requests still pending at the end of a turn are marked denied.
+        let mut pending_ids: Vec<ItemId> = Vec::new();
         for (_, id) in self.permissions.drain() {
+            pending_ids.push(id);
             changes.push(Change::Tool {
                 id,
                 status: ToolStatus::Denied,
@@ -564,7 +613,19 @@ impl Reducer {
                 is_error: true,
             });
         }
-        self.open_tools.clear();
+        // Tools that were running when the turn ended never recorded a result.
+        for id in self.open_tools.drain(..) {
+            if pending_ids.contains(&id) {
+                continue;
+            }
+            changes.push(Change::Tool {
+                id,
+                status: ToolStatus::Interrupted,
+                result: Some("Turn ended".to_owned()),
+                images: None,
+                is_error: false,
+            });
+        }
         self.blocks.clear();
         if result.session_id.is_some() {
             self.session_id = result.session_id.clone();
@@ -884,6 +945,57 @@ mod tests {
                     && tool.images[0].mime == "image/png"
                     && tool.images[0].data_uri() == "data:image/png;base64,AAAA"
         ));
+    }
+
+    #[test]
+    fn replay_closes_unfinished_streams_and_tools() {
+        let (_, items) = replay([
+            AgentEvent::UserMessage {
+                text: "first".to_owned(),
+                attachments: Vec::new(),
+            },
+            AgentEvent::ThinkingStart {
+                key: "k1".to_owned(),
+            },
+            AgentEvent::ToolCall {
+                tool_use_id: "t1".to_owned(),
+                name: "Write".to_owned(),
+                input: serde_json::json!({"file_path": "a.txt"}),
+            },
+            AgentEvent::UserMessage {
+                text: "second".to_owned(),
+                attachments: Vec::new(),
+            },
+            AgentEvent::ToolCall {
+                tool_use_id: "t2".to_owned(),
+                name: "Bash".to_owned(),
+                input: serde_json::json!({"command": "true"}),
+            },
+        ]);
+        let thinking = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Thinking {
+                    streaming, text, ..
+                } => Some((*streaming, text.clone())),
+                _ => None,
+            })
+            .expect("thinking item");
+        assert_eq!(thinking, (false, String::new()));
+        let tools: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool { tool, .. } => Some((tool.name.as_str(), tool.status)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tools,
+            vec![
+                ("Write", ToolStatus::Interrupted),
+                ("Bash", ToolStatus::Interrupted)
+            ]
+        );
     }
 
     #[test]

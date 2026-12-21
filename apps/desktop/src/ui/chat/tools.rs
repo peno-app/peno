@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolAction {
+pub(super) enum ToolAction {
     Run,
     Read,
     Write,
@@ -14,7 +14,7 @@ enum ToolAction {
     Other,
 }
 
-fn tool_action(name: &str) -> ToolAction {
+pub(super) fn tool_action(name: &str) -> ToolAction {
     let lower = name.trim().to_ascii_lowercase();
     let key = lower.rsplit("__").next().unwrap_or(lower.as_str());
     match key {
@@ -148,6 +148,13 @@ fn tool_action_label(action: ToolAction, status: ToolStatus, summary: &str) -> S
                     format!("已拒绝：{base_zh} {summary}")
                 }
             }
+            ToolStatus::Interrupted => {
+                if summary.is_empty() {
+                    format!("已中断：{base_zh}")
+                } else {
+                    format!("已中断：{base_zh} {summary}")
+                }
+            }
         }
     } else {
         match status {
@@ -156,6 +163,7 @@ fn tool_action_label(action: ToolAction, status: ToolStatus, summary: &str) -> S
             ToolStatus::Failed => with_summary(&format!("Failed to {base_en}")),
             ToolStatus::AwaitingPermission => with_summary(&format!("Needs approval to {base_en}")),
             ToolStatus::Denied => with_summary(&format!("Denied: {base_en}")),
+            ToolStatus::Interrupted => with_summary(&format!("Interrupted: {base_en}")),
         }
     }
 }
@@ -176,6 +184,7 @@ pub(super) fn tool_row_label(name: &str, input: &serde_json::Value, status: Tool
                 format!("{} · {base}", tr("Needs approval", "等待审批"))
             }
             ToolStatus::Denied => format!("{} · {base}", tr("Denied", "已拒绝")),
+            ToolStatus::Interrupted => format!("{} · {base}", tr("Interrupted", "已中断")),
             _ => base,
         };
     }
@@ -186,7 +195,9 @@ fn tool_row_color(status: ToolStatus) -> AdaptiveColor {
     match status {
         ToolStatus::Failed | ToolStatus::AwaitingPermission => theme().destructive,
         ToolStatus::Running => theme().foreground,
-        ToolStatus::Done | ToolStatus::Denied => theme().muted_foreground,
+        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Interrupted => {
+            theme().muted_foreground
+        }
     }
 }
 
@@ -373,7 +384,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                     .items_center()
                     .gap(px(8.0))
                     .px(px(4.0))
-                    .py(px(4.0))
+                    .py(px(2.0))
                     .rounded(px(7.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
@@ -397,7 +408,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                                     ToolStatus::AwaitingPermission => {
                                         (CIRCLE_ALERT_ICON, theme().destructive)
                                     }
-                                    ToolStatus::Denied => {
+                                    ToolStatus::Denied | ToolStatus::Interrupted => {
                                         (CIRCLE_SLASH_ICON, theme().muted_foreground)
                                     }
                                     ToolStatus::Done => {
@@ -492,6 +503,7 @@ fn tool_status_label(status: ToolStatus) -> String {
         ToolStatus::Running => tr("Running", "运行中"),
         ToolStatus::AwaitingPermission => tr("Awaiting approval", "等待审批"),
         ToolStatus::Denied => tr("Denied", "已拒绝"),
+        ToolStatus::Interrupted => tr("Interrupted", "已中断"),
         ToolStatus::Done => tr("Done", "已完成"),
         ToolStatus::Failed => tr("Failed", "失败"),
     }

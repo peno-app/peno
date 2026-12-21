@@ -311,6 +311,29 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_codebuddy_tool_calls_restore_as_interrupted() {
+        let lines = [
+            r#"{"type":"message","role":"user","content":"finish the menu"}"#,
+            r#"{"type":"reasoning","rawContent":[{"type":"text","text":"let me edit and test"}]}"#,
+            r#"{"type":"function_call","callId":"c1","name":"Write","arguments":"{\"file_path\":\"a.rs\"}"}"#,
+            r#"{"type":"function_call","callId":"c2","name":"Bash","arguments":"{\"command\":\"cargo test\"}"}"#,
+            r#"{"type":"message","role":"user","content":"done?"}"#,
+        ]
+        .join("\n");
+        let items = replay_transcript(&lines).1;
+        let tools: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool { tool, .. } => Some((tool.name.as_str(), tool.status, tool.result.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tools.len(), 2, "{items:#?}");
+        assert!(tools.iter().all(|(_, status, _)| *status == ToolStatus::Interrupted), "{tools:?}");
+        assert!(tools.iter().all(|(_, _, result)| result.is_some_and(|text| text.contains("Interrupted"))));
+    }
+
+    #[test]
     fn folds_codebuddy_records_and_strips_injected_context() {
         let lines = [
             r#"{"type":"session-meta","sessionId":"s1"}"#,
