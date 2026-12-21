@@ -349,7 +349,6 @@ fn input_card(
             }
         })
         .bg(move || theme().card)
-        .shadow_sm()
         .flex_col()
         .on_file_drag_enter(move |_event: &FileDragEvent| {
             drag_active.set(true);
