@@ -394,11 +394,18 @@ fn pi_provider_chats_runs_tools_and_stops() {
         .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
+    let texts = app.screen().texts();
     assert!(
-        app.screen().texts().iter().any(|t| *t == "write"),
-        "tool card: {:?}",
-        app.screen().texts()
+        texts.iter().any(|t| *t == "Wrote note.txt"),
+        "tool row: {texts:?}"
     );
+    assert!(
+        texts.iter().any(|t| t.starts_with("Thought for")),
+        "thinking row shows duration: {texts:?}"
+    );
+    // Tool rows stay collapsed until pressed, then reveal their output block.
+    app.press("Wrote note.txt").unwrap();
+    app.wait_for("File created: note.txt").unwrap();
 
     // Stop a slow turn: Pi receives `abort` and the turn settles as interrupted.
     app.type_text(input_selector(), "slow hello").unwrap();

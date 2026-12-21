@@ -232,7 +232,14 @@ pub enum ItemData {
         attachments: Vec<crate::agent::events::MessageAttachment>,
     },
     Assistant { text: String, streaming: bool },
-    Thinking { text: String, streaming: bool },
+    Thinking {
+        text: String,
+        streaming: bool,
+        /// Start time of a live streaming block, used to measure its duration.
+        started_at: Option<Instant>,
+        /// Elapsed time once the block finished (None for replayed history).
+        duration_ms: Option<u64>,
+    },
     Tool(ToolItem),
     Notice { text: String, tone: NoticeTone },
     TurnResult(TurnSummary),
@@ -247,7 +254,12 @@ impl ItemData {
             } => ItemData::Assistant { text, streaming },
             Item::Thinking {
                 text, streaming, ..
-            } => ItemData::Thinking { text, streaming },
+            } => ItemData::Thinking {
+                text,
+                streaming,
+                started_at: streaming.then(Instant::now),
+                duration_ms: None,
+            },
             Item::Tool { tool, .. } => ItemData::Tool(tool),
             Item::Notice { text, tone, .. } => ItemData::Notice { text, tone },
             Item::TurnResult { summary, .. } => ItemData::TurnResult(summary),
@@ -1774,7 +1786,11 @@ impl Store {
             items
                 .into_iter()
                 .map(|item| {
-                    let open = matches!(&item, Item::Tool { tool, .. } if !tool.images.is_empty());
+                    let open = matches!(
+                        &item,
+                        Item::Tool { tool, .. }
+                            if !tool.images.is_empty() && tool.status != ToolStatus::Failed
+                    );
                     ItemSlot {
                         data: signal(ItemData::from_item(item)),
                         open: signal(open),
@@ -4260,7 +4276,11 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
     for change in changes {
         match change {
             Change::Append(item) => {
-                let open = matches!(&item, Item::Tool { tool, .. } if !tool.images.is_empty());
+                let open = matches!(
+                    &item,
+                    Item::Tool { tool, .. }
+                        if !tool.images.is_empty() && tool.status != ToolStatus::Failed
+                );
                 let slot = owner.run(|| ItemSlot {
                     data: signal(ItemData::from_item(item)),
                     open: signal(open),
@@ -4282,13 +4302,21 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                         ItemData::Assistant {
                             text: existing,
                             streaming,
-                        }
-                        | ItemData::Thinking {
-                            text: existing,
-                            streaming,
                         } => {
                             *existing = text;
                             *streaming = false;
+                        }
+                        ItemData::Thinking {
+                            text: existing,
+                            streaming,
+                            started_at,
+                            duration_ms,
+                        } => {
+                            *existing = text;
+                            *streaming = false;
+                            if let Some(start) = started_at.take() {
+                                *duration_ms = Some(start.elapsed().as_millis() as u64);
+                            }
                         }
                         _ => {}
                     });
@@ -4297,8 +4325,18 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
             Change::StopStreaming { id } => {
                 if let Some(slot) = slot_for(model, id) {
                     slot.data.update(|data| match data {
-                        ItemData::Assistant { streaming, .. }
-                        | ItemData::Thinking { streaming, .. } => *streaming = false,
+                        ItemData::Assistant { streaming, .. } => *streaming = false,
+                        ItemData::Thinking {
+                            streaming,
+                            started_at,
+                            duration_ms,
+                            ..
+                        } => {
+                            *streaming = false;
+                            if let Some(start) = started_at.take() {
+                                *duration_ms = Some(start.elapsed().as_millis() as u64);
+                            }
+                        }
                         _ => {}
                     });
                 }
@@ -4324,7 +4362,7 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                             tool.is_error = is_error;
                         }
                     });
-                    if has_images && !slot.open.get_untracked() {
+                    if has_images && status != ToolStatus::Failed && !slot.open.get_untracked() {
                         slot.open.set(true);
                     }
                 }
