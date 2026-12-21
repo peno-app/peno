@@ -1,0 +1,477 @@
+//! Workspace state: opening folders, files, settings, icons, collapse state and Git checkout.
+
+use super::*;
+
+impl Store {
+    /// Cached file list for a workspace, walking it on first use.
+    pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        if let Some(files) = self.inner.with(|i| i.file_index.borrow().get(&path).cloned()) {
+            return files;
+        }
+        let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+        self.inner
+            .with(|i| i.file_index.borrow_mut().insert(path, files.clone()));
+        files
+    }
+
+    /// Ranked `@file` mention candidates for the active workspace. The cached
+    /// index is queried in place, without cloning every path on each keystroke.
+    pub fn search_workspace_files(&self, workspace: WorkspaceModel, query: &str) -> Vec<String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let indexed = self
+            .inner
+            .with(|i| i.file_index.borrow().contains_key(&path));
+        if !indexed {
+            let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+            self.inner
+                .with(|i| i.file_index.borrow_mut().insert(path.clone(), files));
+        }
+        self.inner.with(|i| {
+            i.file_index
+                .borrow()
+                .get(&path)
+                .map(|files| composer::mention_candidates(files, query))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Show the folder picker and add the chosen folder to the workspace list.
+    pub fn open_folder_dialog(&self) {
+        let store = *self;
+        spawn(async move {
+            let dialog = OpenDialog::folders().title(if crate::i18n::chinese() {
+                "选择项目文件夹"
+            } else {
+                "Choose Project Folder"
+            });
+            if let Ok(Some(paths)) = pick_paths(dialog).await {
+                if let Some(path) = paths.into_iter().next() {
+                    store.add_workspace(path);
+                }
+            }
+        });
+    }
+
+    /// Add a workspace folder (or select it if it already exists).
+    pub fn add_workspace(&self, path: PathBuf) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let existing = self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .position(|w| std::path::Path::new(w.path.get_untracked().as_ref()) == path)
+        });
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                // First open: include each provider's existing sessions for this directory.
+                let mut sessions: Vec<RestoredSession> = Vec::new();
+                for kind in provider::ALL_PROVIDERS {
+                    for id in provider::provider(*kind).recent_sessions(&path, 20) {
+                        sessions.push(RestoredSession {
+                            kind: *kind,
+                            id,
+                            title: None,
+                            title_source: TitleSource::Default,
+                            title_stage: TitleStage::Seed,
+                            updated_at: 0,
+                            model: None,
+                            effort: None,
+                            permission_mode: None,
+                        });
+                    }
+                }
+                self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false);
+                self.workspaces_signal().with_untracked(Vec::len) - 1
+            }
+        };
+        self.activate_workspace(index, true);
+        if let Some(workspace) = self
+            .workspaces_signal()
+            .with_untracked(|list| list.get(index).copied())
+        {
+            self.schedule_icon_discovery(workspace);
+        }
+    }
+
+    pub(super) fn push_workspace(
+        &self,
+        path: PathBuf,
+        session_ids: Vec<RestoredSession>,
+        select: bool,
+        icon: WorkspaceIcon,
+        name: Option<String>,
+        collapsed: bool,
+    ) {
+        let path_text: SharedString = path.to_string_lossy().into_owned().into();
+        let sessions: Vec<SessionEntry> = session_ids
+            .into_iter()
+            .map(|session| {
+                self.create_session_entry(
+                    &path,
+                    Some(session.id),
+                    false,
+                    session.kind,
+                    session.title,
+                    session.title_source,
+                    session.title_stage,
+                    session.updated_at,
+                    session.model,
+                    session.effort,
+                    session.permission_mode,
+                )
+            })
+            .collect();
+        let first = sessions.first().map(|entry| entry.id);
+        let id = self.inner.with(|i| {
+            let id = i.next_workspace_id;
+            i.next_workspace_id += 1;
+            id
+        });
+        let checkout = git::read_checkout(&path);
+        let name: Option<SharedString> = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .map(SharedString::from);
+        let (path, sessions_signal, active, git_branch, icon, name) = self.owner.run(|| {
+            (
+                signal(path_text),
+                signal(sessions),
+                signal(first),
+                signal(checkout),
+                signal(icon),
+                signal(name),
+            )
+        });
+        let collapsed = self.owner.run(|| signal(collapsed));
+        let workspace = WorkspaceModel {
+            id,
+            path,
+            sessions: sessions_signal,
+            active,
+            git: git_branch,
+            icon,
+            name,
+            collapsed,
+        };
+        self.workspaces_signal().update(|list| list.push(workspace));
+        if select {
+            let index = self.workspaces_signal().with_untracked(Vec::len) - 1;
+            self.active_workspace_signal().set(Some(index));
+        }
+    }
+
+    /// Make a workspace current and make sure its active session history is loaded.
+    pub(super) fn activate_workspace(&self, index: usize, save: bool) {
+        let Some(workspace) = self
+            .workspaces_signal()
+            .with_untracked(|list| list.get(index).copied())
+        else {
+            return;
+        };
+        self.active_workspace_signal().set(Some(index));
+        // Bootstrap already read the checkout while building the workspace.
+        if save {
+            self.refresh_git_checkout(workspace);
+        }
+        // Create a session when there is none.
+        if workspace.sessions.with_untracked(Vec::is_empty) {
+            let kind = self.default_new_provider();
+            self.new_session_in(workspace, kind);
+        }
+        let selected = workspace.active.get_untracked().or_else(|| {
+            workspace
+                .sessions
+                .with_untracked(|list| list.first().map(|e| e.id))
+        });
+        self.select_session_with_save(selected, false);
+        if save {
+            self.save_state();
+        }
+    }
+
+    pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
+        self.workspaces_signal()
+            .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))
+    }
+
+    /// Reactive id of the workspace whose settings window is open.
+    pub fn workspace_settings_signal(&self) -> Signal<Option<WorkspaceId>> {
+        self.inner.with(|i| i.workspace_settings)
+    }
+
+    /// Open the standalone workspace settings window for `id`.
+    pub fn open_workspace_settings(&self, id: WorkspaceId) {
+        self.inner.with(|i| i.workspace_settings.set(Some(id)));
+    }
+
+    /// Close the standalone workspace settings window.
+    pub fn close_workspace_settings(&self) {
+        self.inner.with(|i| i.workspace_settings.set(None));
+    }
+
+    /// Set a workspace's icon (built-in, local image, or repository avatar)
+    /// and persist it.
+    pub fn set_workspace_icon(&self, id: WorkspaceId, icon: WorkspaceIcon) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        if workspace.icon.with_untracked(|current| current == &icon) {
+            return;
+        }
+        workspace.icon.set(icon);
+        self.save_state();
+    }
+
+    pub fn set_workspace_icon_builtin(&self, id: WorkspaceId, icon_id: &str) {
+        if !BUILTIN_WORKSPACE_ICONS.contains(&icon_id) {
+            return;
+        }
+        self.set_workspace_icon(id, WorkspaceIcon::BuiltIn(icon_id.to_owned()));
+    }
+
+    pub fn clear_workspace_icon(&self, id: WorkspaceId) {
+        self.set_workspace_icon(id, WorkspaceIcon::None);
+    }
+
+    /// Rename a workspace; an empty or whitespace-only name resets it to the
+    /// folder name. Persisted in `state.json`.
+    pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        let next: Option<SharedString> = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .map(SharedString::from);
+        if workspace.name.with_untracked(|current| current == &next) {
+            return;
+        }
+        workspace.name.set(next);
+        self.save_state();
+    }
+
+    /// Collapse or expand a workspace's session list; persisted in `state.json`.
+    pub fn set_workspace_collapsed(&self, id: WorkspaceId, collapsed: bool) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        if workspace.collapsed.get_untracked() == collapsed {
+            return;
+        }
+        workspace.collapsed.set(collapsed);
+        self.save_state();
+    }
+
+    /// Whether any workspace currently shows its session list (tracked for menus).
+    pub fn any_workspace_expanded(&self) -> bool {
+        self.workspaces_signal()
+            .get()
+            .iter()
+            .any(|workspace| !workspace.collapsed.get())
+    }
+
+    /// Collapse or expand every workspace's session list; persisted in `state.json`.
+    pub fn set_all_workspaces_collapsed(&self, collapsed: bool) {
+        self.workspaces_signal().with_untracked(|list| {
+            for workspace in list {
+                workspace.collapsed.set(collapsed);
+            }
+        });
+        self.save_state();
+    }
+
+    fn workspace_icons_dir(&self) -> PathBuf {
+        let dir = self
+            .inner
+            .with(|i| i.data_dir.clone())
+            .map(|dir| dir.join("workspace-icons"))
+            .unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join(format!("nsh-agent-ide-workspace-icons-{}", std::process::id()))
+            });
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn store_workspace_icon_bytes(
+        &self,
+        id: WorkspaceId,
+        bytes: &[u8],
+        ext: &str,
+    ) -> Result<String, String> {
+        let dir = self.workspace_icons_dir();
+        let target = dir.join(format!("workspace-{id}.{ext}"));
+        std::fs::write(&target, bytes).map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("保存图标失败：{error}")
+            } else {
+                format!("Couldn't save the icon: {error}")
+            }
+        })?;
+        let target_text = target.to_string_lossy().into_owned();
+        // Remove an older image file with another extension.
+        if let Some(workspace) = self.workspace_by_id(id) {
+            let previous = workspace.icon.with_untracked(|icon| match icon {
+                WorkspaceIcon::Image(path) => Some(PathBuf::from(path)),
+                _ => None,
+            });
+            if let Some(previous) = previous {
+                if previous != target && previous.parent() == Some(dir.as_path()) {
+                    let _ = std::fs::remove_file(previous);
+                }
+            }
+        }
+        Ok(target_text)
+    }
+
+    /// Use a local image file as the workspace icon, copying it into the
+    /// app's data directory so the icon survives the original being moved.
+    pub fn set_workspace_icon_from_file(
+        &self,
+        id: WorkspaceId,
+        source: &Path,
+    ) -> Result<(), String> {
+        const MAX_BYTES: u64 = 2 * 1024 * 1024;
+        let metadata = std::fs::metadata(source).map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("无法读取图标文件：{error}")
+            } else {
+                format!("Couldn't read the icon file: {error}")
+            }
+        })?;
+        if !metadata.is_file() {
+            return Err(tr("Choose an image file for the workspace icon.", "请选择图片文件作为工作区图标。"));
+        }
+        if metadata.len() == 0 || metadata.len() > MAX_BYTES {
+            return Err(tr(
+                "Workspace icons must be 2 MB or smaller.",
+                "工作区图标不能超过 2 MB。",
+            ));
+        }
+        let ext = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let ext = match ext.as_str() {
+            "png" => "png",
+            "jpg" | "jpeg" => "jpg",
+            "webp" => "webp",
+            "gif" => "gif",
+            _ => {
+                return Err(tr(
+                    "Use a PNG, JPEG, WebP or GIF image.",
+                    "请使用 PNG、JPEG、WebP 或 GIF 图片。",
+                ))
+            }
+        };
+        let bytes = std::fs::read(source).map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("无法读取图标文件：{error}")
+            } else {
+                format!("Couldn't read the icon file: {error}")
+            }
+        })?;
+        let saved = self.store_workspace_icon_bytes(id, &bytes, ext)?;
+        self.set_workspace_icon(id, WorkspaceIcon::Image(saved));
+        Ok(())
+    }
+
+    /// The GitHub repository owner of a workspace, when its `origin` remote
+    /// points at GitHub.
+    pub fn workspace_github_owner(&self, id: WorkspaceId) -> Option<String> {
+        let workspace = self.workspace_by_id(id)?;
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        git::read_github_owner(&path)
+    }
+
+    pub(super) fn schedule_icon_discovery(&self, workspace: WorkspaceModel) {
+        if !matches!(workspace.icon.get_untracked(), WorkspaceIcon::None) {
+            return;
+        }
+        let id = workspace.id;
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        if git::read_github_owner(&path).is_none() {
+            return;
+        }
+        let store = *self;
+        spawn(async move {
+            let _ = store.refresh_workspace_icon_from_github(id).await;
+        });
+    }
+
+    /// Fetch the repository owner's GitHub avatar for the workspace icon.
+    /// Returns `Ok(false)` when the workspace has no GitHub remote.
+    pub async fn refresh_workspace_icon_from_github(
+        &self,
+        id: WorkspaceId,
+    ) -> Result<bool, String> {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return Ok(false);
+        };
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let Some(owner) = git::read_github_owner(&path) else {
+            return Ok(false);
+        };
+        let url = format!("https://avatars.githubusercontent.com/{owner}?size=128");
+        let request = HttpRequest::get(url)
+            .header("User-Agent", "native-agent-ide")
+            .header("Accept", "image/*");
+        let response = fetch(request).await.map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("获取仓库头像失败：{error}")
+            } else {
+                format!("Couldn't fetch the repository avatar: {error}")
+            }
+        })?;
+        if !response.ok() {
+            return Err(if crate::i18n::chinese() {
+                format!("获取仓库头像失败（HTTP {}）。", response.status())
+            } else {
+                format!("Couldn't fetch the repository avatar (HTTP {}).", response.status())
+            });
+        }
+        if response.body.is_empty() || response.body.len() > 2 * 1024 * 1024 {
+            return Err(tr(
+                "The repository avatar was empty or too large.",
+                "仓库头像为空或过大。",
+            ));
+        }
+        let content_type = response.header("content-type").unwrap_or("");
+        let ext = if content_type.contains("png") {
+            "png"
+        } else if content_type.contains("jpeg") || content_type.contains("jpg") {
+            "jpg"
+        } else if content_type.contains("webp") {
+            "webp"
+        } else if content_type.contains("gif") {
+            "gif"
+        } else if content_type.starts_with("image/") {
+            "png"
+        } else {
+            return Err(tr(
+                "The repository avatar was not an image.",
+                "仓库头像不是图片。",
+            ));
+        };
+        let saved = self.store_workspace_icon_bytes(id, &response.body, ext)?;
+        self.set_workspace_icon(id, WorkspaceIcon::Image(saved));
+        Ok(true)
+    }
+
+    /// Re-read the active workspace's checkout (window focus regained).
+    pub(super) fn refresh_active_git_checkout(&self) {
+        if let Some(workspace) = self.active_workspace() {
+            self.refresh_git_checkout(workspace);
+        }
+    }
+
+    /// Re-read `workspace`'s Git checkout and update its signal only on change.
+    pub(super) fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let next = git::read_checkout(&path);
+        if workspace.git.with_untracked(|current| current != &next) {
+            workspace.git.set(next);
+        }
+    }
+}
