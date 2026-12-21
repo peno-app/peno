@@ -1201,8 +1201,22 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .rounded(px(15.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.80))
+        .border_color(move || {
+            if status.get().enabled {
+                theme().border.opacity(0.45)
+            } else {
+                theme().border.opacity(0.22)
+            }
+        })
+        .bg(move || {
+            if status.get().enabled {
+                theme().card.opacity(0.80)
+            } else {
+                theme().muted.opacity(0.35)
+            }
+        })
+        .opacity(move || if status.get().enabled { 1.0_f32 } else { 0.55_f32 })
+        .transition_colors()
         .child(agent_icon_tile(kind, 32.0))
         .child(
             view()
@@ -1267,7 +1281,8 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
             })
             .text_size(px(12.5))
             .text_color(move || {
-                if status.get().installed {
+                let snapshot = status.get();
+                if snapshot.installed && snapshot.enabled {
                     theme().primary
                 } else {
                     theme().muted_foreground
