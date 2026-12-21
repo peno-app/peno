@@ -1,10 +1,10 @@
 //! Settings panel: General, Appearance and locally detected agents.
 
 use nsh_base::theme;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
+use nsh_base::{SelectEntry, SelectEvent, SelectItem, select, switch, toggle};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use nsh_core::{Checked, GlassEffect};
+use nsh_core::GlassEffect;
 
 use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
@@ -304,24 +304,16 @@ fn title_naming_card(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                view()
+                toggle()
                     .test_id("setting-auto-title-summary")
-                    .accessible(true)
-                    .role(AccessibilityRole::Button)
-                    .label(move || {
-                        format!(
+                    .pressed(enabled)
+                    .on_change(move |next: &bool| store.set_auto_title_summary(*next))
+                    .accessibility_label(move || {
+                        Some(SharedString::from(format!(
                             "{}: {}",
                             tr("Refine session titles with AI", "使用 AI 精炼会话标题"),
                             if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
-                        )
-                    })
-                    .accessibility_state(move || AccessibilityState {
-                        checked: Some(if enabled() {
-                            Checked::True
-                        } else {
-                            Checked::False
-                        }),
-                        ..AccessibilityState::default()
+                        )))
                     })
                     .flex_none()
                     .px(px(14.0))
@@ -346,10 +338,6 @@ fn title_naming_card(store: Store) -> impl IntoElement {
                     .transition_colors()
                     .active(|s| s.opacity(0.65))
                     .cursor_pointer()
-                    .on_press(move || {
-                        let next = !store.auto_title_summary_signal().get_untracked();
-                        store.set_auto_title_summary(next);
-                    })
                     .child(
                         text(move || {
                             if enabled() {
@@ -1109,7 +1097,7 @@ fn toggle_button(
     status: ReadSignal<AgentStatus>,
 ) -> impl IntoElement {
     let enabled = move || status.get().enabled;
-    view()
+    switch()
         .test_id(match kind {
             ProviderKind::Claude => "agent-toggle-claude",
             ProviderKind::Pi => "agent-toggle-pi",
@@ -1117,29 +1105,42 @@ fn toggle_button(
             ProviderKind::Qoder => "agent-toggle-qoder",
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
         })
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            if enabled() {
+        .checked(enabled)
+        .on_change(move |next: &bool| {
+            if *next != enabled() {
+                store.toggle_agent(kind);
+            }
+        })
+        .accessibility_label(move || {
+            Some(SharedString::from(if enabled() {
                 format!("{} {}", tr("Disable", "停用"), kind.display_name())
             } else {
                 format!("{} {}", tr("Enable", "启用"), kind.display_name())
-            }
-        })
-        .accessibility_state(move || AccessibilityState {
-            checked: Some(if enabled() {
-                Checked::True
-            } else {
-                Checked::False
-            }),
-            ..AccessibilityState::default()
+            }))
         })
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
-        .on_press(move || store.toggle_agent(kind))
+        .track_style(|s| {
+            s.w(px(40.0))
+                .h(px(22.0))
+                .rounded(px(11.0))
+                .p(px(2.0))
+                .flex_row()
+                .items_center()
+                .bg(theme().muted)
+                .checked(|s| s.bg(theme().primary))
+        })
+        .thumb_style(|s| {
+            s.w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(9.0))
+                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
+                .ml(px(0.0))
+                .checked(|s| s.ml(px(18.0)))
+        })
         .child(
             text(move || {
                 if enabled() {
@@ -1156,31 +1157,6 @@ fn toggle_button(
                         theme().muted_foreground
                     }
                 }),
-        )
-        .child(
-            view()
-                .w(px(40.0))
-                .h(px(22.0))
-                .rounded(px(11.0))
-                .px(px(2.0))
-                .flex_row()
-                .items_center()
-                .bg(move || {
-                    if enabled() {
-                        theme().primary
-                    } else {
-                        theme().muted
-                    }
-                })
-                .transition_colors()
-                .child(
-                    view()
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded(px(9.0))
-                        .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                        .ml(move || if enabled() { px(18.0) } else { px(0.0) }),
-                ),
         )
 }
 
