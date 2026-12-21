@@ -55,6 +55,7 @@ fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
     }
     let project =
@@ -104,6 +105,42 @@ fn opens_folder_and_streams_a_reply() {
     let first = logged.lines().next().unwrap_or("");
     assert!(!first.contains("--resume"), "first launch argv: {first}");
     assert!(first.contains("--permission-prompt-tool"), "argv: {first}");
+}
+
+#[test]
+fn pending_assistant_indicator_shows_before_first_streamed_output() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("pending");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_FIRST_DELAY", "1.2");
+    }
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    // A left-aligned waiting bubble appears immediately after sending.
+    app.wait_for("id:assistant-pending").unwrap();
+    app.wait_for("Waiting for Claude Code…").unwrap();
+
+    // Once the first streamed block starts, the bubble gives way to the reply.
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for_gone("id:assistant-pending", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Waiting for Claude Code…"),
+        "waiting bubble should be gone after the reply: {:?}",
+        app.screen().texts()
+    );
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
+    }
 }
 
 #[test]

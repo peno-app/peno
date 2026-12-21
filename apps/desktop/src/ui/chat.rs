@@ -13,15 +13,19 @@ use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
-use crate::i18n::tr;
+use crate::i18n::{chinese, tr};
 use crate::ui::format_speed;
-use crate::state::{ItemData, ItemSlot, SessionModel, Store};
+use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
 
 pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     let items = session.items;
     let workspace = store.session_cwd(session.id).unwrap_or_default();
     let scroll_ref = element_ref();
     let at_end = signal(true);
+    let pending = computed(move || {
+        session.meta.with(|meta| meta.status) == SessionStatus::Running
+            && !session.active_output.get()
+    });
     const FOLLOW_THRESHOLD: f32 = 120.0;
     view()
         .flex_1()
@@ -30,7 +34,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
         .flex_col()
         .child(
             list(
-                move || items.with(Vec::len),
+                move || items.with(Vec::len) + usize::from(pending.get()),
                 move |at| {
                     let row_workspace = workspace.clone();
                     view()
@@ -38,6 +42,10 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                         .px(px(28.0))
                         .child(dynamic(move || {
                             let index = at.index();
+                            let item_count = items.with(Vec::len);
+                            if pending.get() && index >= item_count {
+                                return pending_assistant_view(session).into_element();
+                            }
                             match items.with_untracked(|list| list.get(index).copied()) {
                                 Some(slot) => {
                                     // Tool rows form a tight stack; prose keeps more air.
@@ -150,6 +158,89 @@ fn item_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl IntoEleme
         ItemData::Notice { .. } => notice_view(slot).into_element(),
         ItemData::TurnResult(_) => turn_result_view(slot).into_element(),
     }
+}
+
+/// Assistant-side waiting bubble shown while the turn is running but has no
+/// live streamed text, thinking, or tool activity on screen yet.
+fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
+    let dots = [motion(), motion(), motion()];
+    effect(move || {
+        if reduce_motion() {
+            for dot in &dots {
+                dot.reset();
+            }
+        } else {
+            for (index, dot) in dots.iter().enumerate() {
+                dot.entering(thinking_dot_spec(index));
+            }
+        }
+    });
+    let after_output = computed(move || {
+        session.items.with(|slots| {
+            for slot in slots.iter().rev() {
+                match slot.data.get_untracked() {
+                    ItemData::User { .. } => return false,
+                    ItemData::Assistant { .. }
+                    | ItemData::Thinking { .. }
+                    | ItemData::Tool(_) => return true,
+                    ItemData::Notice { .. } | ItemData::TurnResult(_) => {}
+                }
+            }
+            false
+        })
+    });
+    let label = move || {
+        if after_output.get() {
+            tr("Thinking…", "正在思考…")
+        } else {
+            let name = session.meta.with(|meta| meta.provider.display_name());
+            if chinese() {
+                format!("正在等待 {name}…")
+            } else {
+                format!("Waiting for {name}…")
+            }
+        }
+    };
+    view()
+        .test_id("assistant-pending")
+        .w_full()
+        .py(px(6.0))
+        .flex_row()
+        .justify_start()
+        .child(
+            view()
+                .role(AccessibilityRole::Status)
+                .accessibility_live_region(|| LiveRegion::Polite)
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(13.0))
+                .py(px(9.0))
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border.opacity(0.45))
+                .bg(move || theme().card.opacity(0.78))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(3.0))
+                        .children(dots.iter().map(|dot| {
+                            view()
+                                .w(px(4.0))
+                                .h(px(4.0))
+                                .rounded(px(2.0))
+                                .bg(move || theme().primary)
+                                .bind_motion(dot)
+                        })),
+                )
+                .child(
+                    text(label)
+                        .text_size(px(13.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
 }
 
 fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {

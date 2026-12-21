@@ -14,6 +14,7 @@ Behavior:
 Environment variables:
   NSH_FAKE_CLAUDE_LOG   if set, append argv and cwd to this file (tests --resume)
   NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
+  NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
 """
 import json
 import os
@@ -341,6 +342,9 @@ def main():
         if log:
             with open(log, "a") as file:
                 file.write(json.dumps({"user": msg.get("message")}) + "\n")
+        first_delay = float(os.environ.get("NSH_FAKE_CLAUDE_FIRST_DELAY", "0") or "0")
+        if first_delay > 0:
+            time.sleep(first_delay)
         text = " ".join(
             block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
         )

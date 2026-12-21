@@ -30,7 +30,7 @@ use crate::agent::events::{
     SlashCommand, TurnFinished,
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
-use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, TurnSummary};
+use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
 use crate::agent::title::{seed_title, TITLE_MAX_CHARS};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 use crate::i18n::{LanguagePreference, apply_language, tr};
@@ -297,6 +297,9 @@ pub struct SessionModel {
     pub effort: Signal<EffortState>,
     /// Whether a manual title regeneration is in flight.
     pub title_pending: Signal<bool>,
+    /// Whether the timeline currently shows live work (streaming text,
+    /// streaming thinking, or a running tool) for the current turn.
+    pub active_output: Signal<bool>,
 }
 
 impl PartialEq for SessionModel {
@@ -1503,6 +1506,7 @@ impl Store {
             stats: signal(SessionStats::default()),
             effort: signal(effort_state),
             title_pending: signal(false),
+            active_output: signal(false),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -3873,6 +3877,9 @@ impl Store {
 }
 
 fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
+    let refresh_active_output = changes
+        .iter()
+        .any(|change| !matches!(change, Change::AppendText { .. }));
     for change in changes {
         match change {
             Change::Append(item) => {
@@ -3945,6 +3952,22 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                     }
                 }
             }
+        }
+    }
+    if refresh_active_output {
+        let active = model.items.with_untracked(|slots| {
+            slots.iter().any(|slot| match slot.data.get_untracked() {
+                ItemData::Assistant { streaming: true, .. }
+                | ItemData::Thinking { streaming: true, .. } => true,
+                ItemData::Tool(tool) => matches!(
+                    tool.status,
+                    ToolStatus::Running | ToolStatus::AwaitingPermission
+                ),
+                _ => false,
+            })
+        });
+        if model.active_output.with_untracked(|current| *current) != active {
+            model.active_output.set(active);
         }
     }
 }
