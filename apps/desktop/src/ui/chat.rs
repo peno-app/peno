@@ -65,6 +65,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                 },
             )
             .estimated_item_size(px(56.0))
+            .initial_scroll_at_end()
             .follow_end(px(FOLLOW_THRESHOLD))
             .follow_end_animated(true)
             .element_ref(&scroll_ref)

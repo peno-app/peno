@@ -392,6 +392,7 @@ fn empty_state(store: Store) -> impl IntoElement {
 
 fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
     view()
+        .key(format!("session-pane-{}", session.id))
         .flex_1()
         .w_full()
         .h_full()
