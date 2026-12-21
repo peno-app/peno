@@ -76,16 +76,37 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.wait_for("Created note.txt.").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "Wrote note.txt"),
-        "tool row: {texts:?}"
+        texts.iter().any(|t| *t == "Processed 2 steps"),
+        "consecutive thinking and tool steps form one settled process group: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| t.starts_with("Thought for")),
-        "thinking row shows duration: {texts:?}"
+        texts.iter().any(|t| t.contains("1 write")),
+        "settled group summary carries action counts: {texts:?}"
+    );
+    assert!(
+        texts.iter().all(|t| *t != "Wrote note.txt"),
+        "settled process group starts collapsed: {texts:?}"
+    );
+    // Expanding the group reveals its member rows and keeps them.
+    app.press("Processed 2 steps").unwrap();
+    app.wait_for("Wrote note.txt").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.starts_with("Thought for")),
+        "thinking row shows duration: {:?}",
+        app.screen().texts()
     );
     // Tool rows stay collapsed until pressed, then reveal their output block.
     app.press("Wrote note.txt").unwrap();
     app.wait_for("File created: note.txt").unwrap();
+
+    // The process group collapses its member rows, and the reader's choice is
+    // remembered on the slot across later appends and streaming updates.
+    app.press("Processed 2 steps").unwrap();
+    app.wait_for_gone("Wrote note.txt", std::time::Duration::from_secs(2))
+        .unwrap();
 
     // Stop a slow turn: Pi receives `abort` and the turn settles as interrupted.
     app.type_text(input_selector(), "slow hello").unwrap();
@@ -94,6 +115,40 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.press("Stop").unwrap();
     app.wait_for("Stopped").unwrap();
     app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Wrote note.txt"),
+        "collapsed group stays closed after later items arrive: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("Processed 2 steps").unwrap();
+    app.wait_for("Wrote note.txt").unwrap();
+}
+
+#[test]
+fn pi_only_the_final_answer_gets_a_copy_action() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("pi-copy");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:agent-select").unwrap();
+    app.press("id:agent-option-pi").unwrap();
+    app.type_text(input_selector(), "commentary write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Copy").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "Checking the note first."),
+        "commentary between steps is shown: {texts:?}"
+    );
+    assert_eq!(
+        texts.iter().filter(|t| **t == "Copy").count(),
+        1,
+        "only the turn's final answer offers Copy, not commentary: {texts:?}"
+    );
 }
 
 #[test]
@@ -943,6 +998,17 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
     app.wait_for("Okay, cancelled the write.").unwrap();
+    let denied_texts = app.screen().texts();
+    assert!(
+        denied_texts.iter().any(|t| *t == "Processed 2 steps"),
+        "denied turn settles as one process group: {denied_texts:?}"
+    );
+    assert!(
+        denied_texts
+            .iter()
+            .any(|t| t.contains("1 failed") && t.contains("Failed to write")),
+        "collapsed group header surfaces the failed tool: {denied_texts:?}"
+    );
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         logged.contains("\"permission_option\": \"deny\""),

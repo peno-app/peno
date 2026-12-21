@@ -1,10 +1,12 @@
 //! Message timeline: virtualized list + rendering for each item kind.
 
 mod markdown;
+mod process;
 mod thinking;
 mod tools;
 
 use markdown::{assistant_text, streaming_caret_spec};
+use process::{TimelineRow, project_rows};
 use thinking::{thinking_dot_spec, thinking_view};
 use tools::tool_view;
 
@@ -43,6 +45,15 @@ fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
 
 pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     let items = session.items;
+    // Grouping depends only on item kinds, so it re-runs on appends/history loads,
+    // never on streaming text deltas or tool result updates.
+    let rows = computed(move || {
+        items.with(|list| {
+            let settled =
+                session.meta.with(|meta| meta.status == SessionStatus::Idle);
+            project_rows(list, settled)
+        })
+    });
     let workspace = store.session_cwd(session.id).unwrap_or_default();
     let scroll_ref = element_ref();
     let at_end = signal(true);
@@ -62,7 +73,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
         .flex_col()
         .child(
             list(
-                move || items.with(Vec::len) + usize::from(pending.get()),
+                move || rows.with(Vec::len) + usize::from(pending.get()),
                 move |at| {
                     let row_workspace = workspace.clone();
                     view()
@@ -70,27 +81,22 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                         .px(px(28.0))
                         .child(dynamic(move || {
                             let index = at.index();
-                            let item_count = items.with(Vec::len);
-                            if pending.get() && index >= item_count {
+                            let row_count = rows.with(Vec::len);
+                            if pending.get() && index >= row_count {
                                 return pending_assistant_view(session).into_element();
                             }
-                            match items.with_untracked(|list| list.get(index).copied()) {
-                                Some(slot) => {
-                                    let data = slot.data.get_untracked();
-                                    let previous = if index > 0 {
-                                        items.with_untracked(|list| {
-                                            list.get(index - 1)
-                                                .map(|prev| prev.data.get_untracked())
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    let (top, bottom) = row_padding(previous.as_ref(), &data);
+                            match rows.with_untracked(|list| list.get(index).cloned()) {
+                                Some(row) => {
+                                    let previous_is_process = index > 0
+                                        && rows.with_untracked(|list| {
+                                            list.get(index - 1).is_some_and(TimelineRow::is_process)
+                                        });
+                                    let (top, bottom) = row_padding(previous_is_process, &row);
                                     view()
                                         .w_full()
                                         .pt(px(top))
                                         .pb(px(bottom))
-                                        .child(item_view(slot, store, row_workspace.clone()))
+                                        .child(row_view(row, store, row_workspace.clone()))
                                         .into_element()
                                 }
                                 None => view().into_element(),
@@ -179,35 +185,61 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
         ))
 }
 
-fn item_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl IntoElement {
+fn item_view(
+    slot: ItemSlot,
+    store: Store,
+    workspace: PathBuf,
+    final_answer: bool,
+) -> impl IntoElement {
     // An item's kind never changes (each item owns one signal; only content/status is updated).
-    let data = slot.data.get_untracked();
-    match data {
-        ItemData::User { .. } => user_view(slot, store).into_element(),
-        ItemData::Assistant { .. } => assistant_view(slot, store, workspace).into_element(),
-        ItemData::Thinking { .. } => thinking_view(slot).into_element(),
-        ItemData::Tool(_) => tool_view(slot, store).into_element(),
-        ItemData::Notice { .. } => notice_view(slot).into_element(),
-        ItemData::TurnResult(_) => turn_result_view(slot).into_element(),
+    let kind = slot.data.with_untracked(|data| match data {
+        ItemData::User { .. } => 0,
+        ItemData::Assistant { .. } => 1,
+        ItemData::Thinking { .. } => 2,
+        ItemData::Tool(_) => 3,
+        ItemData::Notice { .. } => 4,
+        ItemData::TurnResult(_) => 5,
+    });
+    match kind {
+        0 => user_view(slot, store).into_element(),
+        1 => assistant_view(slot, store, workspace, final_answer).into_element(),
+        2 => thinking_view(slot).into_element(),
+        3 => tool_view(slot, store).into_element(),
+        4 => notice_view(slot).into_element(),
+        _ => turn_result_view(slot).into_element(),
     }
 }
 
-fn is_process_item(data: &ItemData) -> bool {
-    matches!(data, ItemData::Tool(_) | ItemData::Thinking { .. })
+fn row_view(row: TimelineRow, store: Store, workspace: PathBuf) -> impl IntoElement {
+    match row {
+        TimelineRow::Item { slot, final_answer } => {
+            item_view(slot, store, workspace, final_answer).into_element()
+        }
+        TimelineRow::Process(group) => process::process_view(group, store).into_element(),
+    }
 }
 
-/// Consecutive thinking/tool rows form a tight trace while prose keeps more air.
-fn row_padding(previous: Option<&ItemData>, current: &ItemData) -> (f32, f32) {
-    let current_is_process = is_process_item(current);
-    let previous_is_process = previous.is_some_and(is_process_item);
+/// Process rows form a tight trace while prose keeps more air.
+fn row_padding(previous_is_process: bool, current: &TimelineRow) -> (f32, f32) {
+    let current_is_process = current.is_process();
+    let current_is_user = matches!(
+        current,
+        TimelineRow::Item { slot, .. }
+            if slot
+                .data
+                .with_untracked(|data| matches!(data, ItemData::User { .. }))
+    );
     match (previous_is_process, current_is_process) {
         (true, true) => (2.0, 2.0),
-        (false, true) => (8.0, 2.0),
-        (true, false) => (14.0, 8.0),
-        (false, false) => match current {
-            ItemData::User { .. } => (8.0, 6.0),
-            _ => (8.0, 8.0),
-        },
+        (false, true) => (2.0, 0.0),
+        (true, false) => (8.0, 8.0),
+        (false, false) => {
+            if current_is_user {
+                (8.0, 6.0)
+            } else {
+                (8.0, 8.0)
+            }
+        }
     }
 }
 
@@ -406,7 +438,12 @@ fn user_attachment_view(
         .into_element()
 }
 
-fn assistant_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl IntoElement {
+fn assistant_view(
+    slot: ItemSlot,
+    store: Store,
+    workspace: PathBuf,
+    final_answer: bool,
+) -> impl IntoElement {
     let data = slot.data;
     let streaming = computed(move || {
         matches!(
@@ -416,6 +453,16 @@ fn assistant_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl Into
                 ..
             }
         )
+    });
+    // Mirrors the competitors: only the turn's final reply gets Copy, never
+    // commentary between tool calls, and never while it is still streaming.
+    let show_copy = computed(move || {
+        final_answer
+            && !streaming.get()
+            && data.with(|item| match item {
+                ItemData::Assistant { text, .. } => !text.trim().is_empty(),
+                _ => false,
+            })
     });
     let caret = motion();
     effect(move || {
@@ -440,24 +487,27 @@ fn assistant_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl Into
             )
             .otherwise(move || assistant_text(store, workspace_idle.clone(), data, false, caret)),
         )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(2.0))
-                .mt(px(2.0))
-                .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .transition_opacity()
-                .duration(150.0)
-                .child(copy_action("Copy reply", "复制回复", move || {
-                    data.with(|item| match item {
-                        ItemData::Assistant { text, .. } => text.clone(),
-                        _ => String::new(),
-                    })
-                })),
-        )
+        .child(when(
+            move || show_copy.get(),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .mt(px(2.0))
+                    .opacity(0.0)
+                    .group_hover(|s| s.opacity(1.0))
+                    .group_focus_within(|s| s.opacity(1.0))
+                    .transition_opacity()
+                    .duration(150.0)
+                    .child(copy_action("Copy reply", "复制回复", move || {
+                        data.with(|item| match item {
+                            ItemData::Assistant { text, .. } => text.clone(),
+                            _ => String::new(),
+                        })
+                    }))
+            },
+        ))
 }
 
 /// A small hover/ghost button that copies `text` and confirms with
@@ -523,7 +573,8 @@ fn copy_action(
 }
 
 /// A chevron that turns down when `open` and returns when closed.
-fn disclosure_chevron(open: Signal<bool>) -> impl IntoElement {
+fn disclosure_chevron(open: impl IntoReactive<bool>) -> impl IntoElement {
+    let open = open.into_reactive();
     let angle = animated_value(0.0);
     effect(move || {
         let target = if open.get() { 90.0 } else { 0.0 };

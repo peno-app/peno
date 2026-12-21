@@ -126,7 +126,7 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                         .items_center()
                         .gap(px(8.0))
                         .px(px(4.0))
-                        .py(px(4.0))
+                        .py(px(2.0))
                         .rounded(px(7.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(move || theme().muted.opacity(0.55)))

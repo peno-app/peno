@@ -295,14 +295,21 @@ impl Store {
             items
                 .into_iter()
                 .map(|item| {
+                    let id = item.id();
+                    let key = self.next_item_key();
                     let open = matches!(
                         &item,
                         Item::Tool { tool, .. }
                             if !tool.images.is_empty() && tool.status != ToolStatus::Failed
                     );
                     ItemSlot {
+                        key,
+                        id,
                         data: signal(ItemData::from_item(item)),
                         open: signal(open),
+                        fold: signal(None),
+                        started_at: None,
+                        finished_at: signal(None),
                     }
                 })
                 .collect()

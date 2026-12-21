@@ -30,7 +30,7 @@ use settings::detect_agent_statuses;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use nsh_core::element::desktop::window_state;
 use nsh_core::file_dialog::OpenDialog;
@@ -45,7 +45,7 @@ use crate::agent::events::{
     PermissionOption, SlashCommand, TurnFinished,
 };
 use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
-use crate::agent::reducer::{Change, Item, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
+use crate::agent::reducer::{Change, Item, ItemId, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
 use crate::agent::title::{seed_title, TITLE_MAX_CHARS};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
 use crate::i18n::{LanguagePreference, apply_language, tr};
@@ -288,11 +288,23 @@ pub struct ImagePreview {
     pub alt: String,
 }
 
-/// One timeline entry: data signal + expanded state (thinking text, tool card details).
+/// One timeline entry: stable key, data signal and expanded state.
 #[derive(Clone, Copy)]
 pub struct ItemSlot {
+    /// Stable key for this slot across the Store lifetime; group folds key on it.
+    pub key: u64,
+    /// Reducer-local item id (stable within this session's timeline).
+    pub id: ItemId,
     pub data: Signal<ItemData>,
+    /// Expanded state for a thinking block or tool card's own details.
     pub open: Signal<bool>,
+    /// Reader's explicit open/closed choice for the process group this slot heads.
+    /// `None` follows the group's live state (open while active, collapsed when settled).
+    pub fold: Signal<Option<bool>>,
+    /// When this step first appeared live; `None` for history replayed from disk.
+    pub started_at: Option<Instant>,
+    /// When this step finished streaming/running; `None` while active or in history.
+    pub finished_at: Signal<Option<Instant>>,
 }
 
 impl PartialEq for ItemSlot {
@@ -521,11 +533,14 @@ pub(crate) struct StoreInner {
     pub auto_title_summary: Signal<bool>,
     /// Left sidebar width in points.
     pub sidebar_width: Signal<f32>,
+    /// One-second wall clock for live elapsed labels.
+    pub clock: Signal<Instant>,
     pub data_dir: Option<PathBuf>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
     next_workspace_id: WorkspaceId,
     next_generation: u64,
+    next_item_key: u64,
 }
 
 /// App state handle (`Copy`, can be captured by closures and passed to tasks: engine thread only).
@@ -630,6 +645,7 @@ impl Store {
             .map(clamp_sidebar_width)
             .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
         let owner = Owner::current();
+        let clock = signal(Instant::now());
         let store = Store {
             owner,
             inner: stored(StoreInner {
@@ -650,13 +666,16 @@ impl Store {
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
                 sidebar_width: signal(sidebar_width),
+                clock,
                 data_dir: dir,
                 runtime: HashMap::new(),
                 next_session_id: 1,
                 next_workspace_id: 1,
                 next_generation: 1,
+                next_item_key: 1,
             }),
         };
+        set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
         // Defaults already follow the system; avoid extra startup actions.
         if theme != ThemePreference::System {
             set_color_scheme(theme.appearance());
@@ -669,8 +688,24 @@ impl Store {
         store
     }
 
+    /// Allocate a stable key for a timeline slot. Slots from history and live
+    /// turns share no id space, so grouping cannot key on reducer ids alone.
+    pub(super) fn next_item_key(&self) -> u64 {
+        self.inner.with(|i| {
+            let key = i.next_item_key;
+            i.next_item_key += 1;
+            key
+        })
+    }
+
+    /// Shared one-second clock; only live rows read it, so settled rows never re-render.
+    pub fn clock_signal(&self) -> Signal<Instant> {
+        self.inner.with(|i| i.clock)
+    }
+
     /// For tests/previews only: does not read persisted state.
     pub fn empty() -> Self {
+        let clock = signal(Instant::now());
         let store = Store {
             owner: Owner::current(),
             inner: stored(StoreInner {
@@ -691,13 +726,16 @@ impl Store {
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
+                clock,
                 data_dir: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
                 next_workspace_id: 1,
                 next_generation: 1,
+                next_item_key: 1,
             }),
         };
+        set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
         store.probe_agent_versions();
         store
     }

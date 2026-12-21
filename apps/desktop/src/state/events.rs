@@ -797,25 +797,38 @@ impl Store {
 
     pub(super) fn apply_changes(&self, model: SessionModel, changes: Vec<Change>) {
         let owner = self.owner;
-        apply_changes(owner, model, changes);
+        apply_changes(owner, model, changes, || self.next_item_key());
     }
 }
 
-fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
+fn apply_changes(
+    owner: Owner,
+    model: SessionModel,
+    changes: Vec<Change>,
+    mut next_key: impl FnMut() -> u64,
+) {
     let refresh_active_output = changes
         .iter()
         .any(|change| !matches!(change, Change::AppendText { .. }));
     for change in changes {
         match change {
             Change::Append(item) => {
+                let id = item.id();
+                let key = next_key();
                 let open = matches!(
                     &item,
                     Item::Tool { tool, .. }
                         if !tool.images.is_empty() && tool.status != ToolStatus::Failed
                 );
+                let started_at = Instant::now();
                 let slot = owner.run(|| ItemSlot {
+                    key,
+                    id,
                     data: signal(ItemData::from_item(item)),
                     open: signal(open),
+                    fold: signal(None),
+                    started_at: Some(started_at),
+                    finished_at: signal(None),
                 });
                 model.items.update(|list| list.push(slot));
             }
@@ -852,6 +865,7 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                         }
                         _ => {}
                     });
+                    mark_finished(slot);
                 }
             }
             Change::StopStreaming { id } => {
@@ -871,6 +885,7 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                         }
                         _ => {}
                     });
+                    mark_finished(slot);
                 }
             }
             Change::Tool {
@@ -897,6 +912,9 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                     if has_images && status != ToolStatus::Failed && !slot.open.get_untracked() {
                         slot.open.set(true);
                     }
+                    if status.is_terminal() {
+                        mark_finished(slot);
+                    }
                 }
             }
         }
@@ -916,6 +934,13 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
         if model.active_output.with_untracked(|current| *current) != active {
             model.active_output.set(active);
         }
+    }
+}
+
+/// Record when a live step reached its terminal state (kept across copies via signal).
+fn mark_finished(slot: ItemSlot) {
+    if slot.finished_at.with_untracked(|finished| finished.is_none()) {
+        slot.finished_at.set(Some(Instant::now()));
     }
 }
 

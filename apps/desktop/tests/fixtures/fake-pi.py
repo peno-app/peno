@@ -148,12 +148,44 @@ def stream_text(text, slow):
     return "done"
 
 
-def tool_turn():
+def tool_turn(commentary=False):
     assistant_start()
+    blocks = []
+    base = 0
+    if commentary:
+        commentary_text = "Checking the note first."
+        send(
+            {
+                "type": "message_update",
+                "assistantMessageEvent": {"type": "text_start", "contentIndex": 0},
+            }
+        )
+        send(
+            {
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_delta",
+                    "contentIndex": 0,
+                    "delta": commentary_text,
+                },
+            }
+        )
+        send(
+            {
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_end",
+                    "contentIndex": 0,
+                    "content": commentary_text,
+                },
+            }
+        )
+        blocks.append({"type": "text", "text": commentary_text})
+        base = 1
     send(
         {
             "type": "message_update",
-            "assistantMessageEvent": {"type": "thinking_start", "contentIndex": 0},
+            "assistantMessageEvent": {"type": "thinking_start", "contentIndex": base},
         }
     )
     send(
@@ -161,7 +193,7 @@ def tool_turn():
             "type": "message_update",
             "assistantMessageEvent": {
                 "type": "thinking_delta",
-                "contentIndex": 0,
+                "contentIndex": base,
                 "delta": "let me write it",
             },
         }
@@ -171,11 +203,12 @@ def tool_turn():
             "type": "message_update",
             "assistantMessageEvent": {
                 "type": "thinking_end",
-                "contentIndex": 0,
+                "contentIndex": base,
                 "content": "let me write it",
             },
         }
     )
+    blocks.append({"type": "thinking", "thinking": "let me write it"})
     tool_call = {
         "type": "toolCall",
         "id": "toolu_pi_1",
@@ -187,7 +220,7 @@ def tool_turn():
             "type": "message_update",
             "assistantMessageEvent": {
                 "type": "toolcall_start",
-                "contentIndex": 1,
+                "contentIndex": base + 1,
                 "id": "toolu_pi_1",
                 "toolName": "write",
             },
@@ -198,7 +231,7 @@ def tool_turn():
             "type": "message_update",
             "assistantMessageEvent": {
                 "type": "toolcall_delta",
-                "contentIndex": 1,
+                "contentIndex": base + 1,
                 "delta": '{"path": "note.txt"}',
             },
         }
@@ -208,14 +241,13 @@ def tool_turn():
             "type": "message_update",
             "assistantMessageEvent": {
                 "type": "toolcall_end",
-                "contentIndex": 1,
+                "contentIndex": base + 1,
                 "toolCall": tool_call,
             },
         }
     )
-    first = assistant_message(
-        [{"type": "thinking", "thinking": "let me write it"}, tool_call]
-    )
+    blocks.append(tool_call)
+    first = assistant_message(blocks)
     send({"type": "message_end", "message": first})
     send({"type": "turn_end", "message": first, "toolResults": []})
 
@@ -248,7 +280,7 @@ def run_turn(prompt):
     send({"type": "turn_start"})
     lower = prompt.lower()
     if "write" in lower:
-        status = tool_turn()
+        status = tool_turn(commentary="commentary" in lower)
     else:
         reply = "Hello, I'm fake pi." if "hello" in lower else f"Received: {prompt}"
         status = stream_text(reply, slow="slow" in lower)
