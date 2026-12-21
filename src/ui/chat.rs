@@ -6,7 +6,7 @@ use nsh_base::text_view::{
     Block, CodeBlock, Document, MarkdownOptions, TextViewClasses, TextViewCodeAction, TextViewLinks,
 };
 use nsh_base::theme;
-use nsh_base::button;
+use nsh_base::{button, collapsible};
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
@@ -491,12 +491,6 @@ fn thinking_dot_spec(index: usize) -> MotionSpec {
     .values(MotionChannel::Opacity, [0.25, 1.0, 0.25])
 }
 
-/// A short fade for the thought text when the block is expanded.
-fn thinking_body_spec() -> MotionSpec {
-    MotionSpec::new(KeyframeTiming::new(180.0).easing(Easing::EaseOut))
-        .values(MotionChannel::Opacity, [0.0, 1.0])
-}
-
 fn thinking_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
@@ -509,11 +503,10 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
             }
         )
     });
-    // Decorative dots and the expand fade; native animation values, so they
-    // run on the UI thread without rebuilding this row. `play` honors the
-    // system's reduce-motion setting.
+    // Decorative dots; native animation values, so they run on the UI
+    // thread without rebuilding this row. `play` honors the system's
+    // reduce-motion setting.
     let dots = [motion(), motion(), motion()];
-    let body = motion();
     effect(move || {
         if streaming.get() && !reduce_motion() {
             for (index, dot) in dots.iter().enumerate() {
@@ -530,62 +523,11 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
         .py(px(2.0))
         .flex_col()
         .child(
-            button()
-                .expanded(move || Some(open.get()))
-                .accessibility_label(move || {
-                    Some(SharedString::from(match data.get() {
-                        ItemData::Thinking { streaming, .. } if streaming => {
-                            tr("Thinking…", "正在思考…")
-                        }
-                        _ => tr("Thought process", "思考过程"),
-                    }))
-                })
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .py(px(2.0))
-                .cursor_pointer()
-                .active(|s| s.opacity(0.6))
-                .on_press(move || open.update(|v| *v = !*v))
-                .child(disclosure_chevron(open))
-                .child(
-                    text(move || {
-                        if streaming.get() {
-                            tr("Thinking", "正在思考")
-                        } else {
-                            tr("Thought process", "思考过程")
-                        }
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || theme().muted_foreground),
-                )
-                .child(when(
-                    move || streaming.get(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(3.0))
-                            .children(dots.iter().map(|dot| {
-                                view()
-                                    .w(px(4.0))
-                                    .h(px(4.0))
-                                    .rounded(px(2.0))
-                                    .bg(move || theme().primary)
-                                    .bind_motion(dot)
-                            }))
-                    },
-                )),
-        )
-        .child(when(
-            move || open.get(),
-            move || {
-                body.entering(thinking_body_spec());
-                view()
-                    .pl(px(16.0))
-                    .pb(px(4.0))
-                    .bind_motion(&body)
-                    .child(
+            collapsible()
+                .open(open)
+                .reveal(true)
+                .content(
+                    view().pl(px(16.0)).pb(px(4.0)).child(
                         text(move || match data.get() {
                             ItemData::Thinking { text, .. } => text,
                             _ => String::new(),
@@ -593,9 +535,57 @@ fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                         .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground)
                         .select_text(),
-                    )
-            },
-        ))
+                    ),
+                )
+                .child(
+                    button()
+                        .expanded(move || Some(open.get()))
+                        .accessibility_label(move || {
+                            Some(SharedString::from(match data.get() {
+                                ItemData::Thinking { streaming, .. } if streaming => {
+                                    tr("Thinking…", "正在思考…")
+                                }
+                                _ => tr("Thought process", "思考过程"),
+                            }))
+                        })
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .py(px(2.0))
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.6))
+                        .on_press(move || open.update(|v| *v = !*v))
+                        .child(disclosure_chevron(open))
+                        .child(
+                            text(move || {
+                                if streaming.get() {
+                                    tr("Thinking", "正在思考")
+                                } else {
+                                    tr("Thought process", "思考过程")
+                                }
+                            })
+                            .text_size(px(12.0))
+                            .text_color(move || theme().muted_foreground),
+                        )
+                        .child(when(
+                            move || streaming.get(),
+                            move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .children(dots.iter().map(|dot| {
+                                        view()
+                                            .w(px(4.0))
+                                            .h(px(4.0))
+                                            .rounded(px(2.0))
+                                            .bg(move || theme().primary)
+                                            .bind_motion(dot)
+                                    }))
+                            },
+                        )),
+                ),
+        )
 }
 
 fn tool_status_glyph(status: ToolStatus) -> &'static str {
@@ -628,7 +618,6 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
         )
     });
     let spin = motion();
-    let body = motion();
     effect(move || {
         if running.get() {
             spin.play(MotionPreset::Spin);
@@ -648,151 +637,155 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                 .bg(move || theme().card)
                 .overflow_hidden()
                 .child(
-                    button()
-                        .expanded(move || Some(open.get()))
-                        .accessibility_label(move || {
-                            Some(SharedString::from(match data.get() {
-                                ItemData::Tool(tool) => format!(
-                                    "{} {} — {} ({})",
-                                    tr("Tool", "工具"),
-                                    tool.name,
-                                    tool_summary(&tool),
-                                    tool_status_label(tool.status)
-                                ),
-                                _ => String::new(),
-                            }))
-                        })
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.7))
-                        .on_press(move || open.update(|v| *v = !*v))
-                        .child(disclosure_chevron(open))
-                        .child(
-                            text(move || match data.get() {
-                                ItemData::Tool(tool) => tool.name,
-                                _ => String::new(),
-                            })
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().card_foreground),
-                        )
-                        .child(
-                            text(move || match data.get() {
-                                ItemData::Tool(tool) => tool_summary(&tool),
-                                _ => String::new(),
-                            })
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .text_color(move || theme().muted_foreground)
-                            .truncate(),
-                        )
-                        .child(
+                    collapsible()
+                        .open(open)
+                        .reveal(true)
+                        .content(
                             view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0))
-                                .child(
-                                    view().bind_motion(&spin).child(
-                                        text(move || match data.get() {
-                                            ItemData::Tool(tool) => {
-                                                tool_status_glyph(tool.status).to_owned()
-                                            }
-                                            _ => String::new(),
-                                        })
-                                        .text_size(px(11.5))
-                                        .text_color(move || match data.get() {
-                                            ItemData::Tool(tool) => tool_glyph_color(tool.status),
-                                            _ => theme().muted_foreground,
-                                        }),
-                                    ),
-                                )
+                                .w_full()
+                                .px(px(10.0))
+                                .pb(px(8.0))
+                                .flex_col()
+                                .gap(px(5.0))
                                 .child(
                                     text(move || match data.get() {
                                         ItemData::Tool(tool) => {
-                                            tool_status_label(tool.status).to_owned()
+                                            tool_input_detail(&tool.name, &tool.input)
                                         }
                                         _ => String::new(),
                                     })
-                                    .text_size(px(11.5))
-                                    .text_color(move || match data.get() {
-                                        ItemData::Tool(tool) => tool_status_color(tool.status),
-                                        _ => theme().muted_foreground,
-                                    }),
-                                ),
-                        ),
-                )
-                .child(when(
-                    move || open.get(),
-                    move || {
-                        body.entering(thinking_body_spec());
-                        view()
-                            .w_full()
-                            .px(px(10.0))
-                            .pb(px(8.0))
-                            .flex_col()
-                            .gap(px(5.0))
-                            .bind_motion(&body)
-                            .child(
-                                text(move || match data.get() {
-                                    ItemData::Tool(tool) => {
-                                        tool_input_detail(&tool.name, &tool.input)
-                                    }
-                                    _ => String::new(),
+                                    .text_size(px(12.0))
+                                    .text_color(move || theme().muted_foreground)
+                                    .select_text(),
+                                )
+                                .child(when(
+                                    move || match data.get() {
+                                        ItemData::Tool(tool) => tool.result.is_some(),
+                                        _ => false,
+                                    },
+                                    move || {
+                                        view()
+                                            .w_full()
+                                            .flex_col()
+                                            .gap(px(4.0))
+                                            .child(
+                                                text(move || match data.get() {
+                                                    ItemData::Tool(tool) => tool
+                                                        .result
+                                                        .as_deref()
+                                                        .map(|r| clip_text(r, 4000))
+                                                        .unwrap_or_default(),
+                                                    _ => String::new(),
+                                                })
+                                                .text_size(px(12.0))
+                                                .text_color(move || match data.get() {
+                                                    ItemData::Tool(tool) if tool.is_error => {
+                                                        theme().destructive
+                                                    }
+                                                    _ => theme().foreground,
+                                                })
+                                                .select_text(),
+                                            )
+                                            .child(
+                                                view().w_full().flex_row().justify_end().child(
+                                                    copy_action("Copy tool output", "复制工具输出", move || {
+                                                        data.with(|item| match item {
+                                                            ItemData::Tool(tool) => tool
+                                                                .result
+                                                                .clone()
+                                                                .unwrap_or_default(),
+                                                            _ => String::new(),
+                                                        })
+                                                    }),
+                                                ),
+                                            )
+                                    },
+                                )),
+                        )
+                        .child(
+                            button()
+                                .expanded(move || Some(open.get()))
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(match data.get() {
+                                        ItemData::Tool(tool) => format!(
+                                            "{} {} — {} ({})",
+                                            tr("Tool", "工具"),
+                                            tool.name,
+                                            tool_summary(&tool),
+                                            tool_status_label(tool.status)
+                                        ),
+                                        _ => String::new(),
+                                    }))
                                 })
-                                .text_size(px(12.0))
-                                .text_color(move || theme().muted_foreground)
-                                .select_text(),
-                            )
-                            .child(when(
-                                move || match data.get() {
-                                    ItemData::Tool(tool) => tool.result.is_some(),
-                                    _ => false,
-                                },
-                                move || {
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.7))
+                                .on_press(move || open.update(|v| *v = !*v))
+                                .child(disclosure_chevron(open))
+                                .child(
+                                    text(move || match data.get() {
+                                        ItemData::Tool(tool) => tool.name,
+                                        _ => String::new(),
+                                    })
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().card_foreground),
+                                )
+                                .child(
+                                    text(move || match data.get() {
+                                        ItemData::Tool(tool) => tool_summary(&tool),
+                                        _ => String::new(),
+                                    })
+                                    .flex_1()
+                                    .text_size(px(11.5))
+                                    .text_color(move || theme().muted_foreground)
+                                    .truncate(),
+                                )
+                                .child(
                                     view()
-                                        .w_full()
-                                        .flex_col()
+                                        .flex_row()
+                                        .items_center()
                                         .gap(px(4.0))
                                         .child(
-                                            text(move || match data.get() {
-                                                ItemData::Tool(tool) => tool
-                                                    .result
-                                                    .as_deref()
-                                                    .map(|r| clip_text(r, 4000))
-                                                    .unwrap_or_default(),
-                                                _ => String::new(),
-                                            })
-                                            .text_size(px(12.0))
-                                            .text_color(move || match data.get() {
-                                                ItemData::Tool(tool) if tool.is_error => {
-                                                    theme().destructive
-                                                }
-                                                _ => theme().foreground,
-                                            })
-                                            .select_text(),
-                                        )
-                                        .child(
-                                            view().w_full().flex_row().justify_end().child(
-                                                copy_action("Copy tool output", "复制工具输出", move || {
-                                                    data.with(|item| match item {
-                                                        ItemData::Tool(tool) => tool
-                                                            .result
-                                                            .clone()
-                                                            .unwrap_or_default(),
-                                                        _ => String::new(),
-                                                    })
+                                            view().bind_motion(&spin).child(
+                                                text(move || match data.get() {
+                                                    ItemData::Tool(tool) => {
+                                                        tool_status_glyph(tool.status).to_owned()
+                                                    }
+                                                    _ => String::new(),
+                                                })
+                                                .text_size(px(11.5))
+                                                .text_color(move || match data.get() {
+                                                    ItemData::Tool(tool) => {
+                                                        tool_glyph_color(tool.status)
+                                                    }
+                                                    _ => theme().muted_foreground,
                                                 }),
                                             ),
                                         )
-                                },
-                            ))
-                    },
-                )),
+                                        .child(
+                                            text(move || match data.get() {
+                                                ItemData::Tool(tool) => {
+                                                    tool_status_label(tool.status).to_owned()
+                                                }
+                                                _ => String::new(),
+                                            })
+                                            .text_size(px(11.5))
+                                            .text_color(move || match data.get() {
+                                                ItemData::Tool(tool) => {
+                                                    tool_status_color(tool.status)
+                                                }
+                                                _ => theme().muted_foreground,
+                                            }),
+                                        ),
+                                ),
+                        ),
+                ),
         )
 }
 
