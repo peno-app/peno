@@ -7,12 +7,15 @@
 //!   and is only accessed on the engine thread.
 
 pub mod persist;
+mod helpers;
 
 pub mod composer;
 mod git;
 pub(crate) mod mobile;
 pub use composer::{Attachment, ComposerDraft};
 pub use git::GitCheckout;
+pub use helpers::{permission_summary, tool_input_summary};
+use helpers::{now_unix_millis, truncate_chars};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -4135,118 +4138,9 @@ impl Store {
         self.inner.with(|i| i.runtime.get(&id).map(|rt| rt.model))
     }
 
-    fn save_state(&self) {
-        let dir = self.inner.with(|i| i.data_dir.clone());
-        let Some(dir) = dir else { return };
-        let state = self.inner.with(|i| {
-            let workspaces = i.workspaces.with_untracked(|list| {
-                list.iter()
-                    .map(|workspace| {
-                        let sessions = workspace.sessions.with_untracked(|entries| {
-                            entries
-                                .iter()
-                                .filter_map(|entry| {
-                                    let effort = entry
-                                        .model
-                                        .effort
-                                        .with_untracked(|state| state.selected.clone());
-                                    entry.model.meta.with_untracked(|meta| {
-                                        meta.session_id.clone().map(|id| {
-                                            let titled =
-                                                meta.title_source != TitleSource::Default;
-                                            persist::PersistedSession::new(
-                                                meta.provider.as_str(),
-                                                id,
-                                            )
-                                            .with_title(
-                                                titled.then(|| meta.title.clone()),
-                                            )
-                                            .with_title_source(titled.then(|| {
-                                                meta.title_source.as_str().to_owned()
-                                            }))
-                                            .with_title_stage(titled.then(|| {
-                                                meta.title_stage.as_str().to_owned()
-                                            }))
-                                            .with_updated_at(meta.updated_at)
-                                            .with_model(meta.model.clone())
-                                            .with_effort(effort)
-                                            .with_permission_mode(Some(
-                                                meta.permission_mode.as_str().to_owned(),
-                                            ))
-                                        })
-                                    })
-                                })
-                                .collect()
-                        });
-                        persist::PersistedWorkspace {
-                            path: workspace.path.with_untracked(|p| p.to_string()),
-                            sessions,
-                            icon: workspace.icon.with_untracked(|icon| icon.to_persisted()),
-                            name: workspace
-                                .name
-                                .with_untracked(|name| name.as_ref().map(|name| name.to_string())),
-                            collapsed: workspace.collapsed.with_untracked(|collapsed| *collapsed),
-                        }
-                    })
-                    .collect()
-            });
-            let active_workspace = i.active_workspace.with_untracked(|v| *v);
-            let disabled_agents = i.agents.with_untracked(|list| {
-                list.iter()
-                    .filter(|status| !status.enabled)
-                    .map(|status| status.kind.as_str().to_owned())
-                    .collect()
-            });
-            let default_agent = i
-                .default_agent
-                .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
-            let default_models = i.default_models.with_untracked(|models| {
-                models
-                    .iter()
-                    .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
-                    .collect()
-            });
-            let theme = Some(
-                i.theme
-                    .with_untracked(|value| *value)
-                    .as_str()
-                    .to_owned(),
-            );
-            let language = Some(
-                i.language
-                    .with_untracked(|value| *value)
-                    .as_str()
-                    .to_owned(),
-            );
-            let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
-            let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
-            persist::PersistedState {
-                workspaces,
-                active_workspace,
-                disabled_agents,
-                default_agent,
-                default_models,
-                theme,
-                language,
-                auto_title_summary,
-                sidebar_width,
-            }
-        });
-        if let Err(error) = persist::save_to(&dir, &state) {
-            log::warn!("Failed to save state.json: {error}");
-        }
-    }
 }
 
 // --- Free helper functions ----------------------------------------------
-
-/// Current Unix time in milliseconds.
-fn now_unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 fn resolve_default_agent(
     available: Vec<ProviderKind>,
@@ -4517,46 +4411,6 @@ fn items_title(slots: &[ItemSlot]) -> Option<String> {
 fn session_title(claude_id: &str) -> String {
     let short: String = claude_id.chars().take(8).collect();
     format!("{} {short}", tr("Session", "会话"))
-}
-
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
-    }
-}
-
-/// One-line summary shown in the approval bar and tool cards.
-pub fn permission_summary(tool_name: &str, input: &Value, description: Option<&str>) -> String {
-    if let Some(text) = description.filter(|d| !d.is_empty()) {
-        return truncate_chars(text, 120);
-    }
-    tool_input_summary(tool_name, input)
-}
-
-/// Pick the most informative field of a tool's input as a one-line summary.
-pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
-    let field = match tool_name {
-        "Bash" | "BashOutput" => "command",
-        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => "file_path",
-        "Glob" => "pattern",
-        "Grep" => "pattern",
-        "WebFetch" => "url",
-        "WebSearch" => "query",
-        "Task" | "Agent" => "description",
-        "Skill" => "skill",
-        _ => "",
-    };
-    if !field.is_empty() {
-        if let Some(value) = input.get(field).and_then(Value::as_str) {
-            return truncate_chars(value, 160);
-        }
-    }
-    let text = serde_json::to_string(input).unwrap_or_default();
-    truncate_chars(&text, 160)
 }
 
 #[cfg(test)]

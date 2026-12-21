@@ -294,6 +294,112 @@ pub fn save_to(dir: &Path, state: &PersistedState) -> std::io::Result<()> {
     Ok(())
 }
 
+use super::{Store, TitleSource};
+
+impl Store {
+    pub(super) fn save_state(&self) {
+        let dir = self.inner.with(|i| i.data_dir.clone());
+        let Some(dir) = dir else { return };
+        let state = self.inner.with(|i| {
+            let workspaces = i.workspaces.with_untracked(|list| {
+                list.iter()
+                    .map(|workspace| {
+                        let sessions = workspace.sessions.with_untracked(|entries| {
+                            entries
+                                .iter()
+                                .filter_map(|entry| {
+                                    let effort = entry
+                                        .model
+                                        .effort
+                                        .with_untracked(|state| state.selected.clone());
+                                    entry.model.meta.with_untracked(|meta| {
+                                        meta.session_id.clone().map(|id| {
+                                            let titled =
+                                                meta.title_source != TitleSource::Default;
+                                            PersistedSession::new(
+                                                meta.provider.as_str(),
+                                                id,
+                                            )
+                                            .with_title(
+                                                titled.then(|| meta.title.clone()),
+                                            )
+                                            .with_title_source(titled.then(|| {
+                                                meta.title_source.as_str().to_owned()
+                                            }))
+                                            .with_title_stage(titled.then(|| {
+                                                meta.title_stage.as_str().to_owned()
+                                            }))
+                                            .with_updated_at(meta.updated_at)
+                                            .with_model(meta.model.clone())
+                                            .with_effort(effort)
+                                            .with_permission_mode(Some(
+                                                meta.permission_mode.as_str().to_owned(),
+                                            ))
+                                        })
+                                    })
+                                })
+                                .collect()
+                        });
+                        PersistedWorkspace {
+                            path: workspace.path.with_untracked(|p| p.to_string()),
+                            sessions,
+                            icon: workspace.icon.with_untracked(|icon| icon.to_persisted()),
+                            name: workspace
+                                .name
+                                .with_untracked(|name| name.as_ref().map(|name| name.to_string())),
+                            collapsed: workspace.collapsed.with_untracked(|collapsed| *collapsed),
+                        }
+                    })
+                    .collect()
+            });
+            let active_workspace = i.active_workspace.with_untracked(|v| *v);
+            let disabled_agents = i.agents.with_untracked(|list| {
+                list.iter()
+                    .filter(|status| !status.enabled)
+                    .map(|status| status.kind.as_str().to_owned())
+                    .collect()
+            });
+            let default_agent = i
+                .default_agent
+                .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
+            let default_models = i.default_models.with_untracked(|models| {
+                models
+                    .iter()
+                    .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
+                    .collect()
+            });
+            let theme = Some(
+                i.theme
+                    .with_untracked(|value| *value)
+                    .as_str()
+                    .to_owned(),
+            );
+            let language = Some(
+                i.language
+                    .with_untracked(|value| *value)
+                    .as_str()
+                    .to_owned(),
+            );
+            let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
+            let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
+            PersistedState {
+                workspaces,
+                active_workspace,
+                disabled_agents,
+                default_agent,
+                default_models,
+                theme,
+                language,
+                auto_title_summary,
+                sidebar_width,
+            }
+        });
+        if let Err(error) = save_to(&dir, &state) {
+            log::warn!("Failed to save state.json: {error}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
