@@ -288,6 +288,7 @@ mod tests {
             name: "M2".to_owned(),
             resolved: None,
             context_window: None,
+            credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
         };

@@ -64,6 +64,65 @@ def text_turn(text, slow=0.0):
     emit({"type": "message_stop"})
 
 
+def tool_image_turn(tool_use_id):
+    message_id = "msg_fake_image"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": tool_use_id, "name": "Read", "input": {}},
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "Read",
+                        "input": {"file_path": "shot.png"},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": [
+                            {"type": "text", "text": "Read image shot.png"},
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": "image/png",
+                                    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==",
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    text_turn("Here is the screenshot.", slow=0.0)
+
+
 def tool_turn(tool_use_id):
     message_id = "msg_fake_tool"
     emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
@@ -301,6 +360,12 @@ def main():
         reply = "Done"
         if "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1")
+        elif "screenshot" in text.lower():
+            tool_image_turn("toolu_fake_image_1")
+            reply = "Here is the screenshot."
+        elif "diagram" in text.lower():
+            reply = "Here is the diagram:\n\n![diagram](shot.png)\n\nDone."
+            text_turn(reply, slow=0.0)
         else:
             if "codeblock" in text.lower():
                 reply = "Here is the code:\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\nDone."

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::events::{AgentEvent, MessageAttachment, TurnFinished};
+use super::events::{AgentEvent, MessageAttachment, ToolImage, TurnFinished};
 
 pub type ItemId = u64;
 
@@ -40,6 +40,8 @@ pub struct ToolItem {
     pub input: Value,
     pub status: ToolStatus,
     pub result: Option<String>,
+    /// Inline images returned with the result (rendered under the result).
+    pub images: Vec<ToolImage>,
     pub is_error: bool,
 }
 
@@ -127,6 +129,7 @@ pub enum Change {
         id: ItemId,
         status: ToolStatus,
         result: Option<String>,
+        images: Option<Vec<ToolImage>>,
         is_error: bool,
     },
 }
@@ -185,6 +188,7 @@ impl Timeline {
                     id,
                     status,
                     result,
+                    images,
                     is_error,
                 } => {
                     if let Some(Item::Tool { tool, .. }) =
@@ -193,6 +197,9 @@ impl Timeline {
                         tool.status = *status;
                         if result.is_some() {
                             tool.result = result.clone();
+                        }
+                        if let Some(images) = images {
+                            tool.images = images.clone();
                         }
                         tool.is_error = *is_error;
                     }
@@ -296,6 +303,7 @@ impl Reducer {
             id,
             status,
             result: None,
+            images: None,
             is_error: false,
         }]
     }
@@ -312,6 +320,7 @@ impl Reducer {
                 id,
                 status: ToolStatus::Denied,
                 result: Some("Stopped".to_owned()),
+                images: None,
                 is_error: true,
             });
         }
@@ -320,6 +329,7 @@ impl Reducer {
                 id,
                 status: ToolStatus::Denied,
                 result: Some("Stopped".to_owned()),
+                images: None,
                 is_error: true,
             });
         }
@@ -346,7 +356,9 @@ impl Reducer {
                 }
                 Vec::new()
             }
-            AgentEvent::UserMessage { text } => self.user_message(&text),
+            AgentEvent::UserMessage { text, attachments } => {
+                self.user_message_with_attachments(&text, attachments)
+            }
             AgentEvent::TextStart { key } => self.start_block(key, true),
             AgentEvent::ThinkingStart { key } => self.start_block(key, false),
             AgentEvent::TextDelta { key, text } => self.append_block(&key, text),
@@ -371,8 +383,9 @@ impl Reducer {
             AgentEvent::ToolResult {
                 tool_use_id,
                 content,
+                images,
                 is_error,
-            } => self.tool_result(tool_use_id, content, is_error),
+            } => self.tool_result(tool_use_id, content, images, is_error),
             AgentEvent::Notice { text, tone } => self.notice(text, tone),
             AgentEvent::ModelsListed { .. } => Vec::new(),
             AgentEvent::ReasoningEffortsListed { .. } => Vec::new(),
@@ -441,6 +454,7 @@ impl Reducer {
                 id: existing,
                 status: ToolStatus::Running,
                 result: None,
+                images: None,
                 is_error: false,
             }];
         }
@@ -455,6 +469,7 @@ impl Reducer {
                 input,
                 status: ToolStatus::Running,
                 result: None,
+                images: Vec::new(),
                 is_error: false,
             },
         })]
@@ -484,6 +499,7 @@ impl Reducer {
                         input,
                         status: ToolStatus::AwaitingPermission,
                         result: None,
+                        images: Vec::new(),
                         is_error: false,
                     },
                 };
@@ -497,6 +513,7 @@ impl Reducer {
                 id,
                 status: ToolStatus::AwaitingPermission,
                 result: None,
+                images: None,
                 is_error: false,
             }],
         }
@@ -506,6 +523,7 @@ impl Reducer {
         &mut self,
         tool_use_id: String,
         content: String,
+        images: Vec<ToolImage>,
         is_error: bool,
     ) -> Vec<Change> {
         let Some(id) = self.tools.get(&tool_use_id).copied() else {
@@ -521,6 +539,7 @@ impl Reducer {
             id,
             status,
             result: Some(content),
+            images: Some(images),
             is_error,
         }]
     }
@@ -541,6 +560,7 @@ impl Reducer {
                 id,
                 status: ToolStatus::Denied,
                 result: Some("Turn ended".to_owned()),
+                images: None,
                 is_error: true,
             });
         }
@@ -825,6 +845,45 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn tool_images_and_history_attachments_survive_replay() {
+        let attachment = MessageAttachment {
+            name: "pasted.png".to_owned(),
+            mime: "image/png".to_owned(),
+            kind: crate::agent::events::AttachmentKind::Image,
+            size: 3,
+            preview: Some("data:image/png;base64,AAAA".to_owned()),
+        };
+        let (_, items) = replay([
+            AgentEvent::UserMessage {
+                text: "look at this".to_owned(),
+                attachments: vec![attachment],
+            },
+            AgentEvent::ToolCall {
+                tool_use_id: "t1".to_owned(),
+                name: "Read".to_owned(),
+                input: serde_json::json!({"file_path": "shot.png"}),
+            },
+            AgentEvent::ToolResult {
+                tool_use_id: "t1".to_owned(),
+                content: "Read image".to_owned(),
+                images: vec![ToolImage::new("image/png", "AAAA")],
+                is_error: false,
+            },
+        ]);
+        assert!(matches!(
+            &items[0],
+            Item::User { attachments, .. } if attachments.len() == 1 && attachments[0].name == "pasted.png"
+        ));
+        assert!(matches!(
+            &items[1],
+            Item::Tool { tool, .. }
+                if tool.images.len() == 1
+                    && tool.images[0].mime == "image/png"
+                    && tool.images[0].data_uri() == "data:image/png;base64,AAAA"
+        ));
     }
 
     #[test]

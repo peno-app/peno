@@ -191,7 +191,9 @@ Rationale:
 
 Qoder and CodeBuddy share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file
-changes, usage, titles).
+changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
+(rendered in tool cards and the shared image viewer), history replay restores user and tool
+images, and Claude/Pi/Qoder/CodeBuddy send image attachments as native image content blocks.
 
 ### Process supervision and lifecycle
 

@@ -65,6 +65,120 @@ pub struct MessageAttachment {
     pub preview: Option<String>,
 }
 
+/// An image returned by a tool (image read, screenshot, MCP result, ...).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolImage {
+    pub mime: String,
+    /// Base64 payload without a `data:` prefix.
+    pub data: String,
+}
+
+impl ToolImage {
+    pub fn new(mime: impl Into<String>, data: impl Into<String>) -> Self {
+        let mime = mime.into();
+        let mime = if mime.trim().is_empty() {
+            "image/png".to_owned()
+        } else {
+            mime
+        };
+        Self {
+            mime,
+            data: data.into(),
+        }
+    }
+
+    /// A `data:` URI the UI can render directly.
+    pub fn data_uri(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data)
+    }
+
+    /// Decoded byte size, estimated from the base64 length.
+    pub fn byte_len(&self) -> u64 {
+        let len = self.data.trim_end_matches('=').len() as u64;
+        len * 3 / 4
+    }
+}
+
+/// Parse one provider content block that carries an inline base64 image.
+/// Handles Anthropic's `{"type":"image","source":{"type":"base64","media_type":...}}`
+/// shape and the flat `{"type":"image","mimeType":...,"data":...}` shape used
+/// by ACP, Pi and MCP results.
+pub fn tool_image_of(block: &Value) -> Option<ToolImage> {
+    let kind = block.get("type").and_then(Value::as_str)?;
+    if kind == "input_image" || kind == "inputImage" {
+        let url = block
+            .get("image_url")
+            .or_else(|| block.get("imageUrl"))
+            .and_then(Value::as_str)?;
+        return tool_image_from_data_uri(url);
+    }
+    if kind != "image" {
+        return None;
+    }
+    let source = block.get("source");
+    let data = source
+        .and_then(|source| source.get("data"))
+        .or_else(|| block.get("data"))
+        .and_then(Value::as_str)
+        .filter(|data| !data.is_empty())?;
+    let mime = source
+        .and_then(|source| {
+            source
+                .get("media_type")
+                .or_else(|| source.get("mimeType"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            block
+                .get("mimeType")
+                .or_else(|| block.get("media_type"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("image/png");
+    Some(ToolImage::new(mime, data))
+}
+
+/// Collect inline images from an array of content blocks.
+pub fn tool_images_of(blocks: &[Value]) -> Vec<ToolImage> {
+    blocks.iter().filter_map(tool_image_of).collect()
+}
+
+/// Parse a base64 `data:image/...;base64,...` URI into a [`ToolImage`].
+pub fn tool_image_from_data_uri(uri: &str) -> Option<ToolImage> {
+    let rest = uri.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    let mime = meta.strip_suffix(";base64")?;
+    if data.is_empty() || !mime.starts_with("image/") {
+        return None;
+    }
+    Some(ToolImage::new(mime, data))
+}
+
+/// A file extension for an image MIME type.
+pub fn image_extension(mime: &str) -> &'static str {
+    match mime.to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/heic" => "heic",
+        "image/tiff" => "tiff",
+        "image/svg+xml" => "svg",
+        _ => "png",
+    }
+}
+
+/// A history image as a timeline attachment (rendered from its data URI).
+pub fn image_attachment(index: usize, image: &ToolImage) -> MessageAttachment {
+    MessageAttachment {
+        name: format!("image-{}.{}", index + 1, image_extension(&image.mime)),
+        mime: image.mime.clone(),
+        kind: AttachmentKind::Image,
+        size: image.byte_len(),
+        preview: Some(image.data_uri()),
+    }
+}
+
 /// A slash command advertised by a provider (or a local composer command).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlashCommand {
@@ -111,6 +225,9 @@ pub struct ModelInfo {
     pub resolved: Option<String>,
     /// Context window in tokens, when the provider reports it.
     pub context_window: Option<u64>,
+    /// Credit usage multiplier reported by subscription providers (e.g. Qoder's
+    /// `0.30x Credit`, CodeBuddy's `x0.29 credits`), normalized as `0.30x`.
+    pub credit_multiplier: Option<String>,
     /// Reasoning effort levels this model supports (Codex's
     /// `supportedReasoningEfforts`).
     pub reasoning_efforts: Vec<EffortOption>,
@@ -128,6 +245,7 @@ impl ModelInfo {
             provider: None,
             resolved: None,
             context_window: None,
+            credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
         }
@@ -176,7 +294,10 @@ pub enum AgentEvent {
         cwd: Option<String>,
     },
     /// A user message to show in the timeline (used by history replay).
-    UserMessage { text: String },
+    UserMessage {
+        text: String,
+        attachments: Vec<MessageAttachment>,
+    },
     /// A text block started streaming; `key` identifies the open block.
     TextStart { key: String },
     /// Append a text delta to the block `key`.
@@ -217,6 +338,8 @@ pub enum AgentEvent {
     ToolResult {
         tool_use_id: String,
         content: String,
+        /// Inline images returned with the result (screenshots, image reads).
+        images: Vec<ToolImage>,
         is_error: bool,
     },
     /// A system notice for the timeline.

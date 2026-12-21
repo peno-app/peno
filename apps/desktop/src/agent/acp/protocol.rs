@@ -63,13 +63,31 @@ pub fn session_load_line(cwd: &Path, session_id: &str) -> String {
 }
 
 pub fn prompt_line(session_id: &str, text: &str) -> String {
+    prompt_line_with_images(session_id, text, &[])
+}
+
+/// ACP `session/prompt` with optional inline images: `images` entries are
+/// `(mime_type, base64_data)`.
+pub fn prompt_line_with_images(
+    session_id: &str,
+    text: &str,
+    images: &[(String, String)],
+) -> String {
+    let mut prompt = vec![json!({ "type": "text", "text": text })];
+    for (mime, data) in images {
+        prompt.push(json!({
+            "type": "image",
+            "mimeType": mime,
+            "data": data,
+        }));
+    }
     encode(&json!({
         "jsonrpc": "2.0",
         "id": next_id(PROMPT_ID_PREFIX),
         "method": "session/prompt",
         "params": {
             "sessionId": session_id,
-            "prompt": [{ "type": "text", "text": text }]
+            "prompt": prompt
         }
     }))
 }
@@ -181,6 +199,25 @@ mod tests {
             name: option_id.to_owned(),
             kind: kind.to_owned(),
         }
+    }
+
+    #[test]
+    fn prompt_line_carries_text_and_image_blocks() {
+        let line = prompt_line_with_images(
+            "s1",
+            "look",
+            &[("image/png".to_owned(), "AAAA".to_owned())],
+        );
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["method"], "session/prompt");
+        assert_eq!(value["params"]["sessionId"], "s1");
+        let prompt = value["params"]["prompt"].as_array().unwrap();
+        assert_eq!(prompt.len(), 2);
+        assert_eq!(prompt[0]["type"], "text");
+        assert_eq!(prompt[0]["text"], "look");
+        assert_eq!(prompt[1]["type"], "image");
+        assert_eq!(prompt[1]["mimeType"], "image/png");
+        assert_eq!(prompt[1]["data"], "AAAA");
     }
 
     #[test]

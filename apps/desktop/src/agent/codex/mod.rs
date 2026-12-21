@@ -295,6 +295,7 @@ mod tests {
             name: "GPT X".to_owned(),
             resolved: None,
             context_window: None,
+            credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
         };
@@ -319,6 +320,7 @@ mod tests {
             name: "GPT Y".to_owned(),
             resolved: None,
             context_window: None,
+            credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
         };

@@ -232,6 +232,13 @@ impl ItemData {
     }
 }
 
+/// An image shown large in the full-window viewer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagePreview {
+    pub src: String,
+    pub alt: String,
+}
+
 /// One timeline entry: data signal + expanded state (thinking text, tool card details).
 #[derive(Clone, Copy)]
 pub struct ItemSlot {
@@ -434,6 +441,8 @@ pub(crate) struct StoreInner {
     pub settings_open: Signal<bool>,
     /// Workspace id whose standalone settings window is open.
     pub workspace_settings: Signal<Option<WorkspaceId>>,
+    /// Image shown in the full-window viewer, if any.
+    pub image_preview: Signal<Option<ImagePreview>>,
     /// Preferred provider for new sessions (None: automatic choice).
     pub default_agent: Signal<Option<ProviderKind>>,
     /// Appearance preference (System / Light / Dark).
@@ -540,6 +549,7 @@ impl Store {
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
                 workspace_settings: signal(None),
+                image_preview: signal(None),
                 default_agent: signal(default_agent),
                 theme: signal(theme),
                 language: signal(language),
@@ -574,6 +584,7 @@ impl Store {
                 agents: signal(detect_agent_statuses(&HashSet::new())),
                 settings_open: signal(false),
                 workspace_settings: signal(None),
+                image_preview: signal(None),
                 default_agent: signal(None),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
@@ -1417,9 +1428,12 @@ impl Store {
         let slots: Vec<ItemSlot> = self.owner.run(|| {
             items
                 .into_iter()
-                .map(|item| ItemSlot {
-                    data: signal(ItemData::from_item(item)),
-                    open: signal(false),
+                .map(|item| {
+                    let open = matches!(&item, Item::Tool { tool, .. } if !tool.images.is_empty());
+                    ItemSlot {
+                        data: signal(ItemData::from_item(item)),
+                        open: signal(open),
+                    }
                 })
                 .collect()
         });
@@ -1554,6 +1568,32 @@ impl Store {
     /// Open the standalone workspace settings window for `id`.
     pub fn open_workspace_settings(&self, id: WorkspaceId) {
         self.inner.with(|i| i.workspace_settings.set(Some(id)));
+    }
+
+    /// Working directory the session's agent runs in.
+    pub fn session_cwd(&self, session_id: SessionId) -> Option<PathBuf> {
+        self.inner
+            .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
+    }
+
+    /// Image currently shown in the full-window viewer.
+    pub fn image_preview_signal(&self) -> Signal<Option<ImagePreview>> {
+        self.inner.with(|i| i.image_preview)
+    }
+
+    /// Show an image large in the full-window viewer.
+    pub fn open_image_preview(&self, src: impl Into<String>, alt: impl Into<String>) {
+        self.inner.with(|i| {
+            i.image_preview.set(Some(ImagePreview {
+                src: src.into(),
+                alt: alt.into(),
+            }))
+        });
+    }
+
+    /// Close the full-window image viewer.
+    pub fn close_image_preview(&self) {
+        self.inner.with(|i| i.image_preview.set(None));
     }
 
     /// Close the standalone workspace settings window.
@@ -3565,9 +3605,10 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
     for change in changes {
         match change {
             Change::Append(item) => {
+                let open = matches!(&item, Item::Tool { tool, .. } if !tool.images.is_empty());
                 let slot = owner.run(|| ItemSlot {
                     data: signal(ItemData::from_item(item)),
-                    open: signal(false),
+                    open: signal(open),
                 });
                 model.items.update(|list| list.push(slot));
             }
@@ -3611,18 +3652,26 @@ fn apply_changes(owner: Owner, model: SessionModel, changes: Vec<Change>) {
                 id,
                 status,
                 result,
+                images,
                 is_error,
             } => {
                 if let Some(slot) = slot_for(model, id) {
+                    let has_images = images.as_ref().is_some_and(|images| !images.is_empty());
                     slot.data.update(|data| {
                         if let ItemData::Tool(tool) = data {
                             tool.status = status;
                             if let Some(result) = result {
                                 tool.result = Some(result);
                             }
+                            if let Some(images) = images {
+                                tool.images = images;
+                            }
                             tool.is_error = is_error;
                         }
                     });
+                    if has_images && !slot.open.get_untracked() {
+                        slot.open.set(true);
+                    }
                 }
             }
         }

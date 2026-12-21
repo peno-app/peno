@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::agent::events::{AgentEvent, ModelInfo, TurnFinished, Usage};
+use crate::agent::events::{tool_images_of, AgentEvent, ModelInfo, ToolImage, TurnFinished, Usage};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -333,6 +333,7 @@ impl CodexAdapter {
                 vec![AgentEvent::ToolResult {
                     tool_use_id: id.to_owned(),
                     content: output,
+                    images: Vec::new(),
                     is_error: matches!(status, "failed" | "declined"),
                 }]
             }
@@ -342,15 +343,18 @@ impl CodexAdapter {
                 vec![AgentEvent::ToolResult {
                     tool_use_id: id.to_owned(),
                     content,
+                    images: Vec::new(),
                     is_error: matches!(status, "failed" | "declined"),
                 }]
             }
             "mcpToolCall" => {
                 let status = item.get("status").and_then(Value::as_str).unwrap_or("");
                 let content = mcp_result_text(item);
+                let images = mcp_result_images(item);
                 vec![AgentEvent::ToolResult {
                     tool_use_id: id.to_owned(),
                     content,
+                    images,
                     is_error: status == "failed",
                 }]
             }
@@ -367,9 +371,15 @@ impl CodexAdapter {
                         }
                     }
                 }
+                let images = item
+                    .get("contentItems")
+                    .and_then(Value::as_array)
+                    .map(|items| tool_images_of(items))
+                    .unwrap_or_default();
                 vec![AgentEvent::ToolResult {
                     tool_use_id: id.to_owned(),
                     content: parts.join("\n"),
+                    images,
                     is_error: !success,
                 }]
             }
@@ -449,6 +459,14 @@ fn file_change_summary(changes: Option<&Value>) -> String {
     parts.join("\n")
 }
 
+fn mcp_result_images(item: &Value) -> Vec<ToolImage> {
+    item.get("result")
+        .and_then(|result| result.get("content"))
+        .and_then(Value::as_array)
+        .map(|content| tool_images_of(content))
+        .unwrap_or_default()
+}
+
 fn mcp_result_text(item: &Value) -> String {
     if let Some(error) = item.get("error").and_then(Value::as_str) {
         return error.to_owned();
@@ -524,6 +542,7 @@ fn models_from_result(result: &Value) -> Option<AgentEvent> {
                     .or_else(|| model.get("context_window"))
                     .and_then(Value::as_u64)
                     .filter(|window| *window > 0),
+                credit_multiplier: None,
                 reasoning_efforts: model
                     .get("supportedReasoningEfforts")
                     .and_then(Value::as_array)
@@ -703,7 +722,7 @@ mod tests {
         assert_eq!(request.4.as_deref(), Some("echo hi"));
         assert!(events.iter().any(|event| matches!(
             event,
-            AgentEvent::ToolResult { tool_use_id, content, is_error }
+            AgentEvent::ToolResult { tool_use_id, content, images, is_error }
                 if tool_use_id == "call_1" && content == "hi\n" && !is_error
         )));
     }

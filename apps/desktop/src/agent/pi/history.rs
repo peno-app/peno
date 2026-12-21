@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::agent::events::AgentEvent;
+use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Pi's session directory name for a workspace: leading separator removed,
@@ -150,8 +150,20 @@ fn message_events(message: &Value, events: &mut Vec<AgentEvent>) {
                     .join("\n"),
                 _ => String::new(),
             };
-            if !text.trim().is_empty() {
-                events.push(AgentEvent::UserMessage { text });
+            let attachments = message
+                .get("content")
+                .and_then(Value::as_array)
+                .map(|blocks| {
+                    blocks
+                        .iter()
+                        .filter_map(tool_image_of)
+                        .enumerate()
+                        .map(|(index, image)| image_attachment(index, &image))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !text.trim().is_empty() || !attachments.is_empty() {
+                events.push(AgentEvent::UserMessage { text, attachments });
             }
         }
         "assistant" => {
@@ -223,6 +235,11 @@ fn message_events(message: &Value, events: &mut Vec<AgentEvent>) {
                     .join("\n"),
                 _ => String::new(),
             };
+            let images = match message.get("content") {
+                Some(Value::Array(blocks)) => tool_images_of(blocks),
+                Some(block @ Value::Object(_)) => tool_image_of(block).into_iter().collect(),
+                _ => Vec::new(),
+            };
             let is_error = message
                 .get("isError")
                 .and_then(Value::as_bool)
@@ -230,6 +247,7 @@ fn message_events(message: &Value, events: &mut Vec<AgentEvent>) {
             events.push(AgentEvent::ToolResult {
                 tool_use_id: tool_call_id.to_owned(),
                 content,
+                images,
                 is_error,
             });
         }

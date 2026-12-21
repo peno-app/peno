@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use crate::agent::events::{
-    AgentEvent, EffortOption, ModelInfo, SlashCommand, TurnFinished, Usage,
+    tool_image_of, tool_images_of, AgentEvent, EffortOption, ModelInfo, SlashCommand, ToolImage,
+    TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 
@@ -89,6 +90,7 @@ impl PiAdapter {
                     return Vec::new();
                 };
                 let content = result_text(value.get("result"));
+                let images = result_images(value.get("result"));
                 let is_error = value
                     .get("isError")
                     .and_then(Value::as_bool)
@@ -96,6 +98,7 @@ impl PiAdapter {
                 vec![AgentEvent::ToolResult {
                     tool_use_id: tool_call_id,
                     content,
+                    images,
                     is_error,
                 }]
             }
@@ -222,6 +225,7 @@ impl PiAdapter {
                                         .or_else(|| model.get("context_window"))
                                         .and_then(Value::as_u64)
                                         .filter(|window| *window > 0),
+                                    credit_multiplier: None,
                                     reasoning_efforts: Vec::new(),
                                     default_effort: None,
                                 })
@@ -478,6 +482,7 @@ impl PiAdapter {
                     return Vec::new();
                 };
                 let content = result_text(message.get("content"));
+                let images = result_images(message.get("content"));
                 let is_error = message
                     .get("isError")
                     .and_then(Value::as_bool)
@@ -485,6 +490,7 @@ impl PiAdapter {
                 vec![AgentEvent::ToolResult {
                     tool_use_id: tool_call_id,
                     content,
+                    images,
                     is_error,
                 }]
             }
@@ -657,6 +663,25 @@ fn str_field(value: &Value, key: &str) -> Option<String> {
 }
 
 /// Extract plain text from a Pi tool result: a string, or `{content: [...]}`.
+fn result_images(value: Option<&Value>) -> Vec<ToolImage> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    match value {
+        Value::Array(blocks) => tool_images_of(blocks),
+        Value::Object(map) => {
+            if let Some(image) = tool_image_of(value) {
+                vec![image]
+            } else if let Some(content) = map.get("content") {
+                result_images(Some(content))
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn result_text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -767,7 +792,7 @@ mod tests {
         assert_eq!(calls, 1, "tool call emitted once: {events:#?}");
         assert!(events.iter().any(|event| matches!(
             event,
-            AgentEvent::ToolResult { tool_use_id, content, is_error }
+            AgentEvent::ToolResult { tool_use_id, content, images, is_error }
                 if tool_use_id == "call_1" && content == "File created: note.txt" && !is_error
         )));
     }

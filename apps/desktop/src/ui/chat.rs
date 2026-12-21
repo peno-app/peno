@@ -1,9 +1,11 @@
 //! Message timeline: virtualized list + rendering for each item kind.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nsh_base::text_view::{
-    Block, CodeBlock, Document, MarkdownOptions, TextViewClasses, TextViewCodeAction, TextViewLinks,
+    Block, CodeBlock, Document, Image as TextViewImage, ImageLength, MarkdownOptions,
+    TextViewClasses, TextViewCodeAction, TextViewImageContext, TextViewLinks,
 };
 use nsh_base::theme;
 use nsh_base::{button, collapsible};
@@ -15,8 +17,9 @@ use crate::i18n::tr;
 use crate::ui::format_speed;
 use crate::state::{ItemData, ItemSlot, SessionModel, Store};
 
-pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
+pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     let items = session.items;
+    let workspace = store.session_cwd(session.id).unwrap_or_default();
     let scroll_ref = element_ref();
     let at_end = signal(true);
     const FOLLOW_THRESHOLD: f32 = 120.0;
@@ -29,6 +32,7 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
             list(
                 move || items.with(Vec::len),
                 move |at| {
+                    let row_workspace = workspace.clone();
                     view()
                         .w_full()
                         .px(px(28.0))
@@ -44,7 +48,7 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                                     view()
                                         .w_full()
                                         .py(padding)
-                                        .child(item_view(slot))
+                                        .child(item_view(slot, store, row_workspace.clone()))
                                         .into_element()
                                 }
                                 None => view().into_element(),
@@ -135,20 +139,20 @@ fn markdown_options(streaming: bool) -> MarkdownOptions {
     options
 }
 
-fn item_view(slot: ItemSlot) -> impl IntoElement {
+fn item_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl IntoElement {
     // An item's kind never changes (each item owns one signal; only content/status is updated).
     let data = slot.data.get_untracked();
     match data {
-        ItemData::User { .. } => user_view(slot).into_element(),
-        ItemData::Assistant { .. } => assistant_view(slot).into_element(),
+        ItemData::User { .. } => user_view(slot, store).into_element(),
+        ItemData::Assistant { .. } => assistant_view(slot, store, workspace).into_element(),
         ItemData::Thinking { .. } => thinking_view(slot).into_element(),
-        ItemData::Tool(_) => tool_view(slot).into_element(),
+        ItemData::Tool(_) => tool_view(slot, store).into_element(),
         ItemData::Notice { .. } => notice_view(slot).into_element(),
         ItemData::TurnResult(_) => turn_result_view(slot).into_element(),
     }
 }
 
-fn user_view(slot: ItemSlot) -> impl IntoElement {
+fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
     view()
         .w_full()
@@ -187,7 +191,7 @@ fn user_view(slot: ItemSlot) -> impl IntoElement {
                                     )
                                 },
                                 move |attachment, _| {
-                                    user_attachment_view(attachment.get())
+                                    user_attachment_view(store, attachment.get())
                                 },
                             ))
                     },
@@ -204,21 +208,39 @@ fn user_view(slot: ItemSlot) -> impl IntoElement {
         )
 }
 
-fn user_attachment_view(attachment: crate::agent::events::MessageAttachment) -> impl IntoElement {
+fn user_attachment_view(
+    store: Store,
+    attachment: crate::agent::events::MessageAttachment,
+) -> impl IntoElement {
     use crate::agent::events::AttachmentKind;
     if attachment.kind == AttachmentKind::Image {
         if let Some(preview) = attachment.preview.clone() {
-            return view()
-                .w(px(52.0))
-                .h(px(52.0))
-                .rounded(px(8.0))
+            let src = preview.clone();
+            let alt = attachment.name.clone();
+            let alt_for_press = alt.clone();
+            let accessibility = format!("{} {}", tr("View image", "查看图片"), attachment.name);
+            return button()
+                .test_id("message-image")
+                .accessibility_label(move || Some(SharedString::from(accessibility.clone())))
+                .flex_none()
+                .w(px(160.0))
+                .h(px(160.0))
+                .rounded(px(10.0))
                 .overflow_hidden()
+                .border_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().muted)
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.9))
+                .active(|s| s.opacity(0.75))
+                .on_press(move || store.open_image_preview(preview.clone(), alt_for_press.clone()))
                 .child(
-                    image(preview)
-                        .w(px(52.0))
-                        .h(px(52.0))
+                    image(src)
+                        .w_full()
+                        .h_full()
+                        .object_fit(ResizeMode::Cover)
                         .accessible(true)
-                        .label(attachment.name.clone()),
+                        .label(alt),
                 )
                 .into_element();
         }
@@ -319,7 +341,14 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
         .child(body)
 }
 
-fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> impl IntoElement {
+fn assistant_text(
+    store: Store,
+    workspace: PathBuf,
+    data: Signal<ItemData>,
+    streaming: bool,
+    caret: Motion,
+) -> impl IntoElement {
+    let render_workspace = workspace.clone();
     let base = nsh_base::text_view()
         .w_full()
         .markdown(move || {
@@ -330,7 +359,16 @@ fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> imp
         })
         .options(markdown_options(streaming))
         .selectable(true)
-        .links(TextViewLinks::Open);
+        .links(TextViewLinks::Open)
+        .render_image(move |InContext(image, _): &InContext<TextViewImage, TextViewImageContext>| {
+            markdown_image_view(render_workspace.clone(), image.clone())
+        })
+        .on_image_press(move |image: &TextViewImage| {
+            store.open_image_preview(
+                resolve_image_src(&image.src, &workspace),
+                image.alt.clone(),
+            );
+        });
     if streaming {
         // While streaming, use the built-in incremental code blocks (and
         // attach the caret only while the reply streams).
@@ -348,7 +386,167 @@ fn assistant_text(data: Signal<ItemData>, streaming: bool, caret: Motion) -> imp
     }
 }
 
-fn assistant_view(slot: ItemSlot) -> impl IntoElement {
+const MARKDOWN_IMAGE_MAX_HEIGHT: f32 = 360.0;
+
+/// Resolve a Markdown image `src`: URLs and data URIs pass through, local
+/// paths become paths (relative ones against the session's working
+/// directory).
+fn resolve_image_src(src: &str, workspace: &Path) -> String {
+    let trimmed = src.trim();
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with("asset:")
+        || trimmed.starts_with("blob:")
+    {
+        return trimmed.to_owned();
+    }
+    if let Some(rest) = trimmed.strip_prefix("file://") {
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        let mut out = Vec::with_capacity(rest.len());
+        let bytes = rest.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' && index + 2 < bytes.len() {
+                if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
+                    if let Ok(value) = u8::from_str_radix(hex, 16) {
+                        out.push(value);
+                        index += 3;
+                        continue;
+                    }
+                }
+            }
+            out.push(bytes[index]);
+            index += 1;
+        }
+        return String::from_utf8_lossy(&out).into_owned();
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        trimmed.to_owned()
+    } else {
+        workspace.join(path).to_string_lossy().into_owned()
+    }
+}
+
+/// Markdown image: capped height (tall screenshots don't dominate the
+/// timeline), rounded corners, natural aspect ratio once measured, alt text
+/// when it fails to load.
+fn markdown_image_view(workspace: PathBuf, image: TextViewImage) -> AnyElement {
+    let src = resolve_image_src(&image.src, &workspace);
+    let alt = image.alt.clone();
+    let natural = signal(None::<Size<Points>>);
+    let failed = signal(false);
+    let declared_width = match image.width {
+        Some(ImageLength::Points(width)) => Some(width),
+        _ => None,
+    };
+    let declared_height = match image.height {
+        Some(ImageLength::Points(height)) => Some(height),
+        _ => None,
+    };
+    if declared_width.is_none() || declared_height.is_none() {
+        let src_for_size = src.clone();
+        spawn(async move {
+            if let Ok(size) = nsh_core::element::image_size(src_for_size).await {
+                natural.set(Some(Size::new(
+                    px(size.width.0 as f32),
+                    px(size.height.0 as f32),
+                )));
+            }
+        });
+    }
+    let max_height = px(MARKDOWN_IMAGE_MAX_HEIGHT);
+    let display_size = move || -> Option<Size<Points>> {
+        let base = match (declared_width, declared_height) {
+            (Some(width), Some(height)) => Some(Size::new(width, height)),
+            (Some(width), None) => natural.get().map(|size| {
+                let height = if size.width > px(0.0) {
+                    px(width.0 * size.height.0 / size.width.0)
+                } else {
+                    size.height
+                };
+                Size::new(width, height)
+            }),
+            (None, Some(height)) => natural.get().map(|size| {
+                let width = if size.height > px(0.0) {
+                    px(height.0 * size.width.0 / size.height.0)
+                } else {
+                    size.width
+                };
+                Size::new(width, height)
+            }),
+            (None, None) => natural.get(),
+        }?;
+        if base.width <= px(0.0) || base.height <= px(0.0) {
+            return None;
+        }
+        let scale = if base.height > max_height {
+            max_height.0 / base.height.0
+        } else {
+            1.0
+        };
+        Some(Size::new(
+            px(base.width.0 * scale),
+            px(base.height.0 * scale),
+        ))
+    };
+    let aspect = move || display_size().map(|size| size.width / size.height);
+    let box_width = move || -> Length {
+        if failed.get() {
+            return Length::Auto;
+        }
+        match display_size() {
+            Some(size) => size.width.into(),
+            // While the natural size is measured (or where it cannot be),
+            // preview the image in a bounded box instead of collapsing it.
+            None => px(260.0).into(),
+        }
+    };
+    let alt_for_image = alt.clone();
+    let alt_for_fallback = alt.clone();
+    let title = image.title.clone();
+    let el = nsh_core::element::image(src.clone())
+        .on_error(move |_: &str| failed.set(true))
+        .object_fit(ResizeMode::Contain)
+        .rounded(px(8.0))
+        .w(move || -> Length {
+            if failed.get() {
+                px(0.0).into()
+            } else {
+                relative(1.0).into()
+            }
+        })
+        .h(move || -> Length {
+            if aspect().is_some() {
+                Length::Auto
+            } else {
+                px(180.0).into()
+            }
+        })
+        .aspect_ratio(move || aspect().unwrap_or(1.0))
+        .accessible(true)
+        .label(alt_for_image)
+        .when_some(title, |el, title| el.hint(title));
+    view()
+        .test_id("markdown-image")
+        .w(box_width)
+        .max_w(relative(1.0))
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .child(el)
+        .child(when(
+            move || failed.get(),
+            move || {
+                text(alt_for_fallback.clone())
+                    .text_size(px(12.0))
+                    .text_color(move || theme().muted_foreground)
+            },
+        ))
+        .into_element()
+}
+
+fn assistant_view(slot: ItemSlot, store: Store, workspace: PathBuf) -> impl IntoElement {
     let data = slot.data;
     let streaming = computed(move || {
         matches!(
@@ -367,6 +565,8 @@ fn assistant_view(slot: ItemSlot) -> impl IntoElement {
             caret.reset();
         }
     });
+    let workspace_streaming = workspace.clone();
+    let workspace_idle = workspace;
     view()
         .group()
         .w_full()
@@ -376,9 +576,9 @@ fn assistant_view(slot: ItemSlot) -> impl IntoElement {
         .child(
             when(
                 move || streaming.get(),
-                move || assistant_text(data, true, caret),
+                move || assistant_text(store, workspace_streaming.clone(), data, true, caret),
             )
-            .otherwise(move || assistant_text(data, false, caret)),
+            .otherwise(move || assistant_text(store, workspace_idle.clone(), data, false, caret)),
         )
         .child(
             view()
@@ -608,7 +808,7 @@ fn tool_glyph_color(status: ToolStatus) -> AdaptiveColor {
     }
 }
 
-fn tool_view(slot: ItemSlot) -> impl IntoElement {
+fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
     let running = computed(move || {
@@ -658,6 +858,34 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                     .text_color(move || theme().muted_foreground)
                                     .select_text(),
                                 )
+                                .child(when(
+                                    move || match data.get() {
+                                        ItemData::Tool(tool) => !tool.images.is_empty(),
+                                        _ => false,
+                                    },
+                                    move || {
+                                        view()
+                                            .w_full()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .gap(px(6.0))
+                                            .child(each(
+                                                move || match data.get() {
+                                                    ItemData::Tool(tool) => tool.images,
+                                                    _ => Vec::new(),
+                                                },
+                                                |image: &crate::agent::events::ToolImage| {
+                                                    use std::hash::{Hash, Hasher};
+                                                    let mut hasher =
+                                                        std::collections::hash_map::DefaultHasher::new();
+                                                    image.mime.hash(&mut hasher);
+                                                    image.data.hash(&mut hasher);
+                                                    format!("{:x}", hasher.finish())
+                                                },
+                                                move |image, _| tool_image_view(store, image.get()),
+                                            ))
+                                    },
+                                ))
                                 .child(when(
                                     move || match data.get() {
                                         ItemData::Tool(tool) => tool.result.is_some(),
@@ -786,6 +1014,38 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                 ),
                         ),
                 ),
+        )
+}
+
+fn tool_image_view(store: Store, tool_image: crate::agent::events::ToolImage) -> impl IntoElement {
+    let src = tool_image.data_uri();
+    let src_for_press = src.clone();
+    let label = tr("View tool image", "查看工具图片");
+    let label_for_a11y = label.clone();
+    button()
+        .test_id("tool-image")
+        .accessibility_label(move || Some(SharedString::from(label_for_a11y.clone())))
+        .flex_none()
+        .w(px(280.0))
+        .h(px(200.0))
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .active(|s| s.opacity(0.75))
+        .on_press(move || {
+            store.open_image_preview(src_for_press.clone(), tr("Tool image", "工具图片"));
+        })
+        .child(
+            image(src)
+                .w_full()
+                .h_full()
+                .object_fit(ResizeMode::Contain)
+                .accessible(true)
+                .label(label),
         )
 }
 

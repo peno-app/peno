@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use super::protocol;
 use crate::agent::events::{
-    AgentEvent, EffortOption, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
+    tool_images_of, AgentEvent, EffortOption, ModelInfo, PermissionOption, SlashCommand,
+    ToolImage, TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
@@ -104,6 +105,7 @@ impl AcpAdapter {
                     events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
                         content: content_text(update),
+                        images: content_images(update),
                         is_error: status == "failed",
                     });
                 }
@@ -123,6 +125,7 @@ impl AcpAdapter {
                     vec![AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
                         content: content_text(update),
+                        images: content_images(update),
                         is_error: status == "failed",
                     }]
                 } else {
@@ -543,6 +546,25 @@ fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
     (name, input)
 }
 
+/// Inline images returned in a tool call's content array.
+fn content_images(update: &Value) -> Vec<ToolImage> {
+    let Some(items) = update.get("content").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut images = Vec::new();
+    for item in items {
+        if let Some(inner) = item.get("content") {
+            match inner {
+                Value::Array(blocks) => images.extend(tool_images_of(blocks)),
+                Value::Object(_) => images.extend(tool_images_of(std::slice::from_ref(inner))),
+                _ => {}
+            }
+        }
+        images.extend(tool_images_of(std::slice::from_ref(item)));
+    }
+    images
+}
+
 fn content_text(update: &Value) -> String {
     let mut parts = Vec::new();
     if let Some(items) = update.get("content").and_then(Value::as_array) {
@@ -647,6 +669,7 @@ fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
                 .or_else(|| item.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
+            credit_multiplier: model_credit_multiplier(item),
             reasoning_efforts: Vec::new(),
             default_effort: None,
         });
@@ -690,11 +713,55 @@ fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
                 .or_else(|| option.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
+            credit_multiplier: model_credit_multiplier(option),
             reasoning_efforts: Vec::new(),
             default_effort: None,
         });
     }
     models
+}
+
+/// Credit multiplier advertised for an ACP model: CodeBuddy exposes it in
+/// `_meta.credits` (`x0.29 credits`) and `description`; Qoder only in
+/// `description` (`Vision · 0.30x Credit`).
+fn model_credit_multiplier(item: &Value) -> Option<String> {
+    let meta_credits = item
+        .get("_meta")
+        .and_then(|meta| meta.get("credits"))
+        .and_then(Value::as_str);
+    let description = item.get("description").and_then(Value::as_str);
+    [meta_credits, description]
+        .into_iter()
+        .flatten()
+        .find_map(parse_credit_multiplier)
+}
+
+/// Extract a multiplier token such as `0.30x` or `x0.29` as `0.30x`/`0.29x`.
+fn parse_credit_multiplier(text: &str) -> Option<String> {
+    for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.')) {
+        let number = if let Some(number) = token
+            .strip_suffix('x')
+            .or_else(|| token.strip_suffix('X'))
+        {
+            number
+        } else if let Some(number) = token
+            .strip_prefix('x')
+            .or_else(|| token.strip_prefix('X'))
+        {
+            number
+        } else {
+            continue;
+        };
+        let valid = number.starts_with(|c: char| c.is_ascii_digit())
+            && number
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.')
+            && number.parse::<f64>().is_ok();
+        if valid {
+            return Some(format!("{number}x"));
+        }
+    }
+    None
 }
 
 /// A `thought_level` / `reasoning_effort` select option as an
@@ -784,6 +851,29 @@ mod tests {
             .iter()
             .flat_map(|line| adapter.parse_line(line))
             .collect()
+    }
+
+    #[test]
+    fn tool_call_content_extracts_inline_images() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"in_progress","title":"Read","kind":"read","rawInput":{"file_path":"shot.png"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Image"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":"AAAA"}}]}}}"#,
+            ],
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                AgentEvent::ToolResult { tool_use_id, content, images, .. }
+                    if tool_use_id == "c1"
+                        && content == "Image"
+                        && images.len() == 1
+                        && images[0].data == "AAAA"
+            )),
+            "{events:#?}"
+        );
     }
 
     #[test]
@@ -954,5 +1044,47 @@ mod tests {
         }));
         assert_eq!(name, "search");
         assert_eq!(input, serde_json::json!({ "q": "acp" }));
+    }
+
+    #[test]
+    fn extracts_credit_multipliers_from_model_descriptions_and_metadata() {
+        assert_eq!(
+            parse_credit_multiplier("Vision · 0.30x Credit").as_deref(),
+            Some("0.30x")
+        );
+        assert_eq!(
+            parse_credit_multiplier("x0.29 credits").as_deref(),
+            Some("0.29x")
+        );
+        assert_eq!(parse_credit_multiplier("fake model"), None);
+        assert_eq!(parse_credit_multiplier("x credits"), None);
+
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+        let events = adapter.parse_line(
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"availableModels":[{"modelId":"auto","name":"Auto","description":"Vision · 0.30x Credit"},{"modelId":"smodel","name":"Sonus","description":"Reasoning · Vision · 8.00x Credit"}]}}}"#,
+        );
+        let models: Vec<_> = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::ModelsListed { models } => Some(models.clone()),
+                _ => None,
+            })
+            .expect("models listed");
+        assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.30x"));
+        assert_eq!(models[1].credit_multiplier.as_deref(), Some("8.00x"));
+
+        let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+        let events = adapter.parse_line(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"hy4std","options":[{"value":"hy4std","name":"Hy4","description":"x0.29 credits","_meta":{"credits":"x0.29 credits"}},{"value":"hy4flash-free","name":"Hy4 flash","description":"x0.00 credits","_meta":{"credits":"x0.00 credits"}}]}]}}}"#,
+        );
+        let models: Vec<_> = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::ModelsListed { models } => Some(models.clone()),
+                _ => None,
+            })
+            .expect("models listed");
+        assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.29x"));
+        assert_eq!(models[1].credit_multiplier.as_deref(), Some("0.00x"));
     }
 }

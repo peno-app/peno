@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::adapter::ClaudeAdapter;
 use super::protocol::{self, Event};
-use crate::agent::events::AgentEvent;
+use crate::agent::events::{image_attachment, tool_image_of, AgentEvent, MessageAttachment};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Claude Code's cwd encoding: every non-alphanumeric char becomes `-` (`/a/b` -> `-a-b`).
@@ -86,9 +86,9 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
             "user" => {
-                if let Some(text) = user_text_of(&value) {
-                    if !text.trim().is_empty() {
-                        events.push(AgentEvent::UserMessage { text });
+                if let Some((text, attachments)) = user_content_of(&value) {
+                    if !text.trim().is_empty() || !attachments.is_empty() {
+                        events.push(AgentEvent::UserMessage { text, attachments });
                     }
                 } else {
                     let event = protocol::parse_value(&value);
@@ -120,20 +120,27 @@ pub fn parse_transcript(text: &str) -> Vec<Item> {
     replay_transcript(text).1
 }
 
-fn user_text_of(value: &Value) -> Option<String> {
+/// Text and inline images of a user prompt row (tool_result rows yield `None`).
+fn user_content_of(value: &Value) -> Option<(String, Vec<MessageAttachment>)> {
     let content = value.get("message")?.get("content")?;
     match content {
-        Value::String(text) => Some(text.clone()),
+        Value::String(text) => Some((text.clone(), Vec::new())),
         Value::Array(blocks) => {
             let texts: Vec<&str> = blocks
                 .iter()
                 .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
                 .filter_map(|block| block.get("text").and_then(Value::as_str))
                 .collect();
-            if texts.is_empty() {
+            let attachments: Vec<MessageAttachment> = blocks
+                .iter()
+                .filter_map(tool_image_of)
+                .enumerate()
+                .map(|(index, image)| image_attachment(index, &image))
+                .collect();
+            if texts.is_empty() && attachments.is_empty() {
                 None
             } else {
-                Some(texts.join("\n"))
+                Some((texts.join("\n"), attachments))
             }
         }
         _ => None,
@@ -159,6 +166,35 @@ mod tests {
             "-private-tmp-nsh-claude-spike"
         );
         assert_eq!(encode_project_dir(Path::new("/a/b")), "-a-b");
+    }
+
+    #[test]
+    fn restores_user_images_and_tool_result_images() {
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"what is this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"shot.png"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"Image"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}}"#,
+        ]
+        .join("\n");
+        let items = parse_transcript(&lines);
+        assert_eq!(items.len(), 2, "{items:#?}");
+        match &items[0] {
+            Item::User { text, attachments, .. } => {
+                assert_eq!(text, "what is this");
+                assert_eq!(attachments.len(), 1);
+                assert_eq!(attachments[0].name, "image-1.png");
+                assert_eq!(
+                    attachments[0].preview.as_deref(),
+                    Some("data:image/png;base64,iVBORw0KGgo=")
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            &items[1],
+            Item::Tool { tool, .. }
+                if tool.images.len() == 1 && tool.images[0].data == "AAAA"
+        ));
     }
 
     #[test]

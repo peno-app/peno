@@ -56,13 +56,29 @@ def notify_session_update(session_id, update):
 
 def models_payload():
     if FLAVOR == "codebuddy":
-        names = [("fake-cb-model", "Fake CB Model"), ("fake-cb-two", "Fake CB Two")]
-    else:
-        names = [("fake-qoder-one", "Fake Qoder One"), ("fake-qoder-two", "Fake Qoder Two")]
+        models = [
+            ("fake-cb-model", "Fake CB Model", "x0.29 credits"),
+            ("fake-cb-two", "Fake CB Two", "x1.20 credits"),
+        ]
+        return {
+            "availableModels": [
+                {
+                    "modelId": model_id,
+                    "name": name,
+                    "description": description,
+                    "_meta": {"credits": description},
+                }
+                for model_id, name, description in models
+            ]
+        }
+    models = [
+        ("fake-qoder-one", "Fake Qoder One", "Vision · 0.30x Credit"),
+        ("fake-qoder-two", "Fake Qoder Two", "Reasoning · Vision · 1.50x Credit"),
+    ]
     return {
         "availableModels": [
-            {"modelId": model_id, "name": name, "description": "fake model"}
-            for model_id, name in names
+            {"modelId": model_id, "name": name, "description": description}
+            for model_id, name, description in models
         ]
     }
 
@@ -99,8 +115,18 @@ def session_payload(session_id):
                 "category": "model",
                 "currentValue": "fake-cb-model",
                 "options": [
-                    {"value": "fake-cb-model", "name": "Fake CB Model"},
-                    {"value": "fake-cb-two", "name": "Fake CB Two"},
+                    {
+                        "value": "fake-cb-model",
+                        "name": "Fake CB Model",
+                        "description": "x0.29 credits",
+                        "_meta": {"credits": "x0.29 credits"},
+                    },
+                    {
+                        "value": "fake-cb-two",
+                        "name": "Fake CB Two",
+                        "description": "x1.20 credits",
+                        "_meta": {"credits": "x1.20 credits"},
+                    },
                 ],
             }
         )

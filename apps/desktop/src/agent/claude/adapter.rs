@@ -103,11 +103,13 @@ impl ClaudeAdapter {
             Event::ToolResult {
                 tool_use_id,
                 content,
+                images,
                 is_error,
                 ..
             } => vec![AgentEvent::ToolResult {
                 tool_use_id,
                 content,
+                images,
                 is_error,
             }],
             Event::CanUseTool(request) => vec![self.permission_event(request)],
@@ -324,6 +326,7 @@ fn models_from_control_response(success: bool, response: &Value) -> Vec<AgentEve
                 name: name.to_owned(),
                 resolved,
                 context_window: None,
+                credit_multiplier: None,
                 reasoning_efforts: Vec::new(),
                 default_effort: None,
             })

@@ -433,7 +433,7 @@ fn input_card(
                             )
                     },
                 ))
-                .child(attachment_strip(draft_sig))
+                .child(attachment_strip(store, draft_sig))
                 .child(when(
                     move || notice.get().is_some(),
                     move || {
@@ -802,7 +802,7 @@ fn trigger_menu(
     })
 }
 
-fn attachment_strip(draft_sig: Signal<ComposerDraft>) -> impl IntoElement {
+fn attachment_strip(store: Store, draft_sig: Signal<ComposerDraft>) -> impl IntoElement {
     dynamic(move || {
         let draft = draft_sig.get();
         if draft.attachments.is_empty() {
@@ -816,29 +816,49 @@ fn attachment_strip(draft_sig: Signal<ComposerDraft>) -> impl IntoElement {
             .items_center()
             .gap(px(6.0));
         for attachment in draft.attachments {
-            row = row.child(attachment_chip(draft_sig, attachment));
+            row = row.child(attachment_chip(store, draft_sig, attachment));
         }
         row.into_element()
     })
 }
 
-fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> impl IntoElement {
+fn attachment_chip(
+    store: Store,
+    draft_sig: Signal<ComposerDraft>,
+    attachment: Attachment,
+) -> impl IntoElement {
     let id = attachment.id;
     let thumb: AnyElement = if attachment.kind == AttachmentKind::Image {
         if let Some(uri) = attachment.preview_uri() {
-            view()
+            let src = uri.clone();
+            let alt = attachment.name.clone();
+            let alt_for_press = alt.clone();
+            let accessibility = format!("{} {}", tr("Preview image", "预览图片"), attachment.name);
+            button()
+                .test_id(&format!("attachment-preview-{id}"))
+                .accessibility_label(move || Some(SharedString::from(accessibility.clone())))
                 .flex_none()
-                .w(px(32.0))
-                .h(px(32.0))
+                .w(px(44.0))
+                .h(px(44.0))
                 .rounded(px(6.0))
                 .overflow_hidden()
-                .child(image(uri).w(px(32.0)).h(px(32.0)))
+                .cursor_pointer()
+                .active(|s| s.opacity(0.75))
+                .on_press(move || store.open_image_preview(src.clone(), alt_for_press.clone()))
+                .child(
+                    image(uri)
+                        .w_full()
+                        .h_full()
+                        .object_fit(ResizeMode::Cover)
+                        .accessible(true)
+                        .label(alt),
+                )
                 .into_element()
         } else {
             view()
                 .flex_none()
-                .w(px(32.0))
-                .h(px(32.0))
+                .w(px(44.0))
+                .h(px(44.0))
                 .rounded(px(6.0))
                 .bg(move || theme().muted)
                 .items_center()
@@ -849,8 +869,8 @@ fn attachment_chip(draft_sig: Signal<ComposerDraft>, attachment: Attachment) -> 
     } else {
         view()
             .flex_none()
-            .w(px(32.0))
-            .h(px(32.0))
+            .w(px(44.0))
+            .h(px(44.0))
             .rounded(px(6.0))
             .bg(move || theme().muted)
             .items_center()
@@ -1766,7 +1786,7 @@ fn model_option(session: SessionModel, model: ModelInfo) -> AnyElement {
     let option_bg = model.clone();
     let option_check = model.clone();
     let provider = model.provider.clone().unwrap_or_default();
-    view()
+    let mut row = view()
         .test_id(&format!("model-option-{}", model.key()))
         .w_full()
         .flex_row()
@@ -1789,24 +1809,41 @@ fn model_option(session: SessionModel, model: ModelInfo) -> AnyElement {
                 .text_size(px(13.0))
                 .text_color(move || theme().foreground)
                 .truncate(),
-        )
-        .child(
-            text(provider)
-                .text_size(px(11.0))
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(
-            text(move || {
-                if option_is_current(session, &option_check) {
-                    "✓"
-                } else {
-                    ""
-                }
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().primary),
-        )
-        .into_element()
+        );
+    if let Some(multiplier) = model.credit_multiplier.clone() {
+        let label = multiplier.clone();
+        row = row.child(
+            view()
+                .test_id(&format!("model-multiplier-{}", model.key()))
+                .flex_none()
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .bg(move || theme().foreground.opacity(0.06))
+                .child(
+                    text(move || label.clone())
+                        .text_size(px(10.5))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        );
+    }
+    row.child(
+        text(provider)
+            .text_size(px(11.0))
+            .text_color(move || theme().muted_foreground),
+    )
+    .child(
+        text(move || {
+            if option_is_current(session, &option_check) {
+                "✓"
+            } else {
+                ""
+            }
+        })
+        .text_size(px(12.0))
+        .text_color(move || theme().primary),
+    )
+    .into_element()
 }
 
 fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {
@@ -1826,6 +1863,13 @@ fn same_model(current: &ModelInfo, option: &ModelInfo) -> bool {
     }
 }
 
+fn model_display_name(model: &ModelInfo) -> String {
+    match &model.credit_multiplier {
+        Some(multiplier) => format!("{} · {multiplier}", model.name),
+        None => model.name.clone(),
+    }
+}
+
 fn current_model_label(session: SessionModel) -> String {
     let meta = session.meta.get();
     let models = session.models.get();
@@ -1833,8 +1877,8 @@ fn current_model_label(session: SessionModel) -> String {
         Some(current) => models
             .iter()
             .find(|option| same_model(current, option))
-            .map(|option| option.name.clone())
-            .unwrap_or_else(|| current.name.clone()),
+            .map(model_display_name)
+            .unwrap_or_else(|| model_display_name(current)),
         None => tr("Default", "默认"),
     }
 }

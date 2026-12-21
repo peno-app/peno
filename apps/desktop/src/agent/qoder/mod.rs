@@ -7,8 +7,11 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{ModelInfo, PermissionOption};
-use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
+use super::events::{AttachmentKind, InputAttachment, ModelInfo, PermissionOption};
+use super::provider::{
+    base64_encode, prompt_with_attachment_paths, Provider, ProviderKind, SessionAdapter,
+    TitleInvocation,
+};
 use super::reducer::{Item, Reducer};
 
 pub static INSTANCE: QoderProvider = QoderProvider;
@@ -72,6 +75,45 @@ impl Provider for QoderProvider {
         _effort: Option<&str>,
     ) -> Option<String> {
         Some(protocol::prompt_line(session_id?, text))
+    }
+
+    fn user_message_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        session_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
+    ) -> Option<String> {
+        let images: Vec<(String, String)> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
+            })
+            .filter_map(|attachment| {
+                attachment
+                    .data
+                    .as_ref()
+                    .map(|data| (attachment.mime.clone(), base64_encode(data)))
+            })
+            .collect();
+        if images.is_empty() {
+            let prompt = prompt_with_attachment_paths(text, attachments);
+            return Some(protocol::prompt_line(session_id?, &prompt));
+        }
+        let path_only: Vec<InputAttachment> = attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
+            })
+            .cloned()
+            .collect();
+        let prompt = prompt_with_attachment_paths(text, &path_only);
+        Some(protocol::prompt_line_with_images(
+            session_id?,
+            &prompt,
+            &images,
+        ))
     }
 
     fn allow_line(

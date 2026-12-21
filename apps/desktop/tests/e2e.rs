@@ -1256,8 +1256,10 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     // applied with session/set_model once the session id exists.
     app.press("id:model-select").unwrap();
     app.wait_for("Fake Qoder Two").unwrap();
+    app.wait_for("id:model-multiplier-fake-qoder-two").unwrap();
+    app.wait_for("1.50x").unwrap();
     app.press("model-option-fake-qoder-two").unwrap();
-    app.wait_for("Model: Fake Qoder Two").unwrap();
+    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -1405,8 +1407,10 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     // Model catalog from ACP session/new (and out-of-order config_option_update).
     app.press("id:model-select").unwrap();
     app.wait_for("Fake CB Two").unwrap();
+    app.wait_for("id:model-multiplier-fake-cb-two").unwrap();
+    app.wait_for("1.20x").unwrap();
     app.press("model-option-fake-cb-two").unwrap();
-    app.wait_for("Model: Fake CB Two").unwrap();
+    app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -1714,6 +1718,78 @@ fn composer_attachments_send_paths_and_images() {
         logged.contains("\"type\": \"image\"") && logged.contains("\"media_type\": \"image/png\""),
         "image content block sent: {logged}"
     );
+}
+
+#[test]
+fn images_open_in_full_window_viewer() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("image-viewer");
+    let image = project.join("shot.png");
+    // 1x1 transparent PNG.
+    std::fs::write(
+        &image,
+        [
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, b'I', b'D', b'A', b'T', 0x78,
+            0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+            0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ],
+    )
+    .unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // A composer thumbnail opens the full-window viewer before sending.
+    app.on_pick_paths(vec![image]).unwrap();
+    app.press("id:composer-attach").unwrap();
+    app.wait_for("label:Preview image shot.png").unwrap();
+    app.press("label:Preview image shot.png").unwrap();
+    app.wait_for("id:image-viewer").unwrap();
+    // Escape dismisses the viewer.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:image-viewer", std::time::Duration::from_secs(5))
+        .unwrap();
+
+    // The sent user bubble keeps a clickable thumbnail.
+    app.type_text(input_selector(), "please show a screenshot").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Here is the screenshot.").unwrap();
+    app.wait_for("label:View image shot.png").unwrap();
+    app.press("label:View image shot.png").unwrap();
+    app.wait_for("id:image-viewer").unwrap();
+    app.wait_for("100%").unwrap();
+    app.press("id:image-viewer-zoom-in").unwrap();
+    app.wait_for("120%").unwrap();
+    app.press("id:image-viewer-zoom-reset").unwrap();
+    app.wait_for("100%").unwrap();
+    // A press on the backdrop (outside the image) closes it too.
+    app.press_at("id:image-viewer-backdrop", point(px(12.0), px(12.0)))
+        .unwrap();
+    app.wait_for_gone("id:image-viewer", std::time::Duration::from_secs(5))
+        .unwrap();
+
+    // Tool-returned images render in the tool card and share the viewer.
+    app.wait_for("label:View tool image").unwrap();
+    app.press("label:View tool image").unwrap();
+    app.wait_for("id:image-viewer").unwrap();
+    app.press("id:image-viewer-close").unwrap();
+    app.wait_for_gone("id:image-viewer", std::time::Duration::from_secs(5))
+        .unwrap();
+
+    // A workspace-relative Markdown image resolves against the session cwd
+    // and opens in the same viewer when pressed.
+    app.type_text(input_selector(), "please draw a diagram").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Here is the diagram:").unwrap();
+    app.wait_for("id:markdown-image").unwrap();
+    app.press("id:markdown-image").unwrap();
+    app.wait_for("id:image-viewer").unwrap();
+    app.press("id:image-viewer-close").unwrap();
+    app.wait_for_gone("id:image-viewer", std::time::Duration::from_secs(5))
+        .unwrap();
 }
 
 #[test]

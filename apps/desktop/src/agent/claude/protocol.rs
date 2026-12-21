@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use crate::agent::events::Usage;
+use crate::agent::events::{tool_image_of, tool_images_of, ToolImage, Usage};
 
 /// A tool-call permission request (`control_request` / `can_use_tool`).
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +111,7 @@ pub enum Event {
     ToolResult {
         tool_use_id: String,
         content: String,
+        images: Vec<ToolImage>,
         is_error: bool,
         tool_use_result: Option<Value>,
     },
@@ -229,6 +230,7 @@ fn parse_user(value: &Value) -> Event {
     Event::ToolResult {
         tool_use_id: str_of(block.get("tool_use_id")).unwrap_or_default(),
         content: content_text(block.get("content")),
+        images: content_images(block.get("content")),
         is_error,
         tool_use_result: value.get("tool_use_result").cloned(),
     }
@@ -409,6 +411,15 @@ fn parse_usage(usage: Option<&Value>) -> Usage {
 
 fn str_of(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Inline images carried in a tool result content array.
+fn content_images(content: Option<&Value>) -> Vec<ToolImage> {
+    match content {
+        Some(Value::Array(blocks)) => tool_images_of(blocks),
+        Some(value @ Value::Object(_)) => tool_image_of(value).into_iter().collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Tool results/outputs may be a string or an array of content blocks; flatten to plain text.
@@ -701,6 +712,31 @@ mod tests {
         assert_eq!(content[1]["type"], "image");
         assert_eq!(content[1]["source"]["media_type"], "image/png");
         assert_eq!(content[1]["source"]["data"], "AAAA");
+    }
+
+    #[test]
+    fn tool_result_extracts_inline_images() {
+        let ev = parse_line(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"Read image"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}}"#,
+        );
+        match ev {
+            Event::ToolResult {
+                tool_use_id,
+                content,
+                images,
+                is_error,
+                ..
+            } => {
+                assert_eq!(tool_use_id, "toolu_1");
+                assert_eq!(content, "Read image");
+                assert!(!is_error);
+                assert_eq!(images.len(), 1);
+                assert_eq!(images[0].mime, "image/png");
+                assert_eq!(images[0].data, "iVBORw0KGgo=");
+                assert!(images[0].data_uri().starts_with("data:image/png;base64,"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

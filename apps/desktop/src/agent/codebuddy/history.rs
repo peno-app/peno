@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::agent::events::AgentEvent;
+use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// CodeBuddy's workspace directory name: canonicalize the cwd, strip the
@@ -94,18 +94,32 @@ fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
     let role = value.get("role").and_then(Value::as_str).unwrap_or("");
     let content = value.get("content");
     let text = content_blocks_text(content);
+    if role == "user" {
+        let attachments: Vec<_> = content
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(tool_image_of)
+                    .enumerate()
+                    .map(|(index, image)| image_attachment(index, &image))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if text.trim().is_empty() && attachments.is_empty() {
+            return;
+        }
+        let text = strip_system_reminders(&text);
+        if !text.trim().is_empty() || !attachments.is_empty() {
+            events.push(AgentEvent::UserMessage { text, attachments });
+        }
+        return;
+    }
     if text.trim().is_empty() {
         return;
     }
-    match role {
-        "user" => {
-            let text = strip_system_reminders(&text);
-            if !text.trim().is_empty() {
-                events.push(AgentEvent::UserMessage { text });
-            }
-        }
-        "assistant" => events.push(AgentEvent::TextComplete { key: None, text }),
-        _ => {}
+    if role == "assistant" {
+        events.push(AgentEvent::TextComplete { key: None, text });
     }
 }
 
@@ -200,10 +214,17 @@ fn function_call_result_event(value: &Value, events: &mut Vec<AgentEvent>) {
     };
     let status = value.get("status").and_then(Value::as_str).unwrap_or("");
     let is_error = matches!(status, "failed" | "error" | "cancelled" | "denied");
-    let content = output_text(value.get("output"));
+    let output = value.get("output");
+    let content = output_text(output);
+    let images = match output {
+        Some(Value::Array(items)) => tool_images_of(items),
+        Some(item @ Value::Object(_)) => tool_image_of(item).into_iter().collect(),
+        _ => Vec::new(),
+    };
     events.push(AgentEvent::ToolResult {
         tool_use_id: call_id.to_owned(),
         content,
+        images,
         is_error,
     });
 }
@@ -220,6 +241,8 @@ fn output_text(output: Option<&Value>) -> String {
         Some(Value::Object(map)) => {
             if let Some(text) = map.get("text").and_then(Value::as_str) {
                 text.to_owned()
+            } else if output.and_then(tool_image_of).is_some() {
+                String::new()
             } else {
                 serde_json::to_string(output.unwrap_or(&Value::Null)).unwrap_or_default()
             }
@@ -255,6 +278,36 @@ mod tests {
         assert!(!encoded.contains('/'), "{encoded}");
         assert!(encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())), "{encoded}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restores_user_and_tool_images() {
+        let lines = [
+            r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"look"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}"#,
+            r#"{"type":"function_call","callId":"c1","name":"Read","arguments":"{}"}"#,
+            r#"{"type":"function_call_result","callId":"c1","status":"completed","output":[{"type":"output_text","text":"img"},{"type":"image","mimeType":"image/png","data":"BBBB"}]}"#,
+        ]
+        .join("\n");
+        let items = replay_transcript(&lines).1;
+        assert_eq!(items.len(), 2, "{items:#?}");
+        match &items[0] {
+            Item::User { text, attachments, .. } => {
+                assert_eq!(text, "look");
+                assert_eq!(attachments.len(), 1);
+                assert_eq!(
+                    attachments[0].preview.as_deref(),
+                    Some("data:image/png;base64,AAAA")
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            &items[1],
+            Item::Tool { tool, .. }
+                if tool.result.as_deref() == Some("img")
+                    && tool.images.len() == 1
+                    && tool.images[0].data == "BBBB"
+        ));
     }
 
     #[test]

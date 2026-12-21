@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::agent::events::AgentEvent;
+use crate::agent::events::{image_attachment, tool_image_from_data_uri, tool_image_of, AgentEvent};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Codex home: `$CODEX_HOME`, else `~/.codex`.
@@ -183,11 +183,16 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
         "message" => {
             let role = payload.get("role").and_then(Value::as_str).unwrap_or("");
             let text = message_text(payload.get("content"));
-            if text.trim().is_empty() {
-                return;
-            }
             match role {
                 "user" => {
+                    let attachments: Vec<_> = content_images(payload.get("content"))
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, image)| image_attachment(index, &image))
+                        .collect();
+                    if text.trim().is_empty() && attachments.is_empty() {
+                        return;
+                    }
                     // Skip Codex's injected context messages.
                     if text.starts_with("<environment_context>")
                         || text.starts_with("<user_instructions>")
@@ -196,12 +201,17 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
                     {
                         return;
                     }
-                    events.push(AgentEvent::UserMessage { text });
+                    events.push(AgentEvent::UserMessage { text, attachments });
                 }
-                "assistant" => events.push(AgentEvent::TextComplete {
-                    key: None,
-                    text,
-                }),
+                "assistant" => {
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    events.push(AgentEvent::TextComplete {
+                        key: None,
+                        text,
+                    });
+                }
                 _ => {}
             }
         }
@@ -249,14 +259,40 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
                 Some(other) => other.to_string(),
                 None => String::new(),
             };
+            let images = payload
+                .get("output")
+                .and_then(Value::as_array)
+                .map(|blocks| blocks.iter().filter_map(block_image).collect())
+                .unwrap_or_default();
             events.push(AgentEvent::ToolResult {
                 tool_use_id: call_id.to_owned(),
                 content,
+                images,
                 is_error: false,
             });
         }
         _ => {}
     }
+}
+
+/// An image block of a Codex rollout: an inline `image` block or an
+/// `input_image` carrying a `data:image/...;base64,...` URL.
+fn block_image(block: &Value) -> Option<crate::agent::events::ToolImage> {
+    tool_image_of(block).or_else(|| {
+        let kind = block.get("type").and_then(Value::as_str)?;
+        if kind != "input_image" && kind != "image" {
+            return None;
+        }
+        let url = block.get("image_url").and_then(Value::as_str)?;
+        tool_image_from_data_uri(url)
+    })
+}
+
+fn content_images(content: Option<&Value>) -> Vec<crate::agent::events::ToolImage> {
+    content
+        .and_then(Value::as_array)
+        .map(|blocks| blocks.iter().filter_map(block_image).collect())
+        .unwrap_or_default()
 }
 
 fn message_text(content: Option<&Value>) -> String {

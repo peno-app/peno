@@ -80,6 +80,249 @@ pub fn shell(store: Store) -> impl IntoElement {
                     view().into_element()
                 }),
         )
+        .child(image_viewer(store))
+}
+
+/// Full-window image viewer: click an image in a message, tool card or
+/// composer chip to show it large. Wheel or the toolbar zooms (25%-800%),
+/// dragging pans a zoomed image, and backdrop press, Escape, double-click
+/// or the close button dismiss it.
+fn image_viewer(store: Store) -> impl IntoElement {
+    let preview = store.image_preview_signal();
+    let zoom = signal(1.0f32);
+    let pan_x = signal(0.0f32);
+    let pan_y = signal(0.0f32);
+    let drag_origin = signal(None::<(Point<Points>, f32, f32)>);
+    effect(move || {
+        let _ = preview.get();
+        zoom.set(1.0);
+        pan_x.set(0.0);
+        pan_y.set(0.0);
+        drag_origin.set(None);
+    });
+    let reset = move || {
+        zoom.set(1.0);
+        pan_x.set(0.0);
+        pan_y.set(0.0);
+        drag_origin.set(None);
+    };
+    let set_zoom = move |next: f32| {
+        let next = next.clamp(0.25, 8.0);
+        zoom.set(next);
+        if next <= 1.0 {
+            pan_x.set(0.0);
+            pan_y.set(0.0);
+        }
+    };
+    dynamic(move || {
+        let Some(current) = preview.get() else {
+            return view().into_element();
+        };
+        overlay()
+            .test_id("image-viewer")
+            .absolute()
+            .inset_0()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .on_cancel(move || store.close_image_preview())
+            .child(
+                view()
+                    .test_id("image-viewer-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.86))
+                    .on_press(move || store.close_image_preview()),
+            )
+            .child(
+                view()
+                    .relative()
+                    .w(relative(0.86))
+                    .h(relative(0.78))
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .on_wheel(move |event: &WheelEvent| {
+                        let delta = event.delta.points(px(16.0)).y.0;
+                        if delta != 0.0 {
+                            let next = (zoom.get_untracked() * (-delta * 0.01).exp())
+                                .clamp(0.25, 8.0);
+                            zoom.set(next);
+                            if next <= 1.0 {
+                                pan_x.set(0.0);
+                                pan_y.set(0.0);
+                            }
+                        }
+                    })
+                    .on_press_down(move |event: &PressEvent| {
+                        if zoom.get_untracked() > 1.0 {
+                            drag_origin.set(Some((
+                                event.page_position,
+                                pan_x.get_untracked(),
+                                pan_y.get_untracked(),
+                            )));
+                        }
+                    })
+                    .on_mouse_move(move |event: &MouseEvent| {
+                        if let Some((origin, start_x, start_y)) = drag_origin.get() {
+                            if event.pressed_button.is_some() {
+                                pan_x.set(start_x + event.page_position.x.0 - origin.x.0);
+                                pan_y.set(start_y + event.page_position.y.0 - origin.y.0);
+                            }
+                        }
+                    })
+                    .on_press_up(move |_: &PressEvent| drag_origin.set(None))
+                    .on_mouse_up(move |_: &MouseEvent| drag_origin.set(None))
+                    .child(
+                        image(current.src.clone())
+                            .w_full()
+                            .h_full()
+                            .object_fit(ResizeMode::Contain)
+                            .rounded(px(6.0))
+                            .scale(move || zoom.get())
+                            .translate_x(move || px(pan_x.get()))
+                            .translate_y(move || px(pan_y.get()))
+                            .accessible(true)
+                            .label(current.alt.clone())
+                            .on_press(move |event: &PressEvent| {
+                                if event.clicks >= 2 {
+                                    reset();
+                                }
+                            }),
+                    ),
+            )
+            .child(
+                view()
+                    .relative()
+                    .mt(px(10.0))
+                    .max_w(relative(0.86))
+                    .child(
+                        text(current.alt.clone())
+                            .text_size(px(12.0))
+                            .text_color(AdaptiveColor::rgb(0xe5e5e5, 0xf5f5f5))
+                            .truncate(),
+                    ),
+            )
+            .child(
+                view()
+                    .test_id("image-viewer-toolbar")
+                    .absolute()
+                    .bottom(px(18.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .justify_center()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .rounded(px(10.0))
+                            .bg(AdaptiveColor::rgb(0x1c1c1e, 0x1c1c1e).opacity(0.88))
+                            .border_1()
+                            .border_color(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.14))
+                            .child(
+                                viewer_tool_button(
+                                    "image-viewer-zoom-out",
+                                    tr("Zoom out", "缩小"),
+                                    "−",
+                                    move || set_zoom(zoom.get_untracked() / 1.2),
+                                ),
+                            )
+                            .child(
+                                button()
+                                    .test_id("image-viewer-zoom-reset")
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(tr(
+                                            "Reset zoom",
+                                            "重置缩放",
+                                        )))
+                                    })
+                                    .min_w(px(52.0))
+                                    .px(px(6.0))
+                                    .py(px(5.0))
+                                    .rounded(px(6.0))
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff)
+                                            .opacity(0.12))
+                                    })
+                                    .active(|s| s.opacity(0.7))
+                                    .on_press(move || reset())
+                                    .child(
+                                        text(move || format!("{:.0}%", zoom.get() * 100.0))
+                                            .text_size(px(12.0))
+                                            .text_color(AdaptiveColor::rgb(
+                                                0xffffff, 0xffffff,
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                viewer_tool_button(
+                                    "image-viewer-zoom-in",
+                                    tr("Zoom in", "放大"),
+                                    "+",
+                                    move || set_zoom(zoom.get_untracked() * 1.2),
+                                ),
+                            ),
+                    ),
+            )
+            .child(
+                button()
+                    .test_id("image-viewer-close")
+                    .accessibility_label(move || {
+                        Some(SharedString::from(tr("Close image", "关闭图片")))
+                    })
+                    .absolute()
+                    .top(px(12.0))
+                    .right(px(16.0))
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.16))
+                    .hover(|s| s.bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.28)))
+                    .cursor_pointer()
+                    .active(|s| s.opacity(0.7))
+                    .on_press(move || store.close_image_preview())
+                    .child(
+                        text("✕")
+                            .text_size(px(13.0))
+                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
+                    ),
+            )
+            .into_element()
+    })
+}
+
+fn viewer_tool_button(
+    test_id: &'static str,
+    label: String,
+    glyph: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(test_id)
+        .accessibility_label(move || Some(SharedString::from(label.clone())))
+        .w(px(28.0))
+        .h(px(26.0))
+        .rounded(px(6.0))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12)))
+        .active(|s| s.opacity(0.7))
+        .on_press(on_press)
+        .child(
+            text(glyph)
+                .text_size(px(15.0))
+                .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
+        )
 }
 
 fn main_pane(store: Store) -> impl IntoElement {
