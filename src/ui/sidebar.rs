@@ -508,232 +508,242 @@ fn workspace_block(
         }
     });
     view()
-        .group()
         .w_full()
         .flex_col()
         .py(px(4.0))
         .child(
             view()
                 .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(2.0))
-                .px(px(10.0))
+                .px(px(8.0))
                 .pt(px(2.0))
                 .child(
                     view()
-                        .test_id(&format!("workspace-toggle-{index}"))
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || {
-                            if collapsed.get() {
-                                format!("{} {}", tr("Expand", "展开"), name())
-                            } else {
-                                format!("{} {}", tr("Collapse", "折叠"), name())
-                            }
-                        })
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(!collapsed.get()),
-                            ..AccessibilityState::default()
-                        })
-                        .flex_1()
-                        .min_w(px(0.0))
+                        .group()
+                        .w_full()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(7.0))
+                        .gap(px(2.0))
+                        .px(px(4.0))
                         .rounded(px(10.0))
                         .border_curve(BorderCurve::Continuous)
                         .bg(move || {
                             if is_active() {
-                                theme().sidebar_foreground.opacity(0.09)
+                                theme().sidebar_foreground.opacity(0.07)
                             } else {
                                 AdaptiveColor::TRANSPARENT
                             }
                         })
-                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
                         .transition_colors()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.7))
-                        .on_press(move || {
-                            store.set_workspace_collapsed(
-                                workspace.id,
-                                !collapsed.get_untracked(),
-                            );
-                        })
-                        .child(folder_chevron(collapsed))
                         .child(
                             view()
-                                .text_color(move || {
-                                    if is_active() {
-                                        theme().sidebar_foreground
+                                .test_id(&format!("workspace-toggle-{index}"))
+                                .accessible(true)
+                                .role(AccessibilityRole::Button)
+                                .label(move || {
+                                    if collapsed.get() {
+                                        format!("{} {}", tr("Expand", "展开"), name())
                                     } else {
-                                        theme().muted_foreground
+                                        format!("{} {}", tr("Collapse", "折叠"), name())
                                     }
                                 })
-                                .child(dynamic(move || match workspace.icon.get() {
-                                    WorkspaceIcon::BuiltIn(id) => {
-                                        icon_sized(builtin_icon_info(&id).2, 17.0).into_element()
-                                    }
-                                    WorkspaceIcon::Image(path) => view()
-                                        .w(px(17.0))
-                                        .h(px(17.0))
-                                        .rounded(px(5.0))
-                                        .overflow_hidden()
-                                        .child(image(path).w(px(17.0)).h(px(17.0)))
-                                        .into_element(),
-                                    WorkspaceIcon::None => {
-                                        icon_sized(FOLDER_ICON, 17.0).into_element()
-                                    }
-                                })),
-                        )
-                        .child(
-                            text(name)
+                                .accessibility_state(move || AccessibilityState {
+                                    expanded: Some(!collapsed.get()),
+                                    ..AccessibilityState::default()
+                                })
                                 .flex_1()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || {
-                                    if is_active() {
-                                        theme().sidebar_foreground
-                                    } else {
-                                        theme().muted_foreground
-                                    }
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .px(px(8.0))
+                                .py(px(7.0))
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.7))
+                                .on_press(move || {
+                                    store.set_workspace_collapsed(
+                                        workspace.id,
+                                        !collapsed.get_untracked(),
+                                    );
                                 })
-                                .truncate(),
+                                .child(folder_chevron(collapsed))
+                                .child(
+                                    view()
+                                        .text_color(move || {
+                                            if is_active() {
+                                                theme().sidebar_foreground
+                                            } else {
+                                                theme().muted_foreground
+                                            }
+                                        })
+                                        .child(dynamic(move || match workspace.icon.get() {
+                                            WorkspaceIcon::BuiltIn(id) => {
+                                                icon_sized(builtin_icon_info(&id).2, 17.0)
+                                                    .into_element()
+                                            }
+                                            WorkspaceIcon::Image(path) => view()
+                                                .w(px(17.0))
+                                                .h(px(17.0))
+                                                .rounded(px(5.0))
+                                                .overflow_hidden()
+                                                .child(image(path).w(px(17.0)).h(px(17.0)))
+                                                .into_element(),
+                                            WorkspaceIcon::None => {
+                                                icon_sized(FOLDER_ICON, 17.0).into_element()
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    text(name)
+                                        .flex_1()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || {
+                                            if is_active() {
+                                                theme().sidebar_foreground
+                                            } else {
+                                                theme().muted_foreground
+                                            }
+                                        })
+                                        .truncate(),
+                                )
+                                .child(when(
+                                    move || attention_count.get() > 0,
+                                    move || {
+                                        view()
+                                            .test_id(&format!("workspace-attention-{index}"))
+                                            .accessible(true)
+                                            .role(AccessibilityRole::Status)
+                                            .label(move || {
+                                                format!(
+                                                    "{} {}",
+                                                    attention_count.get(),
+                                                    tr("sessions need attention", "个会话待处理")
+                                                )
+                                            })
+                                            .flex_none()
+                                            .px(px(6.0))
+                                            .py(px(2.0))
+                                            .rounded(px(9.0))
+                                            .bg(move || theme().primary.opacity(0.12))
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(
+                                                text("●")
+                                                    .text_size(px(8.0))
+                                                    .text_color(move || theme().primary),
+                                            )
+                                            .child(
+                                                text(move || attention_count.get().to_string())
+                                                    .text_size(px(10.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(move || theme().primary),
+                                            )
+                                    },
+                                ))
+                                .child(when(
+                                    move || attention_count.get() == 0 && running_count.get() > 0,
+                                    move || {
+                                        view()
+                                            .test_id(&format!("workspace-running-{index}"))
+                                            .accessible(true)
+                                            .role(AccessibilityRole::Status)
+                                            .label(move || {
+                                                format!(
+                                                    "{} {}",
+                                                    running_count.get(),
+                                                    tr("sessions running", "个会话运行中")
+                                                )
+                                            })
+                                            .flex_none()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(
+                                                text("◐")
+                                                    .text_size(px(10.0))
+                                                    .text_color(move || theme().primary),
+                                            )
+                                            .child(
+                                                text(move || running_count.get().to_string())
+                                                    .text_size(px(10.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(move || theme().primary),
+                                            )
+                                    },
+                                )),
                         )
-                        .child(when(
-                            move || attention_count.get() > 0,
-                            move || {
-                                view()
-                                    .test_id(&format!("workspace-attention-{index}"))
-                                    .accessible(true)
-                                    .role(AccessibilityRole::Status)
-                                    .label(move || {
-                                        format!(
-                                            "{} {}",
-                                            attention_count.get(),
-                                            tr("sessions need attention", "个会话待处理")
-                                        )
-                                    })
-                                    .flex_none()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(9.0))
-                                    .bg(move || theme().primary.opacity(0.12))
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(3.0))
-                                    .child(
-                                        text("●")
-                                            .text_size(px(8.0))
-                                            .text_color(move || theme().primary),
-                                    )
-                                    .child(
-                                        text(move || attention_count.get().to_string())
-                                            .text_size(px(10.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().primary),
-                                    )
-                            },
-                        ))
-                        .child(when(
-                            move || attention_count.get() == 0 && running_count.get() > 0,
-                            move || {
-                                view()
-                                    .test_id(&format!("workspace-running-{index}"))
-                                    .accessible(true)
-                                    .role(AccessibilityRole::Status)
-                                    .label(move || {
-                                        format!(
-                                            "{} {}",
-                                            running_count.get(),
-                                            tr("sessions running", "个会话运行中")
-                                        )
-                                    })
-                                    .flex_none()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(3.0))
-                                    .child(
-                                        text("◐")
-                                            .text_size(px(10.0))
-                                            .text_color(move || theme().primary),
-                                    )
-                                    .child(
-                                        text(move || running_count.get().to_string())
-                                            .text_size(px(10.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(move || theme().primary),
-                                    )
-                            },
-                        ))
-                        .child(
-                            text(move || workspace.sessions.with(Vec::len).to_string())
-                                .flex_none()
-                                .text_size(px(10.5))
-                                .text_color(move || theme().muted_foreground),
-                        ),
-                )
-                .child(
-                    view()
-                        .test_id(&format!("workspace-more-{index}"))
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || format!("{} {}", tr("More actions for", "更多操作："), name()))
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(menu_open.get()),
-                            has_popup: true,
-                            ..AccessibilityState::default()
-                        })
-                        .element_ref(&more_ref)
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded(px(7.0))
-                        .items_center()
-                        .justify_center()
-                        .bg(move || {
-                            if menu_open.get() {
-                                theme().sidebar_foreground.opacity(0.08)
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                        .transition_colors()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.6))
-                        .on_press(move || {
-                            let next = !menu_open.get_untracked();
-                            renaming.set(false);
-                            menu_open.set(next);
-                        })
                         .child(
                             view()
-                                .text_color(move || theme().muted_foreground)
-                                .child(icon_sized(MORE_ICON, 15.0)),
-                        ),
-                )
-                .child(
-                    view()
-                        .test_id(&format!("workspace-new-session-{index}"))
-                        .accessible(true)
-                        .role(AccessibilityRole::Button)
-                        .label(move || format!("{} {}", tr("New session in", "在此项目中新建会话："), name()))
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded(px(7.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.6))
-                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                        .transition_colors()
-                        .on_press(move || store.new_session_in_workspace(workspace))
+                                .test_id(&format!("workspace-more-{index}"))
+                                .accessible(true)
+                                .role(AccessibilityRole::Button)
+                                .label(move || {
+                                    format!("{} {}", tr("More actions for", "更多操作："), name())
+                                })
+                                .accessibility_state(move || AccessibilityState {
+                                    expanded: Some(menu_open.get()),
+                                    has_popup: true,
+                                    ..AccessibilityState::default()
+                                })
+                                .element_ref(&more_ref)
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(7.0))
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.0)
+                                .group_hover(|s| s.opacity(1.0))
+                                .group_focus_within(|s| s.opacity(1.0))
+                                .transition_opacity()
+                                .bg(move || {
+                                    if menu_open.get() {
+                                        theme().sidebar_foreground.opacity(0.08)
+                                    } else {
+                                        AdaptiveColor::TRANSPARENT
+                                    }
+                                })
+                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.6))
+                                .on_press(move || {
+                                    let next = !menu_open.get_untracked();
+                                    renaming.set(false);
+                                    menu_open.set(next);
+                                })
+                                .child(
+                                    view()
+                                        .text_color(move || theme().muted_foreground)
+                                        .child(icon_sized(MORE_ICON, 15.0)),
+                                ),
+                        )
                         .child(
-                            text("+")
-                                .text_size(px(17.0))
-                                .text_color(move || theme().muted_foreground),
+                            view()
+                                .test_id(&format!("workspace-new-session-{index}"))
+                                .accessible(true)
+                                .role(AccessibilityRole::Button)
+                                .label(move || {
+                                    format!("{} {}", tr("New session in", "在此项目中新建会话："), name())
+                                })
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(7.0))
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.0)
+                                .group_hover(|s| s.opacity(1.0))
+                                .group_focus_within(|s| s.opacity(1.0))
+                                .transition_opacity()
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.6))
+                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
+                                .on_press(move || store.new_session_in_workspace(workspace))
+                                .child(
+                                    text("+")
+                                        .text_size(px(17.0))
+                                        .text_color(move || theme().muted_foreground),
+                                ),
                         ),
                 ),
         )
