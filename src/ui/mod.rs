@@ -27,20 +27,31 @@ pub fn shell(store: Store) -> impl IntoElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .text_color(move || theme().foreground)
         .child(
-            dynamic(move || {
-                if store.settings_open_signal().get() {
-                    settings::settings_panel(store).into_element()
-                } else {
-                    view()
-                        .flex_1()
-                        .w_full()
-                        .flex_row()
-                        .overflow_hidden()
-                        .child(sidebar::sidebar(store))
-                        .child(main_pane(store))
-                        .into_element()
-                }
-            }),
+            view()
+                .flex_1()
+                .w_full()
+                .flex_row()
+                .overflow_hidden()
+                .child(sidebar::sidebar(store))
+                .child(main_pane(store)),
+        )
+        .child(
+            nsh_core::element::desktop::window()
+                .id("settings")
+                .parent("main")
+                .default_position(WindowPosition::ParentCenter)
+                .default_size(Size {
+                    width: px(860.0),
+                    height: px(620.0),
+                })
+                .title(move || tr("Settings", "设置"))
+                .open(move || store.settings_open_signal().get())
+                .on_open_change(move |event| {
+                    if !event.open {
+                        store.close_settings();
+                    }
+                })
+                .content(move || settings::settings_panel(store)),
         )
         .child(
             nsh_core::element::desktop::window()

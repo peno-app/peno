@@ -613,11 +613,22 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.wait_for("Detected").unwrap();
+    // Settings opens as its own window, so the main workspace stays on screen.
+    assert!(
+        app.screen().texts().iter().any(|t| *t == "New Session"),
+        "main workspace should stay visible behind the settings window"
+    );
     let texts = app.screen().texts();
     assert!(texts.iter().any(|t| *t == "Claude Code"), "{texts:?}");
     assert!(texts.iter().any(|t| *t == "Pi"), "{texts:?}");
     assert!(texts.iter().any(|t| *t == "Codex"), "{texts:?}");
     assert!(texts.iter().all(|t| *t != "Not detected"), "{texts:?}");
+    app.wait_for("fake-claude 1.4.2 (Claude Code)").unwrap();
+    app.wait_for("fake-pi 0.30.1").unwrap();
+    app.wait_for("codex-cli 0.174.0").unwrap();
+    app.wait_for("fake-qoder 2.1.0").unwrap();
+    app.wait_for("codebuddy 3.4.5").unwrap();
+    assert!(app.screen().texts().iter().any(|t| t.contains("Default Agent for New Sessions")));
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
@@ -739,7 +750,9 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.wait_for("New Session").unwrap();
 
         app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
+        app.press("id:default-agent-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for("Open Folder").unwrap();
@@ -847,6 +860,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:settings-open").unwrap();
         app.wait_for("Settings").unwrap();
         app.press("id:language-zh").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
         assert!(app.screen().texts().iter().any(|t| *t == "设置"));
         app.press("id:settings-close").unwrap();
@@ -854,12 +868,14 @@ fn language_switching_and_auto_persist() {
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-en").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for("Open Folder").unwrap();
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-zh").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
@@ -870,6 +886,7 @@ fn language_switching_and_auto_persist() {
         app.wait_for("打开文件夹").unwrap();
         app.press("id:settings-open").unwrap();
         app.press("id:language-auto").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");

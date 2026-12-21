@@ -5,6 +5,7 @@ use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::{Checked, GlassEffect};
 
+use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{LanguagePreference, tr};
 use crate::state::{AgentStatus, Store, ThemePreference};
@@ -58,7 +59,7 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                                 .test_id("settings-close")
                                 .accessible(true)
                                 .role(AccessibilityRole::Button)
-                                .label(move || tr("Back", "返回"))
+                                .label(move || tr("Done", "完成"))
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
@@ -75,12 +76,12 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                                 .cursor_pointer()
                                 .on_press(move || store.close_settings())
                                 .child(
-                                    text("←")
-                                        .text_size(px(14.0))
+                                    text("✓")
+                                        .text_size(px(13.0))
                                         .text_color(move || theme().muted_foreground),
                                 )
                                 .child(
-                                    text(move || tr("Back", "返回"))
+                                    text(move || tr("Done", "完成"))
                                         .text_size(px(13.0))
                                         .text_color(move || theme().foreground),
                                 ),
@@ -131,16 +132,10 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .child(
             view()
                 .w_full()
-                .h(px(48.0))
-                .flex_none()
-                .window_drag(true),
-        )
-        .child(
-            view()
-                .w_full()
                 .flex_1()
                 .px(px(12.0))
-                .py(px(10.0))
+                .pt(px(12.0))
+                .pb(px(10.0))
                 .flex_col()
                 .gap(px(4.0))
                 .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
@@ -269,70 +264,6 @@ fn general_tab(store: Store) -> impl IntoElement {
             "通用",
             "Defaults for new sessions in this app.",
             "此应用中新会话的默认设置。",
-        ))
-        .child(settings_card(
-            view()
-                .w_full()
-                .flex_col()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .py(px(18.0))
-                .child(
-                    text(move || tr("Default Agent for New Sessions", "新会话默认智能体"))
-                        .role(AccessibilityRole::Header)
-                        .accessibility_level(2)
-                        .text_size(px(15.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().card_foreground),
-                )
-                .child(
-                    text(move || {
-                        tr(
-                            "New sessions start with this agent selected. Existing sessions are unchanged.",
-                            "新会话将默认选中此智能体，现有会话不受影响。",
-                        )
-                    })
-                        .text_size(px(12.5))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        ))
-        .child(settings_card(
-            view()
-                .w_full()
-                .flex_col()
-                .py(px(8.0))
-                .child(each(
-                    move || {
-                        store
-                            .agents_signal()
-                            .get()
-                            .into_iter()
-                            .filter(|status| status.selectable())
-                            .map(|status| status.kind)
-                            .collect::<Vec<_>>()
-                    },
-                    |kind: &ProviderKind| kind.as_str(),
-                    move |kind, _| default_agent_option(store, kind.get()),
-                ))
-                .child(when(
-                    move || {
-                        store
-                            .agents_signal()
-                            .with(|list| !list.iter().any(|status| status.selectable()))
-                    },
-                    move || {
-                        view().px(px(14.0)).py(px(12.0)).child(
-                            text(move || {
-                                tr(
-                                    "No agents available. Enable a detected agent first.",
-                                    "没有可用的智能体。请先启用已检测到的智能体。",
-                                )
-                            })
-                                .text_size(px(13.0))
-                                .text_color(move || theme().muted_foreground),
-                        )
-                    },
-                )),
         ))
         .child(language_card(store))
         .child(title_naming_card(store))
@@ -571,7 +502,172 @@ fn language_segment(
         )
 }
 
-fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
+fn default_agent_card(store: Store) -> impl IntoElement {
+    let open = signal(false);
+    settings_card(
+        view()
+            .w_full()
+            .flex_col()
+            .gap(px(14.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Default Agent for New Sessions", "新会话默认智能体"))
+                            .role(AccessibilityRole::Header)
+                            .accessibility_level(2)
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "New sessions start with this agent selected. Existing sessions are unchanged.",
+                                "新会话将默认选中此智能体，现有会话不受影响。",
+                            )
+                        })
+                            .text_size(px(12.5))
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        view()
+                            .test_id("default-agent-select")
+                            .accessible(true)
+                            .role(AccessibilityRole::Button)
+                            .label(move || {
+                                format!(
+                                    "{}: {}",
+                                    tr("Default agent", "默认智能体"),
+                                    store.effective_default_agent().display_name()
+                                )
+                            })
+                            .accessibility_state(move || AccessibilityState {
+                                expanded: Some(open.get()),
+                                has_popup: true,
+                                ..AccessibilityState::default()
+                            })
+                            .w_full()
+                            .h(px(40.0))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(12.0))
+                            .rounded(px(10.0))
+                            .border_curve(BorderCurve::Continuous)
+                            .border_1()
+                            .border_color(move || theme().border.opacity(0.55))
+                            .bg(move || theme().background.opacity(0.75))
+                            .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
+                            .transition_colors()
+                            .active(|s| s.opacity(0.75))
+                            .cursor_pointer()
+                            .on_press(move || {
+                                let next = !open.get_untracked();
+                                open.set(next);
+                            })
+                            .child(dynamic(move || {
+                                let kind = store.effective_default_agent();
+                                agent_icon_tile(kind, 24.0).into_element()
+                            }))
+                            .child(
+                                text(move || store.effective_default_agent().display_name())
+                                    .flex_1()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().card_foreground),
+                            )
+                            .child(
+                                text(move || if open.get() { "▴" } else { "▾" })
+                                    .text_size(px(12.0))
+                                    .text_color(move || theme().muted_foreground),
+                            ),
+                    )
+                    .child(when(
+                        move || open.get(),
+                        move || {
+                            view()
+                                .w_full()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .p(px(4.0))
+                                .rounded(px(12.0))
+                                .border_1()
+                                .border_color(move || theme().border.opacity(0.45))
+                                .bg(move || theme().card.opacity(0.96))
+                                .child(each(
+                                    move || {
+                                        store
+                                            .agents_signal()
+                                            .get()
+                                            .into_iter()
+                                            .filter(|status| status.selectable())
+                                            .map(|status| status.kind)
+                                            .collect::<Vec<_>>()
+                                    },
+                                    |kind: &ProviderKind| kind.as_str(),
+                                    move |kind, _| {
+                                        default_agent_option(store, kind.get(), open)
+                                    },
+                                ))
+                                .child(when(
+                                    move || {
+                                        store.agents_signal().with(|list| {
+                                            !list.iter().any(|status| status.selectable())
+                                        })
+                                    },
+                                    move || {
+                                        view().px(px(10.0)).py(px(10.0)).child(
+                                            text(move || {
+                                                tr(
+                                                    "No agents available. Enable a detected agent first.",
+                                                    "没有可用的智能体。请先启用已检测到的智能体。",
+                                                )
+                                            })
+                                            .text_size(px(12.5))
+                                            .text_color(move || theme().muted_foreground),
+                                        )
+                                    },
+                                ))
+                        },
+                    )),
+            ),
+    )
+}
+
+fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
+    view()
+        .flex_none()
+        .w(px(size))
+        .h(px(size))
+        .rounded(px(size * 0.28))
+        .bg(move || theme().muted.opacity(0.8))
+        .items_center()
+        .justify_center()
+        .text_color(move || theme().foreground)
+        .child(
+            svg(ImageSrc::svg_markup(provider_icon(kind)))
+                .flex_none()
+                .w(px(size * 0.66))
+                .h(px(size * 0.66)),
+        )
+}
+
+fn default_agent_option(
+    store: Store,
+    kind: ProviderKind,
+    open: Signal<bool>,
+) -> impl IntoElement {
     let selected = move || store.effective_default_agent() == kind;
     view()
         .test_id(match kind {
@@ -597,9 +693,10 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(10.0))
+        .px(px(10.0))
+        .py(px(9.0))
+        .rounded(px(8.0))
         .bg(move || {
             if selected() {
                 theme().secondary
@@ -611,18 +708,11 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
         .transition_colors()
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
-        .on_press(move || store.set_default_agent(kind))
-        .child(
-            view()
-                .w(px(30.0))
-                .h(px(30.0))
-                .rounded(px(9.0))
-                .bg(move || theme().muted.opacity(0.8))
-                .items_center()
-                .justify_center()
-                .text_color(move || theme().muted_foreground)
-                .child(icon(TERMINAL_ICON)),
-        )
+        .on_press(move || {
+            store.set_default_agent(kind);
+            open.set(false);
+        })
+        .child(agent_icon_tile(kind, 24.0))
         .child(
             view()
                 .flex_1()
@@ -631,7 +721,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> impl IntoElement {
                 .gap(px(1.0))
                 .child(
                     text(kind.display_name())
-                        .text_size(px(14.0))
+                        .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
                 )
@@ -885,6 +975,13 @@ fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl IntoElemen
         .w_full()
         .flex_col()
         .gap(px(20.0))
+        .child(section_header(
+            "Agents",
+            "智能体",
+            "Choose the default agent and manage the CLIs installed on this machine.",
+            "选择新会话的默认智能体，并管理本机已安装的命令行工具。",
+        ))
+        .child(default_agent_card(store))
         .child(
             view()
                 .w_full()
@@ -958,17 +1055,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         .border_1()
         .border_color(move || theme().border.opacity(0.45))
         .bg(move || theme().card.opacity(0.80))
-        .child(
-            view()
-                .w(px(32.0))
-                .h(px(32.0))
-                .rounded(px(9.0))
-                .bg(move || theme().muted.opacity(0.8))
-                .items_center()
-                .justify_center()
-                .text_color(move || theme().muted_foreground)
-                .child(icon(TERMINAL_ICON)),
-        )
+        .child(agent_icon_tile(kind, 32.0))
         .child(
             view()
                 .flex_1()
@@ -976,10 +1063,39 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                 .flex_col()
                 .gap(px(3.0))
                 .child(
-                    text(kind.display_name())
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().card_foreground),
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            text(kind.display_name())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().card_foreground),
+                        )
+                        .child(dynamic(move || {
+                            let snapshot = status.get();
+                            if let Some(version) = snapshot.version {
+                                text(version)
+                                    .test_id(match kind {
+                                        ProviderKind::Claude => "agent-version-claude",
+                                        ProviderKind::Pi => "agent-version-pi",
+                                        ProviderKind::Codex => "agent-version-codex",
+                                        ProviderKind::Qoder => "agent-version-qoder",
+                                        ProviderKind::CodeBuddy => "agent-version-codebuddy",
+                                    })
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded(px(5.0))
+                                    .bg(move || theme().muted.opacity(0.7))
+                                    .text_size(px(11.0))
+                                    .text_color(move || theme().muted_foreground)
+                                    .into_element()
+                            } else {
+                                view().into_element()
+                            }
+                        })),
                 )
                 .child(
                     text(move || {

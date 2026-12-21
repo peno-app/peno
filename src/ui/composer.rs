@@ -331,6 +331,13 @@ fn input_card(
     let draft_sig = session.draft;
     let height = signal(px(0.0));
     let menu = signal(Menu::None);
+    // Opening the standalone Settings window closes any composer menu left open
+    // in the main window.
+    effect(move || {
+        if store.settings_open_signal().get() {
+            menu.set(Menu::None);
+        }
+    });
     let highlight = signal(0usize);
     let dismissed = signal(false);
     let notice = signal(Option::<String>::None);
