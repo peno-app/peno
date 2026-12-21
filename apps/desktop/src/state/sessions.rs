@@ -1,6 +1,7 @@
 //! Session lifecycle: creating, selecting, loading history and deleting sessions.
 
 use super::titles::{items_title, session_title};
+use super::helpers::now_unix_millis;
 use super::*;
 
 impl Store {

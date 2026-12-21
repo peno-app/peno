@@ -1,5 +1,6 @@
 //! Session titles: manual renames, generated titles and refinement.
 
+use super::helpers::now_unix_millis;
 use super::*;
 
 impl Store {

@@ -1,5 +1,6 @@
 //! Session actions: composing, sending, process lifecycle, approvals and provider/model controls.
 
+use super::helpers::now_unix_millis;
 use super::*;
 
 impl Store {
