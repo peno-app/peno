@@ -2,8 +2,8 @@
 
 use nsh_base::theme;
 use nsh_base::{
-    HandleEdge, MenuEvent, MenuItemElement, button, menu, menu_item, menu_separator,
-    resize_handle, tooltip,
+    ContextMenuEvents, HandleEdge, MenuEvent, MenuItemElement, button, context_menu, menu,
+    menu_item, menu_separator, resize_handle, tooltip,
 };
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, Align, Placement, Points, input, svg};
@@ -509,6 +509,7 @@ fn workspace_block(
 ) -> impl IntoElement {
     let collapsed = workspace.collapsed;
     let menu_open = signal(false);
+    let context_open = signal(false);
     let renaming = signal(false);
     let rename_draft = signal(String::new());
     let name = move || workspace_display_name(&workspace);
@@ -549,7 +550,7 @@ fn workspace_block(
                 .collect()
         }
     });
-    view()
+    let block = view()
         .w_full()
         .flex_col()
         .py(px(4.0))
@@ -780,6 +781,37 @@ fn workspace_block(
                         move |entry, _| session_row(store, workspace, entry.get(), index),
                     ))
             },
+        ));
+    context_menu()
+        .open(move || context_open.get())
+        .close_on_press_outside(false)
+        .disabled(move || renaming.get())
+        .on_open_change(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(open, _) = event {
+                context_open.set(*open);
+            }
+        })
+        .on_cancel(move || context_open.set(false))
+        .popup_style(|s| {
+            s.w(px(210.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card)
+                .shadow_md()
+                .flex_col()
+                .gap(px(2.0))
+        })
+        .trigger(block)
+        .child(workspace_menu_items(
+            store,
+            workspace,
+            index,
+            context_open,
+            renaming,
+            rename_draft,
         ))
 }
 
@@ -853,6 +885,28 @@ fn workspace_more_menu(
                         .child(icon_sized(MORE_ICON, 15.0)),
                 ),
         )
+        .child(workspace_menu_items(
+            store,
+            workspace,
+            index,
+            menu_open,
+            renaming,
+            rename_draft,
+        ))
+}
+
+fn workspace_menu_items(
+    store: Store,
+    workspace: WorkspaceModel,
+    index: usize,
+    menu_open: Signal<bool>,
+    renaming: Signal<bool>,
+    rename_draft: Signal<String>,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(2.0))
         .child(
             style_menu_item(
                 menu_item()
@@ -1008,6 +1062,7 @@ fn session_row(
             && workspace.active.get() == Some(entry.id)
     };
     let menu_open = signal(false);
+    let context_open = signal(false);
     let renaming = signal(false);
     let rename_draft = signal(String::new());
     let rename_request = store.session_rename_request_signal();
@@ -1032,7 +1087,7 @@ fn session_row(
             spin.reset();
         }
     });
-    button()
+    let row = button()
         .group()
         .w_full()
         .h(px(36.0))
@@ -1142,7 +1197,38 @@ fn session_row(
                     renaming,
                     rename_draft,
                 ))
-        }))
+        }));
+    context_menu()
+        .open(move || context_open.get())
+        .close_on_press_outside(false)
+        .disabled(move || renaming.get())
+        .on_open_change(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(open, _) = event {
+                context_open.set(*open);
+            }
+        })
+        .on_cancel(move || context_open.set(false))
+        .popup_style(|s| {
+            s.w(px(186.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(theme().border.opacity(0.45))
+                .bg(theme().card)
+                .shadow_md()
+                .flex_col()
+                .gap(px(2.0))
+        })
+        .trigger(row)
+        .child(session_menu_items(
+            store,
+            workspace,
+            entry,
+            context_open,
+            renaming,
+            rename_draft,
+        ))
 }
 
 fn format_relative_time(timestamp_ms: u64) -> String {
@@ -1365,6 +1451,29 @@ fn session_actions_menu(
                         .child(icon_sized(MORE_ICON, 13.0)),
                 ),
         )
+        .child(session_menu_items(
+            store,
+            workspace,
+            entry,
+            menu_open,
+            renaming,
+            rename_draft,
+        ))
+}
+
+fn session_menu_items(
+    store: Store,
+    workspace: WorkspaceModel,
+    entry: SessionEntry,
+    menu_open: Signal<bool>,
+    renaming: Signal<bool>,
+    rename_draft: Signal<String>,
+) -> impl IntoElement {
+    let model = entry.model;
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(2.0))
         .child(
             style_menu_item(
                 menu_item()

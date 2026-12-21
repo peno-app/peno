@@ -2928,6 +2928,41 @@ fn sidebar_search_collapse_all_and_session_menu() {
 }
 
 #[test]
+fn sidebar_right_click_opens_workspace_and_session_menus() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("sidebar-context-menu", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Secondary click on the workspace row opens the workspace context menu.
+    app.right_click("id:workspace-toggle-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.wait_for("Reveal in Finder").unwrap();
+    app.press("Rename").unwrap();
+    app.wait_for("id:workspace-rename-input").unwrap();
+    app.clear("id:workspace-rename-input").unwrap();
+    app.type_text("id:workspace-rename-input", "Context Project")
+        .unwrap();
+    app.press("Save").unwrap();
+    app.wait_for("Context Project").unwrap();
+
+    // Secondary click on the session row opens the session context menu.
+    app.right_click("Session actions for New Session").unwrap();
+    app.wait_for("Rename session").unwrap();
+    app.wait_for("Delete session").unwrap();
+    app.press("Rename session").unwrap();
+    app.wait_for("id:session-rename-input-1").unwrap();
+    app.clear("id:session-rename-input-1").unwrap();
+    app.type_text("id:session-rename-input-1", "Context Chat")
+        .unwrap();
+    app.press("id:session-rename-save-1").unwrap();
+    app.wait_for("Context Chat").unwrap();
+}
+
+#[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
