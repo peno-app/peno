@@ -31,11 +31,21 @@ pub fn messages(_store: Store, session: SessionModel) -> impl IntoElement {
                     view()
                         .w_full()
                         .px(px(28.0))
-                        .py(px(8.0))
                         .child(dynamic(move || {
                             let index = at.index();
                             match items.with_untracked(|list| list.get(index).copied()) {
-                                Some(slot) => item_view(slot).into_element(),
+                                Some(slot) => {
+                                    // Tool rows form a tight stack; prose keeps more air.
+                                    let padding = match slot.data.get_untracked() {
+                                        ItemData::Tool(_) => px(2.0),
+                                        _ => px(8.0),
+                                    };
+                                    view()
+                                        .w_full()
+                                        .py(padding)
+                                        .child(item_view(slot))
+                                        .into_element()
+                                }
                                 None => view().into_element(),
                             }
                         }))
@@ -629,11 +639,11 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
     });
     view()
         .w_full()
-        .py(px(3.0))
+        .py(px(1.0))
         .child(
             view()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(px(8.0))
                 .border_1()
                 .border_color(move || theme().border)
                 .bg(move || theme().card)
@@ -659,9 +669,9 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                         .w_full()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
+                        .gap(px(6.0))
+                        .px(px(10.0))
+                        .py(px(5.0))
                         .cursor_pointer()
                         .active(|s| s.opacity(0.7))
                         .on_press(move || open.update(|v| *v = !*v))
@@ -671,7 +681,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                 ItemData::Tool(tool) => tool.name,
                                 _ => String::new(),
                             })
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || theme().card_foreground),
                         )
@@ -681,7 +691,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                 _ => String::new(),
                             })
                             .flex_1()
-                            .text_size(px(12.0))
+                            .text_size(px(11.5))
                             .text_color(move || theme().muted_foreground)
                             .truncate(),
                         )
@@ -698,7 +708,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                             }
                                             _ => String::new(),
                                         })
-                                        .text_size(px(12.0))
+                                        .text_size(px(11.5))
                                         .text_color(move || match data.get() {
                                             ItemData::Tool(tool) => tool_glyph_color(tool.status),
                                             _ => theme().muted_foreground,
@@ -712,7 +722,7 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                                         }
                                         _ => String::new(),
                                     })
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.5))
                                     .text_color(move || match data.get() {
                                         ItemData::Tool(tool) => tool_status_color(tool.status),
                                         _ => theme().muted_foreground,
@@ -726,10 +736,10 @@ fn tool_view(slot: ItemSlot) -> impl IntoElement {
                         body.entering(thinking_body_spec());
                         view()
                             .w_full()
-                            .px(px(12.0))
-                            .pb(px(10.0))
+                            .px(px(10.0))
+                            .pb(px(8.0))
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(px(5.0))
                             .bind_motion(&body)
                             .child(
                                 text(move || match data.get() {
