@@ -2026,6 +2026,69 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
 }
 
 #[test]
+fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("composer-layout");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("id:composer-send").unwrap();
+
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+    let card = bounds(&app, "id:composer-card");
+    let input = bounds(&app, "id:composer-input");
+    let attach = bounds(&app, "id:composer-attach");
+    let agent = bounds(&app, "id:agent-select");
+    let model = bounds(&app, "id:model-select");
+    let effort = bounds(&app, "id:effort-select");
+    let send = bounds(&app, "id:composer-send");
+
+    let top_gap = input.origin.y.0 - card.origin.y.0;
+    assert!(
+        (4.0..=12.0).contains(&top_gap),
+        "composer input should sit close to the card top: gap {top_gap}"
+    );
+
+    // Agent/model/effort are right-aligned in order, immediately left of Send.
+    let right = |b: &Bounds<Points>| b.origin.x.0 + b.size.width.0;
+    assert!(attach.origin.x.0 < agent.origin.x.0, "{attach:?} {agent:?}");
+    assert!(right(&agent) <= model.origin.x.0, "{agent:?} {model:?}");
+    assert!(right(&model) <= effort.origin.x.0, "{model:?} {effort:?}");
+    assert!(right(&effort) <= send.origin.x.0, "{effort:?} {send:?}");
+    assert!(
+        send.origin.x.0 - right(&effort) <= 10.0,
+        "selectors should hug the send button: {effort:?} {send:?}"
+    );
+    assert!(
+        (right(&send) - (card.origin.x.0 + card.size.width.0 - 15.0)).abs() <= 2.0,
+        "send button should sit at the card's right edge: {card:?} {send:?}"
+    );
+    assert!(
+        (send.size.width.0 - 34.0).abs() <= 1.0 && (send.size.height.0 - 34.0).abs() <= 1.0,
+        "send button should be a compact icon button: {send:?}"
+    );
+
+    // The send button is icon-only while keeping its accessible name.
+    assert!(
+        app.screen().texts().iter().all(|text| *text != "Send"),
+        "send button should not render text: {:?}",
+        app.screen().texts()
+    );
+    let send_node = app
+        .screen()
+        .accessibility(Some("id:composer-send"))
+        .unwrap()
+        .expect("send button in accessibility tree");
+    assert_eq!(send_node.name, "Send");
+}
+
+#[test]
 fn composer_mention_menu_inserts_workspace_path() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, log) = start_app("mention");

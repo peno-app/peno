@@ -34,6 +34,7 @@ const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" h
 const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/></svg>"#;
 const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
 const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
+const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
 
 fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
@@ -342,6 +343,7 @@ fn input_card(
     let input_ref = element_ref();
     let status = move || session.meta.get().status;
     view()
+        .test_id("composer-card")
         .w_full()
         .rounded(px(24.0))
         .border_curve(BorderCurve::Continuous)
@@ -403,10 +405,9 @@ fn input_card(
             view()
                 .w_full()
                 .px(px(16.0))
-                .pt(px(14.0))
-                .pb(px(10.0))
+                .pt(px(8.0))
+                .pb(px(8.0))
                 .flex_col()
-                .gap(px(10.0))
                 .child(trigger_menu(
                     store,
                     session,
@@ -420,6 +421,7 @@ fn input_card(
                     move || {
                         view()
                             .w_full()
+                            .mb(px(8.0))
                             .px(px(10.0))
                             .py(px(8.0))
                             .rounded(px(8.0))
@@ -439,6 +441,7 @@ fn input_card(
                     move || {
                         text(move || notice.get().unwrap_or_default())
                             .w_full()
+                            .pb(px(8.0))
                             .role(AccessibilityRole::Alert)
                             .accessibility_live_region(|| LiveRegion::Assertive)
                             .text_size(px(11.0))
@@ -580,25 +583,26 @@ fn input_card(
                         }),
                 ),
         )
-        // Controls row: attach + agent/model on the left, send/stop on the right.
+        // Controls row: attach on the left; agent/model/effort and send/stop
+        // right-aligned together.
         .child(
             view()
                 .w_full()
                 .px(px(14.0))
-                .pt(px(10.0))
+                .pt(px(8.0))
                 .pb(px(12.0))
                 .flex_row()
                 .items_center()
-                .justify_between()
                 .gap(px(10.0))
+                .child(attach_button(store, session, notice))
                 .child(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
                         .flex_row()
                         .items_center()
+                        .justify_end()
                         .gap(px(6.0))
-                        .child(attach_button(store, session, notice))
                         .child(when(
                             move || !session.meta.with(|meta| meta.started),
                             move || agent_select(store, session, agent_open),
@@ -610,14 +614,14 @@ fn input_card(
                                     || !session.models_loaded.get()
                             },
                             move || effort_select(store, session, effort_open),
-                        )),
-                )
-                .child(
-                    when(
-                        move || status() == SessionStatus::Idle,
-                        move || send_button(store, session),
-                    )
-                    .otherwise(move || stop_button(store)),
+                        ))
+                        .child(
+                            when(
+                                move || status() == SessionStatus::Idle,
+                                move || send_button(store, session),
+                            )
+                            .otherwise(move || stop_button(store)),
+                        ),
                 ),
         )
         // Status strip: Git branch bottom-left, context usage bottom-right.
@@ -797,6 +801,7 @@ fn trigger_menu(
         view()
             .test_id("composer-trigger-menu")
             .w_full()
+            .pb(px(8.0))
             .child(menu_panel(list))
             .into_element()
     })
@@ -811,6 +816,7 @@ fn attachment_strip(store: Store, draft_sig: Signal<ComposerDraft>) -> impl Into
         let mut row = view()
             .test_id("composer-attachments")
             .w_full()
+            .pb(px(8.0))
             .flex_row()
             .flex_wrap()
             .items_center()
@@ -1411,6 +1417,7 @@ fn agent_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl
 fn agent_trigger(session: SessionModel) -> impl IntoElement {
     view()
         .test_id("agent-select")
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap(px(6.0))
@@ -1442,7 +1449,8 @@ fn agent_trigger(session: SessionModel) -> impl IntoElement {
                 )
             })
             .text_size(px(12.0))
-            .text_color(move || theme().foreground),
+            .text_color(move || theme().foreground)
+            .truncate(),
         )
 }
 
@@ -1893,7 +1901,7 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         .accessibility_label(move || Some(SharedString::from(tr("Send", "发送"))))
         .disabled(move || !enabled())
         .flex_none()
-        .px(px(18.0))
+        .w(px(34.0))
         .h(px(34.0))
         .rounded_full()
         .border_curve(BorderCurve::Circular)
@@ -1907,22 +1915,27 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
             }
         })
         .opacity(move || if enabled() { 1.0_f32 } else { 0.55_f32 })
+        .hover(|s| s.opacity(0.88))
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
         .on_press(move || {
             store.send_composer();
         })
         .child(
-            text(move || tr("Send", "发送"))
-                .text_size(px(13.5))
-                .font_weight(FontWeight::MEDIUM)
+            view()
                 .text_color(move || {
                     if enabled() {
                         theme().primary_foreground
                     } else {
                         theme().muted_foreground
                     }
-                }),
+                })
+                .child(
+                    svg(ImageSrc::svg_markup(SEND_ICON))
+                        .flex_none()
+                        .w(px(16.0))
+                        .h(px(16.0)),
+                ),
         )
 }
 
