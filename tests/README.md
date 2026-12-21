@@ -9,4 +9,6 @@ Unit and in-process tests live with the code:
 - daemon tests: `daemon/`
 - relay tests: `relay/`
 
-Placeholder for Phase 1/2 — see [`docs/architecture.md`](../docs/architecture.md).
+Run `node --test tests/relay-smoke.mjs` from the repository root (Node 22.13+ and Go).
+The test builds and starts an isolated relay and uses synthetic clients. Daemon/mobile and
+E2EE tests are still planned — see [`docs/architecture.md`](../docs/architecture.md).

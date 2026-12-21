@@ -1,0 +1,19 @@
+[Unit]
+Description=Native Agent IDE WebSocket relay
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=relayd
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/relayd
+ExecStart=/usr/local/bin/relayd -config /etc/relayd.json
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

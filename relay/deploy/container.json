@@ -1,0 +1,6 @@
+{
+  "listen": ":8080",
+  "database": "/data/state/relay.db",
+  "admin_dir": "/data/admin",
+  "trusted_proxy": "172.30.83.2/32"
+}

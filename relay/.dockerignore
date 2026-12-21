@@ -1,0 +1,12 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!deploy/
+deploy/*
+!deploy/container.json
+**/*.p8
+**/*.pem
+**/*.key
+**/*.db*

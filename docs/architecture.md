@@ -1,8 +1,9 @@
 # native-agent-ide Architecture
 
 > Status: target architecture, 2026-12-21 (revised after a review against the current repository).
-> The repo today is still a single NSH Rust app; this document describes the destination and the
-> phased path to get there. It is the reference for the daemon, relay, protocol and mobile work.
+> The desktop still runs as a single NSH Rust app. The standalone [Go relay](../relay/README.md)
+> and [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
+> Daemon/mobile integration, authenticated endpoint pairing and application E2EE are still planned.
 
 ## Goals
 
@@ -364,9 +365,9 @@ connects to that relay URL after scanning; no global relay setting is required o
 ### Store (starting schema)
 
 - `devices` (id, role host|mobile, public key, name, created_at, revoked_at)
-- `pairings` (id, host_id, mobile_id, created_at, revoked_at)
-- `pairing_codes` (code hash, host_id, expires_at, used_at, attempts)
-- `push_tokens` (device_id, platform, token, updated_at)
+- `pairings` (id, host_id, mobile_id, host_ok, mobile_ok, created_at, expires_at, revoked_at)
+- `pairing_codes` (public handle, code hash, host_id, expires_at, attempts; deleted on claim)
+- `push_tokens` (device_id, APNs token, updated_at, last_push)
 - revocation state via `revoked_at` columns plus a revoked-token table as needed
 
 Device bearer tokens are stored hashed; only public keys are stored; APNs tokens are

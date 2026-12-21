@@ -48,9 +48,9 @@ apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approval
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
 daemon/                    Planned Rust local daemon (see docs/architecture.md)
-relay/                     Planned Go relay server (see docs/architecture.md)
-protocol/                  Protocol spec (frames.md) and planned Rust/TS types + fixtures
-tests/                     Cross-process integration tests (placeholder)
+relay/                     Go WebSocket relay for integration (see relay/README.md)
+protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures
+tests/                     Cross-process tests, including the relay binary smoke test
 scripts/desktop            Run a command inside apps/desktop
 docs/architecture.md       Target architecture: Rust daemon, Go relay, protocol, mobile
 docs/claude-stream-json.md Observed Claude Code stream-json protocol notes

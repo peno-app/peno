@@ -1,8 +1,8 @@
 # Protocol frames (draft)
 
-> Status: skeleton, to be filled in during Phase 1/2 of
-> [`docs/architecture.md`](../docs/architecture.md). `frames.md` is the single source of truth;
-> the Rust/TS types and golden fixtures in this directory must follow this spec.
+> Status: relay control v1 for integration. Application frames and endpoint cryptography
+> are still drafts. This is the wire specification for [`docs/architecture.md`](../docs/architecture.md);
+> the Rust/TS types and golden fixtures in this directory must follow it.
 
 ## Transport overview
 
@@ -14,24 +14,62 @@
 
 ## Versioning and handshake
 
-- Hello frame carries protocol/control version and capabilities (for example `push`).
-- Daemon and client negotiate versions; self-hosted relays may lag. Minimum-version mismatches
-  must return an explicit error, not hang.
-- TBD: exact version fields, capability list, close/error codes.
+Connect to `wss://<relay>/v1/ws` without URL credentials. Each WebSocket text message is one
+UTF-8 JSON object with `v: 1` (exact control version) and `type`. Fields below are additional;
+no duplicate or unknown request fields. Send one control request at a time. The first frame,
+within 10 s, must be one of:
+
+- Registration: `hello` with `role` (`host` = daemon, `mobile` = phone), `public_key` (opaque
+  device public key, 32–128 bytes encoded as unpadded base64url) and optional `name` (≤64 bytes).
+- Reconnect: `hello` with `device_id` and secret `token` only. Never put tokens in URLs or logs.
+
+`welcome` returns `device_id`, `role`, `push` (boolean capability), and **only on registration**
+a random bearer `token`. Save it in secure storage. The token authenticates the connection to
+this relay, not the peer's identity to the other endpoint. A new authenticated connection
+replaces the previous one for that device. Respond to WebSocket ping with pong; the default
+interval is 30 s with a 10 s timeout. See [wire examples](fixtures/relay-v1.jsonl).
 
 ## Envelope and control frames
 
-Only what the relay needs: version, type/kind, `droppable` flag, opaque routing identifiers.
-No business content.
+IDs are opaque strings. Times are Unix seconds. The server derives the sender and destination
+from authenticated membership; clients never supply a destination device id for routing.
 
-TBD:
+1. Host sends `pair_register` → `pair_code` with `code`, `expires_at`. Only the newest code
+   is valid. Convey it privately via QR, never through a log. Mobile sends `pair_claim` with
+   `code`. A code expires after 5 minutes, is consumed once and is invalidated after 5 failed
+   secret attempts for that code id. Requests are also limited by source IP.
+2. Both receive `pair_status` with `pairing_id`, `peer_id`, `public_key` (the **peer's** key),
+   `state` (`pending` or `active`), `confirmed` (this side) and, while pending, `expires_at`.
+   Either may send `pair_list` → `pairs` with `pairs` (array of those fields without `v/type`).
+   Use it after reconnect or to recover missed notifications. Pending claims expire in 5 minutes.
+3. During pending pairing, `pair_handshake` with `pairing_id`, `payload` forwards opaque
+   endpoint handshake bytes to the connected peer. Neither endpoint may send application data
+   yet. Check the QR pin, authenticate the peer and compare the SAS on **both** endpoints before
+   each sends `pair_confirm` with `pairing_id`. Both get updated `pair_status`. Only both
+   confirmations activate the route. The relay cannot verify SAS; never trust status alone.
+4. Each endpoint sends `splice` with an active `pairing_id` after every connect. `splice_status`
+   with `pairing_id`, `online` reports whether both sides are bound. Both are notified when the
+   other joins/leaves. One connection can bind multiple independent pairings.
+5. Only on an online splice, send `data` with `pairing_id`, `payload` (nonempty, unpadded
+   base64url ciphertext), optional `droppable` (default false). The relay forwards the same
+   logical envelope, without inspecting or storing the inner bytes. `pair_handshake` uses the
+   same encoding but is always reliable. Resume from endpoint sequence numbers after a gap,
+   offline error or disconnect. There is no relay backlog or delivery receipt.
+6. Either sends `unpair` with `pairing_id` (also rejects pending claims) → `unpaired` with
+   `pairing_id` to both. This revokes only that pairing. `device_revoke` disables the caller's
+   own token, removes all its routes and closes its socket. For a lost device use admin revoke.
+7. When `push` is true, mobile sends `push_register` with `push_token` (32–128 bytes of APNs
+   device token as contiguous hex pairs) → `push_registered`. Host sends `push_request` with
+   `pairing_id` → `push_result` with `pairing_id`, `sent` (true means APNs accepted the wake,
+   not that it was delivered). Only content-free background wakes are allowed. Active splices,
+   missing registrations and repeat attempts within 30 s of the last wake return `sent: false`.
 
-- pairing code register (daemon) / claim (mobile)
-- splice binding and device auth
-- heartbeat ping/pong
-- push token registration/update and push request (routing metadata + opaque payload only)
-- unpair/revoke and active-splice teardown
-- quota/capacity errors and close codes
+`error` has `error` and optionally `pairing_id`. Codes: `unsupported_version` (server `v` is
+required), `bad_frame`, `unauthorized`, `forbidden`, `invalid_code`, `invalid_pairing`,
+`peer_offline`, `rate_limited`, `push_unavailable`, `internal`. A failed hello or incompatible
+version terminates the connection (1008); invalid framing may terminate it (1003/1008/1009).
+HTTP 429 before upgrade means capacity exceeded. On an abrupt close (including replacement,
+slow consumer or restart) reconnect with backoff, authenticate, list and re-splice.
 
 ## Application frames (E2EE)
 
@@ -52,14 +90,17 @@ TBD:
   resyncs.
 - Droppable frames: streaming deltas marked in the envelope; may be coalesced/dropped.
 - Sequence numbers live inside the encrypted payload; gap detection triggers snapshot resync.
-- TBD: batching window, max frame size, per-connection queue limits.
+- Default relay limits: 256 KiB per encoded message, 32 queued messages per connection,
+  up to 64 live or pending pairings per device. Daemon batches deltas for 16–50 ms.
 
 ## Pairing and E2EE
 
-TBD: QR payload fields, SAS verification flow, handshake/keys, AEAD suite, replay protection,
-rekeying, revocation. Requirements are listed in `docs/architecture.md`.
+The QR must bind the WSS URL, host id, one-time code, host key fingerprint and version.
+TBD at the endpoints: exact QR encoding, SAS verification flow, handshake/keys, AEAD suite,
+replay protection and rekeying. Until implemented, use synthetic ciphertext only for integration.
+See `docs/architecture.md` for the required trust model.
 
 ## Fixtures
 
-TBD: golden JSON fixtures for envelope/control and application frames, exercised by Rust, Go
-and TS implementations.
+`fixtures/relay-v1.jsonl` exercises the control layer; application fixtures will follow the
+endpoint specification.
