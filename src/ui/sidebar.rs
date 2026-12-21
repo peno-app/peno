@@ -461,8 +461,8 @@ fn workspace_block(
     index: usize,
     query: Signal<String>,
 ) -> impl IntoElement {
-    let active_index = store.active_workspace_index();
-    let is_active = move || active_index == Some(index);
+    let active_index = store.active_workspace_index_signal();
+    let is_active = move || active_index.get() == Some(index);
     let collapsed = workspace.collapsed;
     let icon_picker_open = signal(false);
     let menu_open = signal(false);
@@ -784,7 +784,7 @@ fn workspace_block(
                     .child(each(
                         filtered_sessions,
                         |entry: &SessionEntry| entry.id,
-                        move |entry, _| session_row(store, workspace, entry.get()),
+                        move |entry, _| session_row(store, workspace, entry.get(), index),
                     ))
             },
         ))
@@ -1353,9 +1353,14 @@ fn session_row(
     store: Store,
     workspace: WorkspaceModel,
     entry: SessionEntry,
+    workspace_index: usize,
 ) -> impl IntoElement {
     let model = entry.model;
-    let selected = move || workspace.active.get() == Some(entry.id);
+    let active_workspace = store.active_workspace_index_signal();
+    let selected = move || {
+        active_workspace.get() == Some(workspace_index)
+            && workspace.active.get() == Some(entry.id)
+    };
     let menu_open = signal(false);
     let more_ref = element_ref();
     let renaming = signal(false);

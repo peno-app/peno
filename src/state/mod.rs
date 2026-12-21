@@ -562,6 +562,11 @@ impl Store {
         self.inner.with(|i| i.active_workspace)
     }
 
+    /// Reactive active workspace index for the sidebar.
+    pub fn active_workspace_index_signal(&self) -> Signal<Option<usize>> {
+        self.active_workspace_signal()
+    }
+
     pub fn active_workspace_index(&self) -> Option<usize> {
         self.inner.with(|i| i.active_workspace.get())
     }
