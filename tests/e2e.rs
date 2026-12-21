@@ -610,7 +610,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:agent-toggle-pi").unwrap();
     app.wait_for("Disabled").unwrap();
     app.press("id:settings-close").unwrap();
-    app.wait_for("Workspaces").unwrap();
+    app.wait_for("Open Folder").unwrap();
 
     app.press("id:agent-select").unwrap();
     app.wait_for("Codex").unwrap();
@@ -623,7 +623,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
     app.press("id:settings-close").unwrap();
-    app.wait_for("Workspaces").unwrap();
+    app.wait_for("Open Folder").unwrap();
     app.press("id:agent-select").unwrap();
     app.press("id:agent-option-pi").unwrap();
     assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
@@ -729,7 +729,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:default-agent-pi").unwrap();
         app.press("id:settings-close").unwrap();
-        app.wait_for("Workspaces").unwrap();
+        app.wait_for("Open Folder").unwrap();
 
         // The existing session keeps its agent; only new sessions use the default.
         assert!(
@@ -790,7 +790,7 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();
     app.press("id:settings-close").unwrap();
-    app.wait_for("Workspaces").unwrap();
+    app.wait_for("Open Folder").unwrap();
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"theme\": \"dark\""), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -837,14 +837,13 @@ fn language_switching_and_auto_persist() {
         app.wait_for("新会话默认智能体").unwrap();
         assert!(app.screen().texts().iter().any(|t| *t == "设置"));
         app.press("id:settings-close").unwrap();
-        app.wait_for("工作区").unwrap();
         app.wait_for("打开文件夹").unwrap();
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-en").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:settings-close").unwrap();
-        app.wait_for("Workspaces").unwrap();
+        app.wait_for("Open Folder").unwrap();
 
         app.press("id:settings-open").unwrap();
         app.press("id:language-zh").unwrap();
@@ -855,7 +854,7 @@ fn language_switching_and_auto_persist() {
 
     {
         let mut app = start();
-        app.wait_for("工作区").unwrap();
+        app.wait_for("打开文件夹").unwrap();
         app.press("id:settings-open").unwrap();
         app.press("id:language-auto").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();

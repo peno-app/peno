@@ -1,6 +1,7 @@
 //! Left sidebar: collapsible workspace groups and their sessions.
 
 use nsh_base::theme;
+use nsh_base::tooltip;
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, Align, Placement, Points, input, overlay, svg};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
@@ -35,6 +36,22 @@ fn icon_sized(markup: &str, size: f32) -> impl IntoElement {
 
 fn icon(markup: &str) -> impl IntoElement {
     icon_sized(markup, 14.0)
+}
+
+fn icon_tooltip(label: impl Fn() -> String + 'static) -> impl IntoElement {
+    view()
+        .px(px(9.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.4))
+        .bg(move || theme().card.opacity(0.96))
+        .child(
+            text(move || label())
+                .text_size(px(11.5))
+                .text_color(move || theme().foreground),
+        )
 }
 
 fn builtin_icon_info(id: &str) -> (&'static str, &'static str, &'static str) {
@@ -99,22 +116,16 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .flex_none()
                 .h(px(48.0))
                 .pl(move || title_bar().left + px(10.0))
-                .pr(px(10.0))
+                .pr(px(12.0))
                 .flex_row()
                 .items_center()
-                .justify_between()
+                .justify_end()
                 .window_drag(true)
-                .child(
-                    text(move || tr("Workspaces", "工作区"))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().muted_foreground),
-                )
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(2.0))
+                        .gap(px(4.0))
                         .child(when(
                             move || !workspaces.get().is_empty(),
                             move || {
@@ -129,15 +140,23 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                             tr("Expand all", "展开全部")
                                         }
                                     })
-                                    .w(px(28.0))
-                                    .h(px(28.0))
-                                    .rounded(px(8.0))
+                                    .w(px(30.0))
+                                    .h(px(30.0))
+                                    .rounded(px(9.0))
+                                    .border_curve(BorderCurve::Continuous)
                                     .items_center()
                                     .justify_center()
                                     .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                     .transition_colors()
                                     .active(|s| s.opacity(0.6))
                                     .cursor_pointer()
+                                    .tooltip(tooltip().child(icon_tooltip(move || {
+                                        if any_expanded.get() {
+                                            tr("Collapse all workspaces", "折叠全部工作区")
+                                        } else {
+                                            tr("Expand all workspaces", "展开全部工作区")
+                                        }
+                                    })))
                                     .on_press(move || {
                                         store.set_all_workspaces_collapsed(
                                             any_expanded.get_untracked(),
@@ -146,7 +165,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     .child(
                                         view()
                                             .text_color(move || theme().muted_foreground)
-                                            .child(icon(COLLAPSE_ALL_ICON)),
+                                            .child(icon_sized(COLLAPSE_ALL_ICON, 16.0)),
                                     )
                             },
                         ))
@@ -156,26 +175,24 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Button)
                                 .label(move || tr("Open Folder", "打开文件夹"))
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .px(px(8.0))
-                                .py(px(5.0))
+                                .w(px(30.0))
+                                .h(px(30.0))
                                 .rounded(px(9.0))
-                                .active(|s| s.opacity(0.6))
+                                .border_curve(BorderCurve::Continuous)
+                                .items_center()
+                                .justify_center()
                                 .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                 .transition_colors()
+                                .active(|s| s.opacity(0.6))
                                 .cursor_pointer()
+                                .tooltip(tooltip().child(icon_tooltip(move || {
+                                    tr("Open Folder", "打开文件夹")
+                                })))
                                 .on_press(move || store.open_folder_dialog())
                                 .child(
                                     view()
                                         .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(FOLDER_ICON, 15.0)),
-                                )
-                                .child(
-                                    text(move || tr("Open Folder", "打开文件夹"))
-                                        .text_size(px(12.0))
-                                        .text_color(move || theme().sidebar_foreground),
+                                        .child(icon_sized(FOLDER_ICON, 16.0)),
                                 ),
                         )
                         .child(
@@ -184,20 +201,24 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Button)
                                 .label(move || tr("Settings", "设置"))
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .rounded(px(8.0))
+                                .w(px(30.0))
+                                .h(px(30.0))
+                                .rounded(px(9.0))
+                                .border_curve(BorderCurve::Continuous)
                                 .items_center()
                                 .justify_center()
                                 .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
                                 .transition_colors()
                                 .active(|s| s.opacity(0.6))
                                 .cursor_pointer()
+                                .tooltip(tooltip().child(icon_tooltip(move || {
+                                    tr("Settings", "设置")
+                                })))
                                 .on_press(move || store.open_settings())
                                 .child(
                                     view()
                                         .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(SETTINGS_ICON, 15.0)),
+                                        .child(icon_sized(SETTINGS_ICON, 16.0)),
                                 ),
                         ),
                 ),
