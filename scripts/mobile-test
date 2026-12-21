@@ -1,0 +1,182 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+STATE_DIR="$ROOT/.nsh/mobile-test"
+RELAY_BIN="$STATE_DIR/relayd"
+RELAY_URL="ws://127.0.0.1:8080/v1/ws"
+RELAY_PID=
+DESKTOP_PID=
+MOBILE_PID=
+install_tmp=
+
+PATH="$HOME/.local/bin:$HOME/.nsh/bin:$PATH"
+export PATH
+
+fail() {
+    printf 'Error: %s\n' "$*" >&2
+    exit 1
+}
+
+stop_pid() {
+    pid=$1
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+}
+
+cleanup() {
+    trap - EXIT INT TERM
+    if [ -n "$install_tmp" ]; then
+        rm -rf "$install_tmp"
+    fi
+    stop_pid "$MOBILE_PID"
+    stop_pid "$DESKTOP_PID"
+    stop_pid "$RELAY_PID"
+    printf '\nStopped the mobile test processes. Logs are in %s\n' "$STATE_DIR"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+command -v go >/dev/null 2>&1 || fail 'Go is required to build the relay.'
+command -v xcrun >/dev/null 2>&1 || fail 'Xcode command line tools are required for the iOS simulator.'
+command -v curl >/dev/null 2>&1 || fail 'curl is required to install NSH and check the relay.'
+
+install_nsh() {
+    command -v python3 >/dev/null 2>&1 || fail 'Python 3 is required to read the NSH release metadata.'
+    command -v shasum >/dev/null 2>&1 || fail 'shasum is required to verify the NSH download.'
+
+    install_tmp=$(mktemp -d "${TMPDIR:-/tmp}/nsh-mobile-test.XXXXXX")
+    release_json="$install_tmp/release.json"
+    archive="$install_tmp/nsh-macos-arm64.tar.gz"
+    api_url='https://api.github.com/repos/longbridge/nsh/releases/tags/v0.10.1'
+
+    printf 'Reading the NSH 0.10.1 release metadata...\n'
+    curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$api_url" -o "$release_json" \
+        || fail 'Could not read NSH release metadata from GitHub.'
+    set -- $(python3 -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as release_file:
+    release = json.load(release_file)
+for asset in release["assets"]:
+    if asset["name"] == "nsh-macos-arm64.tar.gz":
+        digest = asset.get("digest", "")
+        if not digest.startswith("sha256:"):
+            raise SystemExit("NSH release does not provide a SHA-256 digest")
+        print(asset["browser_download_url"], digest.removeprefix("sha256:"))
+        break
+else:
+    raise SystemExit("NSH macOS Apple silicon archive is missing from the release")
+' "$release_json") || fail 'Could not read the NSH release archive and SHA-256 digest.'
+    [ "$#" -eq 2 ] || fail 'Unexpected NSH release metadata.'
+    archive_url=$1
+    archive_digest=$2
+
+    printf 'Downloading the NSH 0.10.1 command line...\n'
+    curl --http1.1 -fL --retry 2 --retry-delay 2 --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 600 "$archive_url" -o "$archive" \
+        || fail 'Could not download NSH from GitHub. Check access to GitHub release assets and retry.'
+    printf '%s  %s\n' "$archive_digest" "$archive" | shasum -a 256 -c - \
+        || fail 'NSH download did not match the SHA-256 digest published by GitHub.'
+    tar -xzf "$archive" -C "$install_tmp" || fail 'Could not extract the NSH release archive.'
+    [ -x "$install_tmp/nsh/bin/nsh" ] || fail 'The NSH release archive has an unexpected layout.'
+
+    install_root="$HOME/.nsh"
+    [ ! -e "$install_root" ] || fail "$install_root already exists without a usable nsh; move it aside and rerun this script."
+    mkdir -p "$HOME/.local/bin"
+    mv "$install_tmp/nsh" "$install_root" || fail "Could not install NSH to $install_root."
+    ln -sfn "$install_root/bin/nsh" "$HOME/.local/bin/nsh"
+    PATH="$HOME/.local/bin:$install_root/bin:$PATH"
+    export PATH
+    rm -rf "$install_tmp"
+    install_tmp=
+}
+
+if ! command -v nsh >/dev/null 2>&1; then
+    printf 'NSH CLI was not found. Installing the project version, NSH 0.10.1...\n'
+    install_nsh
+fi
+command -v nsh >/dev/null 2>&1 || fail 'NSH installation completed, but nsh is not available in ~/.local/bin or ~/.nsh/bin.'
+
+mkdir -p "$STATE_DIR"
+if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+    printf 'Reusing the relay already running at %s\n' "$RELAY_URL"
+else
+    printf 'Building the local relay (the Go module may download its Go 1.27 toolchain)...\n'
+    (
+        cd "$ROOT/relay"
+        go build -trimpath -o "$RELAY_BIN" ./cmd/relayd
+    )
+
+    (
+        cd "$STATE_DIR"
+        exec "$RELAY_BIN"
+    ) >"$STATE_DIR/relay.log" 2>&1 &
+    RELAY_PID=$!
+
+    attempt=0
+    until curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; do
+        if ! kill -0 "$RELAY_PID" 2>/dev/null; then
+            printf 'Relay exited during startup. See %s/relay.log\n' "$STATE_DIR" >&2
+            cat "$STATE_DIR/relay.log" >&2
+            exit 1
+        fi
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 30 ]; then
+            printf 'Relay did not become ready. See %s/relay.log\n' "$STATE_DIR" >&2
+            cat "$STATE_DIR/relay.log" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+fi
+
+(
+    cd "$ROOT/apps/desktop"
+    exec nsh run --target macos
+) >"$STATE_DIR/desktop.log" 2>&1 &
+DESKTOP_PID=$!
+
+if [ -n "${NSH_TEST_DEVICE:-}" ]; then
+    (
+        cd "$ROOT/apps/mobile"
+        exec nsh run --target ios --device "$NSH_TEST_DEVICE"
+    ) >"$STATE_DIR/mobile.log" 2>&1 &
+else
+    (
+        cd "$ROOT/apps/mobile"
+        exec nsh run --target ios
+    ) >"$STATE_DIR/mobile.log" 2>&1 &
+fi
+MOBILE_PID=$!
+
+printf '\nRelay is ready: %s\n' "$RELAY_URL"
+printf 'Desktop: Settings → Mobile test → Start test → Copy invitation\n'
+printf 'Phone: choose Desktop test, paste the invitation, then tap Test connection.\n'
+if [ -n "$RELAY_PID" ]; then
+    printf 'Keep this terminal open. Press Ctrl+C to stop the relay and both NSH run commands.\n'
+else
+    printf 'Keep this terminal open. Press Ctrl+C to stop both NSH run commands; the reused relay stays running.\n'
+fi
+printf 'Logs: %s/{relay,desktop,mobile}.log\n\n' "$STATE_DIR"
+
+while :; do
+    if ! kill -0 "$DESKTOP_PID" 2>/dev/null; then
+        printf 'Desktop NSH run exited. See %s/desktop.log\n' "$STATE_DIR" >&2
+        cat "$STATE_DIR/desktop.log" >&2
+        exit 1
+    fi
+    if ! kill -0 "$MOBILE_PID" 2>/dev/null; then
+        printf 'Mobile NSH run exited. See %s/mobile.log\n' "$STATE_DIR" >&2
+        cat "$STATE_DIR/mobile.log" >&2
+        exit 1
+    fi
+    if [ -n "$RELAY_PID" ] && ! kill -0 "$RELAY_PID" 2>/dev/null; then
+        printf 'Relay exited. See %s/relay.log\n' "$STATE_DIR" >&2
+        cat "$STATE_DIR/relay.log" >&2
+        exit 1
+    fi
+    sleep 1
+done

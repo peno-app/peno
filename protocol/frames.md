@@ -98,6 +98,10 @@ TBD:
 The QR must bind the WSS URL, host id, one-time code, host key fingerprint and version.
 TBD at the endpoints: exact QR encoding, SAS verification flow, handshake/keys, AEAD suite,
 replay protection and rekeying. Until implemented, use synthetic ciphertext only for integration.
+The disposable `apps/relay-probe` diagnostic uses synthetic identities in the desktop and mobile
+apps or on the same device. Its local invitation format (`test1:<synthetic_host_key>:<code>`) is
+not a wire frame. The diagnostic marker and automatic confirmations are not authentication and
+must never be used for real pairings. Only diagnostic packets are exchanged.
 See `docs/architecture.md` for the required trust model.
 
 ## Fixtures

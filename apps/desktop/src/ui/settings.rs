@@ -1,4 +1,6 @@
-//! Settings panel: General, Appearance and locally detected agents.
+//! Settings panel: preferences, locally detected agents and mobile diagnostics.
+
+mod mobile_test;
 
 use nsh_base::theme;
 use nsh_base::button;
@@ -81,6 +83,10 @@ pub fn settings_panel(store: Store) -> impl IntoElement {
                             .child(when(
                                 move || tab.get() == SettingsTab::Agents,
                                 move || agents_tab(store, agents),
+                            ))
+                            .child(when(
+                                move || tab.get() == SettingsTab::MobileTest,
+                                mobile_test::panel,
                             )),
                     ),
                 ),
@@ -108,7 +114,8 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
                 .gap(px(4.0))
                 .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
                 .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
-                .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON)),
+                .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
+                .child(nav_item(tab, SettingsTab::MobileTest, "Mobile test", "手机联测", "settings-nav-mobile", MONITOR_ICON)),
         )
 }
 

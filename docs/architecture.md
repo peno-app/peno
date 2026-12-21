@@ -23,7 +23,7 @@ Three layers, three processes:
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
 | Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
-| Mobile UI (later) | `apps/mobile` | NSH mobile if validated, else native | Same client role as desktop, connects through the relay. |
+| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android MVP) | Synthetic relay diagnostics today; a daemon client later. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, outbound relay links, E2EE, pairing. |
 | Relay | `relay` | Go static binary + SQLite | Pairing, connection splicing, control plane, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
@@ -50,10 +50,10 @@ Design principles:
 | Local daemon | **Rust** (not Go) | Reuse `src/agent/` (~9.2k LOC: 5 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
 | Desktop UI | **Keep NSH Rust components** | `src/ui/` is already ~6.1k LOC of Rust nsh components (`App.test.tsx` is only a smoke test for the Rust root). No TSX rewrite. Rust can use Unix domain sockets / Windows named pipes directly; NSH's JS `net` module only supports TCP `connect({host, port})` with string writes, which would constrain a TSX local client. When TSX work is not required, batching is still used for remote/mobile streams. |
 | Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
-| Protocol types | **Rust crate as source of truth** + hand-synced TS for mobile | Daemon and desktop are both Rust and share `protocol/rust` directly. Mobile gets `protocol/ts`. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
+| Protocol types | **Shared Rust crate** + hand-synced TS | Daemon, desktop and the NSH mobile test use `protocol/rust` directly. `protocol/ts` mirrors the contract for TypeScript consumers. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
 
 The key split: **Rust for anything that touches agent protocols, session state or UI; Go only for
-the relay; TypeScript only for the mobile client's protocol types.**
+the relay; TypeScript for the parallel protocol contract.**
 
 ## Directory layout
 
@@ -68,7 +68,8 @@ native-agent-ide/
       nsh.json
       tsconfig.json
       App.test.tsx
-    mobile/                 # later: NSH mobile or native; don't create until Phase 3
+    mobile/                 # NSH Rust relay test now; remote control in Phase 3
+    relay-probe/            # disposable relay diagnostic shared by both UIs
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
       agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, acp
@@ -92,7 +93,7 @@ native-agent-ide/
   protocol/
     frames.md               # Human-readable spec: envelope, control, app frames
     rust/                   # Rust crate: app frames + envelope/control
-    ts/                     # TS types for the mobile client
+    ts/                     # TypeScript contract and conformance checks
     fixtures/               # Golden frames for conformance tests across Rust/Go/TS
   docs/
     architecture.md         # This document
@@ -175,7 +176,7 @@ Rationale:
 1. Validate mobile runtime capabilities first (QR scanning, APNs push, background reconnect,
    attachments); if NSH mobile cannot cover them, use a native client — the protocol is unaffected.
 2. Implement pairing by QR, session list, streaming timeline, approvals, prompt entry,
-   attachments and push handling using `protocol/ts`.
+   attachments and push handling using `protocol/rust` in the NSH client.
 3. Exit criteria: daily-use remote control, including background push and reconnect/resync.
 
 ## Local daemon design
@@ -278,8 +279,8 @@ fields are migrated once during Phase 1.
 
 ## Protocol
 
-Single source of truth: `protocol/frames.md`, with `protocol/rust` (daemon, desktop, relay
-control), `protocol/ts` (mobile) and `protocol/fixtures/` (golden frames). Types are synced by hand
+Single source of truth: `protocol/frames.md`, with `protocol/rust` (daemon, desktop, NSH mobile),
+`protocol/ts` (TypeScript) and `protocol/fixtures/` (golden frames). Types are synced by hand
 with the spec as arbiter; golden fixtures are run against every implementation so drift fails CI.
 The handshake carries a protocol/control version; desktop and daemon upgrade independently, and
 self-hosted relays may lag. Minimum-version mismatches produce an explicit error, not a hang.
@@ -432,12 +433,20 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 - **Conformance kit:** run `protocol/fixtures/` control-frame tests and local splice tests against
   every relay build (including self-host smoke in CI) so self-hosted and official do not drift.
 
-## Mobile app (later)
+## Mobile app
 
-- Validate NSH mobile capabilities before committing to the framework: QR scanning, APNs/FCM push,
-  background reconnect, attachment picking, secure key storage. If any fails, build a native
-  client; the protocol does not depend on the framework.
-- The mobile client consumes `protocol/ts`, stores pairings locally (each with its relay URL),
+The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) tests relay v1 with an independent
+host in desktop settings, or with both endpoints on the phone. `apps/relay-probe` is a shared
+Rust diagnostic library, not a background service. Both endpoints register disposable identities,
+pair and splice, then each verifies its own 32-byte test packet. The invitation pins the synthetic
+host marker and key; it is not authenticated pairing. No agent data is accepted. Test tokens are
+not saved; revocation is best effort. This is not a daemon connection.
+
+For remote control:
+
+- Validate NSH mobile capabilities: QR scanning, APNs/FCM push, background reconnect, attachment
+  picking and secure key storage. A native fallback does not change the protocol.
+- The mobile client consumes `protocol/rust`, stores pairings locally (each with its relay URL),
   shows the relay identity (official vs self-hosted) and its push capability, registers push
   tokens, reconnects/resyncs on foreground, uploads attachments in chunks, and renders approvals.
 - Remote-only features stay out of the daemon protocol design: no desktop-only assumptions.

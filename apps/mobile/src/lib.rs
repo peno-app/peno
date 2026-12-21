@@ -1,0 +1,391 @@
+//! One-shot relay diagnostics with a desktop peer or a local test host.
+mod i18n;
+use relay_probe as probe;
+
+use std::time::Duration;
+
+use i18n::{problem, tr};
+use nsh_base::button;
+use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::prelude::*;
+use probe::Failure;
+use tokio::sync::oneshot;
+
+#[native_module("native-agent-mobile/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+const PAPER: AdaptiveColor = AdaptiveColor::rgb(0xf4f6fb, 0x101522);
+const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x1c2436);
+const INK: AdaptiveColor = AdaptiveColor::rgb(0x15213c, 0xf4f6fb);
+const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x606e86, 0xa9b6d0);
+const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x92abff);
+const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x087765, 0x5de0bf);
+const RED: AdaptiveColor = AdaptiveColor::rgb(0xb02f47, 0xff91a2);
+const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
+
+#[derive(Clone, Copy, PartialEq, Default)]
+enum State {
+    #[default]
+    Ready,
+    Running,
+    Passed,
+    Stopped(Failure),
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Report {
+    state: State,
+    timings: [Option<Duration>; 4],
+}
+
+impl Report {
+    fn title(self) -> &'static str {
+        match self.state {
+            State::Ready => tr("Relay test", "中继测试"),
+            State::Running => tr("Testing relay…", "正在测试…"),
+            State::Passed => tr("Round trip passed", "往返测试通过"),
+            State::Stopped(Failure::Cancelled) => problem(Failure::Cancelled),
+            State::Stopped(_) => tr("Test failed", "测试失败"),
+        }
+    }
+
+    fn step_color(self, index: usize) -> AdaptiveColor {
+        if self.timings[index].is_some() {
+            return GREEN;
+        }
+        if index == 0 || self.timings[index - 1].is_some() {
+            match self.state {
+                State::Running => return BLUE,
+                State::Stopped(Failure::Cancelled) => (),
+                State::Stopped(_) => return RED,
+                _ => (),
+            }
+        }
+        MUTED
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Model {
+    owner: Owner,
+    address: Signal<String>,
+    desktop: Signal<bool>,
+    ticket: Signal<String>,
+    report: Signal<Report>,
+    cancel: Stored<Option<oneshot::Sender<()>>>,
+}
+
+impl Model {
+    fn running(self) -> bool {
+        self.report.get().state == State::Running
+    }
+
+    fn run(self) {
+        if self.running() {
+            return;
+        }
+        dismiss_keyboard();
+        let address = self.address.get();
+        let (tx, rx) = oneshot::channel();
+        self.cancel.replace(Some(tx));
+        self.report.set(Report {
+            state: State::Running,
+            ..Report::default()
+        });
+        let ticket = self.desktop.get().then(|| self.ticket.get());
+        self.owner.run(|| {
+            spawn(async move {
+                let mut step = 0;
+                let result = probe::run(
+                    &address,
+                    ticket.as_deref(),
+                    |elapsed| {
+                        self.report
+                            .update(|report| report.timings[step] = Some(elapsed));
+                        step += 1;
+                    },
+                    rx,
+                )
+                .await;
+                self.cancel.replace(None);
+                self.ticket.set(String::new());
+                self.report.update(|report| {
+                    report.state = match result {
+                        Ok(()) => State::Passed,
+                        Err(error) => State::Stopped(error),
+                    }
+                });
+            })
+        });
+    }
+}
+
+// The two bends show the outbound and return paths; light them only after verification.
+fn route(report: Signal<Report>, desktop: Signal<bool>) -> impl IntoElement {
+    const ROUTE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 58" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="10" y="9" width="25" height="40" rx="6"/><path d="M20 44h5M19 14h7"/>
+      <path d="M48 24h15l8-8h42m-5-5 5 5-5 5M113 35H97l-8 8H48m5-5-5 5 5 5"/>
+      <rect x="129" y="10" width="38" height="15" rx="4"/><rect x="129" y="33" width="38" height="15" rx="4"/>
+      <path d="M136 17.5h1m5 0h1m-7 23h1m5 0h1m5-15v8"/>
+      <path d="M183 16h42l8 8h15m-5-5 5 5-5 5M248 43h-41l-8-8h-16m5-5-5 5 5 5"/>
+      <rect x="256" y="12" width="38" height="27" rx="4"/><path d="M275 39v7m-10 0h20m-20-25 5 5-5 5m10 0h8"/>
+    </svg>"#;
+    view()
+        .gap(px(6.0))
+        .child(
+            svg(ImageSrc::svg_markup(ROUTE))
+                .w_full()
+                .h(px(58.0))
+                .text_color(move || {
+                    if report.get().state == State::Passed {
+                        GREEN
+                    } else {
+                        BLUE
+                    }
+                }),
+        )
+        .child(
+            view().flex_row().justify_between().child(
+                [
+                    text(move || tr("Phone", "手机")),
+                    text(move || tr("Relay", "中继")),
+                    text(move || {
+                        if desktop.get() {
+                            tr("Desktop", "桌面端")
+                        } else {
+                            tr("Test host", "测试主机")
+                        }
+                    }),
+                ]
+                .map(|label| {
+                    label
+                        .text_color(MUTED)
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                }),
+            ),
+        )
+}
+
+fn step_row(
+    report: Signal<Report>,
+    index: usize,
+    name: impl Fn() -> &'static str + 'static,
+    frame: &'static str,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(14.0))
+        .py(px(12.0))
+        .child(
+            view()
+                .w(px(30.0))
+                .h(px(30.0))
+                .rounded_full()
+                .items_center()
+                .justify_center()
+                .bg(move || report.get().step_color(index).opacity(0.1))
+                .child(
+                    text(move || {
+                        let current = report.get();
+                        if current.timings[index].is_some() {
+                            "✓".to_owned()
+                        } else if current.step_color(index) == RED {
+                            "!".to_owned()
+                        } else {
+                            format!("{:02}", index + 1)
+                        }
+                    })
+                    .tabular_nums()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .text_color(move || report.get().step_color(index)),
+                ),
+        )
+        .child(
+            view()
+                .flex_1()
+                .gap(px(3.0))
+                .child(
+                    text(name)
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(INK),
+                )
+                .child(
+                    text(frame)
+                        .font_family("monospace")
+                        .text_color(MUTED)
+                        .text_size(px(11.5)),
+                ),
+        )
+        .child(
+            text(move || match report.get().timings[index] {
+                Some(elapsed) => format!("{:.1} ms", elapsed.as_secs_f64() * 1000.),
+                None => "—".to_owned(),
+            })
+            .tabular_nums()
+            .text_color(move || report.get().step_color(index))
+            .text_size(px(14.0)),
+        )
+}
+
+fn mode(model: Model, desktop: bool) -> impl IntoElement {
+    let label = move || {
+        if desktop {
+            tr("Desktop test", "桌面联测")
+        } else {
+            tr("Self-test", "单机自测")
+        }
+    };
+    nsh_base::tab()
+        .test_id(if desktop {
+            "mode-desktop"
+        } else {
+            "mode-local"
+        })
+        .selected(move || model.desktop.get() == desktop)
+        .disabled(move || model.running())
+        .flex_1()
+        .h(px(40.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(10.0))
+        .bg(move || {
+            if model.desktop.get() == desktop {
+                PANEL
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .on_press(move |_: &()| {
+            if !model.running() && model.desktop.get() != desktop {
+                model.desktop.set(desktop);
+                model.ticket.set(String::new());
+                model.report.set(Report::default());
+            }
+        })
+        .child(
+            text(label)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(14.0))
+                .text_color(move || {
+                    if model.desktop.get() == desktop {
+                        BLUE
+                    } else {
+                        MUTED
+                    }
+                }),
+        )
+}
+
+fn controls(model: Model) -> impl IntoElement {
+    view().gap(px(10.0))
+        .child(nsh_base::tabs().flex_row().p(px(3.0)).rounded(px(13.0)).bg(MUTED.opacity(0.10))
+            .child(mode(model, false)).child(mode(model, true)))
+        .child(text(move || tr("Relay address", "中继地址")).font_weight(FontWeight::SEMIBOLD).text_size(px(15.0)).text_color(INK))
+        .child(input().test_id("relay-url").label(move || tr("Relay address", "中继地址"))
+            .value(move || model.address.get()).placeholder("wss://relay.example.com/v1/ws")
+            .bg(PANEL).text_color(INK).text_size(px(15.0)).font_family("monospace")
+            .h(px(50.0)).px(px(14.0)).border_1().border_color(MUTED.opacity(0.23)).rounded(px(12.0))
+            .focus(|s| s.border_color(BLUE)).auto_correct(false).auto_capitalize(AutoCapitalize::None)
+            .keyboard_type(KeyboardType::Url).return_key_type(ReturnKeyType::Go)
+            .readonly(move || model.running()).on_change(move |value: &str| {
+                model.address.set(value.to_owned());
+                model.ticket.set(String::new());
+                model.report.set(Report::default());
+            }).on_submit(move |_: &str| model.run()))
+        .child(when(move || model.desktop.get(), move || {
+            input().test_id("desktop-ticket").masked(true)
+                .label(move || tr("Desktop invitation", "桌面测试邀请"))
+                .placeholder(move || tr("Paste invitation from desktop settings", "粘贴桌面端「设置 → 手机联测」的邀请"))
+                .value(move || model.ticket.get()).readonly(move || model.running())
+                .auto_correct(false).auto_capitalize(AutoCapitalize::None).max_length(160)
+                .bg(PANEL).text_color(INK).text_size(px(14.0)).h(px(48.0)).px(px(14.0))
+                .border_1().border_color(MUTED.opacity(0.23)).rounded(px(12.0)).focus(|s| s.border_color(BLUE))
+                .on_change(move |value: &str| {
+                    model.ticket.set(value.to_owned());
+                    model.report.set(Report::default());
+                }).on_submit(move |_: &str| model.run())
+        }))
+        .child(button().test_id("run-probe").h(px(50.0)).rounded(px(12.0)).items_center().justify_center()
+            .bg(AdaptiveColor::rgb(0x3455d9, 0x435fd5)).active(|s| s.opacity(0.78))
+            .focus_visible(|s| s.border_2().border_color(INK))
+            .on_press(move || {
+                if model.running() {
+                    if let Some(cancel) = model.cancel.replace(None) { let _ = cancel.send(()); }
+                } else { model.run(); }
+            }).child(text(move || match model.report.get().state {
+                State::Running => tr("Cancel", "取消测试"),
+                State::Ready => tr("Test connection", "测试连接"),
+                _ => tr("Test again", "重新测试"),
+            }).font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).text_color(WHITE)))
+        .child(when(move || matches!(model.report.get().state, State::Stopped(error) if error != Failure::Cancelled), move || {
+            text(move || match model.report.get().state {
+                State::Stopped(error) => problem(error),
+                _ => "",
+            }).text_size(px(14.0)).text_color(RED)
+        }))
+}
+
+#[component]
+pub fn App() -> impl IntoElement {
+    let report = signal(Report::default());
+    let model = Model {
+        owner: Owner::current(),
+        address: signal(probe::DEFAULT_URL.to_owned()),
+        desktop: signal(false),
+        ticket: signal(String::new()),
+        report,
+        cancel: stored(None),
+    };
+    // The opt-in integration test launches the simulator app with a one-use invitation.
+    // Never accept a relay URL or a command from the environment.
+    #[cfg(all(target_os = "ios", target_env = "sim"))]
+    if app_info().is_some_and(|info| info.development)
+        && let Ok(ticket) = std::env::var("NSH_RELAY_TEST_INVITATION")
+    {
+        model.desktop.set(true);
+        model.ticket.set(ticket);
+        model.run();
+    }
+    let content = view().w_full().max_w(px(540.0)).px(px(22.0)).pt(px(14.0)).pb_safe_area_plus(px(24.0)).gap(px(16.0))
+        .child(view().gap(px(6.0))
+            .child(text("NATIVE AGENT  /  NSH").font_family("monospace").font_weight(FontWeight::SEMIBOLD).letter_spacing(px(1.3)).text_size(px(12.0)).text_color(BLUE))
+            .child(text(move || report.get().title()).test_id("result").font_weight(FontWeight::BOLD).text_color(INK).text_size(px(31.0))))
+        .child(route(report, model.desktop))
+        .child(controls(model))
+        .child(view().gap(px(10.0))
+            .child(view().flex_row().items_center().justify_between()
+                .child(text(move || tr("Connection steps", "连接步骤")).font_weight(FontWeight::SEMIBOLD).text_size(px(15.0)).text_color(INK))
+                .child(text("relay / v1").font_family("monospace").text_color(MUTED).text_size(px(12.0))))
+            .child(view().bg(PANEL).rounded(px(16.0)).px(px(16.0)).py(px(2.0))
+                .child(step_row(report, 0, || tr("Connect to relay", "建立连接"), "WebSocket"))
+                .child(step_row(report, 1, || tr("Register phone", "注册测试手机"), "hello → welcome"))
+                .child(step_row(report, 2, || tr("Pair and bind", "配对并绑定"), "pair_confirm → splice"))
+                .child(step_row(report, 3, || tr("Verify round trip", "校验往返数据"), "data → echo · 32 B")))
+            .child(text(move || if model.desktop.get() {
+                tr("Use the same relay as the desktop. Only random test packets are exchanged, not sessions or commands.", "请和桌面端使用同一个中继。仅收发随机测试包，不传输会话或命令。")
+            } else {
+                tr("Both test devices run here. Only random test packets go through the relay. Sockets close after the test.", "本机模拟手机和主机，仅通过中继收发随机测试包。测试结束后自动断开。")
+            })
+                .text_size(px(13.0)).line_height(px(19.0)).text_color(MUTED)));
+    view()
+        .flex_1()
+        .bg(PAPER)
+        .pt_safe_area()
+        .pl_safe_area()
+        .pr_safe_area()
+        .pb_keyboard()
+        .child(
+            scroll()
+                .flex_1()
+                .w_full()
+                .keyboard_taps(KeyboardTaps::Handled)
+                .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                .child(view().w_full().items_center().child(content)),
+        )
+}

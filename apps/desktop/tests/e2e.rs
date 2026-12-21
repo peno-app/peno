@@ -798,6 +798,43 @@ fn system_menu_shortcuts_open_settings_and_create_sessions() {
 // --- Settings: agent detection and enable/disable ---------------------------
 
 #[test]
+fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app("mobile-test");
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-mobile").unwrap();
+    app.clear("id:desktop-relay-url").unwrap();
+    app.type_text("id:desktop-relay-url", "http://localhost").unwrap();
+    app.press("id:desktop-probe-start").unwrap();
+    app.wait_for("Use wss://host/v1/ws, or ws:// for local testing only.").unwrap();
+    app.wait_for("id:desktop-probe-start").unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires relayd on localhost:8080 and the mobile development app installed in the selected simulator"]
+fn mobile_test_with_ios_simulator() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let udid = std::env::var("NSH_TEST_SIMULATOR").expect("Set NSH_TEST_SIMULATOR to a booted simulator UDID");
+    let (mut app, _, _) = start_app("mobile-ios");
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:desktop-probe-start").unwrap();
+    app.wait_for("id:desktop-probe-copy").unwrap();
+    let screen = app.screen();
+    let ticket = screen.texts().into_iter().find(|s| s.starts_with("test1:")).expect("test invitation");
+    // Keep the single-use invitation off argv, the system clipboard and test logs.
+    let launched = std::process::Command::new("xcrun")
+        .args(["simctl", "launch", "--terminate-running-process", &udid, "com.example.nativeagentmobile", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"])
+        .env("SIMCTL_CHILD_NSH_RELAY_TEST_INVITATION", ticket)
+        .status().unwrap();
+    assert!(launched.success());
+    // Don't print a screen dump containing an unconsumed invitation on timeout.
+    assert!(app.wait_for_within("Phone round trip passed", std::time::Duration::from_secs(45)).is_ok());
+    assert!(!app.screen().texts().iter().any(|s| s.starts_with("test1:")));
+}
+
+#[test]
 fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("settings");

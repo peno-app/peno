@@ -21,6 +21,45 @@ At least one supported CLI must be installed and signed in: `claude` (Claude Cod
 `apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`, `NSH_QODER_BIN`
 and `NSH_CODEBUDDY_BIN` override the executable paths.
 
+## Mobile relay test (NSH + Rust)
+
+For a one-command desktop + iOS simulator setup, run this from the repo root:
+
+```sh
+scripts/mobile-test
+```
+
+If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon release and verifies it against the SHA-256 digest published in GitHub release metadata before installing it.
+
+It builds and starts the local relay, then launches the desktop app and the mobile app in a
+booted iPhone simulator. The terminal prints the relay address (`ws://127.0.0.1:8080/v1/ws`);
+that is the default in both apps. In **Desktop → Settings → Mobile test**, click **Start test**
+and **Copy invitation**. In the simulator, choose **Desktop test**, paste the invitation and tap
+**Test connection** within five minutes. Keep the terminal open; press `Ctrl+C` to stop the
+processes started by the script. An already healthy relay on port 8080 is reused and left running when the script exits. Logs are written under `.nsh/mobile-test/`.
+
+When more than one iPhone simulator is booted, choose one explicitly with
+`NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test` (a simulator UDID also works).
+For manual startup, run `go run ./cmd/relayd` from `relay/`, then run `nsh run --target macos`
+from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The mobile app's local
+default is `127.0.0.1:8080` on iOS simulator and `10.0.2.2:8080` on Android emulator.
+A physical phone needs a reachable `wss://host/v1/ws` address with a valid certificate; the
+loopback address is only for simulators on this Mac.
+
+Both apps use disposable test identities and verify an independent 32-byte packet from each peer
+via relay v1. They attempt revocation before closing. This is not authenticated pairing, E2EE or
+remote access to real sessions. No agent or daemon is required.
+
+Run `cargo test` in `apps/relay-probe/` and `apps/mobile/`. With the local relay running, use
+`cargo test --test relay -- --include-ignored` in `apps/mobile/` for a live self-test. On macOS,
+with the development app installed in a booted iPhone simulator, run the following from the
+repo root to exercise the desktop settings UI headlessly against the simulator app. It relaunches
+the app and supplies a one-use invitation without touching the system clipboard:
+
+```sh
+NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e mobile_test_with_ios_simulator -- --ignored
+```
+
 ## Features
 
 - **Workspaces** — open local folders; search, rename, collapse; built-in, uploaded or GitHub
@@ -49,6 +88,7 @@ apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, 
 apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
+apps/mobile/               NSH Rust client for synthetic relay round trips
 daemon/                    Planned Rust local daemon (see docs/architecture.md)
 relay/                     Go WebSocket relay for integration (see relay/README.md)
 protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures

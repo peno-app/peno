@@ -8,8 +8,8 @@ still pending.
 
 ```
 frames.md     # envelope/control and application frame spec
-rust/         # Rust crate shared by daemon and desktop (and relay control types)
-ts/           # TS types for the mobile client
+rust/         # Rust types for daemon, desktop and the NSH mobile relay test
+ts/           # TypeScript contract and conformance checks
 fixtures/     # golden frames for conformance tests across Rust/Go/TS
 ```
 
