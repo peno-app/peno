@@ -1,6 +1,7 @@
 //! Settings panel: General, Appearance and locally detected agents.
 
 use nsh_base::theme;
+use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::{Checked, GlassEffect};
@@ -536,27 +537,64 @@ fn default_agent_card(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                view()
+                select()
                     .w_full()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        view()
-                            .test_id("default-agent-select")
-                            .accessible(true)
-                            .role(AccessibilityRole::Button)
-                            .label(move || {
-                                format!(
-                                    "{}: {}",
-                                    tr("Default agent", "默认智能体"),
-                                    store.effective_default_agent().display_name()
+                    .items(move || {
+                        store
+                            .agents_signal()
+                            .get()
+                            .into_iter()
+                            .filter(|status| status.selectable())
+                            .map(|status| {
+                                SelectItem::new(status.kind.as_str(), status.kind.display_name())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .value(move || {
+                        Some(SharedString::from(
+                            store.effective_default_agent().as_str(),
+                        ))
+                    })
+                    .open(move || Some(open.get()))
+                    .on_open_change(move |event: &SelectEvent| {
+                        if let SelectEvent::OpenChange(next, _) = event {
+                            open.set(*next);
+                        }
+                    })
+                    .on_change(move |value: &Option<SharedString>| {
+                        if let Some(kind) = value.as_deref().and_then(ProviderKind::from_name) {
+                            store.set_default_agent(kind);
+                        }
+                    })
+                    .accessibility_label(tr("Default agent", "默认智能体"))
+                    .popup_style(move |s| {
+                        s.p(px(4.0))
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(theme().border.opacity(0.45))
+                            .bg(theme().card.opacity(0.96))
+                    })
+                    .empty(
+                        view().px(px(10.0)).py(px(10.0)).child(
+                            text(move || {
+                                tr(
+                                    "No agents available. Enable a detected agent first.",
+                                    "没有可用的智能体。请先启用已检测到的智能体。",
                                 )
                             })
-                            .accessibility_state(move || AccessibilityState {
-                                expanded: Some(open.get()),
-                                has_popup: true,
-                                ..AccessibilityState::default()
-                            })
+                            .text_size(px(12.5))
+                            .text_color(move || theme().muted_foreground),
+                        ),
+                    )
+                    .render_item(move |entry: &SelectEntry| {
+                        let Some(kind) = ProviderKind::from_name(&entry.value) else {
+                            return text(entry.title.clone()).into_element();
+                        };
+                        default_agent_option(store, kind)
+                    })
+                    .trigger(
+                        view()
+                            .test_id("default-agent-select")
                             .w_full()
                             .h(px(40.0))
                             .flex_row()
@@ -572,10 +610,6 @@ fn default_agent_card(store: Store) -> impl IntoElement {
                             .transition_colors()
                             .active(|s| s.opacity(0.75))
                             .cursor_pointer()
-                            .on_press(move || {
-                                let next = !open.get_untracked();
-                                open.set(next);
-                            })
                             .child(dynamic(move || {
                                 let kind = store.effective_default_agent();
                                 agent_icon_tile(kind, 24.0).into_element()
@@ -592,55 +626,7 @@ fn default_agent_card(store: Store) -> impl IntoElement {
                                     .text_size(px(12.0))
                                     .text_color(move || theme().muted_foreground),
                             ),
-                    )
-                    .child(when(
-                        move || open.get(),
-                        move || {
-                            view()
-                                .w_full()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .p(px(4.0))
-                                .rounded(px(12.0))
-                                .border_1()
-                                .border_color(move || theme().border.opacity(0.45))
-                                .bg(move || theme().card.opacity(0.96))
-                                .child(each(
-                                    move || {
-                                        store
-                                            .agents_signal()
-                                            .get()
-                                            .into_iter()
-                                            .filter(|status| status.selectable())
-                                            .map(|status| status.kind)
-                                            .collect::<Vec<_>>()
-                                    },
-                                    |kind: &ProviderKind| kind.as_str(),
-                                    move |kind, _| {
-                                        default_agent_option(store, kind.get(), open)
-                                    },
-                                ))
-                                .child(when(
-                                    move || {
-                                        store.agents_signal().with(|list| {
-                                            !list.iter().any(|status| status.selectable())
-                                        })
-                                    },
-                                    move || {
-                                        view().px(px(10.0)).py(px(10.0)).child(
-                                            text(move || {
-                                                tr(
-                                                    "No agents available. Enable a detected agent first.",
-                                                    "没有可用的智能体。请先启用已检测到的智能体。",
-                                                )
-                                            })
-                                            .text_size(px(12.5))
-                                            .text_color(move || theme().muted_foreground),
-                                        )
-                                    },
-                                ))
-                        },
-                    )),
+                    ),
             ),
     )
 }
@@ -663,11 +649,7 @@ fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
         )
 }
 
-fn default_agent_option(
-    store: Store,
-    kind: ProviderKind,
-    open: Signal<bool>,
-) -> impl IntoElement {
+fn default_agent_option(store: Store, kind: ProviderKind) -> AnyElement {
     let selected = move || store.effective_default_agent() == kind;
     view()
         .test_id(match kind {
@@ -676,19 +658,6 @@ fn default_agent_option(
             ProviderKind::Codex => "default-agent-codex",
             ProviderKind::Qoder => "default-agent-qoder",
             ProviderKind::CodeBuddy => "default-agent-codebuddy",
-        })
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(move || {
-            format!(
-                "{}: {}",
-                tr("Default agent", "默认智能体"),
-                kind.display_name()
-            )
-        })
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
         })
         .w_full()
         .flex_row()
@@ -706,12 +675,7 @@ fn default_agent_option(
         })
         .hover(|s| s.bg(move || theme().muted))
         .transition_colors()
-        .active(|s| s.opacity(0.75))
         .cursor_pointer()
-        .on_press(move || {
-            store.set_default_agent(kind);
-            open.set(false);
-        })
         .child(agent_icon_tile(kind, 24.0))
         .child(
             view()
@@ -739,6 +703,7 @@ fn default_agent_option(
                     .text_color(move || theme().primary)
             },
         ))
+        .into_element()
 }
 
 // --- Appearance -------------------------------------------------------------
