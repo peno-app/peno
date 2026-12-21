@@ -767,12 +767,14 @@ fn workspace_more_menu(
         })
         .flex_none()
         .trigger(
-            view()
+            button()
                 .test_id(&format!("workspace-more-{index}"))
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || {
-                    format!("{} {}", tr("More actions for", "更多操作："), name())
+                .accessibility_label(move || {
+                    Some(SharedString::from(format!(
+                        "{} {}",
+                        tr("More actions for", "更多操作："),
+                        name()
+                    )))
                 })
                 .w(px(28.0))
                 .h(px(28.0))
@@ -1267,16 +1269,14 @@ fn session_actions_menu(
         })
         .flex_none()
         .trigger(
-            view()
+            button()
                 .test_id(&format!("session-more-{}", entry.id))
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(move || {
-                    format!(
+                .accessibility_label(move || {
+                    Some(SharedString::from(format!(
                         "{} {}",
                         tr("Session actions for", "会话操作："),
                         model.meta.with(|meta| meta.title.clone())
-                    )
+                    )))
                 })
                 .w(px(24.0))
                 .h(px(24.0))
