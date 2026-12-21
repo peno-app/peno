@@ -883,6 +883,11 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-appearance").unwrap();
     app.wait_for("Theme").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Preview"),
+        "appearance should not show a separate preview card: {:?}",
+        app.screen().texts()
+    );
     app.press("id:appearance-dark").unwrap();
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();

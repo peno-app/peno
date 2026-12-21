@@ -688,8 +688,7 @@ fn appearance_tab(store: Store) -> impl IntoElement {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().card_foreground),
                 )
-                .child(theme_segmented(store))
-                .child(appearance_preview()),
+                .child(theme_segmented(store)),
         ))
 }
 
@@ -804,95 +803,6 @@ fn theme_segment(
                         theme().muted_foreground
                     }
                 }),
-        )
-}
-
-fn appearance_preview() -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_col()
-        .rounded(px(14.0))
-        .border_1()
-        .border_color(move || theme().border.opacity(0.55))
-        .bg(move || theme().background.opacity(0.78))
-        .shadow_sm()
-        .overflow_hidden()
-        .child(
-            view()
-                .w_full()
-                .h(px(32.0))
-                .px(px(12.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .bg(move || theme().secondary.opacity(0.7))
-                .children((0..3).map(|_| {
-                    view()
-                        .w(px(7.0))
-                        .h(px(7.0))
-                        .rounded(px(4.0))
-                        .bg(move || theme().muted_foreground.opacity(0.4))
-                }))
-                .child(
-                    text(move || tr("Preview", "预览"))
-                        .text_size(px(10.5))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(
-            view()
-                .w_full()
-                .px(px(16.0))
-                .py(px(14.0))
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    text(move || {
-                        tr(
-                            "The quick brown fox jumps over the lazy dog.",
-                            "敏捷的棕色狐狸跳过了懒狗。",
-                        )
-                    })
-                        .text_size(px(13.0))
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            view()
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(move || theme().primary)
-                                .child(
-                                    text(move || tr("Primary", "主色"))
-                                        .text_size(px(11.5))
-                                        .text_color(move || theme().primary_foreground),
-                                ),
-                        )
-                        .child(
-                            view()
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(move || theme().border)
-                                .bg(move || theme().card)
-                                .child(
-                                    text(move || tr("Card", "卡片"))
-                                        .text_size(px(11.5))
-                                        .text_color(move || theme().card_foreground),
-                                ),
-                        )
-                        .child(
-                            text(move || tr("Muted", "次要"))
-                                .text_size(px(11.5))
-                                .text_color(move || theme().muted_foreground),
-                        ),
-                ),
         )
 }
 
