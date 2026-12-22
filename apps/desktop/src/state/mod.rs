@@ -17,6 +17,7 @@ mod sessions;
 mod titles;
 mod chat;
 mod events;
+mod permission;
 mod settings;
 
 pub mod composer;

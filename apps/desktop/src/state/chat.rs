@@ -143,92 +143,6 @@ impl Store {
         }
     }
 
-    /// Sends a permission-mode switch to an ACP agent when the desired mode
-    /// differs from the reported one and the agent advertises it natively.
-    /// Returns whether a mode write is still pending (in flight or deferred
-    /// until the running turn settles), which holds user prompts.
-    pub(super) fn send_permission_mode_if_needed(&self, session_id: SessionId) -> bool {
-        let action = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return (None, false);
-            };
-            if !rt.provider.defers_permission_mode_until_session() || !rt.session_ready {
-                return (None, false);
-            }
-            if rt.pending_permission_request.is_some() {
-                return (None, true);
-            }
-            let desired = rt.model.meta.get_untracked().permission_mode;
-            if rt.permission_retry_on_idle {
-                if rt.reported_permission_mode == Some(desired) {
-                    rt.permission_retry_on_idle = false;
-                    return (None, false);
-                }
-                return (None, true);
-            }
-            if rt.reported_permission_mode == Some(desired) {
-                return (None, false);
-            }
-            if !rt.agent_permission_modes.contains(&desired) {
-                return (None, false);
-            }
-            let Some(process) = rt.process.clone() else {
-                return (None, false);
-            };
-            let stored_id = rt
-                .model
-                .meta
-                .get_untracked()
-                .session_id
-                .or_else(|| rt.reducer.session_id().map(str::to_owned));
-            let Some(stored_id) = stored_id else {
-                return (None, false);
-            };
-            let Some((request_id, line)) = rt.provider.set_permission_mode_line(
-                Some(&stored_id),
-                rt.permission_config_id.as_deref(),
-                desired,
-            ) else {
-                return (None, false);
-            };
-            rt.pending_permission_request = Some((request_id, desired));
-            rt.pending_permission_report = None;
-            (Some((process, line)), true)
-        });
-        if let Some((process, line)) = action.0 {
-            process.send_line(line);
-        }
-        action.1
-    }
-
-    /// Retry a permission-mode write deferred at turn end, then flush prompts
-    /// and queued phone messages once no mode write is blocking them.
-    pub(super) fn resume_permission_mode_after_turn(
-        &self,
-        session_id: SessionId,
-        model: SessionModel,
-    ) {
-        self.inner.with(|i| {
-            if let Some(rt) = i.runtime.get_mut(&session_id) {
-                rt.permission_retry_on_idle = false;
-            }
-        });
-        self.continue_after_permission_sync(session_id, model);
-    }
-
-    /// Continue prompt delivery and queued phone messages when no permission
-    /// mode request or retry is blocking the session.
-    pub(super) fn continue_after_permission_sync(
-        &self,
-        session_id: SessionId,
-        model: SessionModel,
-    ) {
-        if self.send_permission_mode_if_needed(session_id) {
-            return;
-        }
-        self.flush_pending_texts(session_id, model);
-        self.drain_queued(session_id);
-    }
 
     /// Send prompts queued while the session handshake or a permission-mode
     /// write was still in flight.
@@ -692,47 +606,6 @@ impl Store {
         self.clear_live_speed(session_id, model);
     }
 
-    /// The user made a choice for a permission request.
-    pub fn respond_permission(&self, session_id: SessionId, decision: PermissionDecision) {
-        let Some(model) = self.session_model(session_id) else {
-            return;
-        };
-        let Some(pending) = model.permission.get_untracked() else {
-            return;
-        };
-        let allow = !matches!(decision, PermissionDecision::Deny);
-        let always = decision == PermissionDecision::AllowAlways;
-        let changes = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return Vec::new();
-            };
-            if always {
-                rt.allowed_tools.insert(pending.tool_name.clone());
-            }
-            if let Some(process) = &rt.process {
-                let line = rt.provider.permission_line(
-                    &pending.request_id,
-                    pending.raw_id.as_ref(),
-                    &pending.input,
-                    &pending.options,
-                    allow,
-                    always,
-                    "The user declined this action.",
-                );
-                if let Some(line) = line {
-                    process.send_line(line);
-                }
-            }
-            rt.reducer.permission_decision(&pending.request_id, allow)
-        });
-        self.apply_changes(model, changes);
-        model.permission.set(None);
-        model.meta.update(|m| {
-            if m.status == SessionStatus::WaitingPermission {
-                m.status = SessionStatus::Running;
-            }
-        });
-    }
 
     /// Switch the provider of a session that has not started yet (the agent is
     /// locked once the first message is sent).
@@ -777,13 +650,7 @@ impl Store {
             rt.session_ready = false;
             rt.spawned_effort = None;
             rt.spawned_permission_mode = None;
-            rt.permission_config_id = None;
-            rt.agent_permission_modes.clear();
-            rt.permission_capability_known = false;
-            rt.reported_permission_mode = None;
-            rt.pending_permission_request = None;
-            rt.pending_permission_report = None;
-            rt.permission_retry_on_idle = false;
+            super::permission::reset_permission_runtime(rt);
             rt.catalog_source = CatalogSource::None;
             rt.awaiting_default_model = true;
             rt.generation = generation;
@@ -826,74 +693,6 @@ impl Store {
         self.save_state();
     }
 
-    /// Choose a permission mode for a session. Switching to Full access asks
-    /// for confirmation first; switching back to Ask applies immediately.
-    pub fn request_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
-        let Some(model) = self.session_model(session_id) else {
-            return;
-        };
-        let meta = model.meta.get_untracked();
-        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
-            || meta.permission_mode == mode
-        {
-            return;
-        }
-        if mode != PermissionMode::FullAccess {
-            self.set_session_permission_mode(session_id, mode);
-            return;
-        }
-        let store = *self;
-        self.owner.run(|| {
-            spawn(async move {
-                let answer = nsh_core::element::dialog(AlertDialogRequest {
-                    id: 0,
-                    title: Some(tr("Enable Full access?", "开启完全访问？")),
-                    message: Some(tr(
-                        "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
-                        "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
-                    )),
-                    buttons: vec![
-                        DialogButton {
-                            text: tr("Cancel", "取消"),
-                            style: DialogButtonStyle::Cancel,
-                        },
-                        DialogButton {
-                            text: tr("Enable Full access", "开启完全访问"),
-                            style: DialogButtonStyle::Destructive,
-                        },
-                    ],
-                    cancelable: true,
-                    sheet: false,
-                    input: None,
-                })
-                .await;
-                if answer.index == 1 {
-                    store.set_session_permission_mode(session_id, PermissionMode::FullAccess);
-                }
-            });
-        });
-    }
-
-    /// Apply a supported permission mode to a session. Providers that bake the
-    /// mode into their process start (Claude, Codex) pick it up on the next
-    /// spawn; ACP providers enforce Full access by auto-answering requests.
-    pub fn set_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
-        let Some(model) = self.session_model(session_id) else {
-            return;
-        };
-        let meta = model.meta.get_untracked();
-        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
-            || meta.permission_mode == mode
-        {
-            return;
-        }
-        model.meta.update(|m| m.permission_mode = mode);
-        if mode == PermissionMode::FullAccess && model.permission.get_untracked().is_some() {
-            self.respond_permission(session_id, PermissionDecision::AllowOnce);
-        }
-        self.send_permission_mode_if_needed(session_id);
-        self.save_state();
-    }
 
     /// Make sure the session's provider model catalog has been requested.
     /// Seeds from the shared catalog immediately and refreshes it in the
