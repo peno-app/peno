@@ -8,6 +8,7 @@ use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, SelectEntry, SelectItem, alert_dialog, collapsible, select,
 };
+use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
@@ -1260,9 +1261,17 @@ impl Chat {
                                 }),
                         ),
                 )
-                .header_right(when(stoppable, move || {
-                    link("chat-stop", || tr("Stop", "停止"), move || self.stop())
-                }))
+                .header_right_items(move || {
+                    if stoppable() {
+                        vec![
+                            HeaderItem::new(tr("Stop", "停止"))
+                                .key("chat-stop")
+                                .on_press(move || self.stop()),
+                        ]
+                    } else {
+                        Vec::new()
+                    }
+                })
                 .on_dismiss(move || self.leave_conversation()),
         )
         .child(
