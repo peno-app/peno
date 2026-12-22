@@ -6,52 +6,92 @@ impl Chat {
             .w_full()
             .pl_safe_area_plus(px(16.))
             .pr_safe_area_plus(px(16.))
-            .pt(px(10.))
+            .rounded_t(px(28.))
+            .pt(px(8.))
             .pb_safe_area_plus(px(16.))
-            .gap(px(8.))
-            .bg(PANEL)
-            .child(label(|| tr("Add to message", "添加到消息")))
-            .child(self.attachment_action(
-                "chat-pick-photos",
-                || tr("Choose photos", "选择照片"),
-                ICON_IMAGE,
-                true,
-            ))
-            .child(self.attachment_action(
-                "chat-pick-files",
-                || tr("Choose files", "选择文件"),
-                ICON_FILE,
-                false,
-            ))
+            .gap(px(14.))
+            .bg(PAPER)
+            .child(
+                text(|| tr("Add to message", "添加到消息"))
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .rounded(px(18.))
+                    .border_1()
+                    .border_color(MUTED.opacity(0.12))
+                    .bg(PANEL)
+                    .p(px(4.))
+                    .child(self.attachment_action(
+                        "chat-pick-photos",
+                        || tr("Choose photos", "选择照片"),
+                        || tr("Choose from your library", "从照片图库中选择"),
+                        ICON_IMAGE,
+                        true,
+                    ))
+                    .child(view().mx(px(12.)).h(px(1.)).bg(MUTED.opacity(0.10)))
+                    .child(self.attachment_action(
+                        "chat-pick-files",
+                        || tr("Choose files", "选择文件"),
+                        || tr("Browse documents", "浏览文稿和文件"),
+                        ICON_FILE,
+                        false,
+                    )),
+            )
     }
 
     fn attachment_action(
         self,
         id: &'static str,
         title: impl Fn() -> &'static str + 'static,
+        description: impl Fn() -> &'static str + 'static,
         glyph: &'static str,
         photos: bool,
     ) -> impl IntoElement {
         button()
             .test_id(id)
             .w_full()
-            .min_h(px(52.))
+            .min_h(px(68.))
             .px(px(12.))
             .rounded(px(14.))
             .flex_row()
             .items_center()
             .gap(px(12.))
-            .bg(PAPER)
-            .active(|s| s.opacity(0.75))
+            .transition_colors()
+            .duration(if reduce_motion() { 0.0 } else { 120.0 })
+            .ease_out()
+            .active(|s| s.bg(MUTED.opacity(0.08)))
             .disabled(move || self.pending.get())
+            .disabled_style(|s| s.opacity(0.45))
+            .focus_visible(|s| s.bg(BLUE.opacity(0.08)))
             .on_press(move || self.choose(photos))
-            .child(icon(glyph, 20.0, BLUE))
             .child(
-                text(title)
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(INK),
+                view()
+                    .w(px(42.))
+                    .h(px(42.))
+                    .rounded(px(13.))
+                    .bg(BLUE.opacity(0.09))
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, 21.0, BLUE)),
             )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(3.))
+                    .child(
+                        text(title)
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(INK),
+                    )
+                    .child(text(description).text_size(px(12.)).text_color(MUTED)),
+            )
+            .child(icon(ICON_CHEVRON_RIGHT, 16.0, MUTED))
     }
 
     pub(super) fn attachment_strip(self) -> impl IntoElement {
@@ -597,7 +637,7 @@ impl Chat {
                     .on_close(move || session.open_pending_picker())
                     .close_on_swipe(true)
                     .accessibility_label(tr("Add an attachment", "添加附件"))
-                    .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))
+                    .backdrop_style(|s| s.bg(INK.opacity(0.32)))
                     .child(session.attachment_sheet()),
             )
             .child(
@@ -610,7 +650,7 @@ impl Chat {
                     })
                     .close_on_swipe(true)
                     .accessibility_label(tr("Session controls", "会话控制"))
-                    .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))
+                    .backdrop_style(|s| s.bg(INK.opacity(0.32)))
                     .child(session.session_sheet()),
             )
     }

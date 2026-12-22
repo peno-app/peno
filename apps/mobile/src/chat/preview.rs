@@ -151,10 +151,13 @@ mod tests {
             let entry = Sent {
                 session: 7,
                 message: 61,
-                body_hash: Sha256::digest(b"shot.png").into(),
-                caption_len: 0,
+                body_hash: Sha256::digest("Is that?\nshot.png · 68 B".as_bytes()).into(),
+                caption_len: "Is that?".len(),
                 files: vec![AttachmentView::from(&file)],
             };
+            assert!(entry.matches_body("Is that?\nshot.png · 68 B"));
+            assert!(!entry.matches_body("Another?\n[Image]"));
+            assert!(!entry.matches_body("Is that?\n[Image]\n[Image]"));
             previews.enqueue(CacheJob::Save("desktop-1".into(), entry, vec![file]));
             previews.restore(Some("desktop-1".into()));
         };
@@ -174,7 +177,7 @@ mod tests {
             .child(dynamic(move || {
                 previews.bubble(Some(Message::User {
                     id: 61,
-                    text: "shot.png".into(),
+                    text: "Is that?\n[Image]".into(),
                 }))
             }))
             .child(previews.overlay())
@@ -222,6 +225,36 @@ mod tests {
     }
 }
 
+fn attachment_body(caption: &str, files: &[AttachmentView]) -> String {
+    let mut body = caption.to_owned();
+    for file in files {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&format!("{} · {}", file.name, file.size));
+    }
+    body
+}
+
+impl Sent {
+    fn matches_body(&self, body: &str) -> bool {
+        let matches = |s: &str| self.body_hash == <[u8; 32]>::from(Sha256::digest(s.as_bytes()));
+        if matches(body) {
+            return true;
+        }
+        // Replayed images can have placeholders instead of the original filenames.
+        // Reconstruct the acknowledged body to validate even pre-existing caches.
+        let Some(caption) = body.get(..self.caption_len) else {
+            return false;
+        };
+        let suffix = body[self.caption_len..].trim();
+        !self.files.is_empty()
+            && self.files.iter().all(|f| f.mime.starts_with("image/"))
+            && suffix.lines().eq(self.files.iter().map(|_| "[Image]"))
+            && matches(&attachment_body(caption, &self.files))
+    }
+}
+
 impl Chat {
     pub(super) fn remember_sent_files(self, reply: &View) -> Option<u64> {
         let View::Conversation {
@@ -252,16 +285,7 @@ impl Chat {
             return None;
         }
         let caption = self.draft.get_untracked().trim().to_owned();
-        let mut body = caption.clone();
-        for file in &files {
-            if !body.is_empty() {
-                body.push('\n');
-            }
-            body.push_str(&format!("{} · {}", file.name, file.size));
-        }
-        if body != *text {
-            return None;
-        }
+        let body = attachment_body(&caption, &files);
         let entry = Sent {
             session: session.id,
             message: *id,
@@ -269,6 +293,9 @@ impl Chat {
             caption_len: caption.len(),
             files,
         };
+        if body != *text && !entry.matches_body(text) {
+            return None;
+        }
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
             self.previews.enqueue(CacheJob::Save(
                 key,
@@ -381,11 +408,7 @@ impl Previews {
             entries
                 .iter()
                 .rev()
-                .find(|e| {
-                    Some(e.session) == session
-                        && e.message == id
-                        && e.body_hash == <[u8; 32]>::from(Sha256::digest(body.as_bytes()))
-                })
+                .find(|e| Some(e.session) == session && e.message == id && e.matches_body(&body))
                 .cloned()
         });
         let (caption, files) = match entry {

@@ -110,7 +110,7 @@ fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
-        let text = strip_system_reminders(&text);
+        let text = normalize_clipboard_images(&strip_system_reminders(&text), attachments.len());
         if !text.trim().is_empty() || !attachments.is_empty() {
             events.push(AgentEvent::UserMessage { text, attachments });
         }
@@ -141,6 +141,43 @@ fn content_blocks_text(content: Option<&Value>) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+// CodeBuddy appends temporary clipboard paths to the user turn on replay.
+// Never open a transcript-supplied path or forward it to other devices.
+fn normalize_clipboard_images(text: &str, embedded: usize) -> String {
+    const OPEN: &str = "<image_local_path>";
+    const CLOSE: &str = "</image_local_path>";
+    let mut rest = text;
+    let mut output = String::new();
+    let mut count = 0;
+    while let Some((before, after)) = rest.split_once(OPEN) {
+        output.push_str(before);
+        let Some((path, tail)) = after.split_once(CLOSE) else {
+            output.push_str(OPEN);
+            output.push_str(after);
+            rest = "";
+            break;
+        };
+        let normalized = path.trim().replace('\\', "/");
+        if normalized.contains("/workbuddy-clipboard-images/") {
+            count += 1;
+        } else {
+            output.push_str(OPEN);
+            output.push_str(path);
+            output.push_str(CLOSE);
+        }
+        rest = tail;
+    }
+    output.push_str(rest);
+    let mut caption = output.trim().to_owned();
+    for _ in embedded..count {
+        if !caption.is_empty() {
+            caption.push('\n');
+        }
+        caption.push_str("[Image]");
+    }
+    caption
 }
 
 fn strip_system_reminders(text: &str) -> String {
@@ -349,6 +386,20 @@ mod tests {
         assert!(!encoded.contains('/'), "{encoded}");
         assert!(encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())), "{encoded}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clipboard_paths_are_not_replayed_as_user_text() {
+        let tag = "<image_local_path>/var/folders/t6/T/workbuddy-clipboard-images/clipboard-123.jpg</image_local_path>";
+        let record = json!({"type":"message", "role":"user", "content":[
+            {"type":"input_text", "text":"Is that?"}, {"type":"input_text", "text":tag}
+        ]});
+        let (_, items) = replay_transcript(&record.to_string());
+        assert!(matches!(&items[..], [Item::User { text, .. }] if text == "Is that?\n[Image]"));
+        assert_eq!(normalize_clipboard_images(&format!("{tag}{tag}"), 0), "[Image]\n[Image]");
+        assert_eq!(normalize_clipboard_images(tag, 1), "");
+        let literal = "Explain <image_local_path>example</image_local_path>";
+        assert_eq!(normalize_clipboard_images(literal, 0), literal);
     }
 
     #[test]

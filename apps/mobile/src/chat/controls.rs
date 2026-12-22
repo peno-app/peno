@@ -2,15 +2,15 @@ use super::*;
 
 impl Chat {
     pub(super) fn controls_panel(self) -> impl IntoElement {
-        view().w_full().px(px(14.)).pt(px(8.)).child(
+        view().w_full().px(px(16.)).pt(px(10.)).child(
             view()
                 .w_full()
-                .rounded(px(14.))
+                .rounded(px(18.))
                 .bg(PANEL)
                 .border_1()
-                .border_color(MUTED.opacity(0.16))
-                .p(px(12.))
-                .gap(px(10.))
+                .border_color(MUTED.opacity(0.12))
+                .p(px(14.))
+                .gap(px(12.))
                 .child(when(
                     move || self.controls.with(|c| !c.models.is_empty()),
                     move || {
@@ -210,7 +210,7 @@ impl Chat {
     pub(super) fn more_menu(self) -> impl IntoElement {
         menu()
             .presentation(MenuPresentation::Sheet)
-            .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))
+            .backdrop_style(|s| s.bg(INK.opacity(0.32)))
             .popup_style(|s| {
                 s.pt(px(8.))
                     .pl_safe_area_plus(px(8.))
@@ -310,7 +310,7 @@ impl Chat {
         view()
             .w_full()
             .bg(PAPER)
-            .rounded_t(px(24.))
+            .rounded_t(px(28.))
             .pl_safe_area()
             .pr_safe_area()
             .pb_safe_area_plus(px(4.))
@@ -320,9 +320,9 @@ impl Chat {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(16.))
-                    .pt(px(16.))
-                    .pb(px(2.))
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(4.))
                     .child(
                         text(|| tr("Session controls", "会话控制"))
                             .font_weight(FontWeight::SEMIBOLD)
