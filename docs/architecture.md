@@ -438,16 +438,18 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) connects to one explicitly
 shared workspace using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
-`apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. No permanent keys or
-pairings are saved. The desktop window owns the opt-in link even when Settings closes; the UI
-engine task checks membership and Ask policy against `Store`, uses the existing provider-neutral
-history and send paths and sends only changed, bounded text snapshots (sampled every 160 ms).
-Selection and drafts are independent on the phone. The host advertises stop, approval and
-allow-always capabilities; the phone can stop the active turn and answer the single pending
-approval request (allowing once or for the session, or denying). Raw tool inputs and results
-stay on the desktop; only the tool name and one-line summary reach the phone.
-This does not yet run outside the desktop process. Leaving the app or losing the connection
-requires a fresh invitation. The relay contract is unchanged.
+`apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
+invitation pairing, both sides save their device credentials, pinned peer key and PSK in
+app-private storage and reconnect automatically with backoff when the link drops; the desktop
+also resumes a saved pairing when its app restarts and the workspace is still open. Explicit
+disconnect removes the pairing on both sides. The desktop window owns the opt-in link even
+when Settings closes; the UI engine task checks membership and Ask policy against `Store`,
+uses the existing provider-neutral history and send paths and sends only changed, bounded text
+snapshots (sampled every 160 ms). Selection and drafts are independent on the phone. The host
+advertises stop, approval and allow-always capabilities; the phone can stop the active turn and
+answer the single pending approval request (allowing once or for the session, or denying). Raw
+tool inputs and results stay on the desktop; only the tool name and one-line summary reach the
+phone. This does not yet run outside the desktop process while the desktop app is closed.
 
 Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
 phone. Both diagnostic endpoints register disposable identities,

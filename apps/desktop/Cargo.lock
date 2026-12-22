@@ -2544,6 +2544,7 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "relay-probe",
+ "serde_json",
  "tokio",
 ]
 

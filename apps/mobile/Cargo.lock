@@ -2055,6 +2055,7 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "relay-probe",
+ "serde_json",
  "tokio",
 ]
 

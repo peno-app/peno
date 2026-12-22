@@ -25,8 +25,8 @@ pub fn invitation_error(ticket: &str) -> &'static str {
 pub fn link_error(error: Failure) -> &'static str {
     match error {
         Failure::Invitation => tr(
-            "Invitation expired, already used, or from another relay. Create a new session invitation.",
-            "会话邀请已过期、已使用或来自其他中继。请核对中继后重新生成会话邀请。",
+            "Invitation expired, already used, removed, or from another relay. Create a new session invitation.",
+            "会话邀请已过期、已使用、配对已被移除或来自其他中继。请核对中继后重新生成会话邀请。",
         ),
         Failure::Timeout => tr(
             "Connection timed out. Create a new invitation.",

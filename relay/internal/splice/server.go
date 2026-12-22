@@ -304,9 +304,7 @@ func (s *Server) dispatch(c *client, r control.Request, raw []byte) error {
 			return err
 		}
 		if r.Type == "pair_handshake" {
-			if p.Active() {
-				return pairing.ErrPair
-			}
+			// Active pairings reuse this for post-reconnect endpoint handshakes.
 			return s.hub.handshake(c, p, raw)
 		}
 		if !p.Active() {

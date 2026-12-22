@@ -1,13 +1,13 @@
-//! One-use, mutually confirmed session links, independent of the echo diagnostic.
+//! One-use, mutually confirmed session links with persisted device credentials.
 use super::{
-    Failure, Result, Socket, URL_SAFE_NO_PAD as B64, app, connect, endpoint, read, register_key,
-    revoke, send, splice,
+    Failure, Result, Socket, URL_SAFE_NO_PAD as B64, app, connect, endpoint, read, reconnect_key,
+    register_key, revoke, send, splice,
 };
 use base64::Engine;
 use native_agent_protocol::envelope::{
     Data, PairHandshake, PairState, Pairing, Request, Response, Role,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use snow::{Builder, HandshakeState, TransportState};
 use std::{
     marker::PhantomData,
@@ -18,30 +18,95 @@ use tokio::{sync::oneshot, time::timeout};
 
 const SETUP: Duration = Duration::from_secs(15);
 const PAIR: Duration = Duration::from_secs(300);
+const RESUME: Duration = Duration::from_secs(20);
 const READY: &[u8] = b"sessions-v1:confirmed";
 
 pub type Host = Channel<app::Update, app::Query>;
 pub type Phone = Channel<app::Query, app::Update>;
 
-/// Also revoke if a window closes or a pending connection is cancelled.
-struct Disposable(Option<Socket>);
+/// Saved after a successful pairing. The device token authenticates this device
+/// to the relay; the Noise static key and PSK authenticate the peer on resume.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Credentials {
+    pub url: String,
+    pub device_id: String,
+    pub token: String,
+    pub private_key: String,
+    pub public_key: String,
+    pub pairing_id: String,
+    pub peer_id: String,
+    pub peer_key: String,
+    pub secret: String,
+}
+
+pub async fn revoke_host_credentials(credentials: &Credentials) -> Result<()> {
+    revoke_credentials(credentials, Role::Host).await
+}
+
+pub async fn revoke_phone_credentials(credentials: &Credentials) -> Result<()> {
+    revoke_credentials(credentials, Role::Mobile).await
+}
+
+/// Revoke a persisted device without needing an established session channel.
+async fn revoke_credentials(credentials: &Credentials, role: Role) -> Result<()> {
+    let url = endpoint(&credentials.url)?;
+    timeout(SETUP, async {
+        let mut ws = Disposable::persistent(connect(&url).await?);
+        reconnect_key(&mut ws, role, &credentials.device_id, &credentials.token).await?;
+        send(&mut ws, Request::DeviceRevoke {}).await
+    })
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+/// Also revoke ephemeral identities if pairing or the first link never completed.
+struct Disposable {
+    socket: Option<Socket>,
+    revoke_on_drop: bool,
+}
+
+impl Disposable {
+    fn ephemeral(socket: Socket) -> Self {
+        Self {
+            socket: Some(socket),
+            revoke_on_drop: true,
+        }
+    }
+
+    fn persistent(socket: Socket) -> Self {
+        Self {
+            socket: Some(socket),
+            revoke_on_drop: false,
+        }
+    }
+
+    fn keep(&mut self) {
+        self.revoke_on_drop = false;
+    }
+}
+
 impl Drop for Disposable {
     fn drop(&mut self) {
-        if let (Some(mut ws), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current())
-        {
-            runtime.spawn(async move { revoke(&mut ws).await });
+        if self.revoke_on_drop {
+            if let (Some(mut ws), Ok(runtime)) =
+                (self.socket.take(), tokio::runtime::Handle::try_current())
+            {
+                runtime.spawn(async move { revoke(&mut ws).await });
+            }
         }
     }
 }
+
 impl Deref for Disposable {
     type Target = Socket;
     fn deref(&self) -> &Socket {
-        self.0.as_ref().unwrap()
+        self.socket.as_ref().unwrap()
     }
 }
 impl DerefMut for Disposable {
     fn deref_mut(&mut self) -> &mut Socket {
-        self.0.as_mut().unwrap()
+        self.socket.as_mut().unwrap()
     }
 }
 
@@ -60,6 +125,12 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
 
     pub async fn recv(&mut self) -> Result<In> {
         serde_json::from_slice(&self.receive().await?).map_err(|_| Failure::Protocol)
+    }
+
+    /// Best-effort revoke of this device; the pairing is removed by the relay.
+    pub async fn revoke(&mut self) {
+        let _ = timeout(SETUP, send(&mut self.ws, Request::DeviceRevoke {})).await;
+        self.ws.keep();
     }
 
     async fn write(&mut self, bytes: &[u8]) -> Result<()> {
@@ -82,12 +153,20 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
     }
 
     async fn receive(&mut self) -> Result<Vec<u8>> {
-        let data = match read(&mut self.ws).await? {
-            Response::Data(data) if data.pairing_id == self.id && data.droppable.is_none() => data,
-            Response::Unpaired { .. } | Response::SpliceStatus { online: false, .. } => {
-                return Err(Failure::Transport);
+        let data = loop {
+            match read(&mut self.ws).await? {
+                Response::Data(data) if data.pairing_id == self.id && data.droppable.is_none() => {
+                    break data;
+                }
+                Response::SpliceStatus { pairing_id, online } if pairing_id == self.id => {
+                    if online {
+                        continue;
+                    }
+                    return Err(Failure::Transport);
+                }
+                Response::Unpaired { .. } => return Err(Failure::Invitation),
+                _ => return Err(Failure::Protocol),
             }
-            _ => return Err(Failure::Protocol),
         };
         let sealed = B64.decode(data.payload).map_err(|_| Failure::Protocol)?;
         if !(16..=app::MAX_FRAME_BYTES + 16).contains(&sealed.len()) {
@@ -168,29 +247,65 @@ fn key_bytes(key: &str) -> Result<[u8; 32]> {
         .ok_or(Failure::Mismatch)
 }
 
-/// Both callbacks run on the calling task. The UI must explicitly confirm the same SAS on both ends.
-pub async fn host(
+fn psk(text: &str) -> Result<[u8; 32]> {
+    B64.decode(text)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or(Failure::Invitation)
+}
+
+fn prologue(url: &str, host: &str, phone: &str, pairing_id: &str) -> String {
+    // Android's emulator alias and the Mac's loopback address refer to the same local relay.
+    let relay = url.replace("ws://10.0.2.2:", "ws://127.0.0.1:");
+    format!("sessions-v1\n{relay}\n{host}\n{phone}\n{pairing_id}")
+}
+
+fn sas(noise: &HandshakeState) -> String {
+    let hash = noise.get_handshake_hash();
+    format!(
+        "{:02X}{:02X} {:02X}{:02X}",
+        hash[0], hash[1], hash[2], hash[3]
+    )
+}
+
+/// First pairing only. Both callbacks run on the calling task; the UI must
+/// explicitly confirm the same SAS on both ends.
+pub async fn host_pair(
     url: &str,
     invitation: impl FnOnce(String),
     verify: impl FnOnce(String, oneshot::Sender<()>),
-) -> Result<Host> {
-    establish(url, None, invitation, verify).await
+) -> Result<(Host, Credentials)> {
+    establish_pair(url, None, invitation, verify).await
 }
 
-pub async fn phone(
+/// First pairing only. Both callbacks run on the calling task; the UI must
+/// explicitly confirm the same SAS on both ends.
+pub async fn phone_pair(
     url: &str,
     invitation: &str,
     verify: impl FnOnce(String, oneshot::Sender<()>),
-) -> Result<Phone> {
-    establish(url, Some(Invite::parse(invitation)?), |_| {}, verify).await
+) -> Result<(Phone, Credentials)> {
+    establish_pair(url, Some(Invite::parse(invitation)?), |_| {}, verify).await
 }
 
-async fn establish<Out: Serialize, In: DeserializeOwned>(
+/// Reconnect with saved credentials. Both pinned keys and the PSK authenticate
+/// the peer without another invitation or SAS prompt.
+pub async fn host_resume(credentials: &Credentials) -> Result<Host> {
+    establish_resume(credentials, Role::Host).await
+}
+
+/// Reconnect with saved credentials. Both pinned keys and the PSK authenticate
+/// the peer without another invitation or SAS prompt.
+pub async fn phone_resume(credentials: &Credentials) -> Result<Phone> {
+    establish_resume(credentials, Role::Mobile).await
+}
+
+async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
     url: &str,
     invite: Option<Invite>,
     publish: impl FnOnce(String),
     verify: impl FnOnce(String, oneshot::Sender<()>),
-) -> Result<Channel<Out, In>> {
+) -> Result<(Channel<Out, In>, Credentials)> {
     let url = endpoint(url)?;
     let role = if invite.is_some() {
         Role::Mobile
@@ -204,12 +319,13 @@ async fn establish<Out: Serialize, In: DeserializeOwned>(
     );
     let keys = builder.generate_keypair().map_err(|_| Failure::Protocol)?;
     let public = B64.encode(&keys.public);
-    let (mut ws, device, secret) = timeout(SETUP, async {
-        let mut ws = Disposable(Some(connect(&url).await?));
-        let device = register_key(&mut ws, role, &public, "Native Agent sessions").await?;
-        if !valid_id(&device) {
+    let (mut ws, device_id, token, secret) = timeout(SETUP, async {
+        let mut ws = Disposable::ephemeral(connect(&url).await?);
+        let welcome = register_key(&mut ws, role, &public, "Native Agent sessions").await?;
+        if !valid_id(&welcome.device_id) {
             return Err(Failure::Protocol);
         }
+        let token = welcome.token.ok_or(Failure::Protocol)?;
         let secret = if let Some(ticket) = &invite {
             send(
                 &mut ws,
@@ -226,12 +342,18 @@ async fn establish<Out: Serialize, In: DeserializeOwned>(
             };
             let mut secret = [0; 32];
             getrandom::fill(&mut secret).map_err(|_| Failure::Protocol)?;
-            let ticket = format!("chat1:{device}:{public}:{code}:{}", B64.encode(secret));
+            let ticket = format!(
+                "chat1:{}:{}:{}:{}",
+                welcome.device_id,
+                public,
+                code,
+                B64.encode(&secret)
+            );
             Invite::parse(&ticket)?;
             publish(ticket);
             secret
         };
-        Ok((ws, device, secret))
+        Ok((ws, welcome.device_id, token, secret))
     })
     .await
     .map_err(|_| Failure::Timeout)??;
@@ -255,13 +377,11 @@ async fn establish<Out: Serialize, In: DeserializeOwned>(
         return Err(Failure::Mismatch);
     }
     let (host, phone) = if role == Role::Host {
-        (&device, &peer.peer_id)
+        (&device_id, &peer.peer_id)
     } else {
-        (&peer.peer_id, &device)
+        (&peer.peer_id, &device_id)
     };
-    // Android's emulator alias and the Mac's loopback address refer to the same local relay.
-    let relay = url.replace("ws://10.0.2.2:", "ws://127.0.0.1:");
-    let context = format!("sessions-v1\n{relay}\n{host}\n{phone}\n{}", peer.pairing_id);
+    let context = prologue(&url, host, phone, &peer.pairing_id);
     let remote = key_bytes(&peer.public_key)?;
     let builder = builder
         .local_private_key(&keys.private)
@@ -277,34 +397,108 @@ async fn establish<Out: Serialize, In: DeserializeOwned>(
     timeout(SETUP, handshake(&mut ws, &peer.pairing_id, &mut noise))
         .await
         .map_err(|_| Failure::Timeout)??;
-    let hash = noise.get_handshake_hash();
-    let sas = format!(
-        "{:02X}{:02X} {:02X}{:02X}",
-        hash[0], hash[1], hash[2], hash[3]
-    );
+    let code = sas(&noise);
     let (tx, rx) = oneshot::channel();
-    verify(sas, tx);
+    verify(code, tx);
     timeout(PAIR, confirm(&mut ws, &peer, rx))
         .await
         .map_err(|_| Failure::Timeout)??;
-    timeout(SETUP, async {
-        let id = splice(&mut ws, peer.pairing_id).await?;
-        let cipher = noise.into_transport_mode().map_err(|_| Failure::Mismatch)?;
-        let mut link = Channel {
-            ws,
-            id,
-            cipher,
-            direction: PhantomData,
-        };
-        // Relay status alone cannot attest to the other user's confirmation.
-        link.write(READY).await?;
-        if link.receive().await? != READY {
+    let credentials = Credentials {
+        url: url.clone(),
+        device_id: device_id.clone(),
+        token,
+        private_key: B64.encode(&keys.private),
+        public_key: public.clone(),
+        pairing_id: peer.pairing_id.clone(),
+        peer_id: peer.peer_id.clone(),
+        peer_key: peer.public_key.clone(),
+        secret: B64.encode(&secret),
+    };
+    let pair_id = peer.pairing_id.clone();
+    let link = timeout(SETUP, async {
+        let id = splice(&mut ws, pair_id).await?;
+        finish_transport(ws, id, noise).await
+    })
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    Ok((link, credentials))
+}
+
+async fn establish_resume<Out: Serialize, In: DeserializeOwned>(
+    credentials: &Credentials,
+    role: Role,
+) -> Result<Channel<Out, In>> {
+    let url = endpoint(&credentials.url)?;
+    if !valid_id(&credentials.device_id)
+        || !valid_id(&credentials.peer_id)
+        || !valid_id(&credentials.pairing_id)
+        || credentials.token.is_empty()
+    {
+        return Err(Failure::Invitation);
+    }
+    let private = key_bytes(&credentials.private_key).map_err(|_| Failure::Invitation)?;
+    key_bytes(&credentials.public_key).map_err(|_| Failure::Invitation)?;
+    let peer_key = key_bytes(&credentials.peer_key).map_err(|_| Failure::Invitation)?;
+    let secret = psk(&credentials.secret)?;
+    let mut ws = timeout(SETUP, async {
+        let mut ws = Disposable::persistent(connect(&url).await?);
+        let welcome =
+            reconnect_key(&mut ws, role, &credentials.device_id, &credentials.token).await?;
+        if welcome.device_id != credentials.device_id {
             return Err(Failure::Mismatch);
         }
-        Ok(link)
+        Ok(ws)
+    })
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let (host, phone) = match role {
+        Role::Host => (&credentials.device_id, &credentials.peer_id),
+        Role::Mobile => (&credentials.peer_id, &credentials.device_id),
+    };
+    let context = prologue(&url, host, phone, &credentials.pairing_id);
+    let builder = Builder::new(
+        "Noise_KKpsk0_25519_ChaChaPoly_SHA256"
+            .parse()
+            .map_err(|_| Failure::Protocol)?,
+    )
+    .local_private_key(&private)
+    .and_then(|b| b.remote_public_key(&peer_key))
+    .and_then(|b| b.psk(0, &secret))
+    .and_then(|b| b.prologue(context.as_bytes()))
+    .map_err(|_| Failure::Protocol)?;
+    let mut noise = match role {
+        Role::Host => builder.build_responder(),
+        Role::Mobile => builder.build_initiator(),
+    }
+    .map_err(|_| Failure::Protocol)?;
+    timeout(RESUME, async {
+        splice(&mut ws, credentials.pairing_id.clone()).await?;
+        handshake(&mut ws, &credentials.pairing_id, &mut noise).await?;
+        finish_transport(ws, credentials.pairing_id.clone(), noise).await
     })
     .await
     .map_err(|_| Failure::Timeout)?
+}
+
+async fn finish_transport<Out: Serialize, In: DeserializeOwned>(
+    ws: Disposable,
+    pairing_id: String,
+    noise: HandshakeState,
+) -> Result<Channel<Out, In>> {
+    let cipher = noise.into_transport_mode().map_err(|_| Failure::Mismatch)?;
+    let mut link = Channel {
+        ws,
+        id: pairing_id,
+        cipher,
+        direction: PhantomData,
+    };
+    // Relay status alone cannot attest to the other user's confirmation.
+    link.write(READY).await?;
+    if link.receive().await? != READY {
+        return Err(Failure::Mismatch);
+    }
+    link.ws.keep();
+    Ok(link)
 }
 
 async fn handshake(ws: &mut Socket, id: &str, noise: &mut HandshakeState) -> Result<()> {

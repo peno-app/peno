@@ -22,6 +22,7 @@ pub mod composer;
 mod git;
 pub(crate) mod mobile;
 pub use composer::{Attachment, ComposerDraft};
+pub use persist::PersistedMobileLink;
 pub use git::GitCheckout;
 pub use helpers::{permission_summary, tool_input_summary};
 use helpers::truncate_chars;
@@ -536,6 +537,7 @@ pub(crate) struct StoreInner {
     /// One-second wall clock for live elapsed labels.
     pub clock: Signal<Instant>,
     pub data_dir: Option<PathBuf>,
+    pub mobile_link: Signal<Option<PersistedMobileLink>>,
     runtime: HashMap<SessionId, SessionRuntime>,
     next_session_id: SessionId,
     next_workspace_id: WorkspaceId,
@@ -644,6 +646,7 @@ impl Store {
             .sidebar_width
             .map(clamp_sidebar_width)
             .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
+        let mobile_link = persisted.mobile_link.take();
         let owner = Owner::current();
         let clock = signal(Instant::now());
         let store = Store {
@@ -668,6 +671,7 @@ impl Store {
                 sidebar_width: signal(sidebar_width),
                 clock,
                 data_dir: dir,
+                mobile_link: signal(mobile_link),
                 runtime: HashMap::new(),
                 next_session_id: 1,
                 next_workspace_id: 1,
@@ -728,6 +732,7 @@ impl Store {
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
                 clock,
                 data_dir: None,
+                mobile_link: signal(None),
                 runtime: HashMap::new(),
                 next_session_id: 1,
                 next_workspace_id: 1,
@@ -821,6 +826,15 @@ impl Store {
 
     pub fn workspaces_signal(&self) -> Signal<Vec<WorkspaceModel>> {
         self.inner.with(|i| i.workspaces)
+    }
+
+    pub fn saved_mobile_link(&self) -> Option<PersistedMobileLink> {
+        self.inner.with(|i| i.mobile_link.get_untracked())
+    }
+
+    pub fn save_mobile_link(&self, link: Option<PersistedMobileLink>) {
+        self.inner.with(|i| i.mobile_link.set(link));
+        self.save_state();
     }
 
     fn active_workspace_signal(&self) -> Signal<Option<usize>> {

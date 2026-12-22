@@ -1,19 +1,65 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
 use crate::i18n::{link_error, request_error, status_label};
+use nsh_core::storage::Storage;
 use probe::{
     app::{
         Capabilities, Command, Decision, Interaction, MAX_PROMPT_BYTES, Message, Problem, Query,
         Role, Session, Status, Update, View,
     },
-    sessions,
+    sessions::{self, Credentials},
 };
 use tokio::sync::mpsc;
+
+const LINK_KEY: &str = "session_link_v1";
+
+fn load_link() -> Option<Credentials> {
+    Storage::get_item(LINK_KEY).and_then(|text| serde_json::from_str(&text).ok())
+}
+
+fn save_link(credentials: &Credentials) {
+    if let Ok(text) = serde_json::to_string(credentials) {
+        let _ = Storage::set_item(LINK_KEY, text);
+    }
+}
+
+fn forget_link() {
+    Storage::remove_item(LINK_KEY);
+}
+
+fn is_permanent(failure: Failure) -> bool {
+    matches!(
+        failure,
+        Failure::Address
+            | Failure::Invitation
+            | Failure::Mismatch
+            | Failure::Protocol
+            | Failure::Cancelled
+    )
+}
+
+fn next_retry(current: Duration) -> Duration {
+    (current * 2).min(Duration::from_secs(15))
+}
+
+async fn wait_retry(delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
+    tokio::select! {
+        biased;
+        _ = &mut *stop => false,
+        _ = tokio::time::sleep(delay) => true,
+    }
+}
+
+enum ServeEnd {
+    Stopped,
+    Failed(Failure),
+}
 
 #[derive(Clone, PartialEq)]
 enum Phase {
     Offline,
     Connecting,
+    Reconnecting,
     Verify(String),
     Waiting,
     Online,
@@ -40,15 +86,25 @@ pub(super) struct Chat {
     error: Signal<String>,
     draft: Signal<String>,
     drafts: Stored<std::collections::HashMap<u64, String>>,
+    saved: Stored<Option<Credentials>>,
 }
 
 impl Chat {
     pub(super) fn new(address: Signal<String>) -> Self {
+        let saved = load_link();
+        if let Some(credentials) = &saved {
+            address.set(credentials.url.clone());
+        }
+        let phase = if saved.is_some() {
+            Phase::Reconnecting
+        } else {
+            Phase::Offline
+        };
         Self {
             owner: Owner::current(),
             address,
             invitation: signal(String::new()),
-            phase: signal(Phase::Offline),
+            phase: signal(phase),
             cancel: stored(None),
             approval: stored(None),
             commands: stored(None),
@@ -64,7 +120,33 @@ impl Chat {
             error: signal(String::new()),
             draft: signal(String::new()),
             drafts: stored(Default::default()),
+            saved: stored(saved),
         }
+    }
+
+    pub(super) fn start(self) {
+        if self.saved.with(|saved| saved.is_some())
+            && self.cancel.with(|cancel| cancel.is_none())
+        {
+            self.resume();
+        }
+    }
+
+    fn resume(self) {
+        let Some(credentials) = self.saved.with(|saved| saved.as_ref().cloned()) else {
+            self.phase.set(Phase::Offline);
+            return;
+        };
+        let (cancel, rx) = oneshot::channel();
+        self.cancel.replace(Some(cancel));
+        self.phase.set(Phase::Reconnecting);
+        self.error.set(String::new());
+        self.owner.run(|| {
+            spawn(async move {
+                let mut stop = rx;
+                self.drive(None, credentials, &mut stop).await;
+            });
+        });
     }
 
     fn connect(self) {
@@ -82,35 +164,39 @@ impl Chat {
         self.invitation.set(String::new());
         self.error.set(String::new());
         self.phase.set(Phase::Connecting);
-        let (cancel, stop) = oneshot::channel();
+        let (cancel, rx) = oneshot::channel();
         self.cancel.replace(Some(cancel));
         self.owner.run(|| {
             spawn(async move {
-                let result = tokio::select! {
+                let mut stop = rx;
+                let paired = tokio::select! {
                     biased;
-                    _ = stop => Ok(()),
-                    result = self.run(&address, &ticket) => result,
+                    _ = &mut stop => None,
+                    result = sessions::phone_pair(&address, &ticket, |code, tx| {
+                        self.approval.replace(Some(tx));
+                        self.phase.set(Phase::Verify(code));
+                    }) => Some(result),
                 };
-                self.approval.replace(None);
-                self.cancel.replace(None);
-                self.commands.replace(None);
-                self.phase.set(Phase::Offline);
-                self.current.set(None);
-                self.sessions.set(Vec::new());
-                self.messages.set(Vec::new());
-                self.interaction.set(None);
-                self.capabilities.set(Capabilities::default());
-                self.workspace.set(String::new());
-                self.agent.set(None);
-                self.draft.set(String::new());
-                self.drafts.with(|drafts| drafts.clear());
-                self.pending.set(false);
-                self.error.set(
-                    result
-                        .err()
-                        .map(|e| link_error(e).to_owned())
-                        .unwrap_or_default(),
-                );
+                let Some(result) = paired else {
+                    self.finish_stopped(None).await;
+                    return;
+                };
+                match result {
+                    Ok((link, credentials)) => {
+                        self.saved.replace(Some(credentials.clone()));
+                        save_link(&credentials);
+                        self.address.set(credentials.url.clone());
+                        self.approval.replace(None);
+                        self.phase.set(Phase::Online);
+                        self.drive(Some(link), credentials, &mut stop).await;
+                    }
+                    Err(err) => {
+                        self.approval.replace(None);
+                        self.cancel.replace(None);
+                        self.phase.set(Phase::Offline);
+                        self.error.set(link_error(err).to_owned());
+                    }
+                }
             });
         });
     }
@@ -121,30 +207,162 @@ impl Chat {
         }
     }
 
-    async fn run(self, address: &str, ticket: &str) -> Result<(), Failure> {
-        let mut link = sessions::phone(address, ticket, |code, tx| {
-            self.approval.replace(Some(tx));
-            self.phase.set(Phase::Verify(code));
-        })
-        .await?;
+    fn reset_view(self) {
+        self.current.set(None);
+        self.sessions.set(Vec::new());
+        self.messages.set(Vec::new());
+        self.interaction.set(None);
+        self.capabilities.set(Capabilities::default());
+        self.agent.set(None);
+        self.draft.set(String::new());
+        self.drafts.with(|drafts| drafts.clear());
+    }
+
+    async fn finish_stopped(self, credentials: Option<&Credentials>) {
+        self.approval.replace(None);
+        self.cancel.replace(None);
+        self.commands.replace(None);
+        self.saved.replace(None);
+        forget_link();
+        self.reset_view();
+        self.workspace.set(String::new());
+        self.pending.set(false);
+        self.error.set(String::new());
+        self.phase.set(Phase::Offline);
+        if let Some(credentials) = credentials {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                sessions::revoke_phone_credentials(credentials),
+            )
+            .await;
+        }
+    }
+
+    fn expire(self, err: Failure) {
+        self.approval.replace(None);
+        self.cancel.replace(None);
+        self.commands.replace(None);
+        self.saved.replace(None);
+        forget_link();
+        self.reset_view();
+        self.workspace.set(String::new());
+        self.pending.set(false);
+        self.phase.set(Phase::Offline);
+        self.error.set(link_error(err).to_owned());
+    }
+
+    async fn drive(
+        self,
+        initial: Option<sessions::Phone>,
+        credentials: Credentials,
+        stop: &mut oneshot::Receiver<()>,
+    ) {
+        let mut pending = initial;
+        let mut retry = Duration::from_millis(500);
+        loop {
+            let mut link = match pending.take() {
+                Some(link) => link,
+                None => {
+                    let attempt = tokio::select! {
+                        biased;
+                        _ = &mut *stop => {
+                            self.finish_stopped(Some(&credentials)).await;
+                            return;
+                        }
+                        attempt = sessions::phone_resume(&credentials) => attempt,
+                    };
+                    match attempt {
+                        Ok(link) => link,
+                        Err(err) if is_permanent(err) => {
+                            self.expire(err);
+                            return;
+                        }
+                        Err(_) => {
+                            self.phase.set(Phase::Reconnecting);
+                            if !wait_retry(retry, stop).await {
+                                self.finish_stopped(Some(&credentials)).await;
+                                return;
+                            }
+                            retry = next_retry(retry);
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.phase.set(Phase::Online);
+            retry = Duration::from_millis(500);
+            match self.serve_link(&mut link, stop).await {
+                ServeEnd::Stopped => {
+                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
+                    self.finish_stopped(None).await;
+                    return;
+                }
+                ServeEnd::Failed(err) if is_permanent(err) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
+                    self.expire(err);
+                    return;
+                }
+                ServeEnd::Failed(_) => {
+                    self.phase.set(Phase::Reconnecting);
+                    self.commands.replace(None);
+                    self.pending.set(false);
+                    drop(link);
+                    if !wait_retry(retry, stop).await {
+                        self.finish_stopped(Some(&credentials)).await;
+                        return;
+                    }
+                    retry = next_retry(retry);
+                }
+            }
+        }
+    }
+
+    async fn serve_link(
+        self,
+        link: &mut sessions::Phone,
+        stop: &mut oneshot::Receiver<()>,
+    ) -> ServeEnd {
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
+        self.pending.set(false);
         let mut id = 0;
         let mut pending = None;
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         loop {
             tokio::select! {
+                biased;
+                _ = &mut *stop => {
+                    self.commands.replace(None);
+                    self.pending.set(false);
+                    return ServeEnd::Stopped;
+                }
                 Some(command) = rx.recv(), if pending.is_none() => {
                     id += 1;
                     let sent = matches!(command, Command::Send { .. });
-                    link.send(&Query { id, command }).await?;
+                    if let Err(err) = link.send(&Query { id, command }).await {
+                        self.commands.replace(None);
+                        self.pending.set(false);
+                        return ServeEnd::Failed(err);
+                    }
                     pending = Some(sent);
                     deadline = tokio::time::Instant::now() + Duration::from_secs(20);
                 }
                 result = link.recv() => {
-                    let Update { reply, view } = result?;
+                    let update = match result {
+                        Ok(update) => update,
+                        Err(err) => {
+                            self.commands.replace(None);
+                            self.pending.set(false);
+                            return ServeEnd::Failed(err);
+                        }
+                    };
+                    let Update { reply, view } = update;
                     if reply != 0 {
-                        if reply != id || pending.is_none() { return Err(Failure::Protocol); }
+                        if reply != id || pending.is_none() {
+                            self.commands.replace(None);
+                            self.pending.set(false);
+                            return ServeEnd::Failed(Failure::Protocol);
+                        }
                         if pending.take() == Some(true) && !matches!(view, View::Error { .. }) {
                             self.draft.set(String::new());
                         }
@@ -152,7 +370,11 @@ impl Chat {
                     }
                     self.apply(view);
                 }
-                _ = tokio::time::sleep_until(deadline), if pending.is_some() || self.phase.get_untracked() != Phase::Online => return Err(Failure::Timeout),
+                _ = tokio::time::sleep_until(deadline), if pending.is_some() || self.phase.get_untracked() != Phase::Online => {
+                    self.commands.replace(None);
+                    self.pending.set(false);
+                    return ServeEnd::Failed(Failure::Timeout);
+                }
             }
         }
     }
@@ -427,11 +649,12 @@ impl Chat {
 
     fn pairing(self, diagnostics: Signal<bool>) -> impl IntoElement {
         let idle = move || self.phase.get() == Phase::Offline;
+        let resuming = move || self.saved.with(|saved| saved.is_some());
         scroll().flex_1().w_full().keyboard_taps(KeyboardTaps::Handled).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
             .child(view().w_full().px(px(22.)).pt(px(28.)).gap(px(18.))
                 .child(text("NATIVE AGENT  /  NSH").font_family("monospace").text_size(px(12.)).text_color(BLUE))
                 .child(text(move || tr("Connect desktop", "连接桌面")).text_size(px(31.)).font_weight(FontWeight::BOLD).text_color(INK))
-                .child(when(idle, move || {
+                .child(when(move || idle() && !resuming(), move || {
                     view().gap(px(14.))
                         .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create and copy a session invitation.", "在电脑上打开项目，前往「设置 → 手机联测」，生成并复制会话邀请。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
                         .child(view().rounded(px(16.)).bg(PANEL).px(px(16.)).py(px(14.)).gap(px(7.))
@@ -465,7 +688,19 @@ impl Chat {
                         .child(self.error_view())
                         .child(link("show-diagnostics", || tr("Test connection only", "仅测试连接"), move || { self.invitation.set(String::new()); diagnostics.set(true); }))
                 }))
-                .child(when(move || !idle(), move || {
+                .child(when(move || !idle() && resuming(), move || {
+                    view().gap(px(14.))
+                        .child(text(move || match self.phase.get() {
+                            Phase::Reconnecting => tr("Reconnecting to your desktop…", "正在重新连接桌面端…"),
+                            _ => tr("Connecting…", "正在连接…"),
+                        }).text_size(px(16.)).text_color(MUTED))
+                        .child(label(|| tr(
+                            "This pairing stays on this phone and reconnects automatically.",
+                            "此配对保存在手机上，网络恢复后会自动重连。",
+                        )))
+                        .child(link("chat-forget", || tr("Forget this desktop", "忘记此桌面端"), move || self.disconnect()))
+                }))
+                .child(when(move || !idle() && !resuming(), move || {
                     view().gap(px(14.))
                         .child(text(move || match self.phase.get() {
                             Phase::Verify(_) => tr("Compare this code with your desktop. Confirm on both devices only if they match.", "请与桌面核对验证码，仅在一致时于两端确认。"),

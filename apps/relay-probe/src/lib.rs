@@ -121,40 +121,91 @@ async fn read(socket: &mut Socket) -> Result<Response> {
                 ..
             } => Err(Failure::RateLimited),
             Response::Error {
-                error: ErrorCode::InvalidCode,
+                error: ErrorCode::InvalidCode
+                | ErrorCode::Unauthorized
+                | ErrorCode::Forbidden
+                | ErrorCode::InvalidPairing,
                 ..
             } => Err(Failure::Invitation),
+            Response::Error {
+                error: ErrorCode::PeerOffline,
+                ..
+            } => Err(Failure::Transport),
             Response::Error { .. } => Err(Failure::Rejected),
             other => Ok(other),
         };
     }
 }
 
-async fn register(socket: &mut Socket, role: Role) -> Result<String> {
-    let key = sample(MARKER)?;
-    register_key(socket, role, &key, "NSH relay probe").await?;
-    Ok(key)
+pub(crate) struct Welcome {
+    pub device_id: String,
+    pub token: Option<String>,
+    #[allow(dead_code)]
+    pub push: bool,
 }
 
-async fn register_key(socket: &mut Socket, role: Role, key: &str, name: &str) -> Result<String> {
-    send(
-        socket,
-        Request::Hello(Hello::Register {
-            role,
-            public_key: key.into(),
-            name: Some(name.into()),
-        }),
-    )
-    .await?;
+async fn hello(socket: &mut Socket, frame: Hello, role: Role) -> Result<Welcome> {
+    send(socket, Request::Hello(frame)).await?;
     match read(socket).await? {
         Response::Welcome {
             device_id,
             role: actual,
-            token: Some(token),
-            ..
-        } if role == actual && !device_id.is_empty() && !token.is_empty() => Ok(device_id),
+            push,
+            token,
+        } if role == actual && !device_id.is_empty() => Ok(Welcome {
+            device_id,
+            token,
+            push,
+        }),
         _ => Err(Failure::Protocol),
     }
+}
+
+async fn register_key(socket: &mut Socket, role: Role, key: &str, name: &str) -> Result<Welcome> {
+    let welcome = hello(
+        socket,
+        Hello::Register {
+            role,
+            public_key: key.into(),
+            name: Some(name.into()),
+        },
+        role,
+    )
+    .await?;
+    if !welcome.token.as_deref().is_some_and(|token| !token.is_empty()) {
+        return Err(Failure::Protocol);
+    }
+    Ok(welcome)
+}
+
+async fn reconnect_key(
+    socket: &mut Socket,
+    role: Role,
+    device_id: &str,
+    token: &str,
+) -> Result<Welcome> {
+    if device_id.is_empty() || token.is_empty() {
+        return Err(Failure::Invitation);
+    }
+    let welcome = hello(
+        socket,
+        Hello::Reconnect {
+            device_id: device_id.into(),
+            token: token.into(),
+        },
+        role,
+    )
+    .await?;
+    if welcome.device_id != device_id || welcome.token.is_some() {
+        return Err(Failure::Protocol);
+    }
+    Ok(welcome)
+}
+
+async fn register(socket: &mut Socket, role: Role) -> Result<String> {
+    let key = sample(MARKER)?;
+    register_key(socket, role, &key, "NSH relay probe").await?;
+    Ok(key)
 }
 
 // Only accept invitations copied from a diagnostic, never a bare production pairing code.

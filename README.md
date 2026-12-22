@@ -38,11 +38,13 @@ that is the default in both apps.
 1. Open or select a project on the desktop. In **Settings → Mobile test**, check the workspace,
    click **Create invitation**, then **Copy session invitation**. Keep the invitation private.
 2. In **Connect desktop** on the phone, paste the invitation and tap **Connect** within five minutes.
-   Check that the codes on both screens match before confirming on both devices.
+   Check that the codes on both screens match before confirming on both devices. The pairing is
+   saved on both sides; network drops reconnect automatically without a new invitation.
 3. Open a session, or tap **New session** and send a prompt. The phone shows recent text and
-   live replies. Only available Ask-enabled agents can receive prompts; approve tools on the Mac.
-   Full access and agents without an approval gate are read-only. Settings can close, but the
-   desktop must stay running. Disconnect from either side; reconnect with a fresh invitation.
+   live replies. Only available Ask-enabled agents can receive prompts; approvals can be
+   resolved on the phone or the Mac. Full access and agents without an approval gate are
+   read-only. Settings can close, but the desktop must stay running. **Disconnect** removes the
+   pairing on both sides; reconnect with a fresh invitation.
 
 Keep the terminal open; press `Ctrl+C` to stop the
 processes started by the script. An already healthy relay on port 8080 is reused and left running when the script exits. Logs are written under `.nsh/mobile-test/`.

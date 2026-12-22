@@ -1,14 +1,34 @@
 use relay_probe::{
     DEFAULT_URL, Failure,
     app::{Capabilities, Command, Query, Update, View},
-    sessions,
+    sessions::{self, Credentials, Host, Phone},
 };
 use tokio::sync::oneshot;
+
+#[test]
+fn credentials_round_trip_as_json() {
+    let credentials = Credentials {
+        url: "wss://relay.example.com/v1/ws".into(),
+        device_id: "host_01".into(),
+        token: "token".into(),
+        private_key: "private".into(),
+        public_key: "public".into(),
+        pairing_id: "pair_01".into(),
+        peer_id: "mobile_01".into(),
+        peer_key: "peer".into(),
+        secret: "secret".into(),
+    };
+    let json = serde_json::to_string(&credentials).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Credentials>(&json).unwrap(),
+        credentials
+    );
+}
 
 #[tokio::test]
 async fn diagnostic_invitation_cannot_open_sessions() {
     assert!(matches!(
-        sessions::phone(DEFAULT_URL, "test1:probe:code", |_, _| panic!()).await,
+        sessions::phone_pair(DEFAULT_URL, "test1:probe:code", |_, _| panic!()).await,
         Err(Failure::Invitation)
     ));
 }
@@ -17,10 +37,10 @@ async fn diagnostic_invitation_cannot_open_sessions() {
 #[ignore = "requires relayd on 127.0.0.1:8080"]
 async fn declining_confirmation_does_not_open_a_channel() {
     let (issue, ticket) = oneshot::channel();
-    let host = sessions::host(DEFAULT_URL, |s| issue.send(s).unwrap(), |_, tx| drop(tx));
+    let host = sessions::host_pair(DEFAULT_URL, |s| issue.send(s).unwrap(), |_, tx| drop(tx));
     let phone = async {
         let invitation = ticket.await.unwrap();
-        sessions::phone(DEFAULT_URL, &invitation, |_, tx| {
+        sessions::phone_pair(DEFAULT_URL, &invitation, |_, tx| {
             let _ = tx.send(());
         })
         .await
@@ -34,20 +54,18 @@ async fn declining_confirmation_does_not_open_a_channel() {
     assert!(mobile.is_err());
 }
 
-#[tokio::test]
-#[ignore = "requires relayd on 127.0.0.1:8080"]
-async fn session_link_requires_both_confirmations_and_exchanges_frames() {
+async fn pair_once() -> (Host, Credentials, Phone, Credentials) {
     let (issue, ticket) = oneshot::channel();
     let (host_code, host_confirm) = oneshot::channel();
     let (phone_code, phone_confirm) = oneshot::channel();
-    let host = sessions::host(
+    let host = sessions::host_pair(
         DEFAULT_URL,
         |s| issue.send(s).unwrap(),
         |code, tx| host_code.send((code, tx)).unwrap(),
     );
     let phone = async {
         let invitation = ticket.await.unwrap();
-        sessions::phone(DEFAULT_URL, &invitation, |code, tx| {
+        sessions::phone_pair(DEFAULT_URL, &invitation, |code, tx| {
             phone_code.send((code, tx)).unwrap()
         })
         .await
@@ -59,26 +77,31 @@ async fn session_link_requires_both_confirmations_and_exchanges_frames() {
         phone.send(()).unwrap();
         host.send(()).unwrap();
     };
-    let (mut desktop, mut mobile, _) =
+    let ((desktop, host_credentials), (mobile, phone_credentials), _) =
         tokio::time::timeout(std::time::Duration::from_secs(8), async {
             tokio::try_join!(host, phone, async {
                 approve.await;
-                Ok(())
+                Ok::<(), Failure>(())
             })
         })
         .await
         .unwrap()
         .unwrap();
-    let query = Query {
+    (desktop, host_credentials, mobile, phone_credentials)
+}
+
+fn sample_query() -> Query {
+    Query {
         id: 1,
         command: Command::Send {
             session: 3,
             text: "sample".into(),
         },
-    };
-    mobile.send(&query).await.unwrap();
-    assert_eq!(desktop.recv().await.unwrap(), query);
-    let update = Update {
+    }
+}
+
+fn sample_update() -> Update {
+    Update {
         reply: 1,
         view: View::Sessions {
             workspace: "demo".into(),
@@ -91,7 +114,43 @@ async fn session_link_requires_both_confirmations_and_exchanges_frames() {
                 allow_always: true,
             },
         },
-    };
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires relayd on 127.0.0.1:8080"]
+async fn session_link_requires_both_confirmations_and_exchanges_frames() {
+    let (mut desktop, _, mut mobile, _) = pair_once().await;
+    let query = sample_query();
+    mobile.send(&query).await.unwrap();
+    assert_eq!(desktop.recv().await.unwrap(), query);
+    let update = sample_update();
+    desktop.send(&update).await.unwrap();
+    assert_eq!(mobile.recv().await.unwrap(), update);
+}
+
+#[tokio::test]
+#[ignore = "requires relayd on 127.0.0.1:8080"]
+async fn persisted_credentials_resume_without_an_invitation() {
+    let (mut desktop, host_credentials, mut mobile, phone_credentials) = pair_once().await;
+    mobile.send(&sample_query()).await.unwrap();
+    desktop.recv().await.unwrap();
+    drop(desktop);
+    drop(mobile);
+    let (mut desktop, mut mobile) =
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            tokio::try_join!(
+                sessions::host_resume(&host_credentials),
+                sessions::phone_resume(&phone_credentials)
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let query = sample_query();
+    mobile.send(&query).await.unwrap();
+    assert_eq!(desktop.recv().await.unwrap(), query);
+    let update = sample_update();
     desktop.send(&update).await.unwrap();
     assert_eq!(mobile.recv().await.unwrap(), update);
 }

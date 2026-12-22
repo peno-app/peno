@@ -345,6 +345,7 @@ pub fn App() -> impl IntoElement {
     };
     let diagnostics = signal(false);
     let chat = chat::Chat::new(model.address);
+    chat.start();
     // The opt-in integration test launches the simulator app with a one-use invitation.
     // Never accept a relay URL or a command from the environment.
     #[cfg(all(target_os = "ios", target_env = "sim"))]

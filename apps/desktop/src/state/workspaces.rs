@@ -194,6 +194,14 @@ impl Store {
             .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))
     }
 
+    pub fn workspace_by_path(&self, path: &str) -> Option<WorkspaceModel> {
+        self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .copied()
+                .find(|workspace| workspace.path.with_untracked(|p| p.as_ref() == path))
+        })
+    }
+
     /// Reactive id of the workspace whose settings window is open.
     pub fn workspace_settings_signal(&self) -> Signal<Option<WorkspaceId>> {
         self.inner.with(|i| i.workspace_settings)

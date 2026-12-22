@@ -20,7 +20,8 @@ use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
     menu::install(store);
-    let share = settings::Share::new();
+    let share = settings::Share::new(store);
+    share.auto_resume(store);
     current_window().on_focus_change(move |focused| store.on_window_focus(focused));
 
     view()

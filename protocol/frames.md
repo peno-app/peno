@@ -24,10 +24,11 @@ within 10 s, must be one of:
 - Reconnect: `hello` with `device_id` and secret `token` only. Never put tokens in URLs or logs.
 
 `welcome` returns `device_id`, `role`, `push` (boolean capability), and **only on registration**
-a random bearer `token`. Save it in secure storage. The token authenticates the connection to
-this relay, not the peer's identity to the other endpoint. A new authenticated connection
-replaces the previous one for that device. Respond to WebSocket ping with pong; the default
-interval is 30 s with a 10 s timeout. See [wire examples](fixtures/relay-v1.jsonl).
+a random bearer `token`. Save it in app-private storage; never log it. The token authenticates
+the connection to this relay, not the peer's identity to the other endpoint. A new
+authenticated connection replaces the previous one for that device. Respond to WebSocket ping
+with pong; the default interval is 30 s with a 10 s timeout. See
+[wire examples](fixtures/relay-v1.jsonl).
 
 ## Envelope and control frames
 
@@ -47,6 +48,8 @@ from authenticated membership; clients never supply a destination device id for 
    yet. Check the QR pin, authenticate the peer and compare the SAS on **both** endpoints before
    each sends `pair_confirm` with `pairing_id`. Both get updated `pair_status`. Only both
    confirmations activate the route. The relay cannot verify SAS; never trust status alone.
+   `pair_handshake` remains valid on an active pairing so a resumed link can run a fresh
+   endpoint handshake after splicing; it still forwards only to the connected peer.
 4. Each endpoint sends `splice` with an active `pairing_id` after every connect. `splice_status`
    with `pairing_id`, `online` reports whether both sides are bound. Both are notified when the
    other joins/leaves. One connection can bind multiple independent pairings.
@@ -77,9 +80,11 @@ slow consumer or restart) reconnect with backoff, authenticate, list and re-spli
 
 The running desktop is the temporary host. Use **only** a dedicated session invitation
 `chat1:<host-id>:<host-public-key>:<relay-code>:<secret>` delivered privately, never logged.
-Both endpoints generate fresh X25519 key pairs per connection. The final field is 32 random
-bytes (unpadded base64url), never sent to the relay. The phone checks the host ID and public
-key against the invitation. Both bind their peer's advertised key as the Noise remote static.
+The invitation is one-use. Both endpoints register a device identity with the relay and
+generate an X25519 static key pair for the pairing; the final field is 32 random bytes
+(unpadded base64url), never sent to the relay. The phone checks the host ID and public key
+against the invitation. Both bind their peer's advertised key as the Noise remote static and
+use the invitation secret as the PSK.
 
 Before `pair_confirm`, exchange `Noise_KKpsk0_25519_ChaChaPoly_SHA256` via `pair_handshake`
 (phone initiates, no handshake payload; PSK is the invitation secret). Prologue: the UTF-8
@@ -90,8 +95,18 @@ confirm before their endpoint sends `pair_confirm`. After splicing, both first s
 the encrypted literal `sessions-v1:confirmed` before exchanging any app data. Relay status is
 not proof of user confirmation. Noise transport uses ordered implicit counters, one message
 per reliable `data` frame; reject unexpected routes, authentication failures and malformed data.
-Never resume or replay on a different connection. Disconnect drops the keys and best-effort
-revokes the disposable registration. Production device enrollment remains separate.
+
+After a successful first link, each endpoint saves its credentials (relay URL, device id and
+token, Noise static key pair, pairing id, peer id and key, invitation secret) in app-private
+storage. On reconnect both authenticate to the relay with `hello` reconnect, verify the saved
+pairing with `splice`, and run a fresh Noise handshake over `pair_handshake` on the active
+pairing using the pinned static keys and saved PSK; no new invitation or SAS prompt is needed.
+Each connection still uses fresh Noise ephemerals and transport keys: never resume or replay
+transport state on a different connection. Link drops do not revoke the device; clients retry
+with backoff. An `unpaired` response, `unauthorized` or `invalid_pairing` clears saved
+credentials and requires a new invitation. Explicit disconnect/forget sends `device_revoke`
+(or `unpair`) and clears local credentials; disposing an unpaired first-time identity is
+best-effort revoked as before.
 
 Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 [golden frames](fixtures/sessions-v1.jsonl) and [Rust types](rust/src/app.rs).

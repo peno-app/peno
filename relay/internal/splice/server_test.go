@@ -147,6 +147,10 @@ func TestPairForwardReconnectAndUnpair(t *testing.T) {
 	h, m, other := s.register("host"), s.register("mobile"), s.register("mobile")
 	id := pair(t, h, m)
 	bind(t, h, m, id)
+	h.send("pair_handshake", "pairing_id", id, "payload", "eA")
+	if m.recv("pair_handshake")["payload"] != "eA" {
+		t.Fatal("active handshake changed")
+	}
 	for _, verb := range []string{"splice", "unpair", "pair_confirm"} {
 		other.send(verb, "pairing_id", id)
 		other.expectError("invalid_pairing")

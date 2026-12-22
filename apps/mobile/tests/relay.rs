@@ -73,6 +73,33 @@ fn desktop_mode_requires_an_invitation_and_never_falls_back_to_self_test() {
 }
 
 #[test]
+fn saved_pairing_restores_reconnect_and_forget_clears_it() {
+    let credentials = serde_json::json!({
+        "url": "ws://127.0.0.1:1/v1/ws",
+        "device_id": "mobile_01",
+        "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "pair_01",
+        "peer_id": "host_01",
+        "peer_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    });
+    let storage = nsh_testing::MemoryStorage::new([(
+        "session_link_v1".to_owned(),
+        credentials.to_string(),
+    )]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.storage = Some(storage.clone());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("Reconnecting to your desktop…").unwrap();
+    app.wait_for("id:chat-forget").unwrap();
+    app.press("id:chat-forget").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    assert!(!storage.entries().contains_key("session_link_v1"));
+}
+
+#[test]
 #[ignore = "requires a local relayd on 127.0.0.1:8080"]
 fn real_relay_round_trip() {
     let mut app = screen("ws://127.0.0.1:8080/v1/ws");
