@@ -154,7 +154,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
         text: "Renamed from phone".into(),
         button: "Rename".into(),
     });
-    phone.press("id:chat-manage").unwrap();
+    phone.press("id:chat-more").unwrap();
     phone.wait_for("id:chat-rename").unwrap();
     phone.press("id:chat-rename").unwrap();
     phone.wait_for("Renamed from phone").unwrap();

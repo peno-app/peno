@@ -6,8 +6,11 @@ use crate::i18n::{
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
-    AlertDialogInput, SelectEntry, SelectItem, SheetEvent, alert_dialog, select, sheet,
+    AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog, menu,
+    menu_item, menu_separator, select, sheet,
 };
+use nsh_core::element::desktop::MenuItem;
+use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
@@ -171,6 +174,7 @@ pub(super) struct Chat {
     new_agent: Signal<Option<String>>,
     sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
+    follow_animated: Signal<bool>,
     saved: Stored<Option<Credentials>>,
     push_token: Signal<String>,
     push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
@@ -220,6 +224,7 @@ impl Chat {
             new_agent: signal(None),
             sheet_open: signal(false),
             composer_height: signal(px(44.)),
+            follow_animated: signal(false),
             saved: stored(saved),
             push_token: signal(load_push_token()),
             push_tx: stored(None),
@@ -477,6 +482,7 @@ impl Chat {
         self.controls.set(empty_controls());
         self.sheet_open.set(false);
         self.composer_height.set(px(44.));
+        self.follow_animated.set(false);
         self.agent.set(None);
         self.draft.set(String::new());
         self.drafts.with(|drafts| {
@@ -783,6 +789,7 @@ impl Chat {
                     self.truncated.set(truncated);
                     self.sheet_open.set(false);
                     self.composer_height.set(px(44.));
+                    self.follow_animated.set(false);
                     self.set_conversation_route(Some(session.id));
                 } else {
                     let old_first = self.messages.with_untracked(|rows| rows.first().map(message_id));
@@ -1242,6 +1249,45 @@ impl Chat {
                                 }),
                         ),
                 )
+                .header_right_items(move || {
+                    if !self.capabilities.with(|c| c.manage) {
+                        return Vec::new();
+                    }
+                    let pinned = self.current.get().is_some_and(|s| s.pinned);
+                    let busy = self.pending.get();
+                    vec![
+                        HeaderItem::symbol("ellipsis")
+                            .key("chat-more")
+                            .label(tr("More", "更多"))
+                            .menu([
+                                MenuItem::new(tr("Rename", "重命名"))
+                                    .symbol("pencil")
+                                    .disabled(busy)
+                                    .on_select(move || self.rename()),
+                                MenuItem::new(if pinned {
+                                    tr("Unpin", "取消置顶")
+                                } else {
+                                    tr("Pin", "置顶")
+                                })
+                                .symbol(if pinned { "pin.slash" } else { "pin" })
+                                .disabled(busy)
+                                .on_select(move || self.pin_session()),
+                                MenuItem::new(tr("Archive", "归档"))
+                                    .symbol("archivebox")
+                                    .disabled(busy)
+                                    .on_select(move || self.archive_session()),
+                                MenuItem::new(tr("Delete", "删除"))
+                                    .symbol("trash")
+                                    .destructive(true)
+                                    .disabled(busy)
+                                    .on_select(move || self.delete_session()),
+                            ]),
+                    ]
+                })
+                .header_right(when(
+                    move || self.capabilities.with(|c| c.manage),
+                    move || self.more_menu(),
+                ))
                 .on_dismiss(move || self.leave_conversation()),
         )
         .child(
@@ -1266,72 +1312,252 @@ impl Chat {
     fn pairing(self, routes: Signal<Vec<Route>>) -> impl IntoElement {
         let idle = move || self.phase.get() == Phase::Offline;
         let resuming = move || self.saved.with(|saved| saved.is_some());
-        scroll().flex_1().w_full().keyboard_taps(KeyboardTaps::Handled).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-            .child(view().w_full().px(px(22.)).pt(px(16.)).gap(px(18.))
-                .child(text("NATIVE AGENT  /  NSH").font_family("monospace").text_size(px(12.)).text_color(BLUE))
-                .child(when(move || idle() && !resuming(), move || {
-                    view().gap(px(14.))
-                        .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create a session invitation, then scan its QR code with your camera (or copy the invitation).", "在电脑上打开项目，前往「设置 → 手机联测」，生成会话邀请后用相机扫描二维码（或复制邀请）。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
-                        .child(view().rounded(px(16.)).bg(PANEL).px(px(16.)).py(px(14.)).gap(px(7.))
-                            .child(label(|| tr("Relay address", "中继地址")))
-                            .child(input().test_id("chat-relay").label(move || tr("Relay address", "中继地址"))
-                                .value(move || self.address.get()).on_change(move |s: &str| self.address.set(s.into()))
-                                .keyboard_type(KeyboardType::Url).auto_capitalize(AutoCapitalize::None).auto_correct(false)
-                                .h(px(44.)).text_size(px(14.)).font_family("monospace").text_color(INK).border_b_1().border_color(MUTED.opacity(0.2)))
-                            .child(view().flex_row().items_center().justify_between()
-                                .child(label(|| tr("Session invitation", "会话邀请")))
-                                .child(link("chat-paste", || tr("Paste", "粘贴"), move || {
-                                    let answer = clipboard_text();
-                                    self.owner.run(|| { spawn(async move {
-                                        let pasted = answer.await;
-                                        if !idle() { return; }
-                                        if sessions::is_session_invitation(&pasted) {
-                                            self.invitation.set(pasted.trim().to_owned());
-                                            self.error.set(String::new());
-                                        } else {
-                                            self.invitation.set(String::new());
-                                            self.error.set(crate::i18n::invitation_error(&pasted).into());
-                                        }
-                                    }); });
-                                })))
-                            .child(input().test_id("chat-invite").label(move || tr("Session invitation", "会话邀请"))
-                                .placeholder(move || tr("Paste chat1:… from your desktop", "粘贴以 chat1: 开头的邀请"))
-                                .masked(true).auto_correct(false).auto_capitalize(AutoCapitalize::None).max_length(256)
-                                .value(move || self.invitation.get()).on_change(move |s: &str| { self.invitation.set(s.into()); self.error.set(String::new()); })
-                                .on_submit(move |_: &str| self.connect()).h(px(44.)).text_color(INK).text_size(px(16.))))
-                        .child(action("chat-connect", || tr("Connect", "连接"), move || self.connect()))
-                        .child(self.error_view())
-                        .child(link("show-diagnostics", || tr("Test connection only", "仅测试连接"), move || { self.invitation.set(String::new()); open_diagnostics(routes); }))
-                }))
-                .child(when(move || !idle() && resuming(), move || {
-                    view().gap(px(14.))
-                        .child(text(move || match self.phase.get() {
-                            Phase::Reconnecting => tr("Reconnecting to your desktop…", "正在重新连接桌面端…"),
-                            _ => tr("Connecting…", "正在连接…"),
-                        }).text_size(px(16.)).text_color(MUTED))
-                        .child(label(|| tr(
-                            "This pairing stays on this phone and reconnects automatically.",
-                            "此配对保存在手机上，网络恢复后会自动重连。",
-                        )))
-                        .child(link("chat-forget", || tr("Forget this desktop", "忘记此桌面端"), move || self.disconnect()))
-                }))
-                .child(when(move || !idle() && !resuming(), move || {
-                    view().gap(px(14.))
-                        .child(text(move || match self.phase.get() {
-                            Phase::Verify(_) => tr("Compare this code with your desktop. Confirm on both devices only if they match.", "请与桌面核对验证码，仅在一致时于两端确认。"),
-                            Phase::Waiting => tr("Waiting for desktop confirmation…", "等待桌面端确认…"),
-                            _ => tr("Connecting…", "正在连接…"),
-                        }).text_size(px(16.)).text_color(MUTED))
-                        .child(when(move || matches!(self.phase.get(), Phase::Verify(_)), move || {
-                            view().gap(px(20.))
-                                .child(text(move || match self.phase.get() { Phase::Verify(code) => code, _ => String::new() })
-                                    .test_id("chat-code").font_family("monospace").font_weight(FontWeight::BOLD).text_size(px(36.)).text_color(INK).text_center().py(px(20.)))
-                                .child(action("chat-confirm", || tr("Codes match", "验证码一致，确认连接"), move || {
-                                    if let Some(tx) = self.approval.replace(None) { self.phase.set(Phase::Waiting); let _ = tx.send(()); }
-                                }))
-                        }))
-                        .child(link("chat-cancel", || tr("Cancel", "取消"), move || self.disconnect()))
-                }))
+        scroll()
+            .flex_1()
+            .w_full()
+            .keyboard_taps(KeyboardTaps::Handled)
+            .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+            .child(
+                view()
+                    .w_full()
+                    .px(px(20.))
+                    .pt(px(14.))
+                    .pb(px(20.))
+                    .gap(px(16.))
+                    .child(
+                        text("NATIVE AGENT  /  NSH")
+                            .font_family("monospace")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .letter_spacing(px(1.1))
+                            .text_size(px(11.))
+                            .text_color(BLUE),
+                    )
+                    .child(when(move || idle() && !resuming(), move || {
+                        view().gap(px(14.))
+                            .child(
+                                text(move || tr(
+                                    "Open a project on your computer. In Settings → Mobile test, create a session invitation, then scan its QR code with your camera (or copy the invitation).",
+                                    "在电脑上打开项目，前往「设置 → 手机联测」，生成会话邀请后用相机扫描二维码（或复制邀请）。",
+                                ))
+                                .text_size(px(15.))
+                                .line_height(px(22.))
+                                .text_color(MUTED),
+                            )
+                            .child(
+                                view()
+                                    .w_full()
+                                    .rounded(px(22.))
+                                    .bg(PANEL)
+                                    .border_1()
+                                    .border_color(MUTED.opacity(0.14))
+                                    .p(px(16.))
+                                    .gap(px(12.))
+                                    .child(
+                                        view()
+                                            .gap(px(6.))
+                                            .child(label(|| tr("Relay address", "中继地址")))
+                                            .child(
+                                                input()
+                                                    .test_id("chat-relay")
+                                                    .label(move || tr("Relay address", "中继地址"))
+                                                    .value(move || self.address.get())
+                                                    .on_change(move |s: &str| self.address.set(s.into()))
+                                                    .keyboard_type(KeyboardType::Url)
+                                                    .auto_capitalize(AutoCapitalize::None)
+                                                    .auto_correct(false)
+                                                    .h(px(48.))
+                                                    .px(px(12.))
+                                                    .rounded(px(14.))
+                                                    .bg(PAPER)
+                                                    .border_1()
+                                                    .border_color(MUTED.opacity(0.16))
+                                                    .focus(|s| s.border_color(BLUE))
+                                                    .text_size(px(14.))
+                                                    .font_family("monospace")
+                                                    .text_color(INK),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .gap(px(6.))
+                                            .child(label(|| tr("Session invitation", "会话邀请")))
+                                            .child(
+                                                view()
+                                                    .w_full()
+                                                    .h(px(48.))
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(4.))
+                                                    .pl(px(12.))
+                                                    .pr(px(2.))
+                                                    .rounded(px(14.))
+                                                    .bg(PAPER)
+                                                    .border_1()
+                                                    .border_color(MUTED.opacity(0.16))
+                                                    .child(
+                                                        input()
+                                                            .test_id("chat-invite")
+                                                            .label(move || tr("Session invitation", "会话邀请"))
+                                                            .placeholder(move || tr("Paste chat1:… from your desktop", "粘贴以 chat1: 开头的邀请"))
+                                                            .masked(true)
+                                                            .auto_correct(false)
+                                                            .auto_capitalize(AutoCapitalize::None)
+                                                            .max_length(256)
+                                                            .value(move || self.invitation.get())
+                                                            .on_change(move |s: &str| {
+                                                                self.invitation.set(s.into());
+                                                                self.error.set(String::new());
+                                                            })
+                                                            .on_submit(move |_: &str| self.connect())
+                                                            .flex_1()
+                                                            .min_w(px(0.))
+                                                            .h(px(44.))
+                                                            .text_color(INK)
+                                                            .text_size(px(15.)),
+                                                    )
+                                                    .child(
+                                                        button()
+                                                            .test_id("chat-paste")
+                                                            .h(px(44.))
+                                                            .px(px(10.))
+                                                            .rounded(px(11.))
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .bg(BLUE.opacity(0.10))
+                                                            .active(|s| s.opacity(0.65))
+                                                            .on_press(move || {
+                                                                let answer = clipboard_text();
+                                                                self.owner.run(|| { spawn(async move {
+                                                                    let pasted = answer.await;
+                                                                    if !idle() { return; }
+                                                                    if sessions::is_session_invitation(&pasted) {
+                                                                        self.invitation.set(pasted.trim().to_owned());
+                                                                        self.error.set(String::new());
+                                                                    } else {
+                                                                        self.invitation.set(String::new());
+                                                                        self.error.set(crate::i18n::invitation_error(&pasted).into());
+                                                                    }
+                                                                }); });
+                                                            })
+                                                            .child(
+                                                                text(|| tr("Paste", "粘贴"))
+                                                                    .text_size(px(13.))
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(BLUE),
+                                                            ),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            .child(action("chat-connect", || tr("Connect", "连接"), move || self.connect()))
+                            .child(self.error_view())
+                            .child(
+                                view().w_full().items_center().child(link(
+                                    "show-diagnostics",
+                                    || tr("Test connection only", "仅测试连接"),
+                                    move || {
+                                        self.invitation.set(String::new());
+                                        open_diagnostics(routes);
+                                    },
+                                )),
+                            )
+                    }))
+                    .child(when(move || !idle() && resuming(), move || {
+                        view()
+                            .w_full()
+                            .rounded(px(22.))
+                            .bg(PANEL)
+                            .border_1()
+                            .border_color(MUTED.opacity(0.14))
+                            .p(px(20.))
+                            .gap(px(10.))
+                            .child(
+                                text(move || match self.phase.get() {
+                                    Phase::Reconnecting => tr("Reconnecting to your desktop…", "正在重新连接桌面端…"),
+                                    _ => tr("Connecting…", "正在连接…"),
+                                })
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(17.))
+                                .text_color(INK),
+                            )
+                            .child(label(|| tr(
+                                "This pairing stays on this phone and reconnects automatically.",
+                                "此配对保存在手机上，网络恢复后会自动重连。",
+                            )))
+                            .child(
+                                view().w_full().items_center().child(link(
+                                    "chat-forget",
+                                    || tr("Forget this desktop", "忘记此桌面端"),
+                                    move || self.disconnect(),
+                                )),
+                            )
+                    }))
+                    .child(when(move || !idle() && !resuming(), move || {
+                        view().gap(px(14.))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .rounded(px(22.))
+                                    .bg(PANEL)
+                                    .border_1()
+                                    .border_color(MUTED.opacity(0.14))
+                                    .p(px(20.))
+                                    .gap(px(16.))
+                                    .child(
+                                        text(move || match self.phase.get() {
+                                            Phase::Verify(_) => tr("Compare this code with your desktop. Confirm on both devices only if they match.", "请与桌面核对验证码，仅在一致时于两端确认。"),
+                                            Phase::Waiting => tr("Waiting for desktop confirmation…", "等待桌面端确认…"),
+                                            _ => tr("Connecting…", "正在连接…"),
+                                        })
+                                        .text_size(px(15.))
+                                        .line_height(px(22.))
+                                        .text_color(MUTED),
+                                    )
+                                    .child(when(move || matches!(self.phase.get(), Phase::Verify(_)), move || {
+                                        view().gap(px(4.))
+                                            .child(
+                                                view()
+                                                    .w_full()
+                                                    .rounded(px(16.))
+                                                    .bg(PAPER)
+                                                    .py(px(22.))
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        text(move || match self.phase.get() {
+                                                            Phase::Verify(code) => code,
+                                                            _ => String::new(),
+                                                        })
+                                                        .test_id("chat-code")
+                                                        .font_family("monospace")
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .letter_spacing(px(2.))
+                                                        .text_size(px(30.))
+                                                        .text_color(INK),
+                                                    ),
+                                            )
+                                            .child(
+                                                view().pt(px(8.)).child(action(
+                                                    "chat-confirm",
+                                                    || tr("Codes match", "验证码一致，确认连接"),
+                                                    move || {
+                                                        if let Some(tx) = self.approval.replace(None) {
+                                                            self.phase.set(Phase::Waiting);
+                                                            let _ = tx.send(());
+                                                        }
+                                                    },
+                                                )),
+                                            )
+                                    })),
+                            )
+                            .child(
+                                view().w_full().items_center().child(link(
+                                    "chat-cancel",
+                                    || tr("Cancel", "取消"),
+                                    move || self.disconnect(),
+                                )),
+                            )
+                    }))
             )
     }
 
@@ -1349,39 +1575,81 @@ impl Chat {
                     .collect::<Vec<Session>>()
             })
         });
+        let selected_name = move || {
+            if let Some(id) = self.new_agent.get() {
+                self.agents
+                    .with(|agents| {
+                        agents
+                            .iter()
+                            .find(|agent| agent.id == id)
+                            .map(|agent| agent.name.clone())
+                    })
+                    .unwrap_or_default()
+            } else {
+                self.agent.get().unwrap_or_default()
+            }
+        };
         view()
             .w_full()
             .flex_1()
-            .px(px(20.))
-            .pt(px(8.))
-            .gap(px(10.))
+            .px(px(16.))
+            .pt(px(10.))
+            .gap(px(12.))
             .child(
                 view()
+                    .w_full()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .pr(px(4.))
+                    .py(px(4.))
+                    .rounded(px(16.))
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(MUTED.opacity(0.12))
                     .child(view().w(px(8.)).h(px(8.)).rounded_full().bg(GREEN))
                     .child(
                         text(move || self.workspace.get())
                             .flex_1()
                             .truncate()
                             .font_family("monospace")
-                            .text_size(px(14.))
+                            .text_size(px(13.))
                             .text_color(INK),
                     )
-                    .child(link(
-                        "chat-disconnect",
-                        || tr("Disconnect", "断开连接"),
-                        move || self.disconnect(),
-                    )),
+                    .child(
+                        button()
+                            .test_id("chat-disconnect")
+                            .h(px(36.))
+                            .px(px(10.))
+                            .rounded(px(10.))
+                            .items_center()
+                            .justify_center()
+                            .hit_slop(EdgeInsets::all(px(4.)))
+                            .bg(MUTED.opacity(0.10))
+                            .active(|s| s.opacity(0.65))
+                            .on_press(move || self.disconnect())
+                            .child(
+                                text(|| tr("Disconnect", "断开连接"))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(MUTED),
+                            ),
+                    ),
             )
             .child(
                 view()
-                    .h(px(40.))
-                    .rounded(px(12.))
-                    .bg(PANEL)
-                    .px(px(4.))
+                    .w_full()
+                    .h(px(44.))
+                    .flex_row()
                     .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .rounded(px(16.))
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(MUTED.opacity(0.12))
+                    .child(icon(ICON_SEARCH, 18.0, MUTED))
                     .child(
                         input()
                             .test_id("chat-search")
@@ -1389,40 +1657,65 @@ impl Chat {
                             .placeholder(move || tr("Search sessions…", "搜索会话…"))
                             .value(move || self.query.get())
                             .on_change(move |value: &str| self.query.set(value.into()))
-                            .h(px(40.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h(px(42.))
                             .text_size(px(15.))
                             .text_color(INK),
                     ),
             )
             .child(when(
                 move || self.truncated.get(),
-                move || label(|| tr("Recent sessions only", "仅显示最近会话")),
+                move || {
+                    view().px(px(4.)).child(
+                        text(|| tr("Recent sessions only", "仅显示最近会话"))
+                            .text_size(px(12.))
+                            .text_color(MUTED),
+                    )
+                },
             ))
             .child(
                 scroll().flex_1().w_full().child(
                     view()
                         .w_full()
-                        .rounded(px(16.))
+                        .rounded(px(22.))
                         .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.12))
+                        .p(px(6.))
+                        .gap(px(2.))
                         .child(when(
-                            move || self.sessions.with(Vec::is_empty),
+                            move || filtered.with(Vec::is_empty),
                             move || {
-                                text(move || {
-                                    tr(
-                                        "No sessions yet. Start one below.",
-                                        "还没有会话，点击下方按钮开始。",
+                                view()
+                                    .w_full()
+                                    .items_center()
+                                    .px(px(16.))
+                                    .py(px(28.))
+                                    .gap(px(6.))
+                                    .child(
+                                        text(move || {
+                                            if self.sessions.with(Vec::is_empty) {
+                                                tr("No sessions yet", "还没有会话")
+                                            } else {
+                                                tr("No matching sessions", "没有匹配的会话")
+                                            }
+                                        })
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(16.))
+                                        .text_color(INK),
                                     )
-                                })
-                                .p(px(20.))
-                                .text_color(MUTED)
-                            },
-                        ))
-                        .child(when(
-                            move || !self.sessions.with(Vec::is_empty) && filtered.with(Vec::is_empty),
-                            move || {
-                                text(move || tr("No matching sessions.", "没有匹配的会话。"))
-                                    .p(px(20.))
-                                    .text_color(MUTED)
+                                    .child(
+                                        text(move || {
+                                            if self.sessions.with(Vec::is_empty) {
+                                                tr("Start a new session below.", "点击下方按钮开始新会话。")
+                                            } else {
+                                                tr("Try a different search.", "换个关键词试试。")
+                                            }
+                                        })
+                                        .text_size(px(13.))
+                                        .text_color(MUTED),
+                                    )
                             },
                         ))
                         .child(each(
@@ -1433,69 +1726,85 @@ impl Chat {
                                 button()
                                     .test_id(&format!("chat-open-{id}"))
                                     .w_full()
-                                    .px(px(15.))
-                                    .py(px(14.))
-                                    .gap(px(5.))
-                                    .border_b_1()
-                                    .border_color(MUTED.opacity(0.13))
-                                    .active(|s| s.bg(BLUE.opacity(0.08)))
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .px(px(12.))
+                                    .py(px(10.))
+                                    .rounded(px(16.))
+                                    .active(|s| s.bg(BLUE.opacity(0.06)))
                                     .on_press(move || self.request(Command::Open { session: id }))
                                     .child(
-                                        text(move || row.get().title)
-                                            .truncate()
-                                            .text_size(px(17.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(INK),
-                                    )
-                                    .child(
                                         view()
-                                            .flex_row()
-                                            .gap(px(10.))
-                                            .items_center()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .gap(px(4.))
                                             .child(
-                                                text(move || row.get().agent)
-                                                    .text_size(px(13.))
-                                                    .text_color(MUTED),
+                                                text(move || row.get().title)
+                                                    .truncate()
+                                                    .text_size(px(16.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(INK),
                                             )
                                             .child(
-                                                text(move || status_label(row.get().status))
-                                                    .text_size(px(13.))
-                                                    .text_color(move || tint(row.get().status)),
-                                            )
-                                            .child(when(
-                                                move || row.get().pinned,
-                                                || {
-                                                    text(|| tr("Pinned", "已置顶"))
-                                                        .text_size(px(12.))
-                                                        .text_color(BLUE)
-                                                },
-                                            )),
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .child(
+                                                        view()
+                                                            .w(px(7.))
+                                                            .h(px(7.))
+                                                            .rounded_full()
+                                                            .bg(move || tint(row.get().status)),
+                                                    )
+                                                    .child(
+                                                        text(move || row.get().agent)
+                                                            .text_size(px(12.))
+                                                            .text_color(MUTED),
+                                                    )
+                                                    .child(
+                                                        text(move || status_label(row.get().status))
+                                                            .text_size(px(12.))
+                                                            .text_color(move || tint(row.get().status)),
+                                                    )
+                                                    .child(when(
+                                                        move || row.get().pinned,
+                                                        || {
+                                                            view()
+                                                                .px(px(6.))
+                                                                .py(px(1.))
+                                                                .rounded(px(6.))
+                                                                .bg(BLUE.opacity(0.10))
+                                                                .child(
+                                                                    text(|| tr("Pinned", "已置顶"))
+                                                                        .text_size(px(10.))
+                                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                                        .text_color(BLUE),
+                                                                )
+                                                        },
+                                                    )),
+                                            ),
                                     )
+                                    .child(icon(ICON_CHEVRON_RIGHT, 16.0, MUTED))
                             },
                         )),
                 ),
             )
             .child(self.error_view())
-            .child(when(
-                move || !self.agents.with(Vec::is_empty),
-                move || {
-                    let selected_name = move || {
-                        if let Some(id) = self.new_agent.get() {
-                            self.agents
-                                .with(|agents| {
-                                    agents
-                                        .iter()
-                                        .find(|agent| agent.id == id)
-                                        .map(|agent| agent.name.clone())
-                                })
-                                .unwrap_or_default()
-                        } else {
-                            self.agent.get().unwrap_or_default()
-                        }
-                    };
-                    view().gap(px(8.))
+            .child(
+                when(move || !self.agents.with(Vec::is_empty), move || {
+                    view()
+                        .w_full()
+                        .rounded(px(22.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.12))
+                        .p(px(12.))
+                        .gap(px(10.))
                         .child(
-                            view().gap(px(4.))
+                            view()
+                                .gap(px(6.))
                                 .child(label(|| tr("New session agent", "新建会话智能体")))
                                 .child(
                                     select()
@@ -1559,23 +1868,46 @@ impl Chat {
                                         )),
                                 ),
                         )
-                        .child(action(
-                            "chat-new",
-                            move || {
-                                format!(
-                                    "{}  ·  {}",
-                                    tr("New session", "新建会话"),
-                                    selected_name()
+                        .child(
+                            button()
+                                .test_id("chat-new")
+                                .h(px(48.))
+                                .w_full()
+                                .rounded(px(16.))
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(8.))
+                                .bg(BLUE_BUTTON)
+                                .active(|s| s.opacity(0.78))
+                                .on_press(move || self.create_session())
+                                .child(icon(ICON_PLUS, 18.0, WHITE))
+                                .child(
+                                    text(move || {
+                                        format!(
+                                            "{}  ·  {}",
+                                            tr("New session", "新建会话"),
+                                            selected_name()
+                                        )
+                                    })
+                                    .text_size(px(16.))
+                                    .text_color(WHITE)
+                                    .font_weight(FontWeight::SEMIBOLD),
                                 )
-                            },
-                            move || self.create_session(),
-                        ))
-                },
-            ))
-            .child(when(
-                move || self.agents.with(Vec::is_empty),
-                move || label(|| request_error(Problem::NoAgent)),
-            ))
+                        )
+                })
+                .otherwise(move || {
+                    view()
+                        .w_full()
+                        .rounded(px(22.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.12))
+                        .px(px(16.))
+                        .py(px(14.))
+                        .child(label(|| request_error(Problem::NoAgent)))
+                }),
+            )
     }
 
     fn controls_panel(self) -> impl IntoElement {
@@ -1820,107 +2152,102 @@ impl Chat {
             )
     }
 
-    fn actions_panel(self) -> impl IntoElement {
-        view()
-            .w_full()
-            .px(px(14.))
-            .pt(px(8.))
+    fn more_menu(self) -> impl IntoElement {
+        menu()
+            .presentation(MenuPresentation::Sheet)
+            .backdrop_style(|s| {
+                s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36))
+            })
+            .popup_style(|s| {
+                s.p(px(8.))
+                    .pb_safe_area_plus(px(8.))
+                    .rounded_t(px(24.))
+                    .bg(PANEL)
+                    .flex_col()
+                    .gap(px(2.))
+            })
+            .trigger(
+                button()
+                    .test_id("chat-more")
+                    .w(px(44.))
+                    .h(px(44.))
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .active(|s| s.opacity(0.6))
+                    .accessibility_label(move || Some(SharedString::from(tr("More", "更多"))))
+                    .child(icon(ICON_MORE, 22.0, BLUE)),
+            )
             .child(
                 view()
                     .w_full()
-                    .rounded(px(14.))
-                    .bg(PANEL)
-                    .border_1()
-                    .border_color(MUTED.opacity(0.16))
-                    .p(px(12.))
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(self.menu_action(
+                        "chat-rename",
+                        move || tr("Rename", "重命名"),
+                        false,
+                        move || self.rename(),
+                    ))
+                    .child(self.menu_action(
+                        "chat-pin",
+                        move || {
+                            if self.current.get().is_some_and(|s| s.pinned) {
+                                tr("Unpin", "取消置顶")
+                            } else {
+                                tr("Pin", "置顶")
+                            }
+                        },
+                        false,
+                        move || self.pin_session(),
+                    ))
+                    .child(self.menu_action(
+                        "chat-archive",
+                        move || tr("Archive", "归档"),
+                        false,
+                        move || self.archive_session(),
+                    ))
                     .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                button()
-                                    .test_id("chat-rename")
-                                    .h(px(40.))
-                                    .px(px(12.))
-                                    .rounded(px(10.))
-                                    .items_center()
-                                    .justify_center()
-                                    .disabled(move || self.pending.get())
-                                    .bg(MUTED.opacity(0.12))
-                                    .active(|s| s.opacity(0.75))
-                                    .on_press(move || self.rename())
-                                    .child(
-                                        text(|| tr("Rename", "重命名"))
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(INK),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .test_id("chat-pin")
-                                    .h(px(40.))
-                                    .px(px(12.))
-                                    .rounded(px(10.))
-                                    .items_center()
-                                    .justify_center()
-                                    .disabled(move || self.pending.get())
-                                    .bg(MUTED.opacity(0.12))
-                                    .active(|s| s.opacity(0.75))
-                                    .on_press(move || self.pin_session())
-                                    .child(
-                                        text(move || {
-                                            if self.current.get().is_some_and(|s| s.pinned) {
-                                                tr("Unpin", "取消置顶")
-                                            } else {
-                                                tr("Pin", "置顶")
-                                            }
-                                        })
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(INK),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .test_id("chat-archive")
-                                    .h(px(40.))
-                                    .px(px(12.))
-                                    .rounded(px(10.))
-                                    .items_center()
-                                    .justify_center()
-                                    .disabled(move || self.pending.get())
-                                    .bg(MUTED.opacity(0.12))
-                                    .active(|s| s.opacity(0.75))
-                                    .on_press(move || self.archive_session())
-                                    .child(
-                                        text(|| tr("Archive", "归档"))
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(INK),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .test_id("chat-delete")
-                                    .h(px(40.))
-                                    .px(px(12.))
-                                    .rounded(px(10.))
-                                    .items_center()
-                                    .justify_center()
-                                    .disabled(move || self.pending.get())
-                                    .bg(MUTED.opacity(0.12))
-                                    .active(|s| s.opacity(0.75))
-                                    .on_press(move || self.delete_session())
-                                    .child(
-                                        text(|| tr("Delete", "删除"))
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(RED),
-                                    ),
-                            ),
-                    ),
+                        menu_separator()
+                            .w_full()
+                            .h(px(1.))
+                            .my(px(4.))
+                            .bg(MUTED.opacity(0.10)),
+                    )
+                    .child(self.menu_action(
+                        "chat-delete",
+                        move || tr("Delete", "删除"),
+                        true,
+                        move || self.delete_session(),
+                    )),
+            )
+    }
+
+    fn menu_action(
+        self,
+        id: &'static str,
+        label: impl Fn() -> &'static str + 'static,
+        destructive: bool,
+        press: impl Fn() + 'static,
+    ) -> impl IntoElement {
+        menu_item()
+            .test_id(id)
+            .disabled(move || self.pending.get())
+            .destructive(destructive)
+            .on_select(press)
+            .w_full()
+            .h(px(48.))
+            .flex_row()
+            .items_center()
+            .px(px(12.))
+            .rounded(px(12.))
+            .hover(|s| s.bg(MUTED.opacity(0.08)))
+            .active(|s| s.opacity(0.65))
+            .child(
+                text(label)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if destructive { RED } else { INK }),
             )
     }
 
@@ -1969,7 +2296,7 @@ impl Chat {
                     .pt(px(16.))
                     .pb(px(2.))
                     .child(
-                        text(|| tr("Session options", "会话选项"))
+                        text(|| tr("Session controls", "会话控制"))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(17.))
                             .text_color(INK),
@@ -2002,10 +2329,6 @@ impl Chat {
                         })
                 },
                 move || self.controls_panel(),
-            ))
-            .child(when(
-                move || self.capabilities.with(|c| c.manage),
-                move || self.actions_panel(),
             ))
     }
 
@@ -2043,6 +2366,15 @@ impl Chat {
             self.current
                 .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Loading))
         };
+        let has_controls = move || {
+            self.capabilities.with(|c| c.controls)
+                && self.controls.with(|c| {
+                    !c.models.is_empty()
+                        || c.allow_default_effort
+                        || !c.effort_options.is_empty()
+                        || !c.permission_modes.is_empty()
+                })
+        };
         let session = self;
         view()
             .w_full()
@@ -2079,7 +2411,16 @@ impl Chat {
                     },
                 )
                 .estimated_item_size(px(84.))
+                .initial_scroll_at_end()
                 .follow_end(px(96.))
+                .follow_end_animated(self.follow_animated)
+                .on_content_size_change(move |_: &Size<Points>| {
+                    if !self.follow_animated.get_untracked()
+                        && !self.messages.with_untracked(Vec::is_empty)
+                    {
+                        self.follow_animated.set(true);
+                    }
+                })
                 .flex_1()
                 .w_full()
                 .empty(
@@ -2152,28 +2493,28 @@ impl Chat {
                             .rounded(px(26.))
                             .px(px(6.))
                             .py(px(6.))
-                            .child(when(
-                                move || self.capabilities.with(|c| c.controls || c.manage),
-                                move || {
-                                    button()
-                                        .test_id("chat-manage")
-                                        .w(px(44.))
-                                        .h(px(44.))
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(MUTED.opacity(0.10))
-                                        .active(|s| s.opacity(0.65))
-                                        .accessibility_label(move || {
-                                            Some(SharedString::from(tr("Session options", "会话选项")))
-                                        })
-                                        .on_press(move || {
-                                            dismiss_keyboard();
-                                            self.sheet_open.set(true);
-                                        })
-                                        .child(icon(ICON_SLIDERS, 20.0, MUTED))
-                                },
-                            ))
+                            .child(when(has_controls, move || {
+                                button()
+                                    .test_id("chat-controls")
+                                    .w(px(44.))
+                                    .h(px(44.))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(MUTED.opacity(0.10))
+                                    .active(|s| s.opacity(0.65))
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(tr(
+                                            "Session controls",
+                                            "会话控制",
+                                        )))
+                                    })
+                                    .on_press(move || {
+                                        dismiss_keyboard();
+                                        self.sheet_open.set(true);
+                                    })
+                                    .child(icon(ICON_SLIDERS, 20.0, MUTED))
+                            }))
                             .child(
                                 input()
                                     .test_id("chat-input")
@@ -2256,7 +2597,7 @@ impl Chat {
                         }
                     })
                     .close_on_swipe(true)
-                    .accessibility_label(tr("Session options", "会话选项"))
+                    .accessibility_label(tr("Session controls", "会话控制"))
                     .backdrop_style(|s| {
                         s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36))
                     })
@@ -2555,6 +2896,10 @@ const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
 const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+const ICON_CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
+const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
+const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
+const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 
 fn icon(
     markup: &'static str,
