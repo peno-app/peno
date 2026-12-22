@@ -143,6 +143,143 @@ impl Store {
         }
     }
 
+    /// Sends a permission-mode switch to an ACP agent when the desired mode
+    /// differs from the reported one and the agent advertises it natively.
+    /// Returns whether a mode write is still pending (in flight or deferred
+    /// until the running turn settles), which holds user prompts.
+    pub(super) fn send_permission_mode_if_needed(&self, session_id: SessionId) -> bool {
+        let action = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return (None, false);
+            };
+            if !rt.provider.defers_permission_mode_until_session() || !rt.session_ready {
+                return (None, false);
+            }
+            if rt.pending_permission_request.is_some() {
+                return (None, true);
+            }
+            let desired = rt.model.meta.get_untracked().permission_mode;
+            if rt.permission_retry_on_idle {
+                if rt.reported_permission_mode == Some(desired) {
+                    rt.permission_retry_on_idle = false;
+                    return (None, false);
+                }
+                return (None, true);
+            }
+            if rt.reported_permission_mode == Some(desired) {
+                return (None, false);
+            }
+            if !rt.agent_permission_modes.contains(&desired) {
+                return (None, false);
+            }
+            let Some(process) = rt.process.clone() else {
+                return (None, false);
+            };
+            let stored_id = rt
+                .model
+                .meta
+                .get_untracked()
+                .session_id
+                .or_else(|| rt.reducer.session_id().map(str::to_owned));
+            let Some(stored_id) = stored_id else {
+                return (None, false);
+            };
+            let Some((request_id, line)) = rt.provider.set_permission_mode_line(
+                Some(&stored_id),
+                rt.permission_config_id.as_deref(),
+                desired,
+            ) else {
+                return (None, false);
+            };
+            rt.pending_permission_request = Some((request_id, desired));
+            rt.pending_permission_report = None;
+            (Some((process, line)), true)
+        });
+        if let Some((process, line)) = action.0 {
+            process.send_line(line);
+        }
+        action.1
+    }
+
+    /// Retry a permission-mode write deferred at turn end, then flush prompts
+    /// and queued phone messages once no mode write is blocking them.
+    pub(super) fn resume_permission_mode_after_turn(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+    ) {
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&session_id) {
+                rt.permission_retry_on_idle = false;
+            }
+        });
+        self.continue_after_permission_sync(session_id, model);
+    }
+
+    /// Continue prompt delivery and queued phone messages when no permission
+    /// mode request or retry is blocking the session.
+    pub(super) fn continue_after_permission_sync(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+    ) {
+        if self.send_permission_mode_if_needed(session_id) {
+            return;
+        }
+        self.flush_pending_texts(session_id, model);
+        self.drain_queued(session_id);
+    }
+
+    /// Send prompts queued while the session handshake or a permission-mode
+    /// write was still in flight.
+    pub(super) fn flush_pending_texts(&self, session_id: SessionId, model: SessionModel) {
+        let blocked = self.inner.with(|i| {
+            i.runtime.get(&session_id).is_some_and(|rt| {
+                rt.pending_permission_request.is_some() || rt.permission_retry_on_idle
+            })
+        });
+        if blocked {
+            return;
+        }
+        let effort_choice = self.effective_effort(model);
+        let (process, lines) = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return (None, Vec::new());
+            };
+            if rt.pending_texts.is_empty() || !rt.session_ready {
+                return (None, Vec::new());
+            }
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let Some(stored_id) = stored_id else {
+                return (None, Vec::new());
+            };
+            let texts = std::mem::take(&mut rt.pending_texts);
+            let model_choice = rt.model.meta.get_untracked().model;
+            let lines: Vec<String> = texts
+                .into_iter()
+                .filter_map(|pending| {
+                    rt.provider.user_message_line_with_attachments(
+                        &pending.text,
+                        &pending.attachments,
+                        Some(&stored_id),
+                        model_choice.as_ref(),
+                        effort_choice.as_deref(),
+                    )
+                })
+                .collect();
+            (rt.process.clone(), lines)
+        });
+        if let Some(process) = process {
+            for line in lines {
+                process.send_line(line);
+            }
+        }
+    }
+
     /// Send a user message with attachments to a session.
     pub fn send_message_with_attachments(
         &self,
@@ -275,7 +412,11 @@ impl Store {
                 .map(str::to_owned)
                 .or_else(|| rt.model.meta.get_untracked().session_id);
             let model_choice = rt.model.meta.get_untracked().model;
-            if rt.provider.defers_prompt_until_session_ready() && !rt.session_ready {
+            let permission_blocked = rt.provider.defers_permission_mode_until_session()
+                && (rt.pending_permission_request.is_some() || rt.permission_retry_on_idle);
+            if (rt.provider.defers_prompt_until_session_ready() && !rt.session_ready)
+                || permission_blocked
+            {
                 rt.pending_texts.push(PendingPrompt {
                     text: text.to_owned(),
                     attachments: input_attachments,
@@ -636,6 +777,13 @@ impl Store {
             rt.session_ready = false;
             rt.spawned_effort = None;
             rt.spawned_permission_mode = None;
+            rt.permission_config_id = None;
+            rt.agent_permission_modes.clear();
+            rt.permission_capability_known = false;
+            rt.reported_permission_mode = None;
+            rt.pending_permission_request = None;
+            rt.pending_permission_report = None;
+            rt.permission_retry_on_idle = false;
             rt.catalog_source = CatalogSource::None;
             rt.awaiting_default_model = true;
             rt.generation = generation;
@@ -657,6 +805,9 @@ impl Store {
         });
         model.models.set(Vec::new());
         model.models_loaded.set(false);
+        model
+            .permission_modes
+            .set(provider::provider(kind).permission_modes().to_vec());
         let mut effort_state = provider::provider(kind).default_effort_state();
         if let Some(effort) = self.agent_default_effort(kind) {
             let supported = effort_state.options.is_empty()
@@ -682,9 +833,7 @@ impl Store {
             return;
         };
         let meta = model.meta.get_untracked();
-        if !provider::provider(meta.provider)
-            .permission_modes()
-            .contains(&mode)
+        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
             || meta.permission_mode == mode
         {
             return;
@@ -733,9 +882,7 @@ impl Store {
             return;
         };
         let meta = model.meta.get_untracked();
-        if !provider::provider(meta.provider)
-            .permission_modes()
-            .contains(&mode)
+        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
             || meta.permission_mode == mode
         {
             return;
@@ -744,6 +891,7 @@ impl Store {
         if mode == PermissionMode::FullAccess && model.permission.get_untracked().is_some() {
             self.respond_permission(session_id, PermissionDecision::AllowOnce);
         }
+        self.send_permission_mode_if_needed(session_id);
         self.save_state();
     }
 

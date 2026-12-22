@@ -23,9 +23,9 @@ use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
-use crate::agent::events::{AttachmentKind, EffortState, ModelInfo, PermissionMode};
+use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
 use crate::agent::icons::provider_icon;
-use crate::agent::provider::{self, ProviderKind};
+use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
@@ -640,10 +640,7 @@ fn input_card(
                 .gap(px(10.0))
                 .child(attach_button(store, session, notice))
                 .child(when(
-                    move || {
-                        let kind = session.meta.with(|meta| meta.provider);
-                        provider::provider(kind).permission_modes().len() > 1
-                    },
+                    move || session.permission_modes.with(|modes| modes.len() > 1),
                     move || permission_select(store, session, permission_open),
                 ))
                 .child(

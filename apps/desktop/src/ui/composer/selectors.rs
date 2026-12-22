@@ -1,6 +1,7 @@
 //! Composer selectors: combined agent/model/thinking picker and permission mode.
 
 use super::*;
+use crate::agent::events::PermissionMode;
 
 fn picker_heading(label_en: &'static str, label_zh: &'static str) -> impl IntoElement {
     text(move || tr(label_en, label_zh))
@@ -430,7 +431,9 @@ fn agent_option(
 
 fn permission_mode_label(mode: PermissionMode) -> String {
     match mode {
-        PermissionMode::Ask => tr("Ask for approval", "询问审批"),
+        PermissionMode::Ask => tr("Default permissions", "默认权限"),
+        PermissionMode::AcceptEdits => tr("Auto accept edits", "允许编辑"),
+        PermissionMode::Auto => tr("Auto-review", "自动审批"),
         PermissionMode::FullAccess => tr("Full access", "完全访问"),
     }
 }
@@ -438,12 +441,20 @@ fn permission_mode_label(mode: PermissionMode) -> String {
 fn permission_mode_description(mode: PermissionMode) -> String {
     match mode {
         PermissionMode::Ask => tr(
-            "Approve tools before they run",
-            "工具运行前需要确认",
+            "You approve actions when needed",
+            "操作按需由你审批",
+        ),
+        PermissionMode::AcceptEdits => tr(
+            "File edits are allowed directly; you approve other actions when needed",
+            "文件编辑直接允许，其他操作按需由你审批",
+        ),
+        PermissionMode::Auto => tr(
+            "The agent approves actions automatically; you confirm when needed",
+            "由智能体自动审批操作，必要时由你确认",
         ),
         PermissionMode::FullAccess => tr(
-            "Run tools without asking for approval",
-            "自动允许工具调用，不再询问",
+            "Routine actions are allowed directly, including files outside the workspace and network commands",
+            "常规操作直接允许，可访问工作区外文件和联网执行命令",
         ),
     }
 }
@@ -451,13 +462,15 @@ fn permission_mode_description(mode: PermissionMode) -> String {
 pub(super) fn permission_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
     select()
         .items(move || {
-            let kind = session.meta.with(|meta| meta.provider);
-            provider::provider(kind)
-                .permission_modes()
-                .iter()
-                .copied()
-                .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
-                .collect::<Vec<_>>()
+            session
+                .permission_modes
+                .with(|modes| {
+                    modes
+                        .iter()
+                        .copied()
+                        .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
+                        .collect::<Vec<_>>()
+                })
         })
         .value(move || {
             Some(SharedString::from(
@@ -523,7 +536,9 @@ pub(super) fn permission_select(store: Store, session: SessionModel, open: Signa
                     .text_size(px(12.0))
                     .text_color(move || match session.meta.with(|meta| meta.permission_mode) {
                         PermissionMode::FullAccess => theme().destructive,
-                        PermissionMode::Ask => theme().foreground,
+                        PermissionMode::Ask
+                        | PermissionMode::AcceptEdits
+                        | PermissionMode::Auto => theme().foreground,
                     })
                     .truncate(),
                 ),
@@ -560,7 +575,9 @@ fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement 
                         .text_size(px(13.0))
                         .text_color(move || match mode {
                             PermissionMode::FullAccess => theme().destructive,
-                            PermissionMode::Ask => theme().foreground,
+                            PermissionMode::Ask
+                            | PermissionMode::AcceptEdits
+                            | PermissionMode::Auto => theme().foreground,
                         }),
                 )
                 .child(

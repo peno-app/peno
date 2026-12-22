@@ -397,6 +397,116 @@ pub(super) fn effort_event_from_config(options: &[Value]) -> AgentEvent {
     }
 }
 
+/// Raw permission-mode data reported by an ACP agent. The shared adapter maps
+/// provider-native ids to neutral `PermissionMode`s using the provider dialect.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct RawPermissionModeOption {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct RawPermissionModes {
+    pub config_id: Option<String>,
+    pub modes: Vec<RawPermissionModeOption>,
+    pub current: Option<String>,
+}
+
+fn parse_raw_mode_options(items: &[Value], value_key: &str) -> Vec<RawPermissionModeOption> {
+    let mut modes = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        let Some(id) = item.get(value_key).and_then(Value::as_str) else {
+            continue;
+        };
+        if id.is_empty() || !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        modes.push(RawPermissionModeOption {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    modes
+}
+
+fn permission_modes_from_config_options(options: &[Value]) -> Option<RawPermissionModes> {
+    let option = options.iter().find(|option| {
+        option.get("category").and_then(Value::as_str) == Some("mode")
+            || (option.get("id").and_then(Value::as_str) == Some("mode")
+                && option.get("type").and_then(Value::as_str) == Some("select"))
+    })?;
+    let config_id = option
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let modes = option
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|items| parse_raw_mode_options(items, "value"))
+        .unwrap_or_default();
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Some(RawPermissionModes {
+        config_id,
+        modes,
+        current,
+    })
+}
+
+fn permission_modes_from_state(modes: &Value) -> Option<RawPermissionModes> {
+    let available = modes.get("availableModes").and_then(Value::as_array)?;
+    let options = parse_raw_mode_options(available, "id");
+    let current = modes
+        .get("currentModeId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Some(RawPermissionModes {
+        config_id: None,
+        modes: options,
+        current,
+    })
+}
+
+/// Permission modes reported in a `session/new` / `session/load` response,
+/// merging `configOptions` (which also yields the config id) with `modes`.
+pub(super) fn permission_modes_from_result(result: &Value) -> Option<RawPermissionModes> {
+    let config = result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|options| permission_modes_from_config_options(options));
+    let state = result.get("modes").and_then(permission_modes_from_state);
+    match (config, state) {
+        (Some(mut config), Some(state)) => {
+            if config.modes.is_empty() {
+                config.modes = state.modes;
+            }
+            if config.current.is_none() {
+                config.current = state.current;
+            }
+            Some(config)
+        }
+        (Some(config), None) => Some(config),
+        (None, Some(state)) => Some(state),
+        (None, None) => None,
+    }
+}
+
+/// Permission modes reported in an ACP `config_option_update` notification.
+pub(super) fn permission_modes_from_config_update(options: &[Value]) -> Option<RawPermissionModes> {
+    permission_modes_from_config_options(options)
+}
+
 pub(super) fn current_model_from_config(options: &[Value]) -> Option<String> {
     options
         .iter()

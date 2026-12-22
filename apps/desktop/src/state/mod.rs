@@ -381,6 +381,9 @@ pub struct SessionModel {
     pub models: Signal<Vec<ModelInfo>>,
     /// Whether the provider answered the model catalog request.
     pub models_loaded: Signal<bool>,
+    /// Permission modes available for this session (narrowed to what the
+    /// agent advertises after the ACP handshake).
+    pub permission_modes: Signal<Vec<PermissionMode>>,
     /// Per-session composer draft (text, caret and attachments).
     pub draft: Signal<ComposerDraft>,
     /// Slash commands advertised by the provider.
@@ -548,6 +551,20 @@ pub(crate) struct SessionRuntime {
     spawned_effort: Option<String>,
     /// Permission mode the current process was started with (when it applies at start).
     spawned_permission_mode: Option<PermissionMode>,
+    /// ACP mode config option id (normally `mode`), when advertised.
+    pub permission_config_id: Option<String>,
+    /// Neutral modes the agent advertised as natively switchable.
+    pub agent_permission_modes: Vec<PermissionMode>,
+    /// Whether the agent reported a permission-mode catalog for this process.
+    pub permission_capability_known: bool,
+    /// Last mode reported by the agent (or accepted in a switch response).
+    pub reported_permission_mode: Option<PermissionMode>,
+    /// In-flight permission-mode switch: `(request_id, desired_mode)`.
+    pub pending_permission_request: Option<(String, PermissionMode)>,
+    /// Latest mode reported while a switch request was in flight.
+    pub pending_permission_report: Option<PermissionMode>,
+    /// A temporary busy refusal to retry once the running turn settles.
+    pub permission_retry_on_idle: bool,
     /// Monotonic id of the latest title request; earlier results are dropped.
     pub title_request: u64,
 }

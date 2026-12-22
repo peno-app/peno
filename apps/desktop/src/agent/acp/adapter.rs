@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::parse::*;
 use super::protocol;
 use crate::agent::events::{
-    AgentEvent, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
+    AgentEvent, ModelInfo, PermissionMode, PermissionOption, SlashCommand, TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
@@ -57,6 +57,8 @@ pub struct AcpAdapter {
     /// Method id sent right after `initialize`; session open waits for its
     /// response instead of firing on `initialize`.
     auth_method: Option<String>,
+    /// Provider dialect mapping raw ACP mode ids to neutral permission modes.
+    from_agent_mode: Option<fn(&str) -> Option<PermissionMode>>,
 }
 
 impl AcpAdapter {
@@ -69,6 +71,7 @@ impl AcpAdapter {
             started_thinking: HashSet::new(),
             block_epoch: 0,
             auth_method: None,
+            from_agent_mode: None,
         }
     }
 
@@ -84,6 +87,40 @@ impl AcpAdapter {
     pub fn with_auth(mut self, method: &str) -> Self {
         self.auth_method = Some(method.to_owned());
         self
+    }
+
+    /// Map raw ACP permission-mode ids from the provider dialect into neutral
+    /// modes. Without a mapping, mode metadata is ignored (Antigravity keeps
+    /// its host-enforced Full access behavior).
+    pub fn with_permission_modes(
+        mut self,
+        from_agent: fn(&str) -> Option<PermissionMode>,
+    ) -> Self {
+        self.from_agent_mode = Some(from_agent);
+        self
+    }
+
+    fn permission_mode_events(&self, info: RawPermissionModes) -> Vec<AgentEvent> {
+        let Some(from_agent) = self.from_agent_mode else {
+            return Vec::new();
+        };
+        if info.config_id.is_none() && info.modes.is_empty() && info.current.is_none() {
+            return Vec::new();
+        }
+        let mut modes = Vec::new();
+        for option in &info.modes {
+            if let Some(mode) = from_agent(&option.id) {
+                if !modes.contains(&mode) {
+                    modes.push(mode);
+                }
+            }
+        }
+        let current = info.current.as_deref().and_then(from_agent);
+        vec![AgentEvent::PermissionModesListed {
+            config_id: info.config_id,
+            modes,
+            current,
+        }]
     }
 
     /// Provider-quirk tool extraction: Antigravity capitalizes raw command
@@ -142,9 +179,12 @@ impl AcpAdapter {
         let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
             return Vec::new();
         };
-        // Command catalogs are session metadata, not replayed history; keep
-        // them even while session/load is replaying earlier transcript rows.
-        if self.loading_history && kind != "available_commands_update" {
+        // Command catalogs and the active mode are session metadata, not
+        // replayed history; keep them even while session/load replays rows.
+        if self.loading_history
+            && kind != "available_commands_update"
+            && kind != "current_mode_update"
+        {
             return Vec::new();
         }
         match kind {
@@ -235,6 +275,21 @@ impl AcpAdapter {
                     .unwrap_or_default();
                 vec![AgentEvent::SlashCommandsListed { commands }]
             }
+            "current_mode_update" => {
+                let Some(from_agent) = self.from_agent_mode else {
+                    return Vec::new();
+                };
+                let Some(raw) = update
+                    .get("currentModeId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                else {
+                    return Vec::new();
+                };
+                vec![AgentEvent::PermissionModeChanged {
+                    mode: from_agent(raw),
+                }]
+            }
             "config_option_update" => {
                 let Some(options) = update.get("configOptions").and_then(Value::as_array) else {
                     return Vec::new();
@@ -248,6 +303,9 @@ impl AcpAdapter {
                     events.push(AgentEvent::ModelsListed { models });
                 }
                 events.push(effort_event_from_config(options));
+                if let Some(info) = permission_modes_from_config_update(options) {
+                    events.extend(self.permission_mode_events(info));
+                }
                 if let Some(model) = current_model_from_config(options) {
                     if !(self.flavor == AcpFlavor::Antigravity
                         && is_antigravity_placeholder(&model))
@@ -382,8 +440,14 @@ impl AcpAdapter {
             } else {
                 message.clone()
             };
+            if id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX) {
+                return vec![AgentEvent::PermissionModeRequestFailed {
+                    request_id: id,
+                    message: format!("{}: {formatted}", self.flavor.label()),
+                    busy: protocol::is_permission_mode_busy(&message),
+                }];
+            }
             if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
-                || id.starts_with(protocol::SET_MODE_ID_PREFIX)
                 || id.starts_with(protocol::SET_CONFIG_ID_PREFIX)
             {
                 return vec![AgentEvent::Notice {
@@ -449,6 +513,21 @@ impl AcpAdapter {
             return Vec::new();
         }
         let result = value.get("result").cloned().unwrap_or(Value::Null);
+        if id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX) {
+            let mut events = Vec::new();
+            if let Some(info) = permission_modes_from_result(&result) {
+                events.extend(self.permission_mode_events(info));
+            }
+            if let Some(mode) = result
+                .get("modeId")
+                .and_then(Value::as_str)
+                .and_then(|raw| self.from_agent_mode.and_then(|from_agent| from_agent(raw)))
+            {
+                events.push(AgentEvent::PermissionModeChanged { mode: Some(mode) });
+            }
+            events.push(AgentEvent::PermissionModeRequestSucceeded { request_id: id });
+            return events;
+        }
         if id == protocol::AUTH_ID {
             return vec![AgentEvent::ProviderReady];
         }
@@ -494,6 +573,9 @@ impl AcpAdapter {
             }
             if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
                 events.push(effort_event_from_config(options));
+            }
+            if let Some(info) = permission_modes_from_result(&result) {
+                events.extend(self.permission_mode_events(info));
             }
             if session_id.is_some() || model.is_some() {
                 events.push(AgentEvent::SessionStarted {
@@ -723,6 +805,71 @@ mod tests {
                     && selected.is_none()
                     && !allow_default
         )));
+    }
+
+    #[test]
+    fn maps_qoder_permission_modes_from_session_and_current_mode_updates() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false)
+            .with_permission_modes(crate::agent::qoder::permission_mode_from_agent);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","modes":{"availableModes":[{"id":"default","name":"Default"},{"id":"acceptEdits","name":"Accept Edits"},{"id":"auto","name":"Auto"},{"id":"dontAsk","name":"Don't Ask"},{"id":"yolo","name":"Bypass Permissions"}],"currentModeId":"default"},"configOptions":[{"type":"select","id":"mode","name":"Mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"acceptEdits","name":"Accept Edits"},{"value":"auto","name":"Auto"},{"value":"dontAsk","name":"Don't Ask"},{"value":"yolo","name":"Bypass Permissions"}]}]}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::PermissionModesListed { config_id, modes, current }
+                if config_id.as_deref() == Some("mode")
+                    && modes == &vec![
+                        PermissionMode::Ask,
+                        PermissionMode::AcceptEdits,
+                        PermissionMode::Auto,
+                        PermissionMode::FullAccess,
+                    ]
+                    && *current == Some(PermissionMode::Ask)
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::PermissionModeChanged { mode: Some(PermissionMode::FullAccess) }
+        )), "{events:#?}");
+    }
+
+    #[test]
+    fn maps_codebuddy_permission_modes_and_mode_request_outcomes() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false)
+            .with_permission_modes(crate::agent::codebuddy::permission_mode_from_agent);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"mode","name":"Permission Mode","category":"mode","currentValue":"auto","options":[{"value":"default","name":"Always Ask"},{"value":"acceptEdits","name":"Accept Edits"},{"value":"auto","name":"Auto"},{"value":"dontAsk","name":"Don't Ask"},{"value":"bypassPermissions","name":"Bypass Permissions"},{"value":"fullAccess","name":"Full Access"}]}]}}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-set-permission-mode-1","result":{"configOptions":[{"type":"select","id":"mode","category":"mode","currentValue":"fullAccess","options":[{"value":"fullAccess","name":"Full Access"}]}]}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-set-permission-mode-2","error":{"code":-32000,"message":"Session is busy while a turn is running"}}"#,
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::PermissionModesListed { config_id, modes, current }
+                if config_id.as_deref() == Some("mode")
+                    && modes == &vec![
+                        PermissionMode::Ask,
+                        PermissionMode::AcceptEdits,
+                        PermissionMode::Auto,
+                        PermissionMode::FullAccess,
+                    ]
+                    && *current == Some(PermissionMode::Auto)
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::PermissionModeRequestSucceeded { request_id }
+                if request_id == "acp-set-permission-mode-1"
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::PermissionModeRequestFailed { request_id, busy: true, .. }
+                if request_id == "acp-set-permission-mode-2"
+        )), "{events:#?}");
     }
 
     #[test]

@@ -312,6 +312,150 @@ fn model_selector_lists_and_switches_models_mid_session() {
     );
 }
 
+#[test]
+fn claude_permission_modes_launch_with_selected_mode() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("claude-permissions");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+
+    // All four modes are offered.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-accept-edits").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    app.press("id:permission-option-accept-edits").unwrap();
+    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+
+    // Accept edits launches with acceptEdits and the fixture allows the write.
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "accept edits should not show the approval bar"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| {
+            line.contains("\"--permission-mode\", \"acceptEdits\"")
+        }),
+        "accept edits argv: {logged}"
+    );
+
+    // Auto-review resumes the same session with --permission-mode auto.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "auto-review should not show the approval bar"
+    );
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    let launched = &after[before..];
+    assert!(
+        launched.lines().any(|line| {
+            line.contains("\"--resume\"")
+                && line.contains("\"--permission-mode\", \"auto\"")
+        }),
+        "auto-review resume argv: {launched}"
+    );
+}
+
+#[test]
+fn codex_permission_modes_switch_and_auto_approve() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codex-permissions");
+    let log = codex_log("codex-permissions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codex").unwrap();
+    wait_for_picker(&mut app, "Agent: Codex");
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+
+    // Codex offers three modes: default, auto-review and full access.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Auto accept edits"),
+        "Codex should not offer accept edits: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review ▾").unwrap();
+
+    // Auto-review routes approvals to Codex's native auto reviewer, so the
+    // write completes without a host approval bar.
+    app.type_text(input_selector(), "please write note").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "auto-review should not show the approval bar"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| {
+            line.contains("\"thread/start\"")
+                && line.contains("\"approvalPolicy\": \"on-request\"")
+                && line.contains("\"sandbox\": \"workspace-write\"")
+                && line.contains("\"approvalsReviewer\": \"auto_review\"")
+        }),
+        "auto-review policy: {logged}"
+    );
+
+    // Tightening back to default permissions resumes with the user reviewer
+    // and asks for approval again.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.type_text(input_selector(), "please write note again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Allow Once").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after.lines().any(|line| {
+            line.contains("\"thread/resume\"")
+                && line.contains("\"approvalsReviewer\": \"user\"")
+                && line.contains("\"sandbox\": \"read-only\"")
+        }),
+        "default policy resume: {after}"
+    );
+}
+
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
 
 fn codex_log(tag: &str) -> PathBuf {
@@ -337,7 +481,7 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     open_session_picker(&mut app);
     app.press("id:agent-option-codex").unwrap();
     wait_for_picker(&mut app, "Agent: Codex");
-    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
 
     // Model catalog and switching before the first message.
     open_session_picker(&mut app);
@@ -818,13 +962,12 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
         "permission allow log: {after}"
     );
 
-    // Full access auto-answers ACP permission requests without the approval bar.
+    // Full access switches Qoder to its native yolo mode, which skips prompts.
     app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
     app.wait_for("Permissions: Full access ▾").unwrap();
-    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -839,8 +982,8 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     );
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
-        after[before..].contains("\"permission_option\": \"proceed_always\""),
-        "full access auto allow log: {after}"
+        after.contains("\"configId\": \"mode\"") && after.contains("\"value\": \"yolo\""),
+        "full access native mode log: {after}"
     );
 
     // Stop a slow turn: ACP session/cancel ends with a cancelled prompt response.
@@ -855,6 +998,136 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
         after.contains("\"method\": \"session/cancel\""),
         "cancel log: {after}"
     );
+}
+
+#[test]
+fn qoder_permission_modes_switch_natively() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("qoder-permissions");
+    let log = acp_log("qoder-permissions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-qoder").unwrap();
+    wait_for_picker(&mut app, "Agent: Qoder");
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-accept-edits").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Don't Ask"),
+        "unsupported Qoder mode should stay hidden: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:permission-option-accept-edits").unwrap();
+    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "accept-edits should let the agent approve edits: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:permission-select").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "auto should let the agent approve edits: {:?}",
+        app.screen().texts()
+    );
+
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "full access should not show the approval bar: {:?}",
+        app.screen().texts()
+    );
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"acceptEdits\""),
+        "qoder accept-edits mode log: {logged}"
+    );
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"auto\""),
+        "qoder auto mode log: {logged}"
+    );
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"yolo\""),
+        "qoder full-access mode log: {logged}"
+    );
+    assert!(
+        !logged.contains("\"value\": \"bypass_permissions\""),
+        "qoder should send the ACP mode id, not the CLI alias: {logged}"
+    );
+}
+
+#[test]
+fn qoder_permission_mode_rejection_rolls_back() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("qoder-permission-reject");
+    let _log = acp_log("qoder-permission-reject-log");
+    unsafe {
+        std::env::remove_var("NSH_FAKE_ACP_BUSY_MODE");
+        std::env::set_var("NSH_FAKE_ACP_REJECT_MODE", "auto");
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-qoder").unwrap();
+    wait_for_picker(&mut app, "Agent: Qoder");
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake qoder.").unwrap();
+    app.wait_for("Idle").unwrap();
+
+    // The agent rejects the mode write: the selector rolls back to the
+    // reported mode instead of keeping the optimistic Auto choice.
+    app.press("id:permission-select").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_until(
+        "permission mode rejection notice",
+        std::time::Duration::from_secs(5),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.contains("Permission mode cannot be changed"))
+        },
+    )
+    .unwrap();
+    unsafe {
+        std::env::remove_var("NSH_FAKE_ACP_REJECT_MODE");
+    }
 }
 
 #[test]
@@ -912,6 +1185,10 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
         wait_for_picker(&mut app, "Thinking: High");
+        app.press("id:permission-select").unwrap();
+        app.wait_for("id:permission-option-accept-edits").unwrap();
+        app.press("id:permission-option-accept-edits").unwrap();
+        app.wait_for("Permissions: Auto accept edits ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -924,12 +1201,14 @@ fn qoder_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
     assert!(state.contains("\"effort\": \"high\""), "{state}");
     assert!(state.contains("\"name\": \"Fake Qoder Two\""), "{state}");
+    assert!(state.contains("\"permission_mode\": \"accept-edits\""), "{state}");
 
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
         wait_for_picker(&mut app, "Thinking: High");
+        app.wait_for("Permissions: Auto accept edits ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -949,6 +1228,11 @@ fn qoder_session_resumes_with_acp_session_load() {
             && logged.contains("\"high\""),
         "qoder resume effort: {logged}"
     );
+    assert!(
+        logged.contains("\"configId\": \"mode\"")
+            && logged.contains("\"value\": \"acceptEdits\""),
+        "qoder resume permission mode: {logged}"
+    );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
@@ -967,7 +1251,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     open_session_picker(&mut app);
     app.press("id:agent-option-codebuddy").unwrap();
     wait_for_picker(&mut app, "Agent: CodeBuddy");
-    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
 
     // Model catalog from ACP session/new (and out-of-order config_option_update).
     open_session_picker(&mut app);
@@ -1072,6 +1356,93 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
 }
 
 #[test]
+fn codebuddy_permission_modes_switch_natively() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codebuddy-permissions");
+    let log = acp_log("codebuddy-permissions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codebuddy").unwrap();
+    wait_for_picker(&mut app, "Agent: CodeBuddy");
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-accept-edits").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| {
+            *t != "Don't Ask" && *t != "Plan" && *t != "Bypass Permissions"
+        }),
+        "provider-native extra modes should stay hidden: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:permission-option-accept-edits").unwrap();
+    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "accept-edits should let the agent approve edits: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:permission-select").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "auto should let the agent approve edits: {:?}",
+        app.screen().texts()
+    );
+
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        "full access should not show the approval bar: {:?}",
+        app.screen().texts()
+    );
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"acceptEdits\""),
+        "codebuddy accept-edits mode log: {logged}"
+    );
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"auto\""),
+        "codebuddy auto mode log: {logged}"
+    );
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"fullAccess\""),
+        "codebuddy full-access mode log: {logged}"
+    );
+    assert!(
+        !logged.contains("\"value\": \"bypassPermissions\""),
+        "codebuddy full access must use fullAccess, not bypassPermissions: {logged}"
+    );
+}
+
+#[test]
 fn codebuddy_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
@@ -1132,6 +1503,10 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
         wait_for_picker(&mut app, "Thinking: High");
+        app.press("id:permission-select").unwrap();
+        app.wait_for("id:permission-option-auto").unwrap();
+        app.press("id:permission-option-auto").unwrap();
+        app.wait_for("Permissions: Auto-review ▾").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1144,12 +1519,14 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"title_source\": \"auto\""), "{state}");
     assert!(state.contains("\"effort\": \"high\""), "{state}");
     assert!(state.contains("\"name\": \"Fake CB Two\""), "{state}");
+    assert!(state.contains("\"permission_mode\": \"auto\""), "{state}");
 
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake CB Two · 1.20x");
         wait_for_picker(&mut app, "Thinking: High");
+        app.wait_for("Permissions: Auto-review ▾").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1169,10 +1546,98 @@ fn codebuddy_session_resumes_with_acp_session_load() {
             && logged.contains("\"high\""),
         "codebuddy resume effort: {logged}"
     );
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"auto\""),
+        "codebuddy resume permission mode: {logged}"
+    );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 const ANTIGRAVITY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+
+#[test]
+fn antigravity_permission_modes_switch_natively() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("antigravity-permissions");
+    let log = acp_log("antigravity-permissions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-antigravity").unwrap();
+    wait_for_picker(&mut app, "Agent: Antigravity");
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
+
+    // All four modes come from the agent's ACP mode catalog.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-accept-edits").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    app.press("id:permission-option-accept-edits").unwrap();
+    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "accept edits should not show the approval bar"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"acceptEdits\""),
+        "accept edits mode log: {logged}"
+    );
+
+    // Auto-review switches in place and skips prompts.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "auto-review should not show the approval bar"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"auto\""),
+        "auto mode log: {logged}"
+    );
+
+    // Full access maps to Antigravity's native yolo mode.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-full-access").unwrap();
+    app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"configId\": \"mode\"") && logged.contains("\"value\": \"yolo\""),
+        "full access mode log: {logged}"
+    );
+    assert!(
+        !logged.contains("\"value\": \"bypassPermissions\""),
+        "antigravity full access must use yolo: {logged}"
+    );
+}
 
 #[test]
 fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
@@ -1187,7 +1652,7 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     open_session_picker(&mut app);
     app.press("id:agent-option-antigravity").unwrap();
     wait_for_picker(&mut app, "Agent: Antigravity");
-    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
 
     // Models and reasoning effort come from ACP config options.
     open_session_picker(&mut app);

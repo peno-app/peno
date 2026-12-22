@@ -416,7 +416,9 @@ pub(super) fn picker_item(test_id: String, label: String) -> AnyElement {
 
 fn permission_label(mode: &str) -> String {
     match mode {
-        "ask" => tr("Ask before tools", "工具前询问").to_owned(),
+        "ask" => tr("Default permissions", "默认权限").to_owned(),
+        "accept-edits" => tr("Auto accept edits", "允许编辑").to_owned(),
+        "auto" => tr("Auto-review", "自动审批").to_owned(),
         "full-access" => tr("Full access", "完全访问").to_owned(),
         other => other.to_owned(),
     }

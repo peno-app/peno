@@ -465,11 +465,9 @@ impl SharedWorkspace {
                         reason: Problem::Unavailable,
                     };
                 };
-                let supported = model.meta.with_untracked(|meta| {
-                    provider::provider(meta.provider)
-                        .permission_modes()
-                        .contains(&mode)
-                });
+                let supported = model
+                    .permission_modes
+                    .with_untracked(|modes| modes.contains(&mode));
                 if !supported {
                     return View::Error {
                         reason: Problem::Unavailable,
@@ -874,9 +872,9 @@ fn model_option(model: &ModelInfo) -> ModelOption {
 }
 
 fn controls(model: SessionModel) -> SessionControls {
-    let (current, permission_mode, provider_kind) = model
+    let (current, permission_mode) = model
         .meta
-        .with_untracked(|meta| (meta.model.clone(), meta.permission_mode, meta.provider));
+        .with_untracked(|meta| (meta.model.clone(), meta.permission_mode));
     let mut models: Vec<ModelOption> = model
         .models
         .with_untracked(|catalog| catalog.iter().map(model_option).collect());
@@ -912,11 +910,9 @@ fn controls(model: SessionModel) -> SessionControls {
         effort_options,
         allow_default_effort,
         permission_mode: permission_mode.as_str().to_owned(),
-        permission_modes: provider::provider(provider_kind)
-            .permission_modes()
-            .iter()
-            .map(|mode| mode.as_str().to_owned())
-            .collect(),
+        permission_modes: model
+            .permission_modes
+            .with_untracked(|modes| modes.iter().map(|mode| mode.as_str().to_owned()).collect()),
     }
 }
 

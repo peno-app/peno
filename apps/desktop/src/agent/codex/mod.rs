@@ -87,10 +87,15 @@ fn params_with_model(
 
 fn permission_policy(permission_mode: PermissionMode) -> Value {
     match permission_mode {
-        PermissionMode::Ask => json!({
+        PermissionMode::Ask | PermissionMode::AcceptEdits => json!({
             "approvalPolicy": "on-request",
             "sandbox": "read-only",
             "approvalsReviewer": "user",
+        }),
+        PermissionMode::Auto => json!({
+            "approvalPolicy": "on-request",
+            "sandbox": "workspace-write",
+            "approvalsReviewer": "auto_review",
         }),
         PermissionMode::FullAccess => json!({
             "approvalPolicy": "never",
@@ -109,7 +114,11 @@ fn with_permission_policy(mut params: Value, permission_mode: PermissionMode) ->
     params
 }
 
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+const PERMISSION_MODES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
 
 impl Provider for CodexProvider {
     fn kind(&self) -> ProviderKind {
@@ -379,6 +388,29 @@ mod tests {
         assert_eq!(resume["params"]["approvalPolicy"], "never");
         assert_eq!(resume["params"]["sandbox"], "danger-full-access");
         assert!(resume["params"].get("approvalsReviewer").is_none());
+    }
+
+    #[test]
+    fn auto_permission_mode_uses_native_reviewer_policy() {
+        assert_eq!(
+            PERMISSION_MODES,
+            &[
+                PermissionMode::Ask,
+                PermissionMode::Auto,
+                PermissionMode::FullAccess,
+            ]
+        );
+        let lines = INSTANCE.initial_lines(
+            Path::new("/example/project"),
+            None,
+            None,
+            PermissionMode::Auto,
+        );
+        let start = parse(&lines[2]);
+        assert_eq!(start["method"], "thread/start");
+        assert_eq!(start["params"]["approvalPolicy"], "on-request");
+        assert_eq!(start["params"]["sandbox"], "workspace-write");
+        assert_eq!(start["params"]["approvalsReviewer"], "auto_review");
     }
 
     #[test]

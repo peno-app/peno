@@ -325,6 +325,10 @@ pub struct PermissionOption {
 pub enum PermissionMode {
     /// Ask the user before tools that need approval.
     Ask,
+    /// Automatically accept file edits; other actions still follow approval rules.
+    AcceptEdits,
+    /// Let the agent review and auto-approve safe actions.
+    Auto,
     /// Run tools without asking for approval.
     FullAccess,
 }
@@ -333,6 +337,8 @@ impl PermissionMode {
     pub fn as_str(self) -> &'static str {
         match self {
             PermissionMode::Ask => "ask",
+            PermissionMode::AcceptEdits => "accept-edits",
+            PermissionMode::Auto => "auto",
             PermissionMode::FullAccess => "full-access",
         }
     }
@@ -340,6 +346,8 @@ impl PermissionMode {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "ask" => Some(PermissionMode::Ask),
+            "accept-edits" => Some(PermissionMode::AcceptEdits),
+            "auto" => Some(PermissionMode::Auto),
             "full-access" => Some(PermissionMode::FullAccess),
             _ => None,
         }
@@ -418,6 +426,25 @@ pub enum AgentEvent {
     },
     /// The provider reported a new active reasoning effort level.
     ReasoningEffortChanged { selected: Option<String> },
+    /// The provider reported its permission-mode catalog and active mode (ACP).
+    PermissionModesListed {
+        config_id: Option<String>,
+        modes: Vec<PermissionMode>,
+        current: Option<PermissionMode>,
+    },
+    /// The provider reported a new active permission mode (ACP
+    /// `current_mode_update`). `None` means the agent entered a mode this app
+    /// does not map.
+    PermissionModeChanged { mode: Option<PermissionMode> },
+    /// A permission-mode switch request was accepted by the provider.
+    PermissionModeRequestSucceeded { request_id: String },
+    /// A permission-mode switch request was rejected; `busy` marks a
+    /// temporary mid-turn refusal that can be retried after the turn ends.
+    PermissionModeRequestFailed {
+        request_id: String,
+        message: String,
+        busy: bool,
+    },
     /// The provider advertised its slash commands / skills.
     SlashCommandsListed { commands: Vec<SlashCommand> },
     /// The provider finished its session-independent handshake (ACP
@@ -441,5 +468,18 @@ mod tests {
             cache_creation_input_tokens: 200,
         };
         assert_eq!(usage.context_tokens(), Some(1325));
+    }
+
+    #[test]
+    fn permission_mode_names_round_trip() {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ] {
+            assert_eq!(PermissionMode::from_name(mode.as_str()), Some(mode));
+        }
+        assert_eq!(PermissionMode::from_name("plan"), None);
     }
 }

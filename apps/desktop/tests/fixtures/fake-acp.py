@@ -94,6 +94,67 @@ def models_payload():
     }
 
 
+MODE_DEFS = {
+    "qoder": [
+        ("default", "Default", "Prompts for approval"),
+        ("acceptEdits", "Accept Edits", "Auto-approves edit tools"),
+        ("auto", "Auto", "Auto-approves via the safety classifier"),
+        ("dontAsk", "Don't Ask", "Refuses instead of prompting"),
+        ("yolo", "Bypass Permissions", "Auto-approves all tools"),
+    ],
+    "codebuddy": [
+        ("default", "Always Ask", "Prompts for permission on first use of each tool"),
+        ("acceptEdits", "Accept Edits", "Automatically accepts file edit permissions for the session"),
+        ("plan", "Plan", "Agent can analyze but not modify files or execute commands"),
+        ("auto", "Auto", "An AI reviewer checks each action that would otherwise ask for approval and approves or denies it."),
+        ("dontAsk", "Don't Ask", "Does not show permission prompts; pre-approved and safe read-only actions run, everything else is denied"),
+        ("bypassPermissions", "Bypass Permissions", "Skips all permission prompts"),
+        ("fullAccess", "Full Access", "Skips ALL permission checks including dangerous commands for all agents"),
+    ],
+    "antigravity": [
+        ("default", "Default", "Prompts for approval"),
+        ("acceptEdits", "Accept Edits", "Auto-approves edit tools"),
+        ("auto", "Auto", "Auto-approves"),
+        ("yolo", "Bypass Permissions", "Auto-approves all tools"),
+    ],
+}
+
+MODE_ALIASES = {
+    "qoder": {
+        "default": "default",
+        "accept_edits": "acceptEdits",
+        "acceptEdits": "acceptEdits",
+        "auto": "auto",
+        "dont_ask": "dontAsk",
+        "dontAsk": "dontAsk",
+        "bypass_permissions": "yolo",
+        "bypassPermissions": "yolo",
+        "yolo": "yolo",
+    },
+    "antigravity": {
+        "default": "default",
+        "accept_edits": "acceptEdits",
+        "acceptEdits": "acceptEdits",
+        "auto": "auto",
+        "bypass_permissions": "yolo",
+        "bypassPermissions": "yolo",
+        "yolo": "yolo",
+    },
+    "codebuddy": {
+        "default": "default",
+        "accept_edits": "acceptEdits",
+        "acceptEdits": "acceptEdits",
+        "auto": "auto",
+        "dont_ask": "dontAsk",
+        "dontAsk": "dontAsk",
+        "bypass_permissions": "bypassPermissions",
+        "bypassPermissions": "bypassPermissions",
+        "plan": "plan",
+        "fullAccess": "fullAccess",
+    },
+}
+
+
 def permission_mode_arg():
     for index, arg in enumerate(sys.argv):
         if arg == "--permission-mode" and index + 1 < len(sys.argv):
@@ -101,27 +162,70 @@ def permission_mode_arg():
     return None
 
 
+def initial_permission_mode():
+    raw = permission_mode_arg()
+    aliases = MODE_ALIASES.get(FLAVOR, {})
+    return aliases.get(raw, "default")
+
+
+def current_permission_mode():
+    return CURRENT_CONFIG.get("mode", initial_permission_mode())
+
+
+def available_modes():
+    flavor = FLAVOR if FLAVOR in MODE_DEFS else "codebuddy"
+    return [
+        {"id": mode_id, "name": name, "description": description}
+        for mode_id, name, description in MODE_DEFS[flavor]
+    ]
+
+
+def mode_rejection(value):
+    if os.environ.get("NSH_FAKE_ACP_BUSY_MODE") == value:
+        return (-32000, "Session is busy while a turn is running")
+    if os.environ.get("NSH_FAKE_ACP_REJECT_MODE") == value:
+        return (-32602, f"Invalid params: Permission mode cannot be changed to {value}")
+    return None
+
+
+def write_tool_meta():
+    if FLAVOR == "qoder":
+        return {"qoder": {"toolName": "Write"}}
+    if FLAVOR == "antigravity":
+        return {}
+    return {"codebuddy.ai/toolName": "Write"}
+
+
+def auto_approves_edits():
+    if os.environ.get("NSH_FAKE_ACP_FORCE_PERMISSION"):
+        return False
+    mode = current_permission_mode()
+    if FLAVOR == "qoder":
+        return mode in ("acceptEdits", "auto", "yolo")
+    if FLAVOR == "codebuddy":
+        return mode in ("acceptEdits", "auto", "fullAccess", "bypassPermissions")
+    if FLAVOR == "antigravity":
+        return mode in ("acceptEdits", "auto", "yolo")
+    return False
+
+
 def session_payload(session_id):
-    requested_mode = permission_mode_arg()
+    current_mode = current_permission_mode()
+    modes_list = available_modes()
     modes = {
-        "availableModes": [
-            {"id": "default", "name": "Default", "description": "Prompts for approval"},
-            {"id": "auto", "name": "Auto", "description": "Auto-approves"},
-            {"id": "yolo", "name": "Bypass Permissions", "description": "Auto-approves all tools"},
-        ],
-        "currentModeId": requested_mode if requested_mode in ("default", "auto", "yolo") else "default",
+        "availableModes": modes_list,
+        "currentModeId": current_mode,
     }
     config_options = [
         {
             "type": "select",
             "id": "mode",
-            "name": "Mode",
+            "name": "Permission Mode" if FLAVOR == "codebuddy" else "Mode",
             "category": "mode",
-            "currentValue": modes["currentModeId"],
+            "currentValue": current_mode,
             "options": [
-                {"value": "default", "name": "Default"},
-                {"value": "auto", "name": "Auto"},
-                {"value": "yolo", "name": "Bypass Permissions"},
+                {"value": item["id"], "name": item["name"], "description": item.get("description", "")}
+                for item in modes_list
             ],
         }
     ]
@@ -193,7 +297,6 @@ def session_payload(session_id):
                 ],
             }
         )
-        modes["availableModes"].append({"id": "fullAccess", "name": "Full Access", "description": "skips all checks"})
     else:
         # Qoder only advertises reasoning_effort while a reasoning model is active.
         if CURRENT_MODEL == MODEL_TWO:
@@ -217,7 +320,6 @@ def session_payload(session_id):
         "modes": modes,
         "configOptions": config_options,
     }
-
 
 def send_text(session_id, text, slow=False, cancel_event=None, prompt_id=None):
     message_id = "msg_fake_acp"
@@ -292,13 +394,7 @@ class Agent:
 
     def start_permission_turn(self, prompt_id, text):
         tool_use_id = "call_fake_write_1"
-        meta = (
-            {"qoder": {"toolName": "Write"}}
-            if FLAVOR == "qoder"
-            else {}
-            if FLAVOR == "antigravity"
-            else {"codebuddy.ai/toolName": "Write"}
-        )
+        meta = write_tool_meta()
         notify_session_update(
             self.session_id,
             {
@@ -337,6 +433,33 @@ class Agent:
             "prompt_id": prompt_id,
             "tool_use_id": tool_use_id,
         }
+
+    def complete_write_without_request(self, prompt_id):
+        tool_use_id = "call_fake_write_1"
+        meta = write_tool_meta()
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_use_id,
+                "status": "pending",
+                "title": "Write note.txt",
+                "kind": "edit",
+                "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "_meta": meta,
+            },
+        )
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tool_use_id,
+                "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": "File created successfully at: /example/project/note.txt"}}],
+            },
+        )
+        send_text(self.session_id, "Created note.txt.")
+        send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
 
     def resolve_permission(self, msg):
         result = msg.get("result", {})
@@ -381,7 +504,10 @@ class Agent:
         lower = text.lower()
         send_thought(self.session_id, "thinking about the request")
         if "write" in lower and "noperm" not in lower:
-            self.start_permission_turn(prompt_id, text)
+            if auto_approves_edits():
+                self.complete_write_without_request(prompt_id)
+            else:
+                self.start_permission_turn(prompt_id, text)
             return
         if "slow" in lower:
             cancel_event = threading.Event()
@@ -527,7 +653,27 @@ class Agent:
                     "result": {"modelId": CURRENT_MODEL, "configOptions": payload["configOptions"]},
                 })
             elif method == "session/set_mode":
-                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                mode_id = params.get("modeId")
+                payload = session_payload(self.session_id)
+                valid_modes = {item.get("id") for item in payload["modes"]["availableModes"]}
+                rejection = mode_rejection(mode_id)
+                if mode_id not in valid_modes or rejection:
+                    code, message = rejection or (-32602, f"Invalid or unavailable mode: {mode_id}")
+                    log({"control": "set_mode_error", "modeId": mode_id, "message": message})
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
+                    continue
+                CURRENT_CONFIG["mode"] = mode_id
+                log({"control": "set_mode", "modeId": mode_id})
+                payload = session_payload(self.session_id)
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"modeId": mode_id}})
+                notify_session_update(
+                    self.session_id,
+                    {"sessionUpdate": "current_mode_update", "currentModeId": payload["modes"]["currentModeId"]},
+                )
+                notify_session_update(
+                    self.session_id,
+                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                )
             elif method == "session/set_config_option":
                 config_id = params.get("configId")
                 value = params.get("value")
@@ -549,6 +695,27 @@ class Agent:
                         },
                     })
                     continue
+                if config_id == "mode":
+                    mode_option = next(
+                        option for option in payload["configOptions"] if option.get("id") == "mode"
+                    )
+                    allowed_values = {
+                        option.get("value") for option in mode_option.get("options", [])
+                    }
+                    rejection = mode_rejection(value)
+                    if value not in allowed_values or rejection:
+                        code, message = rejection or (
+                            -32602,
+                            f"Invalid params: Invalid permission mode: {value}",
+                        )
+                        log({
+                            "control": "set_config_option_error",
+                            "configId": config_id,
+                            "value": value,
+                            "message": message,
+                        })
+                        send({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
+                        continue
                 CURRENT_CONFIG[config_id] = value
                 log({
                     "control": "set_config_option",
@@ -557,6 +724,11 @@ class Agent:
                 })
                 payload = session_payload(self.session_id)
                 send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": payload["configOptions"]}})
+                if config_id == "mode":
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "current_mode_update", "currentModeId": payload["modes"]["currentModeId"]},
+                    )
                 notify_session_update(
                     self.session_id,
                     {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},

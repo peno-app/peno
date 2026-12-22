@@ -22,7 +22,32 @@ pub struct AntigravityProvider;
 /// ACP server over stdio.
 pub const BASE_ARGS: &[&str] = &["acp"];
 
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+const PERMISSION_MODES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
+
+/// Raw ACP mode ids advertised by Antigravity, mapped to neutral modes.
+pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {
+    match value {
+        "default" | "ask" => Some(PermissionMode::Ask),
+        "acceptEdits" | "accept_edits" => Some(PermissionMode::AcceptEdits),
+        "auto" => Some(PermissionMode::Auto),
+        "yolo" | "bypass_permissions" | "bypassPermissions" => Some(PermissionMode::FullAccess),
+        _ => None,
+    }
+}
+
+pub(crate) fn permission_mode_to_agent(mode: PermissionMode) -> Option<&'static str> {
+    match mode {
+        PermissionMode::Ask => Some("default"),
+        PermissionMode::AcceptEdits => Some("acceptEdits"),
+        PermissionMode::Auto => Some("auto"),
+        PermissionMode::FullAccess => Some("yolo"),
+    }
+}
 
 /// Executable: `agy` from PATH by default; tests override with `NSH_ANTIGRAVITY_BIN`.
 pub fn program() -> String {
@@ -79,7 +104,8 @@ impl Provider for AntigravityProvider {
     }
 
     fn adapter_for(&self, resume: Option<&str>, launch: &LaunchConfig) -> Box<dyn SessionAdapter> {
-        let mut adapter = AcpAdapter::for_resume(AcpFlavor::Antigravity, resume);
+        let mut adapter = AcpAdapter::for_resume(AcpFlavor::Antigravity, resume)
+            .with_permission_modes(permission_mode_from_agent);
         if let Some(method) = auth_method_for(launch) {
             adapter = adapter.with_auth(method);
         }
@@ -235,6 +261,26 @@ impl Provider for AntigravityProvider {
         true
     }
 
+    fn set_permission_mode_line(
+        &self,
+        session_id: Option<&str>,
+        config_id: Option<&str>,
+        mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        let session_id = session_id?;
+        let value = permission_mode_to_agent(mode)?;
+        Some(match config_id {
+            Some(config_id) => {
+                protocol::set_permission_mode_config_line(session_id, config_id, value)
+            }
+            None => protocol::set_permission_mode_mode_line(session_id, value),
+        })
+    }
+
+    fn defers_permission_mode_until_session(&self) -> bool {
+        true
+    }
+
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(protocol::set_model_line(session_id?, &model.id))
     }
@@ -321,6 +367,43 @@ mod tests {
         assert_eq!(spec.program, "/tmp/wrapper");
         assert_eq!(spec.args, vec!["--profile", "work", "acp"]);
         assert!(spec.env.is_empty());
+    }
+
+    #[test]
+    fn permission_modes_map_to_antigravity_native_values() {
+        assert_eq!(
+            PERMISSION_MODES,
+            &[
+                PermissionMode::Ask,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Auto,
+                PermissionMode::FullAccess,
+            ]
+        );
+        assert_eq!(permission_mode_from_agent("default"), Some(PermissionMode::Ask));
+        assert_eq!(
+            permission_mode_from_agent("acceptEdits"),
+            Some(PermissionMode::AcceptEdits)
+        );
+        assert_eq!(permission_mode_from_agent("auto"), Some(PermissionMode::Auto));
+        assert_eq!(
+            permission_mode_from_agent("yolo"),
+            Some(PermissionMode::FullAccess)
+        );
+        assert_eq!(permission_mode_from_agent("plan"), None);
+
+        let (_, line) = INSTANCE
+            .set_permission_mode_line(Some("sid-1"), Some("mode"), PermissionMode::Auto)
+            .unwrap();
+        assert!(line.contains("\"session/set_config_option\""));
+        assert!(line.contains("\"configId\":\"mode\""));
+        assert!(line.contains("\"value\":\"auto\""));
+        let (_, full) = INSTANCE
+            .set_permission_mode_line(Some("sid-1"), None, PermissionMode::FullAccess)
+            .unwrap();
+        assert!(full.contains("\"session/set_mode\""));
+        assert!(full.contains("\"modeId\":\"yolo\""));
+        assert!(INSTANCE.defers_permission_mode_until_session());
     }
 
     #[test]

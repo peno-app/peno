@@ -64,6 +64,9 @@ pub(super) fn start_app_with_os(
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_FORCE_PERMISSION");
+        std::env::remove_var("NSH_FAKE_ACP_REJECT_MODE");
+        std::env::remove_var("NSH_FAKE_ACP_BUSY_MODE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");

@@ -115,11 +115,22 @@ def tool_turn(turn_id, cwd):
     return stream_text("Okay, cancelled.", turn_id)
 
 
-def run_turn(turn_id, text, cwd):
+def tool_turn_auto(turn_id, cwd):
+    item_id = "call_codex_auto_1"
+    command = "touch note.txt"
+    notify("item/started", {"item": {"type": "commandExecution", "id": item_id, "command": command, "cwd": cwd, "status": "inProgress"}, "threadId": THREAD_ID, "turnId": turn_id, "startedAtMs": now_ms()})
+    notify("item/completed", {"item": {"type": "commandExecution", "id": item_id, "command": command, "cwd": cwd, "status": "completed", "aggregatedOutput": "note.txt created\n", "exitCode": 0}, "threadId": THREAD_ID, "turnId": turn_id, "completedAtMs": now_ms()})
+    return stream_text("Created note.txt.", turn_id)
+
+
+def run_turn(turn_id, text, cwd, auto_review=False):
     notify("turn/started", {"threadId": THREAD_ID, "turn": {"id": turn_id, "status": "inProgress"}})
     lower = text.lower()
     if "write" in lower:
-        status = tool_turn(turn_id, cwd)
+        if auto_review:
+            status = tool_turn_auto(turn_id, cwd)
+        else:
+            status = tool_turn(turn_id, cwd)
     else:
         reply = "Hello, I'm fake codex." if "hello" in lower else f"Received: {text}"
         status = stream_text(reply, turn_id, slow="slow" in lower)
@@ -165,6 +176,7 @@ def main():
 
     current_model = MODEL
     cwd = os.getcwd()
+    approvals_reviewer = "user"
     turn_seq = 0
     while True:
         msg = commands.get()
@@ -185,9 +197,15 @@ def main():
                 cwd = params["cwd"]
             if params.get("model"):
                 current_model = params["model"]
+            if params.get("approvalsReviewer"):
+                approvals_reviewer = params["approvalsReviewer"]
             respond(msg, result={"thread": {"id": THREAD_ID}, "model": current_model})
             notify("thread/started", {"thread": {"id": THREAD_ID}})
         elif method == "thread/resume":
+            if params.get("model"):
+                current_model = params["model"]
+            if params.get("approvalsReviewer"):
+                approvals_reviewer = params["approvalsReviewer"]
             respond(msg, result={"thread": {"id": params.get("threadId", THREAD_ID)}, "model": current_model})
         elif method == "model/list":
             efforts = [
@@ -206,7 +224,7 @@ def main():
             turn_id = f"turn_{turn_seq}"
             respond(msg, result={"turn": {"id": turn_id, "status": "inProgress"}})
             text = " ".join(block.get("text", "") for block in params.get("input", []) if isinstance(block, dict))
-            run_turn(turn_id, text, params.get("cwd") or cwd)
+            run_turn(turn_id, text, params.get("cwd") or cwd, approvals_reviewer == "auto_review")
         elif method == "turn/interrupt":
             log({"inbound": msg})
             respond(msg, result={})

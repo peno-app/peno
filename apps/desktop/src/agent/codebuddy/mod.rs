@@ -19,10 +19,38 @@ pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
 
 pub struct CodeBuddyProvider;
 
-/// ACP server; default permission mode asks through the approval bar.
+/// ACP server; starts in the default (ask) mode and switches permission mode
+/// through session config options after the session id is known.
 pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
 
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+const PERMISSION_MODES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
+
+/// Raw ACP mode ids advertised by CodeBuddy, mapped to neutral modes.
+/// Bypass Permissions is intentionally not Full access: it still asks before
+/// risky commands, while Full Access skips all permission checks.
+pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {
+    match value {
+        "default" => Some(PermissionMode::Ask),
+        "acceptEdits" => Some(PermissionMode::AcceptEdits),
+        "auto" => Some(PermissionMode::Auto),
+        "fullAccess" => Some(PermissionMode::FullAccess),
+        _ => None,
+    }
+}
+
+pub(crate) fn permission_mode_to_agent(mode: PermissionMode) -> Option<&'static str> {
+    match mode {
+        PermissionMode::Ask => Some("default"),
+        PermissionMode::AcceptEdits => Some("acceptEdits"),
+        PermissionMode::Auto => Some("auto"),
+        PermissionMode::FullAccess => Some("fullAccess"),
+    }
+}
 
 /// Executable: `codebuddy` from PATH by default; tests override with `NSH_CODEBUDDY_BIN`.
 pub fn program() -> String {
@@ -63,7 +91,10 @@ impl Provider for CodeBuddyProvider {
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
-        Box::new(AcpAdapter::for_resume(AcpFlavor::CodeBuddy, resume))
+        Box::new(
+            AcpAdapter::for_resume(AcpFlavor::CodeBuddy, resume)
+                .with_permission_modes(permission_mode_from_agent),
+        )
     }
 
     fn initial_lines(
@@ -191,6 +222,26 @@ impl Provider for CodeBuddyProvider {
         true
     }
 
+    fn set_permission_mode_line(
+        &self,
+        session_id: Option<&str>,
+        config_id: Option<&str>,
+        mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        let session_id = session_id?;
+        let value = permission_mode_to_agent(mode)?;
+        Some(match config_id {
+            Some(config_id) => {
+                protocol::set_permission_mode_config_line(session_id, config_id, value)
+            }
+            None => protocol::set_permission_mode_mode_line(session_id, value),
+        })
+    }
+
+    fn defers_permission_mode_until_session(&self) -> bool {
+        true
+    }
+
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(protocol::set_model_line(session_id?, &model.id))
     }
@@ -268,6 +319,32 @@ mod tests {
         assert!(fresh.contains("\"method\":\"session/new\""));
         let resumed = INSTANCE.session_open_line(cwd, Some("cb-1")).unwrap();
         assert!(resumed.contains("\"session/load\"") && resumed.contains("cb-1"));
+    }
+
+    #[test]
+    fn permission_modes_map_to_codebuddy_native_values() {
+        assert_eq!(
+            permission_mode_from_agent("fullAccess"),
+            Some(PermissionMode::FullAccess)
+        );
+        assert_eq!(permission_mode_from_agent("bypassPermissions"), None);
+        assert_eq!(permission_mode_from_agent("plan"), None);
+        let (_, line) = INSTANCE
+            .set_permission_mode_line(
+                Some("cb-1"),
+                Some("mode"),
+                PermissionMode::FullAccess,
+            )
+            .unwrap();
+        assert!(line.contains("\"session/set_config_option\""), "{line}");
+        assert!(line.contains("\"configId\":\"mode\""), "{line}");
+        assert!(line.contains("\"value\":\"fullAccess\""), "{line}");
+        assert!(!line.contains("bypassPermissions"), "{line}");
+        let (_, fallback) = INSTANCE
+            .set_permission_mode_line(Some("cb-1"), None, PermissionMode::Auto)
+            .unwrap();
+        assert!(fallback.contains("\"session/set_mode\""), "{fallback}");
+        assert!(fallback.contains("\"modeId\":\"auto\""), "{fallback}");
     }
 
     #[test]

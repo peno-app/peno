@@ -19,11 +19,37 @@ pub static INSTANCE: QoderProvider = QoderProvider;
 
 pub struct QoderProvider;
 
-/// ACP server; starts in the default (ask) mode. Full access is granted by
-/// answering permission requests automatically in the app.
+/// ACP server; starts in the default (ask) mode and switches permission mode
+/// through session config options after the session id is known.
 pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
 
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+const PERMISSION_MODES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
+
+/// Raw ACP mode ids advertised by Qoder, mapped to neutral modes. Don't Ask
+/// refuses instead of prompting and stays out of the product's four modes.
+pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {
+    match value {
+        "default" => Some(PermissionMode::Ask),
+        "acceptEdits" | "accept_edits" => Some(PermissionMode::AcceptEdits),
+        "auto" => Some(PermissionMode::Auto),
+        "yolo" | "bypass_permissions" | "bypassPermissions" => Some(PermissionMode::FullAccess),
+        _ => None,
+    }
+}
+
+pub(crate) fn permission_mode_to_agent(mode: PermissionMode) -> Option<&'static str> {
+    match mode {
+        PermissionMode::Ask => Some("default"),
+        PermissionMode::AcceptEdits => Some("acceptEdits"),
+        PermissionMode::Auto => Some("auto"),
+        PermissionMode::FullAccess => Some("yolo"),
+    }
+}
 
 /// Executable: `qodercli` from PATH by default; tests override with `NSH_QODER_BIN`.
 pub fn program() -> String {
@@ -64,7 +90,10 @@ impl Provider for QoderProvider {
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
-        Box::new(AcpAdapter::for_resume(AcpFlavor::Qoder, resume))
+        Box::new(
+            AcpAdapter::for_resume(AcpFlavor::Qoder, resume)
+                .with_permission_modes(permission_mode_from_agent),
+        )
     }
 
     fn initial_lines(
@@ -195,6 +224,26 @@ impl Provider for QoderProvider {
         true
     }
 
+    fn set_permission_mode_line(
+        &self,
+        session_id: Option<&str>,
+        config_id: Option<&str>,
+        mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        let session_id = session_id?;
+        let value = permission_mode_to_agent(mode)?;
+        Some(match config_id {
+            Some(config_id) => {
+                protocol::set_permission_mode_config_line(session_id, config_id, value)
+            }
+            None => protocol::set_permission_mode_mode_line(session_id, value),
+        })
+    }
+
+    fn defers_permission_mode_until_session(&self) -> bool {
+        true
+    }
+
     fn effort_tracks_model_config(&self) -> bool {
         true
     }
@@ -266,6 +315,35 @@ mod tests {
         assert_eq!(args, vec!["--acp", "--permission-mode", "default"]);
         assert!(!args.contains(&"--verbose".to_owned()));
         assert!(!args.contains(&"--permission-prompt-tool".to_owned()));
+    }
+
+    #[test]
+    fn permission_modes_map_to_qoder_native_values() {
+        assert_eq!(
+            permission_mode_from_agent("yolo"),
+            Some(PermissionMode::FullAccess)
+        );
+        assert_eq!(
+            permission_mode_from_agent("acceptEdits"),
+            Some(PermissionMode::AcceptEdits)
+        );
+        assert_eq!(permission_mode_from_agent("dontAsk"), None);
+        let (_, line) = INSTANCE
+            .set_permission_mode_line(
+                Some("sid-1"),
+                Some("mode"),
+                PermissionMode::FullAccess,
+            )
+            .unwrap();
+        assert!(line.contains("\"session/set_config_option\""), "{line}");
+        assert!(line.contains("\"configId\":\"mode\""), "{line}");
+        assert!(line.contains("\"value\":\"yolo\""), "{line}");
+        assert!(!line.contains("bypass_permissions"), "{line}");
+        let (_, fallback) = INSTANCE
+            .set_permission_mode_line(Some("sid-1"), None, PermissionMode::AcceptEdits)
+            .unwrap();
+        assert!(fallback.contains("\"session/set_mode\""), "{fallback}");
+        assert!(fallback.contains("\"modeId\":\"acceptEdits\""), "{fallback}");
     }
 
     #[test]

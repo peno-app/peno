@@ -16,9 +16,9 @@ claude --print --verbose \
   [--model <alias-or-id>]
 ```
 
-- `--permission-mode` carries the session permission mode: the desktop launches Ask with
-  `default` and Full access with `bypassPermissions`. The CLI's `system/init` frame reports the
-  active `permissionMode`.
+- `--permission-mode` carries the session permission mode: `default` (Ask), `acceptEdits`
+  (Accept edits), `auto` (Auto-review) and `bypassPermissions` (Full access). The CLI's
+  `system/init` frame reports the active `permissionMode`.
 
 Key findings (all observed empirically):
 

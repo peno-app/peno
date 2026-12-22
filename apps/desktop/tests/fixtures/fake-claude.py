@@ -124,7 +124,7 @@ def tool_image_turn(tool_use_id):
     text_turn("Here is the screenshot.", slow=0.0)
 
 
-def tool_turn(tool_use_id):
+def tool_turn(tool_use_id, auto_approved=False):
     message_id = "msg_fake_tool"
     emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
     emit(
@@ -168,6 +168,26 @@ def tool_turn(tool_use_id):
     )
     emit({"type": "content_block_stop", "index": 0})
     emit({"type": "message_stop"})
+    if auto_approved:
+        send(
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_use_id,
+                            "content": "File created successfully at: /example/project/note.txt",
+                            "is_error": False,
+                        }
+                    ],
+                },
+                "session_id": SESSION_ID,
+            }
+        )
+        text_turn("Created note.txt.")
+        return
     request_id = "req-fake-1"
     send(
         {
@@ -225,10 +245,22 @@ def tool_turn(tool_use_id):
         text_turn("Okay, cancelled the write.")
 
 
+def permission_mode_from_argv(argv):
+    mode = "default"
+    for index, arg in enumerate(argv):
+        if arg == "--permission-mode" and index + 1 < len(argv):
+            mode = argv[index + 1]
+        elif arg.startswith("--permission-mode="):
+            mode = arg.split("=", 1)[1]
+    return mode
+
+
 def main():
     if "--version" in sys.argv[1:]:
         print("fake-claude 1.4.2 (Claude Code)")
         return
+    permission_mode = permission_mode_from_argv(sys.argv[1:])
+    auto_approved = permission_mode in ("acceptEdits", "auto", "bypassPermissions")
     log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
     if log:
         with open(log, "a") as file:
@@ -355,7 +387,7 @@ def main():
                 "session_id": SESSION_ID,
                 "cwd": os.getcwd(),
                 "model": model,
-                "permissionMode": "default",
+                "permissionMode": permission_mode,
                 "tools": ["Read", "Write", "Bash"],
                 "slash_commands": ["review"],
             }
@@ -363,7 +395,7 @@ def main():
         send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
         reply = "Done"
         if "write" in text.lower() and "noperm" not in text.lower():
-            tool_turn("toolu_fake_write_1")
+            tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
         elif "screenshot" in text.lower():
             tool_image_turn("toolu_fake_image_1")
             reply = "Here is the screenshot."

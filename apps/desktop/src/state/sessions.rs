@@ -155,7 +155,8 @@ impl Store {
                     .and_then(|model| model.context_window)
             });
         let awaiting_default_model = session_id.is_none() && saved_model.is_none();
-        let supported_modes = provider::provider(kind).permission_modes();
+        let provider_modes = provider::provider(kind).permission_modes();
+        let supported_modes = provider_modes;
         let permission_mode = saved_permission_mode
             .as_deref()
             .and_then(PermissionMode::from_name)
@@ -198,6 +199,7 @@ impl Store {
             attention: signal(false),
             models: signal(Vec::new()),
             models_loaded: signal(false),
+            permission_modes: signal(provider_modes.to_vec()),
             draft: signal(ComposerDraft::default()),
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
@@ -234,6 +236,13 @@ impl Store {
                     turn_started_at: None,
                     spawned_effort: None,
                     spawned_permission_mode: None,
+                    permission_config_id: None,
+                    agent_permission_modes: Vec::new(),
+                    permission_capability_known: false,
+                    reported_permission_mode: None,
+                    pending_permission_request: None,
+                    pending_permission_report: None,
+                    permission_retry_on_idle: false,
                     title_request: 0,
                 },
             );

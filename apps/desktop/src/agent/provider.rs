@@ -475,6 +475,24 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Wire line switching the session permission mode for subsequent turns,
+    /// as `(request_id, encoded_line)`. `config_id` is the live ACP mode config
+    /// option id; `None` falls back to the provider's mode method.
+    fn set_permission_mode_line(
+        &self,
+        _session_id: Option<&str>,
+        _config_id: Option<&str>,
+        _mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        None
+    }
+
+    /// Whether a live permission-mode write must wait for the provider's
+    /// session handshake to produce a session id (ACP).
+    fn defers_permission_mode_until_session(&self) -> bool {
+        false
+    }
+
     /// Whether the reasoning effort is fixed by process launch arguments.
     fn effort_in_launch_args(&self) -> bool {
         false

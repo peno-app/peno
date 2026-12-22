@@ -203,9 +203,9 @@ desktop app is closed, and broader production operations remain planned.
 
 | Provider | Launch | Transport | Session topology | Approvals | History / resume |
 |---|---|---|---|---|---|
-| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio --permission-mode default|bypassPermissions` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
+| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio --permission-mode default|acceptEdits|auto|bypassPermissions` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
 | Pi | `pi --mode rpc` | stdin/stdout JSONL commands + events | One process per session; needs a process pool and reaping | No built-in per-call approval; inject a permission-gate extension via `pi -e` that intercepts `tool_call` + `ctx.ui.confirm` and emits blocking `extension_ui_request` | `~/.pi/agent/sessions/...`, `--session <id>` |
-| Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
+| Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Auto = `on-request` + `workspace-write` + `approvalsReviewer: auto_review`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
 | Qoder | `qodercli --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.qoder/projects/...` |
 | CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options) | `~/.codebuddy/projects/...` |
 | Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
@@ -250,22 +250,46 @@ retries for 30 seconds.
 
 ### Session permission modes
 
-Every session carries a provider-neutral permission mode (`ask` or `full-access`), persisted in
-`state.json` (`permission_mode`) and chosen from the composer's bottom-left selector next to the
-attach button. Only modes a provider advertises are shown; switching to Full access asks for a
-native confirmation first.
+Every session carries a provider-neutral permission mode (`ask`, `accept-edits`, `auto`, or
+`full-access`), persisted in `state.json` (`permission_mode`) and chosen from the composer's
+bottom-left selector. Only modes a provider advertises are shown (the per-session catalog can
+narrow further from the agent's handshake); switching to Full access asks for a native
+confirmation first.
 
 - **Ask (default):** every provider asks through its approval protocol; "Always Allow for Session"
   keeps a per-session tool allow-list.
+- **Accept edits:** the agent approves file edits automatically while other tools still ask.
+- **Auto:** the agent decides safe actions itself and asks only for riskier ones.
 - **Full access:** Claude launches with `--permission-mode bypassPermissions`; Codex uses
-  `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder/CodeBuddy keep their ACP
-  `default` mode and Antigravity launches plain `agy acp`; the app answers every
-  `session/request_permission` automatically. Any pending request is auto-resolved when
-  switching to Full access.
-- Claude and Codex apply the mode when a process starts, so changing it respawns the process and
-  resumes the session (same mechanism as launch-time effort); ACP enforces Full access
-  client-side, so switching needs no restart. Pi has no approval protocol yet: its selector is
-  hidden and it runs with its tools until the permission-gate extension lands.
+  `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder, CodeBuddy and Antigravity keep
+  their ACP transport and resolve access through their native modes (with the host auto-answer
+  fallback if an agent does not advertise a full-access mode). Any pending request is
+  auto-resolved when switching to Full access.
+
+ACP agents advertise native permission-mode catalogs parsed from `session/new`, `session/load`,
+`modes` and `configOptions` mode selects, and kept current by `config_option_update` /
+`current_mode_update`. Provider modules own the raw mappings: Qoder maps to
+`default` / `acceptEdits` / `auto` / `yolo`, CodeBuddy maps to `default` / `acceptEdits` / `auto` /
+`fullAccess`, and Antigravity maps to `default` / `acceptEdits` / `auto` / `yolo` (with
+`bypassPermissions` accepted as a Full-access alias); `dontAsk`, `plan` and `bypassPermissions` are
+intentionally not offered as separate modes. Switching
+sends one serialized `session/set_config_option` for the mode config id (falling back to
+`session/set_mode` when no config id is present). The desired mode persists immediately while the
+runtime tracks the agent-reported mode, the in-flight request and pending reports: prompts wait
+until the mode write settles, busy rejections retry after the turn ends, and rejected or downgraded
+writes roll back to the reported mode with a notice. The host only auto-answers permission
+requests for Full access once the agent confirms it (or when the provider does not advertise a
+native Full-access mode, preserving the legacy fallback).
+
+Claude and Codex apply the mode when a process starts, so changing it respawns the process and
+resumes the session (same mechanism as launch-time effort); ACP switches in place without a
+restart. Claude advertises all four modes, mapping them to `--permission-mode`
+`default` / `acceptEdits` / `auto` / `bypassPermissions`. Codex advertises three modes (no Accept
+edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, Auto to
+`on-request` + `workspace-write` + `approvalsReviewer: auto_review`, and Full access to
+`never` + `danger-full-access`. Qoder, CodeBuddy and Antigravity advertise the four provider
+modes, narrowed to what the agent's ACP catalog exposes. Pi has no native permission protocol:
+its selector stays hidden and it runs with its tools until a permission-gate mechanism exists.
 
 ### Process supervision and lifecycle
 

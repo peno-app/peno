@@ -57,6 +57,8 @@ pub fn launch_args(
     args.push(
         match permission_mode {
             PermissionMode::Ask => "default",
+            PermissionMode::AcceptEdits => "acceptEdits",
+            PermissionMode::Auto => "auto",
             PermissionMode::FullAccess => "bypassPermissions",
         }
         .to_owned(),
@@ -72,7 +74,12 @@ pub fn launch_args(
     args
 }
 
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+const PERMISSION_MODES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
 
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -260,6 +267,29 @@ impl Provider for ClaudeProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_modes_and_launch_args_cover_all_four_modes() {
+        assert_eq!(
+            PERMISSION_MODES,
+            &[
+                PermissionMode::Ask,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Auto,
+                PermissionMode::FullAccess,
+            ]
+        );
+        for (mode, expected) in [
+            (PermissionMode::Ask, "default"),
+            (PermissionMode::AcceptEdits, "acceptEdits"),
+            (PermissionMode::Auto, "auto"),
+            (PermissionMode::FullAccess, "bypassPermissions"),
+        ] {
+            let args = launch_args(None, None, mode);
+            let flag = args.iter().position(|arg| arg == "--permission-mode").unwrap();
+            assert_eq!(args[flag + 1], expected, "{mode:?}");
+        }
+    }
 
     #[test]
     fn launch_args_include_required_flags_and_optional_resume() {

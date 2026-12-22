@@ -68,6 +68,13 @@ impl Store {
                     if let Some(rt) = i.runtime.get_mut(&session_id) {
                         rt.process = None;
                         rt.spawned_effort = None;
+                        rt.permission_config_id = None;
+                        rt.agent_permission_modes.clear();
+                        rt.permission_capability_known = false;
+                        rt.reported_permission_mode = None;
+                        rt.pending_permission_request = None;
+                        rt.pending_permission_report = None;
+                        rt.permission_retry_on_idle = false;
                     }
                 });
                 model.models_loaded.set(true);
@@ -99,6 +106,13 @@ impl Store {
                         rt.process = None;
                         rt.spawned_effort = None;
                         rt.spawned_permission_mode = None;
+                        rt.permission_config_id = None;
+                        rt.agent_permission_modes.clear();
+                        rt.permission_capability_known = false;
+                        rt.reported_permission_mode = None;
+                        rt.pending_permission_request = None;
+                        rt.pending_permission_report = None;
+                        rt.permission_retry_on_idle = false;
                     }
                 });
                 model.models_loaded.set(true);
@@ -184,14 +198,34 @@ impl Store {
             permission_request
         {
             let permission_mode = model.meta.get_untracked().permission_mode;
-            let auto_allow = permission_mode == PermissionMode::FullAccess
-                || self.inner.with(|i| {
-                    i.runtime
-                        .get(&session_id)
-                        .is_some_and(|rt| rt.allowed_tools.contains(&tool_name))
+            let (full_access_confirmed, tool_allowed) = self
+                .inner
+                .with(|i| {
+                    let Some(rt) = i.runtime.get(&session_id) else {
+                        return (false, false);
+                    };
+                    let tool_allowed = rt.allowed_tools.contains(&tool_name);
+                    let confirmed = if rt.provider.defers_permission_mode_until_session() {
+                        if rt
+                            .agent_permission_modes
+                            .contains(&PermissionMode::FullAccess)
+                        {
+                            rt.reported_permission_mode == Some(PermissionMode::FullAccess)
+                        } else {
+                            // Older agents without native Full access are
+                            // enforced by the app answering permission requests.
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    (confirmed, tool_allowed)
                 });
+            let full_access = permission_mode == PermissionMode::FullAccess
+                && full_access_confirmed;
+            let auto_allow = full_access || tool_allowed;
             if auto_allow {
-                let always = permission_mode == PermissionMode::FullAccess;
+                let always = full_access;
                 self.inner.with(|i| {
                     if let Some(rt) = i.runtime.get(&session_id) {
                         if let Some(process) = &rt.process {
@@ -316,6 +350,32 @@ impl Store {
             AgentEvent::ReasoningEffortChanged { selected } => Some(selected.clone()),
             _ => None,
         };
+        let listed_permission_modes = match &event {
+            AgentEvent::PermissionModesListed {
+                config_id,
+                modes,
+                current,
+            } => Some((config_id.clone(), modes.clone(), *current)),
+            _ => None,
+        };
+        let changed_permission_mode = match &event {
+            AgentEvent::PermissionModeChanged { mode } => Some(*mode),
+            _ => None,
+        };
+        let permission_request_succeeded = match &event {
+            AgentEvent::PermissionModeRequestSucceeded { request_id } => {
+                Some(request_id.clone())
+            }
+            _ => None,
+        };
+        let permission_request_failed = match &event {
+            AgentEvent::PermissionModeRequestFailed {
+                request_id,
+                message,
+                busy,
+            } => Some((request_id.clone(), message.clone(), *busy)),
+            _ => None,
+        };
         let changes = self.apply_to_reducer(session_id, event);
         self.apply_changes(model, changes);
         let mut persist_selection = false;
@@ -410,6 +470,231 @@ impl Store {
                 .effort
                 .update(|state| state.selected = selected);
         }
+        if let Some((config_id, modes, current)) = listed_permission_modes {
+            let available = self.inner.with(|i| {
+                let Some(rt) = i.runtime.get_mut(&session_id) else {
+                    return None;
+                };
+                rt.permission_config_id = config_id;
+                rt.agent_permission_modes = modes;
+                rt.permission_capability_known = true;
+                if current.is_some() {
+                    rt.reported_permission_mode = current;
+                }
+                if rt.pending_permission_request.is_some() {
+                    if let Some(current) = current {
+                        rt.pending_permission_report = Some(current);
+                    }
+                }
+                let provider_modes = rt.provider.permission_modes();
+                let available: Vec<PermissionMode> = provider_modes
+                    .iter()
+                    .copied()
+                    .filter(|mode| {
+                        matches!(mode, PermissionMode::Ask | PermissionMode::FullAccess)
+                            || rt.agent_permission_modes.contains(mode)
+                    })
+                    .collect();
+                Some((
+                    available,
+                    rt.session_ready,
+                    rt.pending_permission_request.is_some(),
+                ))
+            });
+            if let Some((available, ready, pending)) = available {
+                if !available.is_empty() {
+                    model.permission_modes.set(available);
+                }
+                if ready && !pending {
+                    if let Some(current) = current {
+                        let previous = model.meta.get_untracked().permission_mode;
+                        if previous != current {
+                            model.meta.update(|m| m.permission_mode = current);
+                            persist_selection = true;
+                            if previous == PermissionMode::FullAccess
+                                && current != PermissionMode::FullAccess
+                            {
+                                self.push_notice(
+                                    session_id,
+                                    model,
+                                    tr(
+                                        "The agent could not keep Full access; using its reported permission mode.",
+                                        "智能体未能保持完全访问，已切换为其实际的权限模式。",
+                                    )
+                                    .to_owned(),
+                                    NoticeTone::Warning,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(mode) = changed_permission_mode {
+            let (ready, pending) = self
+                .inner
+                .with(|i| {
+                    let Some(rt) = i.runtime.get_mut(&session_id) else {
+                        return (false, false);
+                    };
+                    rt.reported_permission_mode = mode;
+                    if rt.pending_permission_request.is_some() {
+                        if let Some(mode) = mode {
+                            rt.pending_permission_report = Some(mode);
+                        }
+                    }
+                    (rt.session_ready, rt.pending_permission_request.is_some())
+                });
+            if ready && !pending {
+                if let Some(mode) = mode {
+                    let previous = model.meta.get_untracked().permission_mode;
+                    if previous != mode {
+                        model.meta.update(|m| m.permission_mode = mode);
+                        persist_selection = true;
+                        if previous == PermissionMode::FullAccess
+                            && mode != PermissionMode::FullAccess
+                        {
+                            self.push_notice(
+                                session_id,
+                                model,
+                                tr(
+                                    "The agent could not keep Full access; using its reported permission mode.",
+                                    "智能体未能保持完全访问，已切换为其实际的权限模式。",
+                                )
+                                .to_owned(),
+                                NoticeTone::Warning,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(request_id) = permission_request_succeeded {
+            enum Outcome {
+                Ignore,
+                Applied,
+                Downgraded {
+                    requested: PermissionMode,
+                    reported: PermissionMode,
+                },
+            }
+            let outcome = self
+                .inner
+                .with(|i| {
+                    let Some(rt) = i.runtime.get_mut(&session_id) else {
+                        return Outcome::Ignore;
+                    };
+                    let Some((pending_id, requested)) = rt.pending_permission_request.clone()
+                    else {
+                        return Outcome::Ignore;
+                    };
+                    if pending_id != request_id {
+                        return Outcome::Ignore;
+                    }
+                    rt.pending_permission_request = None;
+                    let report = rt.pending_permission_report.take();
+                    if let Some(reported) = report {
+                        if reported != requested {
+                            return Outcome::Downgraded {
+                                requested,
+                                reported,
+                            };
+                        }
+                    }
+                    rt.reported_permission_mode = Some(requested);
+                    Outcome::Applied
+                });
+            match outcome {
+                Outcome::Ignore => {}
+                Outcome::Applied => {
+                    self.continue_after_permission_sync(session_id, model);
+                }
+                Outcome::Downgraded { requested, reported } => {
+                    let desired = model.meta.get_untracked().permission_mode;
+                    if desired == requested {
+                        if desired != reported {
+                            model.meta.update(|m| m.permission_mode = reported);
+                            persist_selection = true;
+                        }
+                        self.push_notice(
+                            session_id,
+                            model,
+                            tr(
+                                "The agent could not keep the selected permission mode; using its reported mode.",
+                                "智能体未能保持所选权限模式，已切换为其实际模式。",
+                            )
+                            .to_owned(),
+                            NoticeTone::Warning,
+                        );
+                    }
+                    self.continue_after_permission_sync(session_id, model);
+                }
+            }
+        }
+        if let Some((request_id, message, busy)) = permission_request_failed {
+            enum Outcome {
+                Ignore,
+                Busy,
+                Retry,
+                RolledBack,
+            }
+            let outcome = self
+                .inner
+                .with(|i| {
+                    let Some(rt) = i.runtime.get_mut(&session_id) else {
+                        return Outcome::Ignore;
+                    };
+                    let matches = rt
+                        .pending_permission_request
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &request_id);
+                    if !matches {
+                        return Outcome::Ignore;
+                    }
+                    let (_, requested) = rt.pending_permission_request.take().unwrap();
+                    if let Some(reported) = rt.pending_permission_report.take() {
+                        rt.reported_permission_mode = Some(reported);
+                    }
+                    let desired = rt.model.meta.get_untracked().permission_mode;
+                    if busy {
+                        rt.permission_retry_on_idle = true;
+                        return Outcome::Busy;
+                    }
+                    rt.permission_retry_on_idle = false;
+                    if desired != requested {
+                        return Outcome::Retry;
+                    }
+                    let fallback = rt.reported_permission_mode.unwrap_or_else(|| {
+                        let default = rt.provider.default_permission_mode();
+                        if rt
+                            .model
+                            .permission_modes
+                            .with_untracked(|modes| modes.contains(&default))
+                        {
+                            default
+                        } else {
+                            PermissionMode::Ask
+                        }
+                    });
+                    if fallback != desired {
+                        rt.model.meta.update(|m| m.permission_mode = fallback);
+                        return Outcome::RolledBack;
+                    }
+                    Outcome::Ignore
+                });
+            match outcome {
+                Outcome::Ignore => {}
+                Outcome::Busy => {}
+                Outcome::Retry => {
+                    self.continue_after_permission_sync(session_id, model);
+                }
+                Outcome::RolledBack => {
+                    persist_selection = true;
+                    self.push_notice(session_id, model, message, NoticeTone::Warning);
+                    self.continue_after_permission_sync(session_id, model);
+                }
+            }
+        }
         // A provider may learn its session id from any event (e.g. Pi's
         // get_state response); mirror it into the metadata when it changes.
         let learned_session_id = self.inner.with(|i| {
@@ -428,6 +713,33 @@ impl Store {
                     return None;
                 };
                 rt.session_ready = true;
+                let mut permission_fallback = false;
+                if rt.provider.defers_permission_mode_until_session() {
+                    let desired = rt.model.meta.get_untracked().permission_mode;
+                    let supported = if rt.permission_capability_known {
+                        rt.model
+                            .permission_modes
+                            .with_untracked(|modes| modes.contains(&desired))
+                    } else {
+                        let baseline: Vec<PermissionMode> = rt
+                            .provider
+                            .permission_modes()
+                            .iter()
+                            .copied()
+                            .filter(|mode| {
+                                matches!(mode, PermissionMode::Ask | PermissionMode::FullAccess)
+                            })
+                            .collect();
+                        rt.model.permission_modes.set(baseline.clone());
+                        baseline.contains(&desired)
+                    };
+                    if !supported {
+                        rt.model
+                            .meta
+                            .update(|m| m.permission_mode = PermissionMode::Ask);
+                        permission_fallback = true;
+                    }
+                }
                 let id = rt
                     .model
                     .meta
@@ -459,9 +771,10 @@ impl Store {
                 } else {
                     None
                 };
-                Some((rt.process.clone(), model_line, effort_line))
+                Some((rt.process.clone(), model_line, effort_line, permission_fallback))
             });
-            if let Some((process, model_line, effort_line)) = apply_pending {
+            let mut permission_fallback = false;
+            if let Some((process, model_line, effort_line, fallback)) = apply_pending {
                 if let Some(process) = process {
                     if let Some(line) = model_line {
                         process.send_line(line);
@@ -470,6 +783,24 @@ impl Store {
                         process.send_line(line);
                     }
                 }
+                permission_fallback = fallback;
+            }
+            if permission_fallback {
+                persist_selection = true;
+                self.push_notice(
+                    session_id,
+                    model,
+                    tr(
+                        "This agent does not support the selected permission mode; using Default permissions.",
+                        "该智能体不支持所选权限模式，已切换为默认权限。",
+                    )
+                    .to_owned(),
+                    NoticeTone::Warning,
+                );
+            }
+            let permission_pending = self.send_permission_mode_if_needed(session_id);
+            if !permission_pending {
+                self.flush_pending_texts(session_id, model);
             }
         }
         if let Some(turn_id) = started_turn {
@@ -478,44 +809,6 @@ impl Store {
                     rt.current_turn_id = Some(turn_id);
                 }
             });
-        }
-        // Flush user messages queued while the session id was still unknown.
-        let effort_choice = self.effective_effort(model);
-        let (process, lines) = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return (None, Vec::new());
-            };
-            if rt.pending_texts.is_empty() || !rt.session_ready {
-                return (None, Vec::new());
-            }
-            let stored_id = rt
-                .reducer
-                .session_id()
-                .map(str::to_owned)
-                .or_else(|| rt.model.meta.get_untracked().session_id);
-            let Some(stored_id) = stored_id else {
-                return (None, Vec::new());
-            };
-            let texts = std::mem::take(&mut rt.pending_texts);
-            let model_choice = rt.model.meta.get_untracked().model;
-            let lines: Vec<String> = texts
-                .into_iter()
-                .filter_map(|pending| {
-                    rt.provider.user_message_line_with_attachments(
-                        &pending.text,
-                        &pending.attachments,
-                        Some(&stored_id),
-                        model_choice.as_ref(),
-                        effort_choice.as_deref(),
-                    )
-                })
-                .collect();
-            (rt.process.clone(), lines)
-        });
-        if let Some(process) = process {
-            for line in lines {
-                process.send_line(line);
-            }
         }
         // Likewise for the model the provider reports as current: only fill it
         // in while the user has not picked one.
@@ -653,7 +946,7 @@ impl Store {
                 &format!("{name} {}", tr("finished a turn", "已完成本轮")),
                 &model.meta.get_untracked().title,
             );
-            self.drain_queued(session_id);
+            self.resume_permission_mode_after_turn(session_id, model);
         }
         if turn_had_no_usage {
             self.refresh_history_usage(session_id);

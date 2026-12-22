@@ -103,11 +103,11 @@ fn permission_allow_runs_tool_and_deny_cancels() {
 
     // 1) Allow once. The default permission mode is Ask for approval;
     //    canceling the Full access confirmation keeps it.
-    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
-    app.wait_for("Permissions: Ask for approval ▾").unwrap();
+    app.wait_for("Permissions: Default permissions ▾").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();

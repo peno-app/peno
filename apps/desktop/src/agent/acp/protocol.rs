@@ -13,7 +13,7 @@ pub const SESSION_NEW_ID: &str = "acp-session-new";
 pub const SESSION_LOAD_ID: &str = "acp-session-load";
 pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
 pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
-pub const SET_MODE_ID_PREFIX: &str = "acp-set-mode";
+pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "acp-set-permission-mode";
 pub const SET_CONFIG_ID_PREFIX: &str = "acp-set-config";
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -125,14 +125,56 @@ pub fn set_config_option_line(session_id: &str, config_id: &str, value: &str) ->
     }))
 }
 
-#[allow(dead_code)]
-pub fn set_mode_line(session_id: &str, mode_id: &str) -> String {
-    encode(&json!({
+/// Switch the session permission mode through a `mode` select config option.
+/// Returns the JSON-RPC request id and encoded line so the caller can match the
+/// response.
+pub fn set_permission_mode_config_line(
+    session_id: &str,
+    config_id: &str,
+    value: &str,
+) -> (String, String) {
+    let id = next_id(SET_PERMISSION_MODE_ID_PREFIX);
+    let line = encode(&json!({
         "jsonrpc": "2.0",
-        "id": next_id(SET_MODE_ID_PREFIX),
+        "id": id,
+        "method": "session/set_config_option",
+        "params": {
+            "sessionId": session_id,
+            "configId": config_id,
+            "value": value
+        }
+    }));
+    (id, line)
+}
+
+/// Fallback permission-mode switch for ACP agents that expose `session/set_mode`
+/// without a live mode config option.
+pub fn set_permission_mode_mode_line(session_id: &str, mode_id: &str) -> (String, String) {
+    let id = next_id(SET_PERMISSION_MODE_ID_PREFIX);
+    let line = encode(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
         "method": "session/set_mode",
         "params": { "sessionId": session_id, "modeId": mode_id }
-    }))
+    }));
+    (id, line)
+}
+
+/// Whether an ACP permission-mode write error is a transient mid-turn refusal
+/// that can be retried once the turn settles.
+pub fn is_permission_mode_busy(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "busy",
+        "in progress",
+        "mid-turn",
+        "turn is running",
+        "session is running",
+        "active turn",
+        "while a turn",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// `session/cancel` is an ACP notification (no response expected).
@@ -228,6 +270,37 @@ mod tests {
         assert_eq!(prompt[1]["type"], "image");
         assert_eq!(prompt[1]["mimeType"], "image/png");
         assert_eq!(prompt[1]["data"], "AAAA");
+    }
+
+    #[test]
+    fn permission_mode_lines_use_config_option_with_mode_fallback() {
+        let (id, line) = set_permission_mode_config_line("s1", "mode", "fullAccess");
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], id.as_str());
+        assert_eq!(value["method"], "session/set_config_option");
+        assert_eq!(value["params"]["sessionId"], "s1");
+        assert_eq!(value["params"]["configId"], "mode");
+        assert_eq!(value["params"]["value"], "fullAccess");
+
+        let (id, line) = set_permission_mode_mode_line("s1", "yolo");
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], id.as_str());
+        assert_eq!(value["method"], "session/set_mode");
+        assert_eq!(value["params"]["sessionId"], "s1");
+        assert_eq!(value["params"]["modeId"], "yolo");
+    }
+
+    #[test]
+    fn busy_mode_errors_are_classified_for_deferred_retry() {
+        assert!(is_permission_mode_busy(
+            "Session is busy while a turn is running"
+        ));
+        assert!(is_permission_mode_busy(
+            "Cannot change mode while a turn is in progress"
+        ));
+        assert!(!is_permission_mode_busy(
+            "Invalid params: Permission mode cannot be changed to yolo"
+        ));
     }
 
     #[test]
