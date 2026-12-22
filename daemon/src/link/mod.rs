@@ -331,9 +331,24 @@ async fn connect_and_serve(
                     }
                 },
                 result = link.recv(), if pending.is_none() => {
-                    let query = match result {
-                        Ok(query) => query,
+                    let frame = match result {
+                        Ok(frame) => frame,
                         Err(err) => break LinkEnd::Failed(err),
+                    };
+                    let query = match frame {
+                        native_agent_protocol::app::HostFrame::Phone(native_agent_protocol::app::PhoneFrame::AttachmentStart { meta, total }) => {
+                            if out.send(ServerMessage::AttachmentStart { meta, total }).is_err() {
+                                return Flow::Detached;
+                            }
+                            continue;
+                        }
+                        native_agent_protocol::app::HostFrame::Phone(native_agent_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data }) => {
+                            if out.send(ServerMessage::AttachmentChunk { id, index, total, data }).is_err() {
+                                return Flow::Detached;
+                            }
+                            continue;
+                        }
+                        native_agent_protocol::app::HostFrame::Query(query) => query,
                     };
                     if query.id <= last_phone_id {
                         break LinkEnd::Failed(Failure::Protocol);

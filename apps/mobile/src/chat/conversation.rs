@@ -1,0 +1,636 @@
+use super::*;
+
+impl Chat {
+    pub(super) fn attachment_sheet(self) -> impl IntoElement {
+        view()
+            .w_full()
+            .pl_safe_area_plus(px(16.))
+            .pr_safe_area_plus(px(16.))
+            .pt(px(10.))
+            .pb_safe_area_plus(px(16.))
+            .gap(px(8.))
+            .bg(PANEL)
+            .child(label(|| tr("Add to message", "添加到消息")))
+            .child(self.attachment_action(
+                "chat-pick-photos",
+                || tr("Choose photos", "选择照片"),
+                ICON_IMAGE,
+                true,
+            ))
+            .child(self.attachment_action(
+                "chat-pick-files",
+                || tr("Choose files", "选择文件"),
+                ICON_FILE,
+                false,
+            ))
+    }
+
+    fn attachment_action(
+        self,
+        id: &'static str,
+        title: impl Fn() -> &'static str + 'static,
+        glyph: &'static str,
+        photos: bool,
+    ) -> impl IntoElement {
+        button()
+            .test_id(id)
+            .w_full()
+            .min_h(px(52.))
+            .px(px(12.))
+            .rounded(px(14.))
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .bg(PAPER)
+            .active(|s| s.opacity(0.75))
+            .disabled(move || self.pending.get())
+            .on_press(move || self.choose(photos))
+            .child(icon(glyph, 20.0, BLUE))
+            .child(
+                text(title)
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(INK),
+            )
+    }
+
+    pub(super) fn attachment_strip(self) -> impl IntoElement {
+        when(
+            move || !self.attachments.with(Vec::is_empty),
+            move || {
+                scroll()
+                    .horizontal()
+                    .w_full()
+                    .h_16()
+                    .child(view().flex_row().gap_2().child(each(
+                        move || self.attachments.get(),
+                        |file: &DraftAttachment| file.meta.id,
+                        move |row, _| {
+                            let file = row.get_untracked();
+                            let id = file.meta.id;
+                            let size = format_attachment_size(file.size());
+                            let name = file.meta.name;
+                            let remove_label = crate::i18n::remove_file(&name);
+                            let preview = match file.preview {
+                                Some(src) => image(src)
+                                    .w_10()
+                                    .h_10()
+                                    .object_fit(ResizeMode::Cover)
+                                    .rounded_lg()
+                                    .into_element(),
+                                None => icon(ICON_FILE, 20., BLUE).into_element(),
+                            };
+                            view()
+                                .w_52()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(px(12.))
+                                .bg(PANEL)
+                                .child(preview)
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .gap(px(2.))
+                                        .child(
+                                            text(name)
+                                                .truncate()
+                                                .text_size(px(14.))
+                                                .text_color(INK),
+                                        )
+                                        .child(text(size).text_size(px(11.)).text_color(MUTED)),
+                                )
+                                .child(
+                                    button()
+                                        .test_id(&format!("chat-attachment-remove-{id}"))
+                                        .w_12()
+                                        .h_12()
+                                        .rounded_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .disabled(move || self.pending.get())
+                                        .disabled_style(|s| s.opacity(0.4))
+                                        .active(|s| s.opacity(0.6))
+                                        .focus_visible(|s| s.bg(BLUE.opacity(0.15)))
+                                        .accessibility_label(move || {
+                                            Some(SharedString::from(remove_label.clone()))
+                                        })
+                                        .on_press(move || self.remove_attachment(id))
+                                        .child(icon(ICON_CLOSE, 16.0, MUTED)),
+                                )
+                        },
+                    )))
+            },
+        )
+    }
+
+    fn decision_button(
+        self,
+        id: &'static str,
+        label: impl Fn() -> &'static str + 'static,
+        decision: Decision,
+        primary: bool,
+    ) -> impl IntoElement {
+        button()
+            .test_id(id)
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(44.))
+            .rounded(px(14.))
+            .items_center()
+            .justify_center()
+            .disabled(move || self.pending.get())
+            .bg(if primary {
+                BLUE_BUTTON
+            } else {
+                MUTED.opacity(0.14)
+            })
+            .active(|s| s.opacity(0.78))
+            .on_press(move || self.respond(decision))
+            .child(
+                text(label)
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if primary { WHITE } else { INK }),
+            )
+    }
+
+    fn approval_panel(self) -> impl IntoElement {
+        view().w_full().px(px(12.)).pt(px(6.)).child(when(
+            move || self.interaction.with(Option::is_some),
+            move || {
+                view()
+                    .w_full()
+                    .rounded(px(20.))
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(RED.opacity(0.22))
+                    .p(px(14.))
+                    .gap(px(10.))
+                    .child(
+                        text(move || tr("Approval required", "需要审批"))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(RED),
+                    )
+                    .child(
+                        view()
+                            .gap(px(2.))
+                            .child(
+                                text(move || match self.interaction.get() {
+                                    Some(Interaction::Approval { tool, .. }) => tool,
+                                    None => String::new(),
+                                })
+                                .font_family("monospace")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(15.))
+                                .text_color(INK),
+                            )
+                            .child(
+                                text(move || match self.interaction.get() {
+                                    Some(Interaction::Approval { summary, .. }) => summary,
+                                    None => String::new(),
+                                })
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .text_color(MUTED),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap(px(8.))
+                            .child(self.decision_button(
+                                "chat-deny",
+                                || tr("Deny", "拒绝"),
+                                Decision::Deny,
+                                false,
+                            ))
+                            .child(self.decision_button(
+                                "chat-allow-once",
+                                || tr("Allow once", "允许一次"),
+                                Decision::AllowOnce,
+                                true,
+                            ))
+                            .child(when(
+                                move || self.capabilities.with(|c| c.allow_always),
+                                move || {
+                                    self.decision_button(
+                                        "chat-allow-always",
+                                        || tr("Always", "始终允许"),
+                                        Decision::AllowAlways,
+                                        false,
+                                    )
+                                },
+                            )),
+                    )
+            },
+        ))
+    }
+
+    fn queued_panel(self) -> impl IntoElement {
+        when(
+            move || !self.queued.get().is_empty(),
+            move || {
+                view().w_full().px(px(12.)).pt(px(6.)).child(
+                    view()
+                        .w_full()
+                        .rounded(px(20.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(BLUE.opacity(0.16))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .gap(px(3.))
+                        .child(
+                            text(|| tr("Queued for next turn", "排队等待发送"))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(BLUE),
+                        )
+                        .child(
+                            text(move || self.queued.with(|queue| queue.join("\n")))
+                                .selectable(true)
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .text_color(INK),
+                        ),
+                )
+            },
+        )
+    }
+
+    pub(super) fn conversation(self) -> impl IntoElement {
+        let writable = move || {
+            self.current
+                .with(|s| s.as_ref().is_some_and(|s| s.writable))
+        };
+        let available = move || {
+            if self.pending.get() {
+                return false;
+            }
+            let state = self
+                .current
+                .with(|s| s.as_ref().map(|s| (s.writable, s.status)));
+            match state {
+                Some((true, Status::Idle)) => true,
+                Some((true, Status::Running | Status::Approval)) => {
+                    self.capabilities.with(|c| c.queue)
+                }
+                _ => false,
+            }
+        };
+        let running = move || {
+            self.current.with(|s| {
+                s.as_ref()
+                    .is_some_and(|s| matches!(s.status, Status::Running | Status::Approval))
+            })
+        };
+        let stoppable = move || self.capabilities.with(|c| c.stop) && running();
+        let draft_empty = move || {
+            self.draft.with(|s| s.trim().is_empty()) && self.attachments.with(Vec::is_empty)
+        };
+        let waiting = move || !self.attachments.with(Vec::is_empty) && running();
+        let send_enabled = move || {
+            available()
+                && !draft_empty()
+                && !waiting()
+                && !self.picking.get()
+                && self.phase.get() == Phase::Online
+        };
+        let loading = move || {
+            self.current
+                .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Loading))
+        };
+        let has_controls = move || {
+            self.capabilities.with(|c| c.controls)
+                && self.controls.with(|c| {
+                    !c.models.is_empty()
+                        || c.allow_default_effort
+                        || !c.effort_options.is_empty()
+                        || !c.permission_modes.is_empty()
+                })
+        };
+        let session = self;
+        view()
+            .w_full()
+            .flex_1()
+            .child(when(
+                move || self.truncated.get(),
+                move || {
+                    view().w_full().items_center().pt(px(6.)).child(
+                        text(|| tr("Some message text was clipped.", "部分消息内容已截断。"))
+                            .text_size(px(12.))
+                            .text_color(MUTED),
+                    )
+                },
+            ))
+            .child(
+                list(
+                    move || self.messages.with(Vec::len),
+                    move |at| {
+                        // One memo per recycled row: a streaming update must not remount the whole list.
+                        let row = computed(move || {
+                            self.messages.with(|rows| rows.get(at.index()).cloned())
+                        });
+                        rows::message_row(row, self.expanded)
+                    },
+                )
+                .key_at(move |index| {
+                    self.messages
+                        .with(|rows| rows.get(index).map(message_id).unwrap_or_default())
+                })
+                .header(when(
+                    move || self.loading_older.get() && self.pending.get(),
+                    move || {
+                        view().w_full().items_center().py(px(10.)).child(
+                            text(|| tr("Loading earlier messages…", "正在加载更早消息…"))
+                                .test_id("chat-history-loading")
+                                .text_size(px(12.))
+                                .text_color(MUTED),
+                        )
+                    },
+                ))
+                .on_load_more_at_start(move || self.load_older())
+                .estimated_item_size(px(84.))
+                .initial_scroll_at_end()
+                .follow_end(px(96.))
+                .follow_end_animated(self.follow_animated)
+                .on_content_size_change(move |_: &Size<Points>| {
+                    if !self.follow_animated.get_untracked()
+                        && !self.messages.with_untracked(Vec::is_empty)
+                    {
+                        self.follow_animated.set(true);
+                    }
+                })
+                .flex_1()
+                .w_full()
+                .empty(
+                    view()
+                        .w_full()
+                        .items_center()
+                        .px(px(28.))
+                        .py(px(88.))
+                        .gap(px(8.))
+                        .child(
+                            text(move || {
+                                if loading() {
+                                    tr("Loading conversation…", "正在加载会话…")
+                                } else {
+                                    tr("What can I help with?", "有什么可以帮你？")
+                                }
+                            })
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(24.))
+                            .text_color(INK)
+                            .text_center(),
+                        )
+                        .child(when(
+                            move || !loading(),
+                            move || {
+                                text(|| {
+                                    tr(
+                                        "Send a message to start this session.",
+                                        "发送消息，开始这次会话。",
+                                    )
+                                })
+                                .text_size(px(14.))
+                                .text_color(MUTED)
+                                .text_center()
+                            },
+                        )),
+                ),
+            )
+            .child(self.queued_panel())
+            .child(self.approval_panel())
+            .child(
+                view()
+                    .w_full()
+                    .px(px(12.))
+                    .pt(px(6.))
+                    .gap(px(4.))
+                    .child(when(
+                        move || !self.error.get().is_empty(),
+                        move || view().px(px(8.)).child(self.error_view()),
+                    ))
+                    .child(when(
+                        move || !writable(),
+                        move || {
+                            view().w_full().items_center().py(px(8.)).child(
+                                text(|| request_error(Problem::ReadOnly))
+                                    .text_size(px(13.))
+                                    .text_color(MUTED)
+                                    .text_center(),
+                            )
+                        },
+                    ))
+                    .child(when(writable, move || {
+                        view()
+                            .gap(px(6.))
+                            .child(self.attachment_strip())
+                            .child(when(
+                                move || {
+                                    self.upload.get().is_some()
+                                        || waiting()
+                                        || self.picking.get()
+                                        || self.phase.get() != Phase::Online
+                                },
+                                move || {
+                                    text(move || match self.upload.get() {
+                                        Some(percent) => crate::i18n::upload_status(percent),
+                                        None if self.phase.get() != Phase::Online => {
+                                            tr("Reconnecting…", "正在重连…").into()
+                                        }
+                                        None if self.picking.get() => {
+                                            tr("Preparing files…", "正在准备附件…").into()
+                                        }
+                                        None => tr(
+                                            "Send attachments when the reply finishes.",
+                                            "回复结束后即可发送附件。",
+                                        )
+                                        .into(),
+                                    })
+                                    .text_sm()
+                                    .text_color(MUTED)
+                                },
+                            ))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_end()
+                                    .gap(px(2.))
+                                    .bg(PANEL)
+                                    .border_1()
+                                    .border_color(MUTED.opacity(0.18))
+                                    .rounded(px(26.))
+                                    .px(px(6.))
+                                    .py(px(6.))
+                                    .child(when(has_controls, move || {
+                                        button()
+                                            .test_id("chat-controls")
+                                            .w(px(44.))
+                                            .h(px(44.))
+                                            .rounded_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(MUTED.opacity(0.10))
+                                            .active(|s| s.opacity(0.65))
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(tr(
+                                                    "Session controls",
+                                                    "会话控制",
+                                                )))
+                                            })
+                                            .on_press(move || {
+                                                dismiss_keyboard();
+                                                self.sheet_open.set(true);
+                                            })
+                                            .child(icon(ICON_SLIDERS, 20.0, MUTED))
+                                    }))
+                                    .child(when(
+                                        move || self.capabilities.with(|c| c.attachments),
+                                        move || {
+                                            button()
+                                                .test_id("chat-attach")
+                                                .w_12()
+                                                .h_12()
+                                                .rounded_full()
+                                                .items_center()
+                                                .justify_center()
+                                                .disabled(move || {
+                                                    self.pending.get()
+                                                        || self.picking.get()
+                                                        || self.attachments.with(Vec::len)
+                                                            >= MAX_ATTACHMENTS
+                                                })
+                                                .bg(MUTED.opacity(0.10))
+                                                .active(|s| s.opacity(0.65))
+                                                .accessibility_label(move || {
+                                                    Some(SharedString::from(tr(
+                                                        "Attach files and images",
+                                                        "添加文件和图片",
+                                                    )))
+                                                })
+                                                .disabled_style(|s| s.opacity(0.4))
+                                                .focus_visible(|s| s.bg(BLUE.opacity(0.15)))
+                                                .on_press(move || {
+                                                    dismiss_keyboard();
+                                                    self.attach_sheet_open.set(true);
+                                                })
+                                                .child(icon(ICON_PLUS, 18.0, MUTED))
+                                        },
+                                    ))
+                                    .child(
+                                        input()
+                                            .test_id("chat-input")
+                                            .label(move || tr("Message", "消息"))
+                                            .placeholder(move || {
+                                                if running() && self.capabilities.with(|c| c.queue)
+                                                {
+                                                    tr(
+                                                        "Queue next message…",
+                                                        "输入下一条消息，当前回复结束后发送…",
+                                                    )
+                                                } else {
+                                                    tr("Message the agent…", "给智能体发消息…")
+                                                }
+                                            })
+                                            .value(move || self.draft.get())
+                                            .on_change(move |s: &str| self.set_draft(s.into()))
+                                            .on_content_size_change(move |size: &Size<Points>| {
+                                                let height = (size.height.min(px(108.)) + px(20.))
+                                                    .max(px(44.));
+                                                self.composer_height.set(height);
+                                            })
+                                            .readonly(move || self.sending.get())
+                                            .multiline(true)
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .h(move || self.composer_height.get())
+                                            .px(px(4.))
+                                            .py(px(10.))
+                                            .text_color(INK)
+                                            .text_size(px(16.))
+                                            .line_height(px(22.)),
+                                    )
+                                    .child(when(
+                                        move || stoppable() && (draft_empty() || waiting()),
+                                        move || {
+                                            button()
+                                                .test_id("chat-stop")
+                                                .w(px(44.))
+                                                .h(px(44.))
+                                                .rounded_full()
+                                                .items_center()
+                                                .justify_center()
+                                                .bg(INK)
+                                                .active(|s| s.opacity(0.72))
+                                                .accessibility_label(move || {
+                                                    Some(SharedString::from(tr("Stop", "停止")))
+                                                })
+                                                .on_press(move || self.stop())
+                                                .child(icon(ICON_STOP, 18.0, PAPER))
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || !(stoppable() && (draft_empty() || waiting())),
+                                        move || {
+                                            button()
+                                                .test_id("chat-send")
+                                                .w(px(44.))
+                                                .h(px(44.))
+                                                .rounded_full()
+                                                .items_center()
+                                                .justify_center()
+                                                .disabled(move || !send_enabled())
+                                                .bg(move || {
+                                                    if send_enabled() {
+                                                        BLUE_BUTTON
+                                                    } else {
+                                                        MUTED.opacity(0.18)
+                                                    }
+                                                })
+                                                .active(|s| s.opacity(0.75))
+                                                .accessibility_label(move || {
+                                                    Some(SharedString::from(tr("Send", "发送")))
+                                                })
+                                                .on_press(move || self.send())
+                                                .child(icon(ICON_ARROW_UP, 20.0, move || {
+                                                    if send_enabled() { WHITE } else { MUTED }
+                                                }))
+                                        },
+                                    )),
+                            )
+                    })),
+            )
+            .child(
+                sheet()
+                    .open(move || Some(session.attach_sheet_open.get()))
+                    .on_open_change(move |event: &SheetEvent| {
+                        if let SheetEvent::OpenChange(open, _) = event {
+                            session.attach_sheet_open.set(*open);
+                        }
+                    })
+                    .close_on_swipe(true)
+                    .accessibility_label(tr("Add an attachment", "添加附件"))
+                    .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))
+                    .child(session.attachment_sheet()),
+            )
+            .child(
+                sheet()
+                    .open(move || Some(session.sheet_open.get()))
+                    .on_open_change(move |event: &SheetEvent| {
+                        if let SheetEvent::OpenChange(open, _) = event {
+                            session.sheet_open.set(*open);
+                        }
+                    })
+                    .close_on_swipe(true)
+                    .accessibility_label(tr("Session controls", "会话控制"))
+                    .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))
+                    .child(session.session_sheet()),
+            )
+    }
+}

@@ -114,12 +114,20 @@ best-effort revoked as before.
 Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 [golden frames](fixtures/sessions-v1.jsonl) and [Rust types](rust/src/app.rs).
 
-- Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request.
+- Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request, and reliable `{attachment_start, attachment_chunk}` frames only while the phone is staging a `send_attachments` command. Attachment frames do not consume command IDs.
   Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
   `open` takes a numeric `session`, `new` creates one with an optional `agent` id from the
   advertised agents (default when omitted), and `send` takes the open `session` and nonblank
-  `text` (up to 16 KiB). When the session is not idle, `send` queues the prompt for dispatch
-  after the active turn finishes (up to 8 queued prompts). `stop` takes the open `session` and
+  `text` (up to 16 KiB). `send_attachments` takes the open `session`, optional `text` (up to 16 KiB)
+  and 1–8 `attachments` metadata entries (`id`, `name`, `mime`, `size`, hex `sha256`; 1 byte to 10 MiB each).
+  The phone only sends files to an idle, writable session with `capabilities.attachments` true (missing means false).
+  Each `attachment_start` carries `meta` and `total`; each chunk uses unpadded base64url. File IDs are positive and distinct within the batch.
+  Before the command, the phone sends a reliable `attachment_start` with metadata and chunk count, then each file in reliable `attachment_chunk` messages (`id`, zero-based
+  `index`, `total`, base64url `data`; 24 KiB of file bytes per chunk). Chunks are scoped to the open request, bounded by the declared
+  sizes, assembled in memory only on desktop, and rejected if missing, duplicated, out of order or oversized.
+  Staging clears on completion, session navigation or link loss. The host checks each digest and creates temporary files for the session runtime. User message text includes attachment names and sizes. File bytes travel only inside Noise-encrypted
+  app frames. When the session is not idle, text-only `send` queues the prompt for dispatch after the active
+  turn finishes (up to 8 queued prompts). `stop` takes the open `session` and
   interrupts its active turn, denying any pending approval first. `respond` takes the open
   `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
   or `deny`); an unknown or already resolved request returns `error` with `stale` without
@@ -144,8 +152,8 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   budget and is clipped with `truncated: true`. `history` returns an older page with its own
   `has_more`/`truncated` flags and never replaces the host's latest window. Status is
   `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
-  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Raw tool inputs, attachment
-  bytes and image payloads are not shared; tool summaries are one-line host-formatted text
+  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots exclude raw tool inputs, attachment
+  bytes and image payloads; tool summaries are one-line host-formatted text
   and outputs are bounded by the frame budget.
 
 ### Future daemon frames

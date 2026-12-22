@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_PROMPT_BYTES: usize = 16 * 1024;
 pub const MAX_FRAME_BYTES: usize = 60 * 1024;
+pub const MAX_ATTACHMENTS: usize = 8;
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+pub const ATTACHMENT_CHUNK_BYTES: usize = 24 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,23 +18,50 @@ pub struct Query {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     List {},
-    Open { session: u64 },
+    Open {
+        session: u64,
+    },
     New {
         #[serde(default)]
         agent: Option<String>,
     },
-    Send { session: u64, text: String },
-    Stop { session: u64 },
+    Send {
+        session: u64,
+        text: String,
+    },
+    SendAttachments {
+        session: u64,
+        #[serde(default)]
+        text: String,
+        attachments: Vec<AttachmentMeta>,
+    },
+    Stop {
+        session: u64,
+    },
     Respond {
         session: u64,
         request_id: String,
         decision: Decision,
     },
-    History { session: u64, before: u64 },
-    Rename { session: u64, title: String },
-    Delete { session: u64 },
-    Pin { session: u64, pinned: bool },
-    Archive { session: u64, archived: bool },
+    History {
+        session: u64,
+        before: u64,
+    },
+    Rename {
+        session: u64,
+        title: String,
+    },
+    Delete {
+        session: u64,
+    },
+    Pin {
+        session: u64,
+        pinned: bool,
+    },
+    Archive {
+        session: u64,
+        archived: bool,
+    },
     SetModel {
         session: u64,
         id: String,
@@ -43,7 +73,61 @@ pub enum Command {
         #[serde(default)]
         effort: Option<String>,
     },
-    SetPermissionMode { session: u64, mode: String },
+    SetPermissionMode {
+        session: u64,
+        mode: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentMeta {
+    pub id: u64,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl AttachmentMeta {
+    pub fn valid(&self) -> bool {
+        self.id != 0
+            && (1..=MAX_ATTACHMENT_BYTES as u64).contains(&self.size)
+            && !self.name.trim().is_empty()
+            && self.name.len() <= 255
+            && !matches!(self.name.as_str(), "." | "..")
+            && !self.name.contains(['/', '\\', ':'])
+            && !self.name.chars().any(char::is_control)
+            && self.mime.len() <= 127
+            && self.mime.contains('/')
+            && self
+                .mime
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-/".contains(&b))
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PhoneFrame {
+    #[serde(rename = "attachment_start")]
+    AttachmentStart { meta: AttachmentMeta, total: u32 },
+    #[serde(rename = "attachment_chunk")]
+    AttachmentChunk {
+        id: u64,
+        index: u32,
+        total: u32,
+        data: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum HostFrame {
+    Query(Query),
+    Phone(PhoneFrame),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +181,8 @@ pub struct Capabilities {
     pub queue: bool,
     pub controls: bool,
     pub manage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attachments: bool,
 }
 
 /// A host-side prompt that the phone may resolve.

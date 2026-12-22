@@ -1,14 +1,15 @@
 //! Engine-thread projection of one desktop workspace. The phone has its own selection;
 //! neither selecting a conversation nor sending a prompt goes through the local composer.
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use crate::agent::events::ModelInfo;
 use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
 use relay_probe::app::{
     AgentOption, Capabilities, Command, Decision, EffortOption, Interaction, MAX_FRAME_BYTES,
-    MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone, Problem, Session, SessionControls,
-    Status, ToolStatus, View,
+    MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone, Problem, Session, SessionControls, Status,
+    ToolStatus, View,
 };
 
 use super::{
@@ -19,6 +20,30 @@ use super::{
 pub(crate) struct SharedWorkspace {
     id: WorkspaceId,
     open: Option<SessionId>,
+    incoming: RefCell<IncomingAttachments>,
+}
+
+#[derive(Default)]
+struct IncomingAttachments {
+    files: std::collections::HashMap<u64, IncomingFile>,
+    total_bytes: usize,
+    expected_count: usize,
+}
+
+impl IncomingAttachments {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+struct IncomingFile {
+    name: String,
+    mime: String,
+    expected: usize,
+    sha256: String,
+    total: u32,
+    next: u32,
+    data: Vec<u8>,
 }
 
 const MISSING: View = View::Error {
@@ -32,11 +57,162 @@ const CAPABILITIES: Capabilities = Capabilities {
     queue: true,
     controls: true,
     manage: true,
+    attachments: true,
 };
 
 impl SharedWorkspace {
     pub(crate) fn new(id: WorkspaceId) -> Self {
-        Self { id, open: None }
+        Self {
+            id,
+            open: None,
+            incoming: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn receive_phone_frame(
+        &self,
+        frame: relay_probe::app::PhoneFrame,
+    ) -> Result<(), Problem> {
+        use base64::Engine;
+        if let relay_probe::app::PhoneFrame::AttachmentStart { meta, total } = frame {
+            if !meta.valid()
+                || self.open.is_none()
+                || total as usize
+                    != (meta.size as usize).div_ceil(relay_probe::app::ATTACHMENT_CHUNK_BYTES)
+            {
+                return Err(Problem::InvalidPrompt);
+            }
+            let mut incoming = self.incoming.borrow_mut();
+            if incoming.files.contains_key(&meta.id)
+                || incoming.files.len() >= relay_probe::app::MAX_ATTACHMENTS
+                || incoming.total_bytes + meta.size as usize
+                    > relay_probe::app::MAX_ATTACHMENTS * relay_probe::app::MAX_ATTACHMENT_BYTES
+            {
+                return Err(Problem::InvalidPrompt);
+            }
+            incoming.total_bytes += meta.size as usize;
+            incoming.expected_count += 1;
+            incoming.files.insert(
+                meta.id,
+                IncomingFile {
+                    name: meta.name,
+                    mime: meta.mime,
+                    expected: meta.size as usize,
+                    sha256: meta.sha256,
+                    total,
+                    next: 0,
+                    data: Vec::with_capacity(meta.size as usize),
+                },
+            );
+            return Ok(());
+        }
+        let relay_probe::app::PhoneFrame::AttachmentChunk {
+            id,
+            index,
+            total,
+            data,
+        } = frame
+        else {
+            return Err(Problem::InvalidPrompt);
+        };
+        if total == 0
+            || index >= total
+            || data.len() > relay_probe::app::ATTACHMENT_CHUNK_BYTES.div_ceil(3) * 4
+        {
+            return Err(Problem::InvalidPrompt);
+        }
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(data)
+            .map_err(|_| Problem::InvalidPrompt)?;
+        if bytes.is_empty() || bytes.len() > relay_probe::app::ATTACHMENT_CHUNK_BYTES {
+            return Err(Problem::InvalidPrompt);
+        }
+        let mut incoming = self.incoming.borrow_mut();
+        let Some(file) = incoming.files.get_mut(&id) else {
+            return Err(Problem::InvalidPrompt);
+        };
+        if file.total != total
+            || file.next != index
+            || bytes.len()
+                != (file.expected - file.data.len()).min(relay_probe::app::ATTACHMENT_CHUNK_BYTES)
+        {
+            return Err(Problem::InvalidPrompt);
+        }
+        file.data.extend_from_slice(&bytes);
+        file.next += 1;
+        Ok(())
+    }
+
+    pub(crate) fn clear_incoming_attachments(&self) {
+        self.incoming.borrow_mut().clear();
+    }
+
+    fn take_attachments(
+        &self,
+        metadata: &[relay_probe::app::AttachmentMeta],
+    ) -> Result<Vec<crate::agent::events::InputAttachment>, Problem> {
+        use sha2::{Digest, Sha256};
+        let mut incoming = self.incoming.take();
+        if metadata.is_empty()
+            || metadata.len() > relay_probe::app::MAX_ATTACHMENTS
+            || metadata.len() != incoming.expected_count
+        {
+            return Err(Problem::InvalidPrompt);
+        }
+        let mut attachments = Vec::with_capacity(metadata.len());
+        for meta in metadata {
+            let Some(file) = incoming.files.remove(&meta.id) else {
+                return Err(Problem::InvalidPrompt);
+            };
+            if file.next != file.total
+                || file.data.len() != file.expected
+                || file.sha256 != meta.sha256
+                || !Sha256::digest(&file.data)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+                    .eq_ignore_ascii_case(&meta.sha256)
+                || file.name != meta.name
+                || file.mime != meta.mime
+                || file.expected as u64 != meta.size
+            {
+                return Err(Problem::InvalidPrompt);
+            }
+            let kind = if file.mime.starts_with("image/") {
+                crate::agent::events::AttachmentKind::Image
+            } else if file.mime.starts_with("text/")
+                || file.name.rsplit('.').next().is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "md" | "txt"
+                            | "json"
+                            | "jsonl"
+                            | "csv"
+                            | "rs"
+                            | "ts"
+                            | "tsx"
+                            | "js"
+                            | "py"
+                            | "go"
+                            | "toml"
+                            | "yaml"
+                            | "yml"
+                    )
+                })
+            {
+                crate::agent::events::AttachmentKind::Text
+            } else {
+                crate::agent::events::AttachmentKind::File
+            };
+            attachments.push(crate::agent::events::InputAttachment {
+                name: file.name,
+                mime: file.mime,
+                kind,
+                path: None,
+                data: Some(file.data),
+            });
+        }
+        Ok(attachments)
     }
 
     pub(crate) fn dispatch(&mut self, store: Store, command: Command) -> View {
@@ -44,8 +220,12 @@ impl SharedWorkspace {
             return MISSING;
         };
         match command {
-            Command::List {} => self.open = None,
+            Command::List {} => {
+                self.open = None;
+                self.incoming.borrow_mut().clear();
+            }
             Command::New { agent } => {
+                self.incoming.borrow_mut().clear();
                 let kind = match agent.as_deref() {
                     None => new_agent(store),
                     Some(id) => ProviderKind::from_name(id)
@@ -61,6 +241,7 @@ impl SharedWorkspace {
                 store.ensure_models_loaded(session);
             }
             Command::Open { session } => {
+                self.incoming.borrow_mut().clear();
                 let Some(model) = member(workspace, session) else {
                     return MISSING;
                 };
@@ -68,7 +249,58 @@ impl SharedWorkspace {
                 store.ensure_models_loaded(model.id);
                 self.open = Some(session);
             }
+            Command::SendAttachments {
+                session,
+                text,
+                attachments,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    self.incoming.borrow_mut().clear();
+                    return MISSING;
+                };
+                if text.len() > MAX_PROMPT_BYTES
+                    || (text.trim().is_empty() && attachments.is_empty())
+                {
+                    self.incoming.borrow_mut().clear();
+                    return View::Error {
+                        reason: Problem::InvalidPrompt,
+                    };
+                }
+                let (status, writable) = access(store, model);
+                if !writable {
+                    self.incoming.borrow_mut().clear();
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
+                let attached = match self.take_attachments(&attachments) {
+                    Ok(attached) => attached,
+                    Err(reason) => return View::Error { reason },
+                };
+                if status != Status::Idle {
+                    return View::Error {
+                        reason: Problem::Busy,
+                    };
+                }
+                let Ok((dir, files)) = stage_files(attached) else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                if !store.send_message_with_attachments(session, &text, files) {
+                    return View::Error {
+                        reason: Problem::Busy,
+                    };
+                }
+                store.inner.with(|inner| {
+                    if let Some(runtime) = inner.runtime.get_mut(&session) {
+                        runtime.mobile_uploads.push(dir);
+                    }
+                });
+            }
             Command::Send { session, text } => {
+                self.incoming.borrow_mut().clear();
                 let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
                 else {
                     return MISSING;
@@ -254,6 +486,44 @@ impl SharedWorkspace {
             Some(id) => member(workspace, id).map_or(MISSING, |model| conversation(store, model)),
         }
     }
+}
+
+// Providers without inline file support need a host-generated path, never a phone path.
+fn stage_files(
+    files: Vec<crate::agent::events::InputAttachment>,
+) -> std::io::Result<(tempfile::TempDir, Vec<super::Attachment>)> {
+    use std::io::Write;
+    let dir = tempfile::Builder::new().prefix("native-agent-").tempdir()?;
+    let mut result = Vec::new();
+    for (index, file) in files.into_iter().enumerate() {
+        let safe: String = file
+            .name
+            .chars()
+            .take(180)
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = dir.path().join(format!("{index}-{safe}"));
+        let data = file.data.unwrap_or_default();
+        std::fs::File::create_new(&path)?.write_all(&data)?;
+        let image = file.kind == crate::agent::events::AttachmentKind::Image;
+        result.push(super::Attachment {
+            id: index as u64 + 1,
+            name: file.name,
+            kind: file.kind,
+            mime: file.mime,
+            size: data.len() as u64,
+            preview: image.then(|| path.clone()),
+            path: Some(path),
+            data: image.then_some(data),
+        });
+    }
+    Ok((dir, result))
 }
 
 // Never resolve a client-supplied ID against the global runtime map alone.
@@ -452,9 +722,11 @@ fn build_message(
     truncated: &mut bool,
 ) -> Built {
     let included = match data {
-        ItemData::User { text, .. } => !text.trim().is_empty(),
+        ItemData::User { text, attachments } => !text.trim().is_empty() || !attachments.is_empty(),
         ItemData::Assistant { text, streaming } => !text.trim().is_empty() || *streaming,
-        ItemData::Thinking { text, streaming, .. } => !text.trim().is_empty() || *streaming,
+        ItemData::Thinking {
+            text, streaming, ..
+        } => !text.trim().is_empty() || *streaming,
         ItemData::Tool(_) => true,
         ItemData::Notice { text, .. } => !text.trim().is_empty(),
         ItemData::TurnResult(turn) => turn
@@ -471,10 +743,23 @@ fn build_message(
     *remaining -= MESSAGE_OVERHEAD;
     let id = index as u64 + 1;
     let message = match data {
-        ItemData::User { text, .. } => Message::User {
-            id,
-            text: clipped(text, remaining, truncated),
-        },
+        ItemData::User { text, attachments } => {
+            let mut body = text.clone();
+            for file in attachments {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(&format!(
+                    "{} · {}",
+                    file.name,
+                    super::composer::format_size(file.size)
+                ));
+            }
+            Message::User {
+                id,
+                text: clipped(&body, remaining, truncated),
+            }
+        }
         ItemData::Assistant { text, streaming } => Message::Assistant {
             id,
             text: clipped(text, remaining, truncated),
@@ -572,9 +857,9 @@ fn model_option(model: &ModelInfo) -> ModelOption {
 }
 
 fn controls(model: SessionModel) -> SessionControls {
-    let (current, permission_mode, provider_kind) = model.meta.with_untracked(|meta| {
-        (meta.model.clone(), meta.permission_mode, meta.provider)
-    });
+    let (current, permission_mode, provider_kind) = model
+        .meta
+        .with_untracked(|meta| (meta.model.clone(), meta.permission_mode, meta.provider));
     let mut models: Vec<ModelOption> = model
         .models
         .with_untracked(|catalog| catalog.iter().map(model_option).collect());
@@ -624,13 +909,13 @@ fn conversation(store: Store, model: SessionModel) -> View {
     let count = model.items.with_untracked(Vec::len);
     let mut remaining = TEXT_BUDGET;
     let (messages, has_more) = page(model, (0..count).rev(), &mut remaining, &mut truncated);
-    let interaction = model
-        .permission
-        .with_untracked(|pending| pending.as_ref().map(|pending| Interaction::Approval {
+    let interaction = model.permission.with_untracked(|pending| {
+        pending.as_ref().map(|pending| Interaction::Approval {
             request_id: pending.request_id.clone(),
             tool: pending.tool_name.clone(),
             summary: pending.summary.clone(),
-        }));
+        })
+    });
     let queued = model.queued.with_untracked(|queue| queue.clone());
     View::Conversation {
         session,
@@ -662,6 +947,45 @@ fn history(model: SessionModel, before: u64) -> View {
 mod tests {
     use super::*;
     use crate::agent::reducer::ToolItem;
+
+    #[test]
+    fn uploads_are_ordered_verified_and_consumed_once() {
+        use relay_probe::app::{AttachmentMeta, PhoneFrame};
+        let mut host = SharedWorkspace::new(1);
+        host.open = Some(7);
+        let meta = AttachmentMeta {
+            id: 1,
+            name: "note.txt".into(),
+            mime: "text/plain".into(),
+            size: 3,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        };
+        let start = PhoneFrame::AttachmentStart {
+            meta: meta.clone(),
+            total: 1,
+        };
+        let chunk = |data: &str| PhoneFrame::AttachmentChunk {
+            id: 1,
+            index: 0,
+            total: 1,
+            data: data.into(),
+        };
+        let batch = std::slice::from_ref(&meta);
+        assert!(host.receive_phone_frame(chunk("YWJj")).is_err());
+        host.receive_phone_frame(start.clone()).unwrap();
+        assert!(host.take_attachments(batch).is_err());
+        host.receive_phone_frame(start.clone()).unwrap();
+        host.receive_phone_frame(chunk("YWJk")).unwrap();
+        assert!(host.take_attachments(batch).is_err());
+        host.receive_phone_frame(start).unwrap();
+        host.receive_phone_frame(chunk("YWJj")).unwrap();
+        let (dir, files) = stage_files(host.take_attachments(batch).unwrap()).unwrap();
+        assert!(host.take_attachments(batch).is_err());
+        let path = files[0].path.as_ref().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"abc");
+        drop(dir);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn builds_structured_tool_messages() {

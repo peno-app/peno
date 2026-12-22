@@ -179,6 +179,7 @@ impl Store {
                     history_loading: false,
                     pending_model,
                     pending_texts: Vec::new(),
+                    mobile_uploads: Vec::new(),
                     current_turn_id: None,
                     session_ready: false,
                     turn_metrics: TurnMetrics::default(),

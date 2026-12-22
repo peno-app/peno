@@ -3,9 +3,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 STATE_DIR="$ROOT/.nsh/mobile-test"
-RELAY_BIN="$STATE_DIR/relayd"
-RELAY_URL="ws://127.0.0.1:8080/v1/ws"
-RELAY_PID=
+export NSH_RELAY_URL="${NSH_RELAY_URL:-wss://agent-relay.isaced.com/v1/ws}"
 DESKTOP_PID=
 MOBILE_PID=
 install_tmp=
@@ -33,17 +31,25 @@ cleanup() {
     fi
     stop_pid "$MOBILE_PID"
     stop_pid "$DESKTOP_PID"
-    stop_pid "$RELAY_PID"
+    rm -f "$LOCK_FILE"
     printf '\nStopped the mobile test processes. Logs are in %s\n' "$STATE_DIR"
 }
 
+# Protect shared logs and daemon state before NSH can replace a live session.
+mkdir -p "$STATE_DIR"
+LOCK_FILE="$STATE_DIR/run.pid"
+command -v shlock >/dev/null 2>&1 || fail 'The macOS shlock utility is required.'
+if ! shlock -p "$$" -f "$LOCK_FILE"; then
+    owner=$(cat "$LOCK_FILE" 2>/dev/null || true)
+    [ -n "$owner" ] || fail "Could not acquire $LOCK_FILE. Check directory permissions."
+    fail "mobile-test is already running (PID $owner). In the original terminal, run jobs -l and use fg %N with the matching job number. Press Ctrl+C to stop it before restarting. Logs: $STATE_DIR"
+fi
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-command -v go >/dev/null 2>&1 || fail 'Go is required to build the relay.'
 command -v xcrun >/dev/null 2>&1 || fail 'Xcode command line tools are required for the iOS simulator.'
-command -v curl >/dev/null 2>&1 || fail 'curl is required to install NSH and check the relay.'
+command -v curl >/dev/null 2>&1 || fail 'curl is required to install NSH.'
 
 install_nsh() {
     command -v python3 >/dev/null 2>&1 || fail 'Python 3 is required to read the NSH release metadata.'
@@ -117,38 +123,7 @@ else
         || fail 'The active Cargo is too old for Rust 2024. Install Rust 1.85 or newer with rustup.'
 fi
 
-mkdir -p "$STATE_DIR"
-if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
-    printf 'Reusing the relay already running at %s\n' "$RELAY_URL"
-else
-    printf 'Building the local relay (the Go module may download its Go 1.27 toolchain)...\n'
-    (
-        cd "$ROOT/relay"
-        go build -trimpath -o "$RELAY_BIN" ./cmd/relayd
-    )
-
-    (
-        cd "$STATE_DIR"
-        exec "$RELAY_BIN"
-    ) >"$STATE_DIR/relay.log" 2>&1 &
-    RELAY_PID=$!
-
-    attempt=0
-    until curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; do
-        if ! kill -0 "$RELAY_PID" 2>/dev/null; then
-            printf 'Relay exited during startup. See %s/relay.log\n' "$STATE_DIR" >&2
-            cat "$STATE_DIR/relay.log" >&2
-            exit 1
-        fi
-        attempt=$((attempt + 1))
-        if [ "$attempt" -ge 30 ]; then
-            printf 'Relay did not become ready. See %s/relay.log\n' "$STATE_DIR" >&2
-            cat "$STATE_DIR/relay.log" >&2
-            exit 1
-        fi
-        sleep 1
-    done
-fi
+printf 'Using relay: %s\n' "$NSH_RELAY_URL"
 
 rm -rf "$STATE_DIR/daemon"
 mkdir -p "$STATE_DIR/daemon"
@@ -159,7 +134,6 @@ export NSH_AGENT_DAEMON_DIR="$STATE_DIR/daemon"
 
 (
     cd "$ROOT/apps/desktop"
-    export NSH_RELAY_URL="$RELAY_URL"
     exec nsh run --target macos
 ) >"$STATE_DIR/desktop.log" 2>&1 &
 DESKTOP_PID=$!
@@ -200,17 +174,13 @@ fi
 ) >"$STATE_DIR/mobile.log" 2>&1 &
 MOBILE_PID=$!
 
-printf '\nRelay is ready: %s\n' "$RELAY_URL"
+printf '\nStarting desktop and iOS apps. The simulator build may take a few minutes.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
 printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'
 printf 'Keep the desktop app running for replies and approvals. Disconnect removes the pairing.\n'
-if [ -n "$RELAY_PID" ]; then
-    printf 'Keep this terminal open. Press Ctrl+C to stop the relay and both NSH run commands.\n'
-else
-    printf 'Keep this terminal open. Press Ctrl+C to stop both NSH run commands; the reused relay stays running.\n'
-fi
-printf 'Logs: %s/{relay,desktop,mobile}.log\n\n' "$STATE_DIR"
+printf 'Keep this terminal open. Press Ctrl+C to stop both NSH run commands.\n'
+printf 'Logs: %s/{desktop,mobile}.log\n\n' "$STATE_DIR"
 
 while :; do
     if ! kill -0 "$DESKTOP_PID" 2>/dev/null; then
@@ -221,11 +191,6 @@ while :; do
     if ! kill -0 "$MOBILE_PID" 2>/dev/null; then
         printf 'Mobile NSH run exited. See %s/mobile.log\n' "$STATE_DIR" >&2
         cat "$STATE_DIR/mobile.log" >&2
-        exit 1
-    fi
-    if [ -n "$RELAY_PID" ] && ! kill -0 "$RELAY_PID" 2>/dev/null; then
-        printf 'Relay exited. See %s/relay.log\n' "$STATE_DIR" >&2
-        cat "$STATE_DIR/relay.log" >&2
         exit 1
     fi
     sleep 1

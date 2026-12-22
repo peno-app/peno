@@ -8,6 +8,9 @@ publish = false
 
 [dependencies]
 relay-probe = { path = "../relay-probe" }
+base64 = "0.22"
+sha2 = "0.11"
+tempfile = "3"
 native-agent-daemon = { path = "../../daemon" }
 nsh-core = "0.10.1"
 nsh-base = "0.10.1"

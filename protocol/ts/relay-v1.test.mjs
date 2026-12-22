@@ -39,7 +39,8 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
   const fixture = new URL("../fixtures/sessions-v1.jsonl", import.meta.url);
   const frames = readFileSync(fixture, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
   await checkFixtures(frames, `
-    type Frame = Wire.Query | Wire.Update;
+    type Frame = Wire.HostFrame | Wire.Update;
+    type MissingUpload = AssertNever<Exclude<Wire.PhoneFrame["type"], Extract<Fixture, Wire.PhoneFrame>["type"]>>;
     type Commands = Extract<Fixture, Wire.Query>["command"];
     type Views = Extract<Fixture, Wire.Update>["view"];
     type Sessions = Extract<Views, {type: "sessions"}>["sessions"][number];

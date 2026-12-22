@@ -3,6 +3,76 @@ use crate::probe::{
     app::{Problem, Status, ToolStatus},
 };
 
+pub fn pairings_locked() -> &'static str {
+    tr(
+        "Saved desktops are unavailable. Unlock your phone and reopen the app.",
+        "暂时无法读取已配对的电脑。请解锁手机后重新打开应用。",
+    )
+}
+
+pub fn notifications(permission: nsh_core::notifications::NotificationPermission) -> &'static str {
+    use nsh_core::notifications::NotificationPermission::*;
+    match permission {
+        Granted => tr("Notifications allowed", "系统已允许通知"),
+        Denied => tr(
+            "Notifications are off in system settings.",
+            "系统设置已关闭通知。",
+        ),
+        Default => tr(
+            "Get notified when your desktop needs approval.",
+            "桌面端需要审批时通知你。",
+        ),
+        _ => tr(
+            "Notifications are unavailable on this device.",
+            "此设备暂不支持通知。",
+        ),
+    }
+}
+
+pub fn push_status(supported: Option<bool>, registered: bool) -> &'static str {
+    match supported {
+        None => tr(
+            "Connect to check background notifications.",
+            "连接后可查看后台通知状态。",
+        ),
+        Some(false) => tr(
+            "This relay does not support background notifications. Reopen the app to sync.",
+            "此中继不支持后台通知。重新打开应用即可同步。",
+        ),
+        Some(true) if registered => tr("Registered for background updates.", "已注册后台推送。"),
+        Some(true) => tr(
+            "Relay supports push. This device is not registered yet.",
+            "中继支持推送，当前设备尚未注册。",
+        ),
+    }
+}
+
+pub fn skipped_files() -> &'static str {
+    tr(
+        "Skipped duplicate, empty, invalid or oversized files (10 MiB each).",
+        "已跳过重复、空白、无效或超过 10 MiB 的文件。",
+    )
+}
+
+pub fn remove_file(name: &str) -> String {
+    if chinese() {
+        format!("移除附件 {name}")
+    } else {
+        format!("Remove attachment {name}")
+    }
+}
+
+pub fn upload_status(percent: usize) -> String {
+    if percent == 100 {
+        return tr("Waiting for desktop confirmation…", "等待桌面端确认…").into();
+    }
+    if chinese() {
+        format!("正在发送附件 {percent}%")
+    } else {
+        format!("Sending attachments {percent}%")
+    }
+}
+
 pub fn invitation_error(ticket: &str) -> &'static str {
     if ticket.trim().is_empty() {
         tr(
@@ -188,20 +258,13 @@ pub fn request_error(error: Problem) -> &'static str {
             "This approval is no longer pending.",
             "此审批请求已失效，无需再处理。",
         ),
-        Problem::Unavailable => tr(
-            "This option is no longer available.",
-            "此选项已不可用。",
-        ),
+        Problem::Unavailable => tr("This option is no longer available.", "此选项已不可用。"),
     }
 }
 use nsh_core::prelude::locale;
 
 pub fn tr(en: &'static str, zh: &'static str) -> &'static str {
-    if chinese() {
-        zh
-    } else {
-        en
-    }
+    if chinese() { zh } else { en }
 }
 
 pub fn problem(failure: Failure) -> &'static str {

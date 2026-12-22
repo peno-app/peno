@@ -491,6 +491,8 @@ pub(crate) struct SessionRuntime {
     pub pending_model: Option<ModelInfo>,
     /// User messages waiting for a session id before they can be sent (Codex).
     pub pending_texts: Vec<PendingPrompt>,
+    /// Keep file references valid until the session runtime is released.
+    pub mobile_uploads: Vec<tempfile::TempDir>,
     /// Current turn id when the provider addresses interrupts by turn (Codex).
     pub current_turn_id: Option<String>,
     /// Whether the ACP session handshake completed for this process.

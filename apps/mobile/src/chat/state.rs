@@ -1,0 +1,474 @@
+use super::*;
+
+fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
+    let mut merged = BTreeMap::new();
+    for message in older.into_iter().chain(newer) {
+        merged.insert(message_id(&message), message);
+    }
+    merged.into_values().collect()
+}
+
+impl Chat {
+    pub(super) fn reset_view(self) {
+        self.close_approval_notice();
+        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
+        self.pending_open.replace(None);
+        self.refresh.replace(false);
+        self.relay_push.set(None);
+        self.registered.set(false);
+        self.query.set(String::new());
+        self.new_agent.set(None);
+        self.set_conversation_route(None);
+        self.current.set(None);
+        self.sessions.set(Vec::new());
+        self.messages.set(Vec::new());
+        self.expanded.update(HashSet::clear);
+        self.interaction.set(None);
+        self.capabilities.set(Capabilities::default());
+        self.has_more.set(false);
+        self.loading_older.set(false);
+        self.truncated.set(false);
+        self.agents.set(Vec::new());
+        self.queued.set(Vec::new());
+        self.controls.set(empty_controls());
+        self.sheet_open.set(false);
+        self.attach_sheet_open.set(false);
+        self.composer_height.set(px(44.));
+        self.follow_animated.set(false);
+        self.agent.set(None);
+        self.draft.set(String::new());
+        self.drafts.with(|drafts| {
+            drafts.clear();
+        });
+        self.attachments.set(Vec::new());
+        self.file_drafts.with(|drafts| drafts.clear());
+        self.upload.set(None);
+    }
+
+    pub(super) fn set_draft(self, text: String) {
+        self.draft.set(text.clone());
+        if let Some(session) = self.current.get_untracked() {
+            self.drafts.with(|drafts| {
+                if text.is_empty() {
+                    drafts.remove(&session.id);
+                } else {
+                    drafts.insert(session.id, text);
+                }
+                self.save_drafts(drafts);
+            });
+        }
+    }
+
+    pub(super) fn clear_draft(self) {
+        self.draft.set(String::new());
+        self.composer_height.set(px(44.));
+        self.attachments.set(Vec::new());
+        if let Some(session) = self.current.get_untracked() {
+            self.file_drafts.with(|drafts| drafts.remove(&session.id));
+            self.drafts.with(|drafts| {
+                drafts.remove(&session.id);
+                self.save_drafts(drafts);
+            });
+        }
+    }
+
+    pub(super) fn apply(self, view: View) {
+        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
+        self.loading_older.set(false);
+        match view {
+            View::Sessions {
+                workspace,
+                agent,
+                agents,
+                sessions,
+                truncated,
+                capabilities,
+            } => {
+                if capabilities.approvals
+                    && let Some((id, title)) = sessions
+                        .iter()
+                        .find(|session| session.status == Status::Approval)
+                        .map(|session| (session.id, session.title.clone()))
+                {
+                    let heading = tr("Approval required", "需要审批");
+                    self.show_approval_notice(id, heading, &title);
+                } else {
+                    self.close_approval_notice();
+                }
+                self.name_desktop(&workspace);
+                self.workspace.set(workspace);
+                self.agent.set(agent);
+                self.agents.set(agents);
+                self.sessions.set(sessions);
+                self.capabilities.set(capabilities);
+                self.interaction.set(None);
+                self.queued.set(Vec::new());
+                self.controls.set(empty_controls());
+                self.sheet_open.set(false);
+                if let Some(session) = self.current.get_untracked() {
+                    let text = self.draft.get_untracked();
+                    if !text.is_empty() {
+                        self.drafts.with(|drafts| {
+                            drafts.insert(session.id, text);
+                            self.save_drafts(drafts);
+                        });
+                    }
+                    self.draft.set(String::new());
+                }
+                self.current.set(None);
+                self.attachments.set(Vec::new());
+                self.attach_sheet_open.set(false);
+                self.messages.set(Vec::new());
+                self.expanded.update(HashSet::clear);
+                self.has_more.set(false);
+                self.truncated.set(truncated);
+                self.phase.set(Phase::Online);
+                self.set_conversation_route(None);
+            }
+            View::Conversation {
+                session,
+                messages,
+                interaction,
+                queued,
+                controls,
+                has_more,
+                truncated,
+                capabilities,
+            } => {
+                if capabilities.approvals
+                    && let Some(Interaction::Approval { tool, summary, .. }) = &interaction
+                {
+                    let heading = tr("Approval required", "需要审批");
+                    let body = format!("{tool} · {summary}");
+                    self.show_approval_notice(session.id, heading, &body);
+                } else {
+                    self.close_approval_notice();
+                }
+                self.capabilities.set(capabilities);
+                self.interaction.set(interaction);
+                self.queued.set(queued);
+                self.controls.set(controls);
+                let previous = self.current.with_untracked(|v| v.as_ref().map(|s| s.id));
+                if previous != Some(session.id) {
+                    self.draft.set(
+                        self.drafts
+                            .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
+                    );
+                    self.attachments.set(
+                        self.file_drafts
+                            .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
+                    );
+                    self.attach_sheet_open.set(false);
+                    self.messages.set(messages);
+                    self.expanded.update(HashSet::clear);
+                    self.has_more.set(has_more);
+                    self.truncated.set(truncated);
+                    self.sheet_open.set(false);
+                    self.composer_height.set(px(44.));
+                    self.follow_animated.set(false);
+                    self.set_conversation_route(Some(session.id));
+                } else {
+                    let old_first = self
+                        .messages
+                        .with_untracked(|rows| rows.first().map(message_id));
+                    let new_first = messages.first().map(message_id);
+                    let replace = old_first.is_none()
+                        || messages.is_empty()
+                        || new_first.is_some_and(|first| first <= old_first.unwrap());
+                    if replace {
+                        self.messages.set(messages);
+                        self.has_more.set(has_more);
+                        self.truncated.set(truncated);
+                    } else {
+                        let merged = merge_messages(
+                            self.messages.with_untracked(|rows| rows.clone()),
+                            messages,
+                        );
+                        self.messages.set(merged);
+                        self.truncated.set(self.truncated.get() || truncated);
+                    }
+                }
+                self.current.set(Some(session));
+            }
+            View::History {
+                session,
+                messages,
+                has_more,
+                truncated,
+            } => {
+                if self.current.get_untracked().map(|s| s.id) == Some(session) {
+                    let merged =
+                        merge_messages(messages, self.messages.with_untracked(|rows| rows.clone()));
+                    self.messages.set(merged);
+                    self.has_more.set(has_more);
+                    self.truncated.set(self.truncated.get() || truncated);
+                }
+            }
+            View::Error { reason } => {
+                self.error.set(request_error(reason).to_owned());
+                if reason == Problem::Missing && self.current.with_untracked(Option::is_some) {
+                    self.current.set(None);
+                    self.messages.set(vec![]);
+                    self.expanded.update(HashSet::clear);
+                    self.has_more.set(false);
+                    self.interaction.set(None);
+                    self.draft.set(String::new());
+                    self.sessions.set(Vec::new());
+                    self.set_conversation_route(None);
+                    self.request(Command::List {});
+                }
+            }
+        }
+    }
+
+    pub(super) fn request(self, command: Command) {
+        if self.pending.get_untracked() {
+            return;
+        }
+        let sending = matches!(command, Command::Send { .. } | Command::SendAttachments { .. });
+        self.error.set(String::new());
+        if self
+            .commands
+            .with(|tx| tx.as_ref().is_some_and(|tx| tx.try_send(command).is_ok()))
+        {
+            self.sending.set(sending);
+            self.pending.set(true);
+        } else {
+            self.error.set(link_error(Failure::Transport).to_owned());
+        }
+    }
+
+    pub(super) fn send(self) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        let can_queue = self.capabilities.with(|c| c.queue);
+        let sendable = s.status == Status::Idle
+            || (can_queue && matches!(s.status, Status::Running | Status::Approval));
+        if !s.writable || !sendable {
+            return;
+        }
+        let text = self.draft.get_untracked().trim().to_owned();
+        let has_attachments = self.attachments.with_untracked(|files| !files.is_empty());
+        if (text.is_empty() && !has_attachments) || text.len() > MAX_PROMPT_BYTES {
+            self.error
+                .set(request_error(Problem::InvalidPrompt).to_owned());
+            return;
+        }
+        if self.picking.get_untracked() || self.pending.get_untracked() {
+            return;
+        }
+        let command = if has_attachments {
+            if s.status != Status::Idle || !self.capabilities.with_untracked(|c| c.attachments) {
+                return;
+            }
+            Command::SendAttachments {
+                session: s.id,
+                text,
+                attachments: self
+                    .attachments
+                    .with_untracked(|files| files.iter().map(|f| f.meta.clone()).collect()),
+            }
+        } else {
+            Command::Send {
+                session: s.id,
+                text,
+            }
+        };
+        if serde_json::to_vec(&Query {
+            id: u64::MAX,
+            command: command.clone(),
+        })
+        .map_or(true, |v| v.len() > probe::app::MAX_FRAME_BYTES)
+        {
+            self.error.set(request_error(Problem::InvalidPrompt).into());
+            return;
+        }
+        self.request(command);
+    }
+
+    pub(super) fn create_session(self) {
+        let agent = self.new_agent.get_untracked();
+        self.request(Command::New { agent });
+    }
+
+    pub(super) fn set_model(self, model: ModelOption) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.request(Command::SetModel {
+            session: session.id,
+            id: model.id,
+            provider: model.provider,
+        });
+    }
+
+    pub(super) fn set_effort(self, effort: Option<String>) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.request(Command::SetEffort {
+            session: session.id,
+            effort,
+        });
+    }
+
+    pub(super) fn set_permission_mode(self, mode: String) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.request(Command::SetPermissionMode {
+            session: session.id,
+            mode,
+        });
+    }
+
+    pub(super) fn rename(self) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.sheet_open.set(false);
+        let previous = session.title.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Rename session", "重命名会话"))
+                    .input(
+                        AlertDialogInput::new()
+                            .default_value(previous.clone())
+                            .placeholder(tr("Session title", "会话标题"))
+                            .select_text_on_focus(true)
+                            .required(true),
+                    )
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("rename", tr("Rename", "重命名"))
+                    .show();
+                let Ok(result) = answer.await else {
+                    return;
+                };
+                if result.action.as_deref() != Some("rename") {
+                    return;
+                }
+                let Some(title) = result.value else {
+                    return;
+                };
+                let title = title.trim().to_owned();
+                if title.is_empty() || title == previous {
+                    return;
+                }
+                self.request(Command::Rename {
+                    session: session.id,
+                    title,
+                });
+            });
+        });
+    }
+
+    pub(super) fn delete_session(self) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.sheet_open.set(false);
+        let message = delete_session_message(&session.title);
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Delete session?", "删除会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .destructive("delete", tr("Delete", "删除"))
+                    .show();
+                if answer
+                    .await
+                    .is_ok_and(|result| result.action.as_deref() == Some("delete"))
+                {
+                    self.request(Command::Delete {
+                        session: session.id,
+                    });
+                }
+            });
+        });
+    }
+
+    pub(super) fn pin_session(self) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.sheet_open.set(false);
+        self.request(Command::Pin {
+            session: session.id,
+            pinned: !session.pinned,
+        });
+    }
+
+    pub(super) fn archive_session(self) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        self.sheet_open.set(false);
+        self.request(Command::Archive {
+            session: session.id,
+            archived: true,
+        });
+    }
+
+    pub(super) fn load_older(self) {
+        if !self.has_more.get_untracked() || self.pending.get_untracked() {
+            return;
+        }
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(before) = self
+            .messages
+            .with_untracked(|rows| rows.first().map(message_id))
+        else {
+            return;
+        };
+        self.request(Command::History {
+            session: session.id,
+            before,
+        });
+        if self.pending.get_untracked() {
+            self.loading_older.set(true);
+        }
+    }
+
+    pub(super) fn stop(self) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        self.request(Command::Stop { session: s.id });
+    }
+
+    pub(super) fn respond(self, decision: Decision) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(Interaction::Approval { request_id, .. }) = self.interaction.get_untracked()
+        else {
+            return;
+        };
+        self.request(Command::Respond {
+            session: s.id,
+            request_id,
+            decision,
+        });
+    }
+
+    fn set_conversation_route(self, id: Option<u64>) {
+        self.routes.update(|routes| {
+            routes.retain(|route| !matches!(route, Route::Conversation(_)));
+            if let Some(id) = id {
+                routes.push(Route::Conversation(id));
+            }
+        });
+    }
+
+    pub(super) fn leave_conversation(self) {
+        self.set_conversation_route(None);
+        dismiss_keyboard();
+        self.refresh.replace(true);
+        self.flush_navigation();
+    }
+}

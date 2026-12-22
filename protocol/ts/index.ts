@@ -67,6 +67,14 @@ export type RelayResponse = Envelope & (
 // Session v1 application frames, never part of the relay envelope.
 export const MAX_PROMPT_BYTES = 16 * 1024;
 export const MAX_FRAME_BYTES = 60 * 1024;
+export const MAX_ATTACHMENTS = 8;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const ATTACHMENT_CHUNK_BYTES = 24 * 1024;
+
+export type AttachmentMeta = { id: number; name: string; mime: string; size: number; sha256: string };
+export type PhoneFrame =
+  | { type: "attachment_start"; meta: AttachmentMeta; total: number }
+  | { type: "attachment_chunk"; id: number; index: number; total: number; data: string };
 
 export type Query = { id: number; command: Command };
 
@@ -75,6 +83,7 @@ export type Command =
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string }
+  | { type: "send_attachments"; session: number; text?: string; attachments: AttachmentMeta[] }
   | { type: "stop"; session: number }
   | { type: "respond"; session: number; request_id: string; decision: Decision }
   | { type: "history"; session: number; before: number }
@@ -87,6 +96,7 @@ export type Command =
   | { type: "set_permission_mode"; session: number; mode: string };
 
 // A zero reply indicates an unsolicited change to the current view.
+export type HostFrame = Query | PhoneFrame;
 export type Update = { reply: number; view: View };
 
 export type View =
@@ -126,6 +136,7 @@ export type Capabilities = {
   queue: boolean;
   controls: boolean;
   manage: boolean;
+  attachments?: boolean;
 };
 
 export type AgentOption = { id: string; name: string };

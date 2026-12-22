@@ -25,22 +25,14 @@ pub const LOCAL_URL: &str = if cfg!(target_os = "android") {
     "ws://127.0.0.1:8080/v1/ws"
 };
 
-/// The initial relay address: `NSH_RELAY_URL` when valid, local loopback on the
-/// iOS simulator development host, and the official relay everywhere else.
+/// All clients, including simulators, use the official relay unless overridden.
 pub fn default_url() -> String {
     if let Ok(value) = std::env::var("NSH_RELAY_URL")
         && let Ok(url) = endpoint(&value)
     {
         return url;
     }
-    #[cfg(all(target_os = "ios", target_env = "sim"))]
-    {
-        LOCAL_URL.to_owned()
-    }
-    #[cfg(not(all(target_os = "ios", target_env = "sim")))]
-    {
-        OFFICIAL_URL.to_owned()
-    }
+    OFFICIAL_URL.to_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

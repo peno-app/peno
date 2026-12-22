@@ -119,6 +119,16 @@ pub enum ServerMessage {
     Status { status: HostStatus },
     Invitation { ticket: String },
     Verify { code: String },
+    AttachmentStart {
+        meta: native_agent_protocol::app::AttachmentMeta,
+        total: u32,
+    },
+    AttachmentChunk {
+        id: u64,
+        index: u32,
+        total: u32,
+        data: String,
+    },
     Request { id: u64, command: SessionCommand },
 }
 

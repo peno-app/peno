@@ -31,10 +31,9 @@ scripts/mobile-test
 
 If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon release and verifies it against the SHA-256 digest published in GitHub release metadata before installing it. It also selects the newest installed Rust toolchain that supports the desktop and mobile Rust 2024 manifests.
 
-It builds and starts the local relay, then launches the desktop app and the mobile app in a
-booted iPhone simulator. The terminal prints the relay address (`ws://127.0.0.1:8080/v1/ws`);
-for local development the script passes it to the desktop via `NSH_RELAY_URL`, while the iOS
-simulator build defaults to the loopback relay.
+It builds the desktop daemon and launches the desktop app and an iPhone simulator.
+Both apps default to `wss://agent-relay.isaced.com/v1/ws`. The script does not build,
+start or check a local relay.
 
 1. Open or select a project on the desktop. In **Settings → Mobile test**, check the workspace,
    click **Create invitation**, then **Copy session invitation**. Keep the invitation private.
@@ -47,29 +46,32 @@ simulator build defaults to the loopback relay.
 3. Open a session, or tap **New session** and send a prompt. The phone shows recent text and
    live replies. Only available Ask-enabled agents can receive prompts; approvals can be
    resolved on the phone or the Mac. Full access and agents without an approval gate are
-   read-only. Settings can close, but the desktop must stay running. **Disconnect** removes the
-   pairing on both sides; reconnect with a fresh invitation.
+   read-only. Settings can close, but the desktop must stay running.
+4. Tap the workspace at the top of Sessions to open **My desktops**. **Add desktop** keeps the
+   current pairing. Select a saved computer to reconnect without a new invitation. One desktop
+   is active at a time. Check relay support and notification permission here. **Unpair current
+   desktop** clears this phone's drafts for that pairing and attempts remote revocation. If the
+   relay is offline, also disconnect on the desktop. Pair again with a fresh invitation.
 
 Approval requests show a system notification on the phone when notifications are allowed;
 tapping it opens that session. Background wakes use the relay's content-free APNs push, which
 requires a signed iOS build and a relay configured with APNs credentials; without them the
 phone still notifies while connected.
 
-Keep the terminal open; press `Ctrl+C` to stop the
-processes started by the script. An already healthy relay on port 8080 is reused and left running when the script exits. Logs are written under `.nsh/mobile-test/`.
+Keep the terminal open; press `Ctrl+C` to stop both app runners. Logs are written under `.nsh/mobile-test/`.
 
 When more than one iPhone simulator is booted, choose one explicitly with
 `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test` (a simulator UDID also works).
-For manual startup, run `go run ./cmd/relayd` from `relay/`, build the background daemon with
+For manual startup, build the background daemon with
 `cargo build --manifest-path daemon/Cargo.toml --bin daemond`, then run `nsh run --target macos`
 from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The desktop spawns
 `daemon/target/debug/daemond` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
 the relay host, saved pairing and reconnect loop, while the desktop window connects to it over
 local loopback IPC. Desktop and phone apps default to the official relay
 (`wss://agent-relay.isaced.com/v1/ws`); override it in the Relay address field or with
-`NSH_RELAY_URL`. The iOS simulator development host defaults to `ws://127.0.0.1:8080/v1/ws`
-for local testing; a physical phone needs a reachable `wss://host/v1/ws` address with a valid
-certificate, so the loopback address is only for simulators on this Mac.
+`NSH_RELAY_URL`. For optional local diagnostics, run `go run ./cmd/relayd` from `relay/`
+and select `ws://127.0.0.1:8080/v1/ws` on both the Mac and simulator. A physical phone
+needs a reachable `wss://host/v1/ws` address with a valid certificate.
 
 **Diagnostics only:** on the phone, **Test connection only** opens the self-test and the
 original **Desktop test**. Expand **Connection diagnostics only** on the desktop and use

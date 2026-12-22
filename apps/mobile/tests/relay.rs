@@ -85,18 +85,75 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
         "peer_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     });
-    let storage = nsh_testing::MemoryStorage::new([(
-        "session_link_v1".to_owned(),
-        credentials.to_string(),
-    )]);
+    let storage =
+        nsh_testing::MemoryStorage::new([("session_link_v1".to_owned(), credentials.to_string())]);
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Reconnecting to your desktop…").unwrap();
     app.wait_for("id:chat-forget").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("Approval notifications").unwrap();
+    app.wait_for("text:/Self-hosted relay/").unwrap();
+    app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Cancel".into()));
+    app.press("id:chat-disconnect").unwrap();
+    app.wait_for("id:desktop-1").unwrap();
+    app.press("id:desktop-add").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.press("id:desktop-1").unwrap();
+    app.wait_for("Reconnecting to your desktop…").unwrap();
+    app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
     app.press("id:chat-forget").unwrap();
     app.wait_for("id:chat-invite").unwrap();
     assert!(!storage.entries().contains_key("session_link_v1"));
+    assert!(!storage.entries()["desktops_v2"].contains("mobile_01"));
+}
+
+#[test]
+fn switching_and_unpairing_keep_other_desktops_and_drafts() {
+    let device = |id: u64, workspace: &str| {
+        serde_json::json!({
+            "id": id, "workspace": workspace,
+            "credentials": {
+                "url": "ws://127.0.0.1:1/v1/ws", "device_id": format!("phone_{id}"),
+                "token": "A".repeat(43), "private_key": "A".repeat(43), "public_key": "A".repeat(43),
+                "pairing_id": format!("pair_{id}"), "peer_id": format!("host_{id}"),
+                "peer_key": "A".repeat(43), "secret": "A".repeat(43)
+            }
+        })
+    };
+    let devices = serde_json::json!({"serial":2, "active":1, "entries":[device(1,"Studio"),device(2,"Home")]});
+    let storage = nsh_testing::MemoryStorage::new([
+        ("desktops_v2".into(), devices.to_string()),
+        (
+            "desktop_drafts_v2:1".into(),
+            r#"{"7":"studio draft"}"#.into(),
+        ),
+        ("desktop_drafts_v2:2".into(), r#"{"7":"home draft"}"#.into()),
+    ]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.storage = Some(storage.clone());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("Studio").unwrap();
+    app.press("id:desktop-2").unwrap();
+    app.wait_for("id:chat-forget").unwrap();
+    let state: serde_json::Value = serde_json::from_str(&storage.entries()["desktops_v2"]).unwrap();
+    assert_eq!(state["active"], 2);
+    assert_eq!(state["entries"].as_array().unwrap().len(), 2);
+    app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
+    app.press("id:chat-forget").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    assert!(!storage.entries().contains_key("desktop_drafts_v2:2"));
+    assert_eq!(
+        storage.entries()["desktop_drafts_v2:1"],
+        r#"{"7":"studio draft"}"#
+    );
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("Studio").unwrap();
+    assert!(!app.screen().texts().contains(&"Home"));
 }
 
 #[test]
@@ -136,6 +193,7 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
     app.wait_for("id:run-probe").unwrap();
     app.back().unwrap();
     app.wait_for("Cannot reach the relay").unwrap();
+    app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
     app.press("id:chat-forget").unwrap();
     app.wait_for("id:chat-invite").unwrap();
     assert!(!storage.entries().contains_key("reconnect_diag_v1"));

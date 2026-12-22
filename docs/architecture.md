@@ -430,8 +430,8 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
   suggested default). The official URL (`wss://agent-relay.isaced.com/v1/ws`) is built in as the
-  default address for desktop and mobile, overridable in settings or with `NSH_RELAY_URL`; the
-  iOS simulator development host defaults to loopback for local testing.
+  default address for desktop and mobile, including the iOS simulator, overridable in settings
+  or with `NSH_RELAY_URL`.
 - **Version skew:** self-hosters may run older relay versions; hello negotiates the control
   protocol and reports an explicit minimum-version error when incompatible. Control-plane
   stability is the point of keeping the relay blind to the business protocol.
@@ -440,8 +440,8 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 ## Mobile app
 
-The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) connects to one explicitly
-shared workspace using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
+The [NSH mobile client](../README.md#mobile-relay-test-nsh--rust) saves multiple desktops and connects to one explicitly
+shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
@@ -452,7 +452,7 @@ with the system camera opens the app and fills both the relay address and invita
 invitation pairing, both sides save their device credentials, pinned peer key and PSK in
 app-private storage and reconnect automatically with backoff when the link drops; the desktop
 also resumes a saved pairing when its app restarts and the workspace is still open. Explicit
-disconnect removes the pairing on both sides. The background `daemond` process owns the relay
+unpairing removes the selected pairing locally and attempts remote revocation. Switching desktops drops the active transport without revoking the pairing. The phone migrates its original pairing and scopes drafts and notification IDs by desktop. iOS keeps the pairing registry in the device-only Keychain after first unlock; Android currently uses app-private storage. Returning from background requests the current conversation or list again, without replaying mutations. The desktop selector shows the relay identity, negotiated push capability, registration and OS notification permission. The background `daemond` process owns the relay
 host link, saved pairing credentials, reconnect loop and push wake requests; the desktop UI
 connects to it over local loopback IPC and acts as the workspace bridge for session commands
 and snapshots in this stage (agent processes and session state still live in the desktop
@@ -465,7 +465,7 @@ with Markdown rendering on the phone and older-page history loading instead of a
 96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
 session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
 archive, delete or search sessions, and its per-session drafts persist in app storage across
-restarts. Raw tool inputs stay on the desktop; the phone receives a
+restarts. Photo and document attachments use the system pickers and stay in memory per session until sent or removed. The phone stages encrypted chunks through the daemon; the desktop checks sizes, sequence and SHA-256 before passing temporary local files to the existing provider-neutral composer. Attachments require an idle, writable session; only names and sizes return in the timeline. Raw tool inputs stay on the desktop; the phone receives a
 one-line summary and a bounded output preview. Pending approvals raise local system notifications with a badge; tapping one opens its
 session. When the relay advertises push and the phone is not spliced, the desktop sends a
 content-free push wake; iOS builds register their APNs token through `nsh-extra`'s push module.

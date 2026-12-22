@@ -22,7 +22,7 @@ const PAIR: Duration = Duration::from_secs(300);
 const RESUME: Duration = Duration::from_secs(6);
 const READY: &[u8] = b"sessions-v1:confirmed";
 
-pub type Host = Channel<app::Update, app::Query>;
+pub type Host = Channel<app::Update, app::HostFrame>;
 pub type Phone = Channel<app::Query, app::Update>;
 
 /// Saved after a successful pairing. The device token authenticates this device
@@ -116,7 +116,16 @@ pub struct Channel<Out, In> {
     id: String,
     cipher: TransportState,
     direction: PhantomData<(Out, In)>,
+    push_supported: bool,
     pending: VecDeque<In>,
+}
+
+impl Phone {
+    pub fn push_supported(&self) -> bool { self.push_supported }
+
+    pub async fn send_aux(&mut self, frame: &app::PhoneFrame) -> Result<()> {
+        self.write(&serde_json::to_vec(frame).map_err(|_| Failure::Protocol)?).await
+    }
 }
 
 impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
@@ -134,11 +143,9 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
 
     /// Register this phone's push token with the relay, if supported.
     pub async fn register_push(&mut self, token: &str) -> Result<()> {
-        match self
-            .control(Request::PushRegister {
-                push_token: token.into(),
-            })
-            .await?
+        match timeout(SETUP, self.control(Request::PushRegister {
+            push_token: token.into(),
+        })).await.map_err(|_| Failure::Timeout)??
         {
             Response::PushRegistered {} => Ok(()),
             _ => Err(Failure::Protocol),
@@ -404,7 +411,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
     );
     let keys = builder.generate_keypair().map_err(|_| Failure::Protocol)?;
     let public = B64.encode(&keys.public);
-    let (mut ws, device_id, token, secret) = timeout(SETUP, async {
+    let (mut ws, device_id, token, secret, push_supported) = timeout(SETUP, async {
         let mut ws = Disposable::ephemeral(connect(&url).await?);
         let welcome = register_key(&mut ws, role, &public, "Native Agent sessions").await?;
         if !valid_id(&welcome.device_id) {
@@ -438,7 +445,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
             publish(ticket);
             secret
         };
-        Ok((ws, welcome.device_id, token, secret))
+        Ok((ws, welcome.device_id, token, secret, welcome.push))
     })
     .await
     .map_err(|_| Failure::Timeout)??;
@@ -502,7 +509,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
     let pair_id = peer.pairing_id.clone();
     let link = timeout(SETUP, async {
         let id = splice(&mut ws, pair_id).await?;
-        finish_transport(ws, id, noise).await
+        finish_transport(ws, id, noise, push_supported).await
     })
     .await
     .map_err(|_| Failure::Timeout)??;
@@ -525,14 +532,14 @@ async fn establish_resume<Out: Serialize, In: DeserializeOwned>(
     key_bytes(&credentials.public_key).map_err(|_| Failure::Invitation)?;
     let peer_key = key_bytes(&credentials.peer_key).map_err(|_| Failure::Invitation)?;
     let secret = psk(&credentials.secret)?;
-    let mut ws = timeout(SETUP, async {
+    let (mut ws, push_supported) = timeout(SETUP, async {
         let mut ws = Disposable::persistent(connect(&url).await?);
         let welcome =
             reconnect_key(&mut ws, role, &credentials.device_id, &credentials.token).await?;
         if welcome.device_id != credentials.device_id {
             return Err(Failure::Mismatch);
         }
-        Ok(ws)
+        Ok((ws, welcome.push))
     })
     .await
     .map_err(|_| Failure::Timeout)??;
@@ -559,7 +566,7 @@ async fn establish_resume<Out: Serialize, In: DeserializeOwned>(
     timeout(RESUME, async {
         splice(&mut ws, credentials.pairing_id.clone()).await?;
         handshake(&mut ws, &credentials.pairing_id, &mut noise).await?;
-        finish_transport(ws, credentials.pairing_id.clone(), noise).await
+        finish_transport(ws, credentials.pairing_id.clone(), noise, push_supported).await
     })
     .await
     .map_err(|_| Failure::PeerOffline)?
@@ -569,6 +576,7 @@ async fn finish_transport<Out: Serialize, In: DeserializeOwned>(
     ws: Disposable,
     pairing_id: String,
     noise: HandshakeState,
+    push_supported: bool,
 ) -> Result<Channel<Out, In>> {
     let cipher = noise.into_transport_mode().map_err(|_| Failure::Mismatch)?;
     let mut link = Channel {
@@ -576,6 +584,7 @@ async fn finish_transport<Out: Serialize, In: DeserializeOwned>(
         id: pairing_id,
         cipher,
         direction: PhantomData,
+        push_supported,
         pending: VecDeque::new(),
     };
     // Relay status alone cannot attest to the other user's confirmation.

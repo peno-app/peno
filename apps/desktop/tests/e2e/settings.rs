@@ -116,8 +116,19 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
         .expect("session invitation")
         .to_owned();
     assert!(ticket.starts_with("chat1:"));
-    let mut phone =
-        Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Phone>())).unwrap();
+    use nsh_core::picker::{FilePickRequest, PickFuture, PickRequest, PickedFile, PickerBackend};
+    struct Picker;
+    impl PickerBackend for Picker {
+        fn pick_images(&self, _: PickRequest) -> PickFuture {
+            Box::pin(async { vec![] })
+        }
+        fn pick_files(&self, _: FilePickRequest) -> PickFuture {
+            Box::pin(async { vec![PickedFile::new("notes.txt", "text/plain", nsh_core::ImageData::new(vec![b'a'; 50000]))] })
+        }
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Phone>());
+    config.picker = Some(std::sync::Arc::new(Picker));
+    let mut phone = Headless::start(config).unwrap();
     phone.wait_for("id:chat-invite").unwrap();
     phone.clear("id:chat-relay").unwrap();
     phone
@@ -142,6 +153,13 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     desktop.press("id:share-allow").unwrap();
     phone.press("id:chat-confirm").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
+    phone.press("id:chat-devices").unwrap();
+    phone.wait_for("text:/This relay does not support background notifications/").unwrap();
+    phone.press("id:desktop-add").unwrap();
+    phone.wait_for("id:chat-invite").unwrap();
+    phone.press("id:chat-devices").unwrap();
+    phone.press("id:desktop-1").unwrap();
+    phone.wait_for_within("id:chat-open-1", Duration::from_secs(12)).unwrap();
     desktop.wait_for("id:share-disconnect").unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop
@@ -150,6 +168,11 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
     phone.wait_for("Received: desktop question").unwrap();
+    phone.type_text("id:chat-input", "unsent draft").unwrap();
+    phone.set_environment("Background", |e| e.lifecycle = nsh_core::platform::Lifecycle::Background).unwrap();
+    phone.set_environment("Foreground", |e| e.lifecycle = nsh_core::platform::Lifecycle::Active).unwrap();
+    phone.wait_for("unsent draft").unwrap();
+    phone.clear("id:chat-input").unwrap();
     phone.on_dialog(|_| DialogAnswer::TypeAndPress {
         text: "Renamed from phone".into(),
         button: "Rename".into(),
@@ -204,6 +227,19 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
         .wait_for("from the phone please stream a longer message")
         .unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
+    phone.wait_for("Claude Code · Ready").unwrap();
+    phone.press("id:chat-attach").unwrap();
+    phone.press("id:chat-pick-files").unwrap();
+    phone.wait_for("notes.txt").unwrap();
+    phone.press("label:Remove attachment notes.txt").unwrap();
+    phone.wait_for_gone("notes.txt", Duration::from_secs(2)).unwrap();
+    phone.press("id:chat-attach").unwrap();
+    phone.press("id:chat-pick-files").unwrap();
+    phone.wait_for("notes.txt").unwrap();
+    phone.press("id:chat-send").unwrap();
+    phone.wait_for("notes.txt · 49 KB").unwrap();
+    desktop.press("id:settings-open").unwrap();
+    desktop.press("id:settings-nav-mobile").unwrap();
     desktop.press("id:share-disconnect").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));

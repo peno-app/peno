@@ -292,6 +292,9 @@ impl Share {
                             if matches!(status, HostStatus::Off | HostStatus::Failed { .. }) {
                                 attached = None;
                             }
+                            if status == HostStatus::Reconnecting && let Some(attached) = &attached {
+                                attached.shared.clear_incoming_attachments();
+                            }
                             self.apply_status(status);
                         }
                         Ok(ServerMessage::Invitation { ticket }) => {
@@ -301,6 +304,22 @@ impl Share {
                         Ok(ServerMessage::Verify { code }) => {
                             self.ticket.replace(String::new());
                             self.phase.set(Phase::Verify(code));
+                        }
+                        Ok(ServerMessage::AttachmentStart { meta, total }) => {
+                            if let Some(attached) = &attached {
+                                let frame = relay_probe::app::PhoneFrame::AttachmentStart { meta, total };
+                                if attached.shared.receive_phone_frame(frame).is_err() {
+                                    attached.shared.clear_incoming_attachments();
+                                }
+                            }
+                        }
+                        Ok(ServerMessage::AttachmentChunk { id, index, total, data }) => {
+                            if let Some(attached) = &attached {
+                                let frame = relay_probe::app::PhoneFrame::AttachmentChunk { id, index, total, data };
+                                if attached.shared.receive_phone_frame(frame).is_err() {
+                                    attached.shared.clear_incoming_attachments();
+                                }
+                            }
                         }
                         Ok(ServerMessage::Request { id, command }) => {
                             let view = match &mut attached {
