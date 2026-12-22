@@ -6,9 +6,8 @@ use crate::i18n::{
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
-    AlertDialogInput, SelectEntry, SelectItem, alert_dialog, collapsible, select,
+    AlertDialogInput, SelectEntry, SelectItem, SheetEvent, alert_dialog, select, sheet,
 };
-use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
@@ -170,8 +169,8 @@ pub(super) struct Chat {
     controls: Signal<SessionControls>,
     query: Signal<String>,
     new_agent: Signal<Option<String>>,
-    controls_open: Signal<bool>,
-    actions_open: Signal<bool>,
+    sheet_open: Signal<bool>,
+    composer_height: Signal<Points>,
     saved: Stored<Option<Credentials>>,
     push_token: Signal<String>,
     push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
@@ -219,8 +218,8 @@ impl Chat {
             controls: signal(empty_controls()),
             query: signal(String::new()),
             new_agent: signal(None),
-            controls_open: signal(false),
-            actions_open: signal(false),
+            sheet_open: signal(false),
+            composer_height: signal(px(44.)),
             saved: stored(saved),
             push_token: signal(load_push_token()),
             push_tx: stored(None),
@@ -476,8 +475,8 @@ impl Chat {
         self.agents.set(Vec::new());
         self.queued.set(Vec::new());
         self.controls.set(empty_controls());
-        self.controls_open.set(false);
-        self.actions_open.set(false);
+        self.sheet_open.set(false);
+        self.composer_height.set(px(44.));
         self.agent.set(None);
         self.draft.set(String::new());
         self.drafts.with(|drafts| {
@@ -502,6 +501,7 @@ impl Chat {
 
     fn clear_draft(self) {
         self.draft.set(String::new());
+        self.composer_height.set(px(44.));
         if let Some(session) = self.current.get_untracked() {
             self.drafts.with(|drafts| {
                 drafts.remove(&session.id);
@@ -730,8 +730,7 @@ impl Chat {
                 self.interaction.set(None);
                 self.queued.set(Vec::new());
                 self.controls.set(empty_controls());
-                self.controls_open.set(false);
-                self.actions_open.set(false);
+                self.sheet_open.set(false);
                 if let Some(session) = self.current.get_untracked() {
                     let text = self.draft.get_untracked();
                     if !text.is_empty() {
@@ -782,8 +781,8 @@ impl Chat {
                     self.messages.set(messages);
                     self.has_more.set(has_more);
                     self.truncated.set(truncated);
-                    self.controls_open.set(false);
-                    self.actions_open.set(false);
+                    self.sheet_open.set(false);
+                    self.composer_height.set(px(44.));
                     self.set_conversation_route(Some(session.id));
                 } else {
                     let old_first = self.messages.with_untracked(|rows| rows.first().map(message_id));
@@ -911,22 +910,11 @@ impl Chat {
         });
     }
 
-    fn toggle_controls(self) {
-        self.actions_open.set(false);
-        self.controls_open.update(|open| *open = !*open);
-    }
-
-    fn toggle_actions(self) {
-        self.controls_open.set(false);
-        let opening = !self.actions_open.get_untracked();
-        self.actions_open.set(opening);
-    }
-
     fn rename(self) {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
-        self.actions_open.set(false);
+        self.sheet_open.set(false);
         let previous = session.title.clone();
         self.owner.run(|| {
             spawn(async move {
@@ -967,7 +955,7 @@ impl Chat {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
-        self.actions_open.set(false);
+        self.sheet_open.set(false);
         let message = delete_session_message(&session.title);
         self.owner.run(|| {
             spawn(async move {
@@ -990,6 +978,7 @@ impl Chat {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
+        self.sheet_open.set(false);
         self.request(Command::Pin {
             session: session.id,
             pinned: !session.pinned,
@@ -1000,7 +989,7 @@ impl Chat {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
-        self.actions_open.set(false);
+        self.sheet_open.set(false);
         self.request(Command::Archive {
             session: session.id,
             archived: true,
@@ -1071,8 +1060,8 @@ impl Chat {
             .test_id(id)
             .flex_1()
             .min_w(px(0.))
-            .h(px(42.))
-            .rounded(px(12.))
+            .h(px(44.))
+            .rounded(px(14.))
             .items_center()
             .justify_center()
             .disabled(move || self.pending.get())
@@ -1094,19 +1083,19 @@ impl Chat {
     fn approval_panel(self) -> impl IntoElement {
         view()
             .w_full()
-            .px(px(14.))
-            .pt(px(8.))
+            .px(px(12.))
+            .pt(px(6.))
             .child(when(
                 move || self.interaction.with(Option::is_some),
                 move || {
                     view()
                         .w_full()
-                        .rounded(px(16.))
+                        .rounded(px(20.))
                         .bg(PANEL)
                         .border_1()
-                        .border_color(RED.opacity(0.25))
-                        .p(px(12.))
-                        .gap(px(8.))
+                        .border_color(RED.opacity(0.22))
+                        .p(px(14.))
+                        .gap(px(10.))
                         .child(
                             text(move || tr("Approval required", "需要审批"))
                                 .text_size(px(12.))
@@ -1228,14 +1217,6 @@ impl Chat {
                 .map(|s| format!("{} · {}", s.agent, status_label(s.status)))
                 .unwrap_or_default()
         };
-        let stoppable = move || {
-            self.capabilities.with(|c| c.stop)
-                && self.current.with(|s| {
-                    s.as_ref().is_some_and(|s| {
-                        matches!(s.status, Status::Running | Status::Approval)
-                    })
-                })
-        };
         header_style(
             nav_page()
                 .title(title)
@@ -1261,17 +1242,6 @@ impl Chat {
                                 }),
                         ),
                 )
-                .header_right_items(move || {
-                    if stoppable() {
-                        vec![
-                            HeaderItem::new(tr("Stop", "停止"))
-                                .key("chat-stop")
-                                .on_press(move || self.stop()),
-                        ]
-                    } else {
-                        Vec::new()
-                    }
-                })
                 .on_dismiss(move || self.leave_conversation()),
         )
         .child(
@@ -1593,7 +1563,7 @@ impl Chat {
                             "chat-new",
                             move || {
                                 format!(
-                                    "＋  {}  ·  {}",
+                                    "{}  ·  {}",
                                     tr("New session", "新建会话"),
                                     selected_name()
                                 )
@@ -1956,15 +1926,16 @@ impl Chat {
 
     fn queued_panel(self) -> impl IntoElement {
         when(move || !self.queued.get().is_empty(), move || {
-            view().w_full().px(px(14.)).pt(px(8.)).child(
+            view().w_full().px(px(12.)).pt(px(6.)).child(
                 view()
                     .w_full()
-                    .rounded(px(14.))
+                    .rounded(px(20.))
                     .bg(PANEL)
                     .border_1()
-                    .border_color(BLUE.opacity(0.18))
-                    .p(px(11.))
-                    .gap(px(4.))
+                    .border_color(BLUE.opacity(0.16))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .gap(px(3.))
                     .child(
                         text(|| tr("Queued for next turn", "排队等待发送"))
                             .text_size(px(12.))
@@ -1974,12 +1945,68 @@ impl Chat {
                     .child(
                         text(move || self.queued.with(|queue| queue.join("\n")))
                             .selectable(true)
-                            .text_size(px(13.))
-                            .line_height(px(19.))
+                            .text_size(px(14.))
+                            .line_height(px(20.))
                             .text_color(INK),
                     ),
             )
         })
+    }
+
+    fn session_sheet(self) -> impl IntoElement {
+        view()
+            .w_full()
+            .bg(PAPER)
+            .rounded_t(px(24.))
+            .pb_safe_area_plus(px(4.))
+            .gap(px(2.))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(16.))
+                    .pt(px(16.))
+                    .pb(px(2.))
+                    .child(
+                        text(|| tr("Session options", "会话选项"))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(17.))
+                            .text_color(INK),
+                    )
+                    .child(
+                        button()
+                            .test_id("chat-sheet-done")
+                            .h(px(44.))
+                            .px(px(8.))
+                            .items_center()
+                            .justify_center()
+                            .active(|s| s.opacity(0.65))
+                            .on_press(move || self.sheet_open.set(false))
+                            .child(
+                                text(|| tr("Done", "完成"))
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(BLUE),
+                            ),
+                    ),
+            )
+            .child(when(
+                move || {
+                    self.capabilities.with(|c| c.controls)
+                        && self.controls.with(|c| {
+                            !c.models.is_empty()
+                                || c.allow_default_effort
+                                || !c.effort_options.is_empty()
+                                || !c.permission_modes.is_empty()
+                        })
+                },
+                move || self.controls_panel(),
+            ))
+            .child(when(
+                move || self.capabilities.with(|c| c.manage),
+                move || self.actions_panel(),
+            ))
     }
 
     fn conversation(self) -> impl IntoElement {
@@ -2002,70 +2029,38 @@ impl Chat {
                 _ => false,
             }
         };
+        let running = move || {
+            self.current.with(|s| {
+                s.as_ref().is_some_and(|s| {
+                    matches!(s.status, Status::Running | Status::Approval)
+                })
+            })
+        };
+        let stoppable = move || self.capabilities.with(|c| c.stop) && running();
+        let draft_empty = move || self.draft.with(|s| s.trim().is_empty());
+        let send_enabled = move || available() && !draft_empty();
+        let loading = move || {
+            self.current
+                .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Loading))
+        };
+        let session = self;
         view()
             .w_full()
             .flex_1()
             .child(when(
-                move || {
-                    self.capabilities
-                        .with(|c| c.controls || c.manage)
-                },
-                move || {
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(16.))
-                        .px(px(16.))
-                        .pt(px(8.))
-                        .child(when(
-                            move || self.capabilities.with(|c| c.controls),
-                            move || {
-                                toggle_link(
-                                    "chat-controls",
-                                    || tr("Controls", "控制"),
-                                    move || self.controls_open.get(),
-                                    move || self.toggle_controls(),
-                                )
-                            },
-                        ))
-                        .child(when(
-                            move || self.capabilities.with(|c| c.manage),
-                            move || {
-                                toggle_link(
-                                    "chat-manage",
-                                    || tr("Manage", "管理"),
-                                    move || self.actions_open.get(),
-                                    move || self.toggle_actions(),
-                                )
-                            },
-                        ))
-                },
-            ))
-            .child(
-                collapsible()
-                    .open(self.controls_open)
-                    .reveal(true)
-                    .content(self.controls_panel()),
-            )
-            .child(
-                collapsible()
-                    .open(self.actions_open)
-                    .reveal(true)
-                    .content(self.actions_panel()),
-            )
-            .child(when(
                 move || self.truncated.get(),
                 move || {
-                    view().px(px(16.)).pt(px(8.)).child(label(|| {
-                        tr("Some message text was clipped.", "部分消息内容已截断。")
-                    }))
+                    view().w_full().items_center().pt(px(6.)).child(
+                        text(|| tr("Some message text was clipped.", "部分消息内容已截断。"))
+                            .text_size(px(12.))
+                            .text_color(MUTED),
+                    )
                 },
             ))
             .child(when(
                 move || self.has_more.get() && !self.pending.get(),
                 move || {
-                    view().w_full().px(px(16.)).pt(px(8.)).child(link(
+                    view().w_full().items_center().pt(px(2.)).child(link(
                         "chat-history",
                         || tr("Load earlier messages", "加载更早消息"),
                         move || self.load_older(),
@@ -2083,49 +2078,108 @@ impl Chat {
                         message_row(row)
                     },
                 )
-                .estimated_item_size(px(92.))
+                .estimated_item_size(px(84.))
                 .follow_end(px(96.))
                 .flex_1()
                 .w_full()
-                .empty(view().px(px(18.)).py(px(30.)).child(label(|| {
-                    tr(
-                        "Send a message to start this session.",
-                        "发送消息，开始这次会话。",
-                    )
-                }))),
+                .empty(
+                    view()
+                        .w_full()
+                        .items_center()
+                        .px(px(28.))
+                        .py(px(88.))
+                        .gap(px(8.))
+                        .child(
+                            text(move || {
+                                if loading() {
+                                    tr("Loading conversation…", "正在加载会话…")
+                                } else {
+                                    tr("What can I help with?", "有什么可以帮你？")
+                                }
+                            })
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(24.))
+                            .text_color(INK)
+                            .text_center(),
+                        )
+                        .child(when(
+                            move || !loading(),
+                            move || {
+                                text(|| {
+                                    tr(
+                                        "Send a message to start this session.",
+                                        "发送消息，开始这次会话。",
+                                    )
+                                })
+                                .text_size(px(14.))
+                                .text_color(MUTED)
+                                .text_center()
+                            },
+                        )),
+                ),
             )
             .child(self.queued_panel())
             .child(self.approval_panel())
             .child(
                 view()
                     .w_full()
-                    .px(px(14.))
-                    .pt(px(8.))
-                    .gap(px(6.))
-                    .child(self.error_view())
+                    .px(px(12.))
+                    .pt(px(6.))
+                    .gap(px(4.))
+                    .child(when(
+                        move || !self.error.get().is_empty(),
+                        move || view().px(px(8.)).child(self.error_view()),
+                    ))
                     .child(when(
                         move || !writable(),
-                        move || label(|| request_error(Problem::ReadOnly)),
+                        move || {
+                            view().w_full().items_center().py(px(8.)).child(
+                                text(|| request_error(Problem::ReadOnly))
+                                    .text_size(px(13.))
+                                    .text_color(MUTED)
+                                    .text_center(),
+                            )
+                        },
                     ))
                     .child(when(writable, move || {
                         view()
                             .flex_row()
-                            .items_center()
+                            .items_end()
+                            .gap(px(2.))
                             .bg(PANEL)
-                            .rounded(px(18.))
-                            .p(px(7.))
-                            .gap(px(8.))
+                            .border_1()
+                            .border_color(MUTED.opacity(0.18))
+                            .rounded(px(26.))
+                            .px(px(6.))
+                            .py(px(6.))
+                            .child(when(
+                                move || self.capabilities.with(|c| c.controls || c.manage),
+                                move || {
+                                    button()
+                                        .test_id("chat-manage")
+                                        .w(px(44.))
+                                        .h(px(44.))
+                                        .rounded_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(MUTED.opacity(0.10))
+                                        .active(|s| s.opacity(0.65))
+                                        .accessibility_label(move || {
+                                            Some(SharedString::from(tr("Session options", "会话选项")))
+                                        })
+                                        .on_press(move || {
+                                            dismiss_keyboard();
+                                            self.sheet_open.set(true);
+                                        })
+                                        .child(icon(ICON_SLIDERS, 20.0, MUTED))
+                                },
+                            ))
                             .child(
                                 input()
                                     .test_id("chat-input")
                                     .label(move || tr("Message", "消息"))
                                     .placeholder(move || {
-                                        let running = self.current.with(|s| {
-                                            s.as_ref().is_some_and(|s| {
-                                                matches!(s.status, Status::Running | Status::Approval)
-                                            })
-                                        });
-                                        if running && self.capabilities.with(|c| c.queue) {
+                                        if running() && self.capabilities.with(|c| c.queue) {
                                             tr(
                                                 "Queue next message…",
                                                 "输入下一条消息，当前回复结束后发送…",
@@ -2136,50 +2190,77 @@ impl Chat {
                                     })
                                     .value(move || self.draft.get())
                                     .on_change(move |s: &str| self.set_draft(s.into()))
+                                    .on_content_size_change(move |size: &Size<Points>| {
+                                        let height =
+                                            (size.height.min(px(108.)) + px(20.)).max(px(44.));
+                                        self.composer_height.set(height);
+                                    })
                                     .readonly(move || self.pending.get())
                                     .multiline(true)
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .h(px(56.))
-                                    .px(px(8.))
+                                    .h(move || self.composer_height.get())
+                                    .px(px(4.))
+                                    .py(px(10.))
                                     .text_color(INK)
-                                    .text_size(px(16.)),
+                                    .text_size(px(16.))
+                                    .line_height(px(22.)),
                             )
-                            .child(
+                            .child(when(move || stoppable() && draft_empty(), move || {
                                 button()
-                                    .test_id("chat-send")
+                                    .test_id("chat-stop")
+                                    .w(px(44.))
                                     .h(px(44.))
-                                    .px(px(16.))
-                                    .rounded(px(14.))
+                                    .rounded_full()
                                     .items_center()
                                     .justify_center()
-                                    .disabled(move || {
-                                        !available() || self.draft.with(|s| s.trim().is_empty())
-                                    })
+                                    .bg(INK)
+                                    .active(|s| s.opacity(0.72))
+                                    .accessibility_label(move || Some(SharedString::from(tr("Stop", "停止"))))
+                                    .on_press(move || self.stop())
+                                    .child(icon(ICON_STOP, 18.0, PAPER))
+                            }))
+                            .child(when(move || !(stoppable() && draft_empty()), move || {
+                                button()
+                                    .test_id("chat-send")
+                                    .w(px(44.))
+                                    .h(px(44.))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .disabled(move || !send_enabled())
                                     .bg(move || {
-                                        if available() && self.draft.with(|s| !s.trim().is_empty())
-                                        {
+                                        if send_enabled() {
                                             BLUE_BUTTON
                                         } else {
-                                            MUTED.opacity(0.22)
+                                            MUTED.opacity(0.18)
                                         }
                                     })
+                                    .active(|s| s.opacity(0.75))
+                                    .accessibility_label(move || Some(SharedString::from(tr("Send", "发送"))))
                                     .on_press(move || self.send())
-                                    .child(
-                                        text(move || tr("Send", "发送"))
-                                            .text_color(move || {
-                                                if available()
-                                                    && self.draft.with(|s| !s.trim().is_empty())
-                                                {
-                                                    WHITE
-                                                } else {
-                                                    MUTED
-                                                }
-                                            })
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    ),
-                            )
+                                    .child(icon(
+                                        ICON_ARROW_UP,
+                                        20.0,
+                                        move || if send_enabled() { WHITE } else { MUTED },
+                                    ))
+                            }))
                     })),
+            )
+            .child(
+                sheet()
+                    .open(move || Some(session.sheet_open.get()))
+                    .on_open_change(move |event: &SheetEvent| {
+                        if let SheetEvent::OpenChange(open, _) = event {
+                            session.sheet_open.set(*open);
+                        }
+                    })
+                    .close_on_swipe(true)
+                    .accessibility_label(tr("Session options", "会话选项"))
+                    .backdrop_style(|s| {
+                        s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36))
+                    })
+                    .child(session.session_sheet()),
             )
     }
 }
@@ -2206,7 +2287,7 @@ fn picker_trigger(id: &'static str, value: impl Fn() -> String + 'static) -> imp
         .justify_between()
         .gap(px(8.))
         .child(text(value).truncate().text_size(px(14.)).text_color(INK))
-        .child(text("▾").text_size(px(13.)).text_color(MUTED))
+        .child(icon(ICON_CHEVRON_DOWN, 16.0, MUTED))
 }
 
 fn picker_item(test_id: String, label: String) -> AnyElement {
@@ -2249,18 +2330,12 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
     view()
         .w_full()
         .px(px(16.))
-        .py(px(10.))
+        .py(px(6.))
         .child(dynamic(move || match kind.get() {
             Some(MessageKind::User) => view()
                 .w_full()
-                .gap(px(6.))
-                .pl(px(24.))
-                .child(
-                    text(|| tr("You", "你"))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(BLUE),
-                )
+                .flex_row()
+                .justify_end()
                 .child(
                     text(move || match row.get() {
                         Some(Message::User { text, .. }) => text,
@@ -2268,38 +2343,38 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                     })
                     .selectable(true)
                     .text_size(px(16.))
-                    .line_height(px(24.))
+                    .line_height(px(23.))
                     .text_color(INK)
-                    .p(px(12.))
-                    .rounded(px(14.))
-                    .bg(BLUE.opacity(0.09)),
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(20.))
+                    .bg(BLUE.opacity(0.10))
+                    .max_w(Percentage(0.82)),
                 )
                 .into_element(),
             Some(MessageKind::Assistant) => view()
                 .w_full()
-                .gap(px(6.))
-                .child(
-                    text(|| tr("Assistant", "助手"))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(MUTED),
-                )
                 .child(
                     nsh_base::text_view()
                         .w_full()
                         .markdown(move || match row.get() {
-                            Some(Message::Assistant { text, .. }) => Some(SharedString::from(text)),
+                            Some(Message::Assistant { text, .. }) => {
+                                Some(SharedString::from(text))
+                            }
                             _ => None,
                         })
                         .options(markdown_options())
                         .selectable(true)
                         .text_color(INK)
+                        .text_size(px(16.))
+                        .line_height(px(24.))
                         .code_block_actions(vec![TextViewCodeAction::new("copy")]),
                 )
                 .into_element(),
             Some(MessageKind::Thinking) => view()
                 .w_full()
-                .gap(px(5.))
+                .gap(px(4.))
+                .pl(px(2.))
                 .child(
                     text(move || match row.get() {
                         Some(Message::Thinking {
@@ -2310,16 +2385,15 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                         _ => String::new(),
                     })
                     .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED),
                 )
                 .child(
                     view()
                         .w_full()
-                        .rounded(px(12.))
-                        .bg(MUTED.opacity(0.10))
-                        .px(px(12.))
-                        .py(px(9.))
+                        .pl(px(10.))
+                        .border_l_1()
+                        .border_color(MUTED.opacity(0.35))
                         .child(
                             text(move || match row.get() {
                                 Some(Message::Thinking { text, .. }) => text,
@@ -2334,12 +2408,13 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                 .into_element(),
             Some(MessageKind::Tool) => view()
                 .w_full()
-                .rounded(px(12.))
-                .bg(PANEL)
+                .rounded(px(14.))
+                .bg(MUTED.opacity(0.06))
                 .border_1()
-                .border_color(MUTED.opacity(0.16))
-                .p(px(10.))
-                .gap(px(5.))
+                .border_color(MUTED.opacity(0.12))
+                .px(px(12.))
+                .py(px(9.))
+                .gap(px(4.))
                 .child(
                     view()
                         .flex_row()
@@ -2360,8 +2435,8 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                             .flex_1()
                             .truncate()
                             .font_family("monospace")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.))
                             .text_color(INK),
                         )
                         .child(
@@ -2407,8 +2482,8 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                         _ => String::new(),
                     })
                     .selectable(true)
-                    .text_size(px(14.))
-                    .line_height(px(21.))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
                     .text_color(move || match row.get() {
                         Some(Message::Notice { tone, .. }) => match tone {
                             NoticeTone::Info => MUTED,
@@ -2476,24 +2551,18 @@ fn link(
         )
 }
 
-fn toggle_link(
-    id: &'static str,
-    name: impl Fn() -> &'static str + 'static,
-    expanded: impl Fn() -> bool + 'static,
-    press: impl Fn() + 'static,
+const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
+const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
+const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
+const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+
+fn icon(
+    markup: &'static str,
+    size: f32,
+    color: impl IntoReactive<AdaptiveColor> + 'static,
 ) -> impl IntoElement {
-    button()
-        .test_id(id)
-        .h(px(44.))
-        .items_center()
-        .justify_center()
-        .expanded(move || Some(expanded()))
-        .active(|s| s.opacity(0.65))
-        .on_press(press)
-        .child(
-            text(name)
-                .text_size(px(15.))
-                .text_color(BLUE)
-                .font_weight(FontWeight::MEDIUM),
-        )
+    svg(ImageSrc::svg_markup(markup))
+        .w(px(size))
+        .h(px(size))
+        .text_color(color)
 }
