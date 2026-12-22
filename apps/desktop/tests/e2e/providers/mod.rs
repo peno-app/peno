@@ -1,0 +1,20 @@
+//! Provider end-to-end tests: Claude, Pi, Codex, Qoder, CodeBuddy and Antigravity.
+
+use std::path::PathBuf;
+
+mod antigravity;
+mod claude;
+mod codebuddy;
+mod codex;
+mod pi;
+mod qoder;
+mod shared;
+
+fn acp_log(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    unsafe {
+        std::env::set_var("NSH_FAKE_ACP_LOG", &path);
+    }
+    path
+}
