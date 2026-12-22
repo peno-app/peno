@@ -305,13 +305,6 @@ fn mode(model: Model, desktop: bool) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(10.0))
-        .bg(move || {
-            if model.desktop.get() == desktop {
-                PANEL
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
         .on_press(move |_: &()| {
             if !model.running() && model.desktop.get() != desktop {
                 model.desktop.set(desktop);
@@ -336,6 +329,7 @@ fn mode(model: Model, desktop: bool) -> impl IntoElement {
 fn controls(model: Model) -> impl IntoElement {
     view().gap(px(10.0))
         .child(nsh_base::tabs().flex_row().p(px(3.0)).rounded(px(13.0)).bg(MUTED.opacity(0.10))
+            .indicator_style(|s| s.top(px(3.)).bottom(px(3.)).rounded(px(10.)).bg(PANEL))
             .child(mode(model, false)).child(mode(model, true)))
         .child(text(move || tr("Relay address", "中继地址")).font_weight(FontWeight::SEMIBOLD).text_size(px(15.0)).text_color(INK))
         .child(input().test_id("relay-url").label(move || tr("Relay address", "中继地址"))
