@@ -1545,7 +1545,18 @@ impl Chat {
                                         .value(move || {
                                             self.new_agent
                                                 .get()
-                                                .or_else(|| self.agent.get())
+                                                .or_else(|| {
+                                                    let default = self.agent.get()?;
+                                                    self.agents.with(|agents| {
+                                                        agents
+                                                            .iter()
+                                                            .find(|agent| {
+                                                                agent.name == default
+                                                                    || agent.id == default
+                                                            })
+                                                            .map(|agent| agent.id.clone())
+                                                    })
+                                                })
                                                 .map(SharedString::from)
                                         })
                                         .on_change(move |value: &Option<SharedString>| {
