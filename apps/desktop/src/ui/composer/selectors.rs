@@ -246,6 +246,24 @@ fn session_config_panel(
                                             .text_size(px(12.0))
                                             .text_color(move || theme().muted_foreground)
                                         },
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            !session.models.get().is_empty()
+                                                && store
+                                                    .agent_models_signal()
+                                                    .get()
+                                                    .get(&session.meta.with(|m| m.provider))
+                                                    .is_some_and(|catalog| catalog.loading)
+                                        },
+                                        move || {
+                                            text(move || tr("Refreshing…", "正在刷新…"))
+                                                .test_id("model-refreshing")
+                                                .px(px(8.0))
+                                                .py(px(6.0))
+                                                .text_size(px(11.0))
+                                                .text_color(move || theme().muted_foreground)
+                                        },
                                     )),
                             ),
                     )

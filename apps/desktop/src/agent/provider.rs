@@ -338,6 +338,18 @@ pub trait Provider: Send + Sync {
         self.adapter(resume)
     }
 
+    /// Handshake lines for a standalone model-catalog probe process. The
+    /// default matches a fresh session; providers whose probe needs no
+    /// session can drop extra steps (Codex skips thread creation).
+    fn catalog_initial_lines(
+        &self,
+        cwd: &Path,
+        permission_mode: PermissionMode,
+        launch: &LaunchConfig,
+    ) -> Vec<String> {
+        self.initial_lines_for(cwd, None, None, permission_mode, launch)
+    }
+
     /// Lines to send right after spawning (handshake, thread creation, ...).
     fn initial_lines(
         &self,

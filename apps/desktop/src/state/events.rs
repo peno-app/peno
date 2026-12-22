@@ -1,9 +1,43 @@
 //! Runtime events: child-process events, agent event reduction, notifications and turn metrics.
 
 use super::helpers::now_unix_millis;
+use super::settings::LiveEfforts;
 use super::*;
 
 impl Store {
+    /// Resolve the session's current model against its listed catalog, filling in
+    /// the precise descriptor or context window when known. Returns whether
+    /// persisted metadata changed.
+    pub(super) fn resolve_session_model(&self, model: &SessionModel) -> bool {
+        let current = model.meta.get_untracked().model;
+        let Some(current) = current else {
+            return false;
+        };
+        let resolved = model.models.with_untracked(|catalog| {
+            catalog
+                .iter()
+                .find(|option| current.same_model(option))
+                .cloned()
+        });
+        let Some(resolved) = resolved else {
+            return false;
+        };
+        let resolved_window = resolved.context_window;
+        let mut changed = false;
+        if resolved != current {
+            model.meta.update(|m| m.model = Some(resolved));
+            changed = true;
+        }
+        if let Some(window) = resolved_window {
+            let fill = model.meta.get_untracked().context_window.is_none();
+            if fill {
+                model.meta.update(|m| m.context_window = Some(window));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Handle a child process event. Returns `false` when the event comes from a stale
     /// process and the event loop should exit.
     pub(super) fn handle_runtime_event(
@@ -243,6 +277,9 @@ impl Store {
                 ..
             }
         );
+        let session_kind = self
+            .inner
+            .with(|i| i.runtime.get(&session_id).map(|rt| rt.provider.kind()));
         let listed_models = match &event {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
@@ -265,6 +302,16 @@ impl Store {
             )),
             _ => None,
         };
+        let live_efforts = listed_efforts.as_ref().and_then(
+            |(config_id, options, selected, allow_default)| {
+                (!options.is_empty()).then(|| LiveEfforts {
+                    options: options.clone(),
+                    config_id: config_id.clone(),
+                    selected: selected.clone(),
+                    allow_default: *allow_default,
+                })
+            },
+        );
         let changed_effort = match &event {
             AgentEvent::ReasoningEffortChanged { selected } => Some(selected.clone()),
             _ => None,
@@ -273,37 +320,20 @@ impl Store {
         self.apply_changes(model, changes);
         let mut persist_selection = false;
         if let Some(models) = listed_models {
-            model.models.set(models);
+            model.models.set(models.clone());
             model.models_loaded.set(true);
-            let current = model.meta.get_untracked().model;
-            if let Some(current) = current {
-                let resolved = model.models.with_untracked(|catalog| {
-                    catalog
-                        .iter()
-                        .find(|option| current.same_model(option))
-                        .cloned()
-                });
-                if let Some(resolved) = resolved {
-                    let resolved_window = resolved.context_window;
-                    let mut changed = false;
-                    if resolved != current {
-                        model.meta.update(|m| m.model = Some(resolved));
-                        changed = true;
-                    }
-                    if let Some(window) = resolved_window {
-                        model.meta.update(|m| {
-                            if m.context_window.is_none() {
-                                m.context_window = Some(window);
-                                changed = true;
-                            }
-                        });
-                    }
-                    if changed {
-                        persist_selection = true;
-                    }
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&session_id) {
+                    rt.catalog_source = CatalogSource::Live;
                 }
+            });
+            if self.resolve_session_model(&model) {
+                persist_selection = true;
             }
             self.sync_effort_state(model);
+            if let Some(kind) = session_kind {
+                self.record_live_models(kind, models);
+            }
         }
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);
@@ -364,6 +394,9 @@ impl Store {
                     }
                 }
             }
+        }
+        if let (Some(kind), Some(efforts)) = (session_kind, live_efforts) {
+            self.record_live_efforts(kind, efforts);
         }
         if let Some(selected) = changed_effort {
             let previous = model

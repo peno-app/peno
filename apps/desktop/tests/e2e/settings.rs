@@ -661,6 +661,104 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 }
 
 #[test]
+fn model_catalog_is_shared_across_sessions_and_persisted() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-model-catalog-data-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-model-catalog-claude-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    let process_count = |log: &std::path::Path| {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"argv\""))
+            .count()
+    };
+
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            process_count(&log),
+            1,
+            "first session prefetches the shared catalog once"
+        );
+
+        app.press("id:workspace-new-session-0").unwrap();
+        wait_for_picker(&mut app, "Model: Default");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press_key("escape").unwrap();
+        assert_eq!(
+            process_count(&log),
+            1,
+            "second session reuses the shared catalog without probing"
+        );
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"agent_model_catalogs\""), "{state}");
+    assert!(state.contains("sonnet"), "{state}");
+
+    let _ = std::fs::remove_file(&log);
+    {
+        let mut app = start();
+        app.wait_for("New Session").unwrap();
+        app.press("id:workspace-new-session-0").unwrap();
+        wait_for_picker(&mut app, "Model: Default");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press_key("escape").unwrap();
+    }
+    assert_eq!(
+        process_count(&log),
+        0,
+        "persisted catalog opens warm without re-probing"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =

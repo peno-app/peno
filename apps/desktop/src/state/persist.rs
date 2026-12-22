@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::events::ModelInfo;
+use crate::agent::events::{EffortOption, ModelInfo};
 
 pub const STATE_FILE: &str = "state.json";
 
@@ -28,6 +28,9 @@ pub struct PersistedState {
     /// Per-agent launch command and environment overrides, keyed by provider name.
     #[serde(default)]
     pub agent_launch: BTreeMap<String, PersistedAgentLaunch>,
+    /// Last listed model catalogs per provider, keyed by provider name.
+    #[serde(default)]
+    pub agent_model_catalogs: BTreeMap<String, PersistedModelCatalog>,
     /// Appearance preference: `"system"`, `"light"` or `"dark"`
     /// (`None`: follow the system).
     #[serde(default)]
@@ -55,6 +58,28 @@ pub struct PersistedAgentLaunch {
     pub env: String,
     #[serde(default)]
     pub effort: String,
+}
+
+/// Cached model catalog for one provider; refreshed in the background when
+/// stale, reused instantly on the next app start.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PersistedModelCatalog {
+    #[serde(default)]
+    pub models: Vec<ModelInfo>,
+    #[serde(default)]
+    pub efforts: Vec<EffortOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_config_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_selected: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub effort_allow_default: bool,
+    #[serde(default)]
+    pub fetched_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_stamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -484,6 +509,27 @@ impl Store {
                     })
                     .collect()
             });
+            let agent_model_catalogs = i.agent_models.with_untracked(|catalogs| {
+                catalogs
+                    .iter()
+                    .filter(|(_, catalog)| catalog.loaded && !catalog.models.is_empty())
+                    .map(|(kind, catalog)| {
+                        (
+                            kind.as_str().to_owned(),
+                            PersistedModelCatalog {
+                                models: catalog.models.clone(),
+                                efforts: catalog.efforts.clone(),
+                                effort_config_id: catalog.effort_config_id.clone(),
+                                effort_selected: catalog.effort_selected.clone(),
+                                effort_allow_default: catalog.effort_allow_default,
+                                fetched_at: catalog.fetched_at.unwrap_or(0),
+                                input_stamp: catalog.input_stamp.clone(),
+                                cli_version: catalog.cli_version.clone(),
+                            },
+                        )
+                    })
+                    .collect()
+            });
             let theme = Some(
                 i.theme
                     .with_untracked(|value| *value)
@@ -505,6 +551,7 @@ impl Store {
                 default_agent,
                 default_models,
                 agent_launch,
+                agent_model_catalogs,
                 theme,
                 language,
                 auto_title_summary,
@@ -578,6 +625,31 @@ mod tests {
                     effort: "high".into(),
                 },
             )]),
+            agent_model_catalogs: BTreeMap::from([(
+                "antigravity".into(),
+                PersistedModelCatalog {
+                    models: vec![crate::agent::events::ModelInfo {
+                        id: "gemini-4-neon".into(),
+                        provider: None,
+                        name: "Gemini 4 Neon".into(),
+                        resolved: None,
+                        context_window: Some(1_000_000),
+                        credit_multiplier: None,
+                        reasoning_efforts: Vec::new(),
+                        default_effort: None,
+                    }],
+                    efforts: vec![EffortOption {
+                        id: "high".into(),
+                        label: "High".into(),
+                    }],
+                    effort_config_id: Some("thinking_level".into()),
+                    effort_selected: Some("medium".into()),
+                    effort_allow_default: false,
+                    fetched_at: 1_700_000_000_000,
+                    input_stamp: Some("stamp".into()),
+                    cli_version: Some("agy 1.4.3".into()),
+                },
+            )]),
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
@@ -607,6 +679,7 @@ mod tests {
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
         assert!(legacy.agent_launch.is_empty());
+        assert!(legacy.agent_model_catalogs.is_empty());
         assert_eq!(legacy.sidebar_width, None);
         let _ = std::fs::remove_dir_all(&dir);
     }

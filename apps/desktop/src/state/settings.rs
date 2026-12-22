@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// How long a listed provider catalog is trusted before a background refresh.
+const MODEL_CATALOG_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+/// Hold-off before re-probing a provider whose last probe listed nothing.
+const MODEL_CATALOG_FAILURE_HOLD_MS: u64 = 30 * 1000;
+/// Delay after launch overrides change before re-validating the cached catalog.
+const CATALOG_REVALIDATE_DEBOUNCE_MS: u64 = 600;
+
+/// Effort choices reported alongside a provider's model catalog.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct LiveEfforts {
+    pub options: Vec<EffortOption>,
+    pub config_id: Option<String>,
+    pub selected: Option<String>,
+    pub allow_default: bool,
+}
+
 impl Store {
     pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
         self.inner.with(|i| i.agents)
@@ -79,20 +95,30 @@ impl Store {
 
     fn update_agent_launch(&self, kind: ProviderKind, update: impl FnOnce(&mut LaunchConfig)) {
         let mut changed = false;
+        let mut launch_affecting = false;
         self.agent_launch_signal().update(|configs| {
-            let mut config = configs.get(&kind).cloned().unwrap_or_default();
+            let previous = configs.get(&kind).cloned().unwrap_or_default();
+            let mut config = previous.clone();
             update(&mut config);
+            let affects_catalog = previous.command.trim() != config.command.trim()
+                || previous.arguments.trim() != config.arguments.trim()
+                || previous.env.trim() != config.env.trim();
             if config.is_configured() {
                 if configs.get(&kind) != Some(&config) {
                     configs.insert(kind, config);
                     changed = true;
+                    launch_affecting = affects_catalog;
                 }
             } else if configs.remove(&kind).is_some() {
                 changed = true;
+                launch_affecting = affects_catalog;
             }
         });
         if changed {
             self.save_state();
+            if launch_affecting {
+                self.schedule_catalog_revalidation();
+            }
         }
     }
 
@@ -136,31 +162,38 @@ impl Store {
     }
 
     /// Load the model catalog for `kind` once, using a short-lived provider
-    /// process; the result updates `agent_models_signal`.
+    /// process; the result updates `agent_models_signal` and every session
+    /// that has not listed its own catalog. Fresh cached catalogs are reused
+    /// without spawning anything.
     pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
-        let needed = self.agent_models_signal().with_untracked(|catalogs| {
-            catalogs
-                .get(&kind)
-                .is_none_or(|entry| !entry.loaded && !entry.loading)
-        });
-        if !needed {
-            return;
-        }
-        self.agent_models_signal().update(|catalogs| {
-            let entry = catalogs.entry(kind).or_default();
-            if !entry.loaded && !entry.loading {
-                entry.loading = true;
-            }
-        });
         let launch = self.agent_launch_config(kind);
         let installed = self.agents_signal().with_untracked(|list| {
             list.iter()
                 .any(|status| status.kind == kind && status.installed)
         });
         if !installed && !launch.has_command() {
-            self.apply_agent_models(kind, Vec::new(), Vec::new());
+            self.mark_catalog_unavailable(kind);
             return;
         }
+        let base = self.catalog_input_base(kind);
+        let version = self.agent_cli_version(kind);
+        let now = super::helpers::now_unix_millis();
+        let catalog = self.agent_model_catalog(kind);
+        if catalog.loading {
+            return;
+        }
+        if Self::catalog_is_fresh(&catalog, &base, version.as_deref(), now) {
+            return;
+        }
+        if catalog
+            .failed_at
+            .is_some_and(|failed| now.saturating_sub(failed) < MODEL_CATALOG_FAILURE_HOLD_MS)
+        {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            catalogs.entry(kind).or_default().loading = true;
+        });
         let cwd = self
             .active_workspace()
             .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
@@ -185,10 +218,8 @@ impl Store {
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines_for(
+        for line in prov.catalog_initial_lines(
             &cwd,
-            None,
-            None,
             prov.default_permission_mode(),
             &launch,
         ) {
@@ -208,7 +239,7 @@ impl Store {
                     let deadline =
                         tokio::time::Instant::now() + std::time::Duration::from_secs(15);
                     let mut models = Vec::new();
-                    let mut efforts = Vec::new();
+                    let mut efforts: Option<LiveEfforts> = None;
                     let mut saw_models = false;
                     loop {
                         let remaining =
@@ -232,11 +263,20 @@ impl Store {
                                     break;
                                 }
                             }
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ReasoningEffortsListed {
-                                options,
-                                ..
-                            }))) => {
-                                efforts = options;
+                            Ok(Some(RuntimeEvent::Agent(
+                                AgentEvent::ReasoningEffortsListed {
+                                    config_id,
+                                    options,
+                                    selected,
+                                    allow_default,
+                                },
+                            ))) => {
+                                efforts = Some(LiveEfforts {
+                                    options,
+                                    config_id,
+                                    selected,
+                                    allow_default,
+                                });
                                 if saw_models {
                                     break;
                                 }
@@ -263,25 +303,292 @@ impl Store {
                     (models, efforts)
                 });
                 let (models, efforts) = task.await.unwrap_or_default();
-                store.apply_agent_models(kind, models, efforts);
+                store.apply_catalog_probe(kind, models, efforts);
             });
         });
     }
 
-    fn apply_agent_models(
+    /// Launch/environment fingerprint a catalog listing belongs to; changed
+    /// overrides, binary paths or CLI versions invalidate the cached listing.
+    fn catalog_input_base(&self, kind: ProviderKind) -> String {
+        let launch = self.agent_launch_config(kind);
+        let detected = if launch.has_command() {
+            String::new()
+        } else {
+            self.agents_signal().with_untracked(|list| {
+                list.iter()
+                    .find(|status| status.kind == kind)
+                    .and_then(|status| status.path.clone())
+                    .unwrap_or_default()
+            })
+        };
+        format!(
+            "{}|{}|{}|{}",
+            detected,
+            launch.command.trim(),
+            launch.arguments.trim(),
+            launch.env.trim()
+        )
+    }
+
+    fn agent_cli_version(&self, kind: ProviderKind) -> Option<String> {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .find(|status| status.kind == kind)
+                .and_then(|status| status.version.clone())
+        })
+    }
+
+    fn catalog_is_fresh(
+        catalog: &AgentModelCatalog,
+        base: &str,
+        version: Option<&str>,
+        now: u64,
+    ) -> bool {
+        if !catalog.loaded {
+            return false;
+        }
+        let Some(fetched_at) = catalog.fetched_at else {
+            return false;
+        };
+        if now.saturating_sub(fetched_at) >= MODEL_CATALOG_TTL_MS {
+            return false;
+        }
+        if catalog.input_stamp.as_deref() != Some(base) {
+            return false;
+        }
+        if let (Some(stored), Some(current)) = (catalog.cli_version.as_deref(), version) {
+            if stored != current {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Seed the session from the shared provider catalog (when available) and
+    /// refresh that catalog in the background when missing or stale.
+    pub(super) fn prefetch_session_catalog(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let kind = model.meta.get_untracked().provider;
+        if !model.models_loaded.get_untracked() {
+            self.seed_session_from_catalog(model, kind);
+        }
+        self.ensure_agent_models_loaded(kind);
+    }
+
+    /// Copy the shared provider catalog into a session that has not listed
+    /// its own catalog yet. Returns whether session metadata changed.
+    pub(super) fn seed_session_from_catalog(
+        &self,
+        model: SessionModel,
+        kind: ProviderKind,
+    ) -> bool {
+        let catalog = self.agent_model_catalog(kind);
+        if !catalog.loaded {
+            return false;
+        }
+        let live = self.inner.with(|i| {
+            i.runtime
+                .get(&model.id)
+                .is_some_and(|rt| rt.catalog_source == CatalogSource::Live)
+        });
+        if live {
+            return false;
+        }
+        model.models.set(catalog.models.clone());
+        model.models_loaded.set(true);
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&model.id) {
+                rt.catalog_source = CatalogSource::Shared;
+            }
+        });
+        let changed = self.resolve_session_model(&model);
+        if !catalog.efforts.is_empty() {
+            let existing = model.effort.with_untracked(|state| state.selected.clone());
+            let selected = match existing {
+                Some(current) if catalog.efforts.iter().any(|option| option.id == current) => {
+                    Some(current)
+                }
+                _ => catalog.effort_selected.clone(),
+            };
+            model.effort.set(EffortState {
+                options: catalog.efforts.clone(),
+                selected,
+                allow_default: catalog.effort_allow_default,
+                config_id: catalog.effort_config_id.clone(),
+            });
+        }
+        self.sync_effort_state(model);
+        changed
+    }
+
+    fn apply_catalog_to_sessions(&self, kind: ProviderKind) {
+        let sessions: Vec<SessionModel> = self.inner.with(|i| {
+            i.runtime
+                .values()
+                .filter(|rt| {
+                    rt.model.meta.get_untracked().provider == kind
+                        && rt.catalog_source != CatalogSource::Live
+                })
+                .map(|rt| rt.model)
+                .collect()
+        });
+        let mut changed = false;
+        for session in sessions {
+            changed |= self.seed_session_from_catalog(session, kind);
+        }
+        if changed {
+            self.save_state();
+        }
+    }
+
+    fn mark_catalog_unavailable(&self, kind: ProviderKind) {
+        let already = self.agent_models_signal().with_untracked(|catalogs| {
+            catalogs.get(&kind).is_some_and(|entry| {
+                entry.loaded
+                    && !entry.loading
+                    && entry.models.is_empty()
+                    && entry.fetched_at.is_none()
+                    && entry.input_stamp.is_none()
+                    && entry.failed_at.is_none()
+            })
+        });
+        if already {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            catalogs.insert(
+                kind,
+                AgentModelCatalog {
+                    loaded: true,
+                    ..Default::default()
+                },
+            );
+        });
+        self.apply_catalog_to_sessions(kind);
+    }
+
+    fn apply_catalog_probe(
         &self,
         kind: ProviderKind,
         models: Vec<ModelInfo>,
-        efforts: Vec<crate::agent::events::EffortOption>,
+        efforts: Option<LiveEfforts>,
     ) {
+        let now = super::helpers::now_unix_millis();
+        let base = self.catalog_input_base(kind);
+        let version = self.agent_cli_version(kind);
+        self.agent_models_signal().update(|catalogs| {
+            let entry = catalogs.entry(kind).or_default();
+            entry.loading = false;
+            if models.is_empty() {
+                // Keep any older listing on display; back off before retrying.
+                entry.loaded = true;
+                entry.failed_at = Some(now);
+                return;
+            }
+            entry.models = models;
+            if let Some(efforts) = efforts {
+                entry.efforts = efforts.options;
+                entry.effort_config_id = efforts.config_id;
+                entry.effort_selected = efforts.selected;
+                entry.effort_allow_default = efforts.allow_default;
+            }
+            entry.loaded = true;
+            entry.fetched_at = Some(now);
+            entry.input_stamp = Some(base);
+            entry.cli_version = version;
+            entry.failed_at = None;
+        });
+        self.apply_catalog_to_sessions(kind);
+        self.save_state();
+    }
+
+    /// A live session listed its provider's models: share them so new
+    /// sessions and Settings open warm without probing again.
+    pub(super) fn record_live_models(&self, kind: ProviderKind, models: Vec<ModelInfo>) {
+        if models.is_empty() {
+            return;
+        }
+        let base = self.catalog_input_base(kind);
+        let version = self.agent_cli_version(kind);
+        let now = super::helpers::now_unix_millis();
         self.agent_models_signal().update(|catalogs| {
             let entry = catalogs.entry(kind).or_default();
             entry.models = models;
-            if !efforts.is_empty() {
-                entry.efforts = efforts;
-            }
             entry.loaded = true;
-            entry.loading = false;
+            entry.fetched_at = Some(now);
+            entry.input_stamp = Some(base);
+            entry.cli_version = version;
+            entry.failed_at = None;
+        });
+        self.apply_catalog_to_sessions(kind);
+        self.save_state();
+    }
+
+    /// A live session reported effort choices; cache non-empty menus so new
+    /// sessions can show them before their own handshake completes.
+    pub(super) fn record_live_efforts(&self, kind: ProviderKind, efforts: LiveEfforts) {
+        if efforts.options.is_empty() {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            let entry = catalogs.entry(kind).or_default();
+            entry.efforts = efforts.options;
+            entry.effort_config_id = efforts.config_id;
+            entry.effort_selected = efforts.selected;
+            entry.effort_allow_default = efforts.allow_default;
+        });
+        self.apply_catalog_to_sessions(kind);
+        self.save_state();
+    }
+
+    /// Refresh catalogs invalidated by new CLI versions, launch overrides or
+    /// TTL expiry; a version observed after a listing fills the stamp without
+    /// re-probing when the rest of the fingerprint matches.
+    pub fn revalidate_agent_catalogs(&self) {
+        let now = super::helpers::now_unix_millis();
+        let kinds: Vec<ProviderKind> = self
+            .agent_models_signal()
+            .with_untracked(|catalogs| catalogs.keys().copied().collect());
+        let mut version_backfilled = false;
+        for kind in kinds {
+            let version = self.agent_cli_version(kind);
+            let base = self.catalog_input_base(kind);
+            let mut fresh = false;
+            self.agent_models_signal().update(|catalogs| {
+                let Some(entry) = catalogs.get_mut(&kind) else {
+                    return;
+                };
+                if entry.cli_version.is_none() && entry.input_stamp.as_deref() == Some(base.as_str())
+                {
+                    if let Some(version) = &version {
+                        entry.cli_version = Some(version.clone());
+                        version_backfilled = true;
+                    }
+                }
+                fresh = Self::catalog_is_fresh(entry, &base, version.as_deref(), now);
+            });
+            if !fresh {
+                self.ensure_agent_models_loaded(kind);
+            }
+        }
+        if version_backfilled {
+            self.save_state();
+        }
+    }
+
+    fn schedule_catalog_revalidation(&self) {
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    CATALOG_REVALIDATE_DEBOUNCE_MS,
+                ))
+                .await;
+                store.revalidate_agent_catalogs();
+            });
         });
     }
 
@@ -449,12 +756,18 @@ impl Store {
     /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
     pub fn refresh_agents(&self) {
         let disabled = self.disabled_agent_names();
-        self.agent_models_signal().set(HashMap::new());
+        // Clear failure holds so a rescan retries providers whose last probe failed.
+        self.agent_models_signal().update(|catalogs| {
+            for entry in catalogs.values_mut() {
+                entry.failed_at = None;
+            }
+        });
         self.agents_signal().set(detect_agent_statuses(&disabled));
         self.normalize_default_agent();
         self.ensure_unstarted_sessions_available();
         self.save_state();
         self.probe_agent_versions();
+        self.revalidate_agent_catalogs();
     }
 
     /// Read each detected CLI's `--version` on a worker thread and update the
@@ -499,6 +812,7 @@ impl Store {
                 }
             }
         });
+        self.revalidate_agent_catalogs();
     }
 
     /// Enable or disable a provider. Disabled (or undetected) agents cannot be

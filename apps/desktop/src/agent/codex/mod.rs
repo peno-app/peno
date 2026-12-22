@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::events::{ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+    LaunchConfig, LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
 };
 use adapter::CodexAdapter;
 
@@ -47,6 +47,28 @@ fn request_id(prefix: &str) -> String {
 
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
+}
+
+/// JSON-RPC handshake lines shared by sessions and the catalog probe.
+fn initialize_lines() -> Vec<String> {
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": request_id("initialize"),
+        "method": "initialize",
+        "params": {
+            "clientInfo": {
+                "name": "native-agent-ide",
+                "title": "Native Agent IDE",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": {
+                "experimentalApi": false,
+                "requestAttestation": false,
+            },
+        },
+    });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "initialized" });
+    vec![encode(&initialize), encode(&initialized)]
 }
 
 fn params_with_model(
@@ -119,6 +141,15 @@ impl Provider for CodexProvider {
         Box::new(CodexAdapter::new())
     }
 
+    fn catalog_initial_lines(
+        &self,
+        _cwd: &Path,
+        _permission_mode: PermissionMode,
+        _launch: &LaunchConfig,
+    ) -> Vec<String> {
+        initialize_lines()
+    }
+
     fn initial_lines(
         &self,
         cwd: &Path,
@@ -126,23 +157,6 @@ impl Provider for CodexProvider {
         model: Option<&ModelInfo>,
         permission_mode: PermissionMode,
     ) -> Vec<String> {
-        let initialize = json!({
-            "jsonrpc": "2.0",
-            "id": request_id("initialize"),
-            "method": "initialize",
-            "params": {
-                "clientInfo": {
-                    "name": "native-agent-ide",
-                    "title": "Native Agent IDE",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-                "capabilities": {
-                    "experimentalApi": false,
-                    "requestAttestation": false,
-                },
-            },
-        });
-        let initialized = json!({ "jsonrpc": "2.0", "method": "initialized" });
         let open_thread = match resume {
             Some(thread_id) => json!({
                 "jsonrpc": "2.0",
@@ -171,11 +185,9 @@ impl Provider for CodexProvider {
                 ),
             }),
         };
-        vec![
-            encode(&initialize),
-            encode(&initialized),
-            encode(&open_thread),
-        ]
+        let mut lines = initialize_lines();
+        lines.push(encode(&open_thread));
+        lines
     }
 
     fn user_message_line(
@@ -366,6 +378,19 @@ mod tests {
         assert_eq!(resume["params"]["approvalPolicy"], "never");
         assert_eq!(resume["params"]["sandbox"], "danger-full-access");
         assert!(resume["params"].get("approvalsReviewer").is_none());
+    }
+
+    #[test]
+    fn catalog_initial_lines_skip_thread_creation() {
+        let launch = LaunchConfig::default();
+        let lines = INSTANCE.catalog_initial_lines(
+            Path::new("/example/project"),
+            PermissionMode::Ask,
+            &launch,
+        );
+        assert_eq!(lines.len(), 2);
+        assert_eq!(parse(&lines[0])["method"], "initialize");
+        assert_eq!(parse(&lines[1])["method"], "initialized");
     }
 
     #[test]

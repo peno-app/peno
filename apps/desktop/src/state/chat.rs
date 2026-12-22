@@ -635,6 +635,7 @@ impl Store {
             rt.session_ready = false;
             rt.spawned_effort = None;
             rt.spawned_permission_mode = None;
+            rt.catalog_source = CatalogSource::None;
             rt.generation = generation;
             true
         });
@@ -667,6 +668,8 @@ impl Store {
         }
         model.effort.set(effort_state);
         model.permission.set(None);
+        self.seed_session_from_catalog(model, kind);
+        self.ensure_agent_models_loaded(kind);
     }
 
     /// Choose a permission mode for a session. Switching to Full access asks
@@ -742,25 +745,10 @@ impl Store {
     }
 
     /// Make sure the session's provider model catalog has been requested.
-    /// Starts the session process when needed (it stays alive for the first message).
+    /// Seeds from the shared catalog immediately and refreshes it in the
+    /// background when stale; never spawns the session's own process.
     pub fn ensure_models_loaded(&self, session_id: SessionId) {
-        let Some(model) = self.session_model(session_id) else {
-            return;
-        };
-        if model.models_loaded.get_untracked() {
-            return;
-        }
-        self.ensure_process(session_id);
-        self.inner.with(|i| {
-            if let Some(rt) = i.runtime.get(&session_id) {
-                if let Some(process) = &rt.process {
-                    let line = rt.provider.models_request_line();
-                    if !line.is_empty() {
-                        process.send_line(line);
-                    }
-                }
-            }
-        });
+        self.prefetch_session_catalog(session_id);
     }
 
     /// Select a reasoning/thinking effort level for the session. `None` means
@@ -852,6 +840,11 @@ impl Store {
             });
         }
         self.sync_effort_state(model);
+        if provider::provider(provider_kind).effort_tracks_model_config() {
+            // ACP-style effort menus depend on the active model's config, so
+            // start the session process to learn them after a model change.
+            self.ensure_process(session_id);
+        }
         self.save_state();
     }
 

@@ -228,6 +228,22 @@ the configured Thinking level seeds new sessions and provider switches. There is
 third-party wrapper detection; Antigravity sends ACP `gemini-api-key` authentication only when
 `GEMINI_API_KEY` comes from the environment or the launch override.
 
+### Model catalog cache
+
+Model catalogs are cached per provider and shared by Settings, new sessions and restored sessions,
+instead of living only on each session process. A standalone probe lists the catalog without
+starting a session: Codex skips `thread/start`/`thread/resume`, and ACP providers use a throwaway
+`session/new` (never `session/load`, so history is not replayed). Listings reported by live session
+processes write back to the shared catalog. New and restored sessions seed from the catalog
+immediately; sessions that already listed their own live catalog keep it.
+
+The cache is persisted in `state.json` under `agent_model_catalogs` and treated as fresh for six
+hours while its input stamp (detected binary path, launch command, arguments, environment) and CLI
+version match. Changing launch overrides or the CLI version triggers a debounced background
+re-validation; `refresh_agents` clears failure holds and re-validates without dropping listed
+models. A probe that lists nothing keeps the previous listing on display and holds off retries for
+30 seconds.
+
 ### Session permission modes
 
 Every session carries a provider-neutral permission mode (`ask` or `full-access`), persisted in

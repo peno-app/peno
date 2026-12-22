@@ -55,6 +55,7 @@ impl Store {
             false,
         );
         workspace.sessions.update(|list| list.push(entry));
+        self.prefetch_session_catalog(entry.id);
         entry
     }
 
@@ -196,6 +197,7 @@ impl Store {
                     mobile_uploads: Vec::new(),
                     current_turn_id: None,
                     session_ready: false,
+                    catalog_source: CatalogSource::None,
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
                     spawned_effort: None,
@@ -204,6 +206,7 @@ impl Store {
                 },
             );
         });
+        self.seed_session_from_catalog(model, kind);
         SessionEntry { id, model }
     }
 
@@ -234,6 +237,7 @@ impl Store {
             self.clear_attention(entry.model);
         }
         if let Some(id) = workspace.active.get_untracked() {
+            self.prefetch_session_catalog(id);
             self.ensure_history_loaded(id);
         }
         if save {
