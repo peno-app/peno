@@ -41,6 +41,7 @@ fn tool_status_color(status: ToolStatus) -> AdaptiveColor {
 pub(super) fn message_row(
     row: Memo<Option<Message>>,
     expanded: Signal<HashSet<u64>>,
+    previews: Previews,
 ) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
@@ -53,19 +54,13 @@ pub(super) fn message_row(
                 .flex_row()
                 .justify_end()
                 .child(
-                    text(move || match row.get() {
-                        Some(Message::User { text, .. }) => text,
-                        _ => String::new(),
-                    })
-                    .selectable(true)
-                    .text_size(px(16.))
-                    .line_height(px(23.))
-                    .text_color(INK)
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(20.))
-                    .bg(BLUE.opacity(0.10))
-                    .max_w(Percentage(0.82)),
+                    view()
+                        .child(dynamic(move || previews.bubble(row.get())))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(20.))
+                        .bg(BLUE.opacity(0.10))
+                        .max_w(Percentage(0.82)),
                 )
                 .into_element(),
             Some(MessageKind::Assistant) => view()
@@ -356,7 +351,7 @@ mod tests {
         }]);
         let open = signal(HashSet::new());
         let row = computed(move || messages.with(|rows| rows.first().cloned()));
-        view().child(message_row(row, open))
+        view().child(message_row(row, open, Previews::new(signal(None))))
     }
 
     #[component]
@@ -370,7 +365,7 @@ mod tests {
         }]);
         let expanded = signal(HashSet::new());
         let row = computed(move || messages.with(|rows| rows.first().cloned()));
-        view().child(message_row(row, expanded))
+        view().child(message_row(row, expanded, Previews::new(signal(None))))
     }
 
     #[test]

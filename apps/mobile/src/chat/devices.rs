@@ -171,6 +171,7 @@ impl Chat {
     pub(super) fn forget_active(self) {
         self.close_approval_notice();
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
+            self.previews.forget(&key);
             Storage::remove_item(&key);
             self.parked_files.with(|all| all.remove(&key));
             self.devices.update(|d| {
@@ -237,6 +238,7 @@ impl Chat {
         );
         self.saved.replace(saved);
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
+            self.previews.restore(Some(key.clone()));
             self.drafts.replace(load_drafts(&key));
             self.file_drafts.replace(
                 self.parked_files

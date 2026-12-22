@@ -33,6 +33,8 @@ impl Chat {
         self.controls.set(empty_controls());
         self.sheet_open.set(false);
         self.attach_sheet_open.set(false);
+        self.pending_pick.replace(None);
+        self.picking.set(false);
         self.composer_height.set(px(44.));
         self.follow_animated.set(false);
         self.agent.set(None);
@@ -42,6 +44,7 @@ impl Chat {
         });
         self.attachments.set(Vec::new());
         self.file_drafts.with(|drafts| drafts.clear());
+        self.previews.clear();
         self.upload.set(None);
     }
 
@@ -72,7 +75,14 @@ impl Chat {
         }
     }
 
-    pub(super) fn apply(self, view: View) {
+    pub(super) fn apply(self, view: View, sent: bool) {
+        let sent_message = if sent {
+            let target = self.remember_sent_files(&view);
+            self.clear_draft();
+            target
+        } else {
+            None
+        };
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
         self.loading_older.set(false);
         match view {
@@ -118,6 +128,8 @@ impl Chat {
                 self.current.set(None);
                 self.attachments.set(Vec::new());
                 self.attach_sheet_open.set(false);
+                self.pending_pick.replace(None);
+                self.picking.set(false);
                 self.messages.set(Vec::new());
                 self.expanded.update(HashSet::clear);
                 self.has_more.set(false);
@@ -159,6 +171,8 @@ impl Chat {
                             .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
                     );
                     self.attach_sheet_open.set(false);
+                    self.pending_pick.replace(None);
+                    self.picking.set(false);
                     self.messages.set(messages);
                     self.expanded.update(HashSet::clear);
                     self.has_more.set(has_more);
@@ -187,6 +201,20 @@ impl Chat {
                         self.messages.set(merged);
                         self.truncated.set(self.truncated.get() || truncated);
                     }
+                }
+                // The reply can already extend past the uploaded bubble. Resolve its
+                // index after merging history and align its bottom with the viewport.
+                if let Some(id) = sent_message
+                    && let Some(index) = self.messages.with_untracked(|rows| {
+                        rows.iter().rposition(|row| message_id(row) == id)
+                    })
+                {
+                    self.timeline.scroll_to_index(
+                        index as u32,
+                        Percentage(1.),
+                        px(0.),
+                        !reduce_motion(),
+                    );
                 }
                 self.current.set(Some(session));
             }
@@ -457,6 +485,7 @@ impl Chat {
     }
 
     fn set_conversation_route(self, id: Option<u64>) {
+        self.previews.close();
         self.routes.update(|routes| {
             routes.retain(|route| !matches!(route, Route::Conversation(_)));
             if let Some(id) = id {
@@ -466,6 +495,8 @@ impl Chat {
     }
 
     pub(super) fn leave_conversation(self) {
+        self.pending_pick.replace(None);
+        self.picking.set(false);
         self.set_conversation_route(None);
         dismiss_keyboard();
         self.refresh.replace(true);

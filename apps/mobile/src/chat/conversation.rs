@@ -68,18 +68,8 @@ impl Chat {
                         move |row, _| {
                             let file = row.get_untracked();
                             let id = file.meta.id;
-                            let size = format_attachment_size(file.size());
-                            let name = file.meta.name;
-                            let remove_label = crate::i18n::remove_file(&name);
-                            let preview = match file.preview {
-                                Some(src) => image(src)
-                                    .w_10()
-                                    .h_10()
-                                    .object_fit(ResizeMode::Cover)
-                                    .rounded_lg()
-                                    .into_element(),
-                                None => icon(ICON_FILE, 20., BLUE).into_element(),
-                            };
+                            let remove_label = crate::i18n::remove_file(&file.meta.name);
+                            let preview = self.previews.card(AttachmentView::from(&file), true);
                             view()
                                 .w_52()
                                 .flex_row()
@@ -90,19 +80,6 @@ impl Chat {
                                 .rounded(px(12.))
                                 .bg(PANEL)
                                 .child(preview)
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .gap(px(2.))
-                                        .child(
-                                            text(name)
-                                                .truncate()
-                                                .text_size(px(14.))
-                                                .text_color(INK),
-                                        )
-                                        .child(text(size).text_size(px(11.)).text_color(MUTED)),
-                                )
                                 .child(
                                     button()
                                         .test_id(&format!("chat-attachment-remove-{id}"))
@@ -336,7 +313,7 @@ impl Chat {
                         let row = computed(move || {
                             self.messages.with(|rows| rows.get(at.index()).cloned())
                         });
-                        rows::message_row(row, self.expanded)
+                        rows::message_row(row, self.expanded, self.previews)
                     },
                 )
                 .key_at(move |index| {
@@ -356,6 +333,8 @@ impl Chat {
                 ))
                 .on_load_more_at_start(move || self.load_older())
                 .estimated_item_size(px(84.))
+                .test_id("chat-timeline")
+                .element_ref(&self.timeline)
                 .initial_scroll_at_end()
                 .follow_end(px(96.))
                 .follow_end_animated(self.follow_animated)
@@ -404,6 +383,7 @@ impl Chat {
                         )),
                 ),
             )
+            .child(self.previews.overlay())
             .child(self.queued_panel())
             .child(self.approval_panel())
             .child(
@@ -614,6 +594,7 @@ impl Chat {
                             session.attach_sheet_open.set(*open);
                         }
                     })
+                    .on_close(move || session.open_pending_picker())
                     .close_on_swipe(true)
                     .accessibility_label(tr("Add an attachment", "添加附件"))
                     .backdrop_style(|s| s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36)))

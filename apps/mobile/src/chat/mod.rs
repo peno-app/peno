@@ -32,6 +32,8 @@ mod devices;
 use devices::{Devices, Target};
 mod index;
 mod pairing;
+mod preview;
+use preview::{AttachmentView, Previews};
 mod rows;
 mod state;
 
@@ -39,7 +41,7 @@ const LINK_KEY: &str = "session_link_v1";
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
 const DRAFTS_KEY: &str = "drafts_v1";
 mod attachments;
-use attachments::DraftAttachment;
+use attachments::{DraftAttachment, PendingPick};
 const DIAG_KEY: &str = "reconnect_diag_v1";
 const MAX_DIAG_ENTRIES: usize = 30;
 
@@ -203,10 +205,12 @@ pub(super) struct Chat {
     error: Signal<String>,
     draft: Signal<String>,
     drafts: Stored<HashMap<u64, String>>,
+    previews: Previews,
     attachments: Signal<Vec<DraftAttachment>>,
     file_drafts: Stored<HashMap<u64, Vec<DraftAttachment>>>,
     upload: Signal<Option<usize>>,
     picking: Signal<bool>,
+    pending_pick: Stored<Option<PendingPick>>,
     agents: Signal<Vec<AgentOption>>,
     queued: Signal<Vec<String>>,
     controls: Signal<SessionControls>,
@@ -215,6 +219,7 @@ pub(super) struct Chat {
     sheet_open: Signal<bool>,
     attach_sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
+    timeline: ElementRef,
     follow_animated: Signal<bool>,
     saved: Stored<Option<Credentials>>,
     devices: Signal<Devices>,
@@ -256,6 +261,9 @@ impl Chat {
         } else {
             Vec::new()
         };
+        let current = signal(None);
+        let previews = Previews::new(current);
+        previews.restore(devices.draft_key());
         Self {
             owner: Owner::current(),
             address,
@@ -268,7 +276,7 @@ impl Chat {
             workspace: signal(String::new()),
             agent: signal(None),
             sessions: signal(vec![]),
-            current: signal(None),
+            current,
             messages: signal(vec![]),
             expanded: signal(HashSet::new()),
             reconnect: signal(reconnect),
@@ -297,10 +305,12 @@ impl Chat {
             registered: signal(false),
             refresh: stored(false),
             parked_files: stored(HashMap::new()),
+            previews,
             attachments: signal(Vec::new()),
             file_drafts: stored(HashMap::new()),
             upload: signal(None),
             picking: signal(false),
+            pending_pick: stored(None),
             agents: signal(Vec::new()),
             queued: signal(Vec::new()),
             controls: signal(empty_controls()),
@@ -309,6 +319,7 @@ impl Chat {
             sheet_open: signal(false),
             attach_sheet_open: signal(false),
             composer_height: signal(px(44.)),
+            timeline: element_ref(),
             follow_animated: signal(false),
             saved: stored(saved),
             push_token: signal(load_push_token()),

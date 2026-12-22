@@ -54,6 +54,15 @@ pub fn skipped_files() -> &'static str {
     )
 }
 
+pub fn attachment_action(name: &str, image: bool) -> String {
+    let action = if image {
+        tr("Preview image", "预览图片")
+    } else {
+        tr("File details", "文件详情")
+    };
+    format!("{action} {name}")
+}
+
 pub fn remove_file(name: &str) -> String {
     if chinese() {
         format!("移除附件 {name}")

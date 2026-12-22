@@ -1,0 +1,612 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::Path;
+
+const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x080a10, 0x080a10);
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct AttachmentView {
+    name: String,
+    mime: String,
+    size: String,
+    digest: Option<String>,
+    #[serde(skip)]
+    image: Option<SharedString>,
+}
+
+impl From<&DraftAttachment> for AttachmentView {
+    fn from(file: &DraftAttachment) -> Self {
+        Self {
+            name: file.meta.name.clone(),
+            mime: file.meta.mime.clone(),
+            size: format_attachment_size(file.size()),
+            digest: file.preview.as_ref().map(|_| file.meta.sha256.clone()),
+            image: file.preview.clone(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Sent {
+    session: u64,
+    message: u64,
+    body_hash: [u8; 32],
+    caption_len: usize,
+    files: Vec<AttachmentView>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Previews {
+    session: Memo<Option<u64>>,
+    sent: Signal<Vec<Sent>>,
+    selected: Signal<Option<AttachmentView>>,
+    cache: Stored<Option<mpsc::UnboundedSender<CacheJob>>>,
+    generation: Stored<u64>,
+}
+
+enum CacheJob {
+    Load(String, u64),
+    Save(String, Sent, Vec<DraftAttachment>),
+    Forget(String),
+}
+
+// Only the filename, metadata and message fingerprint go in the index. Image
+// paths are rebuilt after launch because the iOS sandbox root can change.
+fn load_index(dir: &Path) -> Vec<Sent> {
+    fs::read(dir.join("index.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn restore_files(dir: &Path) -> Vec<Sent> {
+    let mut entries = load_index(dir);
+    for file in entries.iter_mut().flat_map(|e| &mut e.files) {
+        if let Some(hash) = &file.digest
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let path = dir.join(hash);
+            if path.is_file() {
+                file.image = Some(path.to_string_lossy().into_owned().into());
+            }
+        }
+    }
+    entries
+}
+
+fn save_files(dir: &Path, entry: Sent, files: &[DraftAttachment]) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    for file in files.iter().filter(|f| f.preview.is_some()) {
+        let path = dir.join(&file.meta.sha256);
+        if !path.exists() {
+            let tmp = dir.join("image.tmp");
+            fs::write(&tmp, file.data.bytes())?;
+            fs::rename(tmp, path)?;
+        }
+    }
+    let mut entries = load_index(dir);
+    entries.retain(|e| (e.session, e.message) != (entry.session, entry.message));
+    entries.push(entry);
+    entries.drain(..entries.len().saturating_sub(64));
+    let mut keep = HashSet::new();
+    let mut left = CACHE_BYTES as u64;
+    for file in entries.iter_mut().rev().flat_map(|e| &mut e.files) {
+        let Some(hash) = &file.digest else { continue };
+        if keep.contains(hash) {
+            continue;
+        }
+        if hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(meta) = fs::metadata(dir.join(hash))
+            && meta.len() <= left
+        {
+            left -= meta.len();
+            keep.insert(hash.clone());
+        } else {
+            file.digest = None;
+        }
+    }
+    let tmp = dir.join("index.tmp");
+    fs::write(&tmp, serde_json::to_vec(&entries)?)?;
+    fs::rename(tmp, dir.join("index.json"))?;
+    for item in fs::read_dir(dir)?.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.len() == 64 && !keep.contains(&name) {
+            let _ = fs::remove_file(item.path());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn RestoreFixture() -> impl IntoElement {
+        let previews = Previews::new(signal(Some(Session {
+            id: 7,
+            title: String::new(),
+            agent: "Fake".into(),
+            status: Status::Idle,
+            pinned: false,
+            writable: true,
+        })));
+        previews.restore(Some("desktop-1".into()));
+        let save = move || {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+            let file = DraftAttachment::prepare(nsh_core::picker::PickedFile::new(
+                "shot.png",
+                "image/png",
+                nsh_core::ImageData::new(bytes),
+            ))
+            .unwrap();
+            let entry = Sent {
+                session: 7,
+                message: 61,
+                body_hash: Sha256::digest(b"shot.png").into(),
+                caption_len: 0,
+                files: vec![AttachmentView::from(&file)],
+            };
+            previews.enqueue(CacheJob::Save("desktop-1".into(), entry, vec![file]));
+            previews.restore(Some("desktop-1".into()));
+        };
+        view()
+            .flex_1()
+            .child(button().test_id("save").child(text("Save")).on_press(save))
+            .child(
+                button()
+                    .test_id("switch")
+                    .child(text("Switch"))
+                    .on_press(move || {
+                        previews.clear();
+                        previews.restore(Some("desktop-2".into()));
+                        previews.forget("desktop-1");
+                    }),
+            )
+            .child(dynamic(move || {
+                previews.bubble(Some(Message::User {
+                    id: 61,
+                    text: "shot.png".into(),
+                }))
+            }))
+            .child(previews.overlay())
+    }
+
+    #[test]
+    fn sent_image_reopens_after_engine_restart() {
+        let dir = std::env::temp_dir().join(format!("mobile-preview-test-{}", std::process::id()));
+        let start = || {
+            let mut config = EngineConfig::new(nsh_testing::windowed_root::<RestoreFixture>());
+            config.cache = CacheOptions::at(CacheLocation::Dir(dir.clone()));
+            Headless::start(config).unwrap()
+        };
+        let mut first = start();
+        first.wait_for("id:save").unwrap();
+        first.press("id:save").unwrap();
+        first.wait_for("id:sent-image").unwrap();
+        let cache = fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("sent-previews-v1/desktop-1");
+        let image = restore_files(&cache)[0].files[0].image.clone().unwrap();
+        assert_eq!(fs::read(image.as_ref() as &str).unwrap().len(), 68);
+        drop(first);
+        let mut second = start();
+        second.wait_for("id:sent-image").unwrap();
+        second.press("label:Preview image shot.png").unwrap();
+        second.wait_for("id:preview-image").unwrap();
+        second.press("id:preview-close").unwrap();
+        second.press("id:switch").unwrap();
+        second
+            .wait_for_gone("id:sent-image", Duration::from_secs(2))
+            .unwrap();
+        // Removing a directory emits no UI event for Headless to wait on.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while cache.exists() && std::time::Instant::now() < deadline {
+            second.wait(Duration::from_millis(10)).unwrap();
+        }
+        assert!(!cache.exists());
+        drop(second);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+impl Chat {
+    pub(super) fn remember_sent_files(self, reply: &View) -> Option<u64> {
+        let View::Conversation {
+            session, messages, ..
+        } = reply
+        else {
+            return None;
+        };
+        let files = self
+            .attachments
+            .with_untracked(|a| a.iter().map(AttachmentView::from).collect::<Vec<_>>());
+        if files.is_empty() || self.previews.session.get_untracked() != Some(session.id) {
+            return None;
+        }
+        // The desktop serializes attachments as text. Bind only a new, acknowledged
+        // user row, never an arbitrary filename in a transcript or an older send.
+        let Some(Message::User { id, text }) = messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::User { .. }))
+        else {
+            return None;
+        };
+        if self
+            .messages
+            .with_untracked(|rows| rows.last().is_some_and(|m| message_id(m) >= *id))
+        {
+            return None;
+        }
+        let caption = self.draft.get_untracked().trim().to_owned();
+        let mut body = caption.clone();
+        for file in &files {
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(&format!("{} · {}", file.name, file.size));
+        }
+        if body != *text {
+            return None;
+        }
+        let entry = Sent {
+            session: session.id,
+            message: *id,
+            body_hash: Sha256::digest(body.as_bytes()).into(),
+            caption_len: caption.len(),
+            files,
+        };
+        if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
+            self.previews.enqueue(CacheJob::Save(
+                key,
+                entry.clone(),
+                self.attachments.get_untracked(),
+            ));
+        }
+        self.previews.sent.update(|entries| {
+            entries.push(entry);
+            if entries.len() > 64 {
+                entries.remove(0);
+            }
+            // Keep metadata even when an older image has to leave memory.
+            let mut left = CACHE_BYTES;
+            for file in entries.iter_mut().rev().flat_map(|entry| &mut entry.files) {
+                if let Some(src) = &file.image {
+                    if src.len() > left {
+                        file.image = None;
+                    } else {
+                        left -= src.len();
+                    }
+                }
+            }
+        });
+        Some(*id)
+    }
+}
+
+impl Previews {
+    pub(super) fn new(current: Signal<Option<Session>>) -> Self {
+        let previews = Self {
+            session: computed(move || current.with(|s| s.as_ref().map(|s| s.id))),
+            sent: signal(Vec::new()),
+            selected: signal(None),
+            cache: stored(None),
+            generation: stored(0),
+        };
+        if let Some(root) = nsh_core::cache_dir() {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            previews.cache.replace(Some(tx));
+            // Serialize disk jobs so an unpair cannot race a pending write.
+            spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    let root = root.join("sent-previews-v1");
+                    let result = blocking(move || match job {
+                        CacheJob::Load(key, generation) => {
+                            Some((generation, restore_files(&root.join(key))))
+                        }
+                        CacheJob::Save(key, entry, files) => {
+                            if let Err(err) = save_files(&root.join(key), entry, &files) {
+                                eprintln!("Could not cache sent previews: {err}");
+                            }
+                            None
+                        }
+                        CacheJob::Forget(key) => {
+                            let _ = fs::remove_dir_all(root.join(key));
+                            None
+                        }
+                    })
+                    .await;
+                    if let Ok(Some((generation, mut entries))) = result
+                        && generation == previews.generation.get()
+                        && !entries.is_empty()
+                    {
+                        previews.sent.update(|current| {
+                            entries.append(current);
+                            entries.drain(..entries.len().saturating_sub(64));
+                            *current = entries;
+                        });
+                    }
+                }
+            });
+        }
+        previews
+    }
+
+    fn enqueue(self, job: CacheJob) {
+        self.cache.with(|tx| {
+            if let Some(tx) = tx {
+                let _ = tx.send(job);
+            }
+        });
+    }
+
+    pub(super) fn restore(self, key: Option<String>) {
+        if let Some(key) = key {
+            self.enqueue(CacheJob::Load(key, self.generation.get()));
+        }
+    }
+
+    pub(super) fn forget(self, key: &str) {
+        self.enqueue(CacheJob::Forget(key.to_owned()));
+    }
+
+    pub(super) fn close(self) {
+        self.selected.set(None);
+    }
+    pub(super) fn clear(self) {
+        self.generation
+            .replace(self.generation.get().wrapping_add(1));
+        self.sent.set(Vec::new());
+    }
+
+    pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
+        let Some(Message::User { id, text: body }) = message else {
+            return view();
+        };
+        let session = self.session.get();
+        let entry = self.sent.with(|entries| {
+            entries
+                .iter()
+                .rev()
+                .find(|e| {
+                    Some(e.session) == session
+                        && e.message == id
+                        && e.body_hash == <[u8; 32]>::from(Sha256::digest(body.as_bytes()))
+                })
+                .cloned()
+        });
+        let (caption, files) = match entry {
+            Some(e) if body.is_char_boundary(e.caption_len) => {
+                (body[..e.caption_len].to_owned(), e.files)
+            }
+            _ => (body, vec![]),
+        };
+        view()
+            .gap_2()
+            .children(files.into_iter().map(|file| self.card(file, false)))
+            .child((!caption.is_empty()).then(|| {
+                text(caption)
+                    .selectable(true)
+                    .text_size(px(16.))
+                    .line_height(px(23.))
+                    .text_color(INK)
+            }))
+    }
+
+    pub(super) fn card(self, file: AttachmentView, draft: bool) -> impl IntoElement {
+        let label = crate::i18n::attachment_action(&file.name, file.image.is_some());
+        let trigger = button()
+            .accessibility_label(label)
+            .rounded_lg()
+            .active(|s| s.opacity(0.7))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE));
+        let content = if !draft && let Some(src) = file.image.clone() {
+            trigger.w(px(184.)).max_w(Percentage(1.)).h(px(184.)).child(
+                image(src)
+                    .test_id("sent-image")
+                    .w_full()
+                    .h_full()
+                    .rounded_lg()
+                    .object_fit(ResizeMode::Cover),
+            )
+        } else {
+            let thumbnail = match file.image.clone() {
+                Some(src) => image(src)
+                    .w_10()
+                    .h_10()
+                    .object_fit(ResizeMode::Cover)
+                    .rounded_lg()
+                    .into_element(),
+                None => view()
+                    .w_10()
+                    .h_10()
+                    .rounded_lg()
+                    .bg(BLUE.opacity(0.10))
+                    .items_center()
+                    .justify_center()
+                    .child(icon(ICON_FILE, 22., BLUE))
+                    .into_element(),
+            };
+            trigger
+                .flex_row()
+                .items_center()
+                .min_h(px(48.))
+                .gap_2()
+                .when(draft, |b| b.flex_1().min_w(px(0.)))
+                .when(!draft, |b| {
+                    b.w(px(224.)).max_w(Percentage(1.)).p_2().bg(PANEL)
+                })
+                .child(thumbnail)
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(2.))
+                        .child(
+                            text(file.name.clone())
+                                .truncate()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(INK),
+                        )
+                        .child(text(file.size.clone()).text_size(px(12.)).text_color(MUTED)),
+                )
+                .child((!draft).then(|| icon(ICON_CHEVRON_RIGHT, 16., MUTED)))
+        };
+        content.on_press(move || {
+            dismiss_keyboard();
+            self.selected.set(Some(file.clone()));
+        })
+    }
+
+    pub(super) fn overlay(self) -> impl IntoElement {
+        dynamic(move || {
+            let file = self.selected.get()?;
+            let close = move || self.close();
+            if let Some(src) = file.image {
+                let size = signal(window());
+                let failed = signal(false);
+                Some(
+                    nsh_base::dialog()
+                        .label(tr("Image preview", "图片预览"))
+                        .animation(if reduce_motion() {
+                            nsh_core::ModalAnimation::None
+                        } else {
+                            nsh_core::ModalAnimation::Fade
+                        })
+                        .on_cancel(close)
+                        .on_close(close)
+                        .child(
+                            view()
+                                .flex_1()
+                                .w_full()
+                                .bg(VIEWER)
+                                .p_safe_area()
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .px_3()
+                                        .gap_2()
+                                        .child(
+                                            text(file.name)
+                                                .flex_1()
+                                                .truncate()
+                                                .text_color(WHITE)
+                                                .text_size(px(15.)),
+                                        )
+                                        .child(
+                                            button()
+                                                .test_id("preview-close")
+                                                .accessibility_label(tr("Close", "关闭"))
+                                                .w_12()
+                                                .h_12()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_full()
+                                                .bg(WHITE.opacity(0.14))
+                                                .active(|s| s.opacity(0.65))
+                                                .focus_visible(|s| s.bg(BLUE))
+                                                .on_press(close)
+                                                .child(icon(ICON_CLOSE, 22., WHITE)),
+                                        ),
+                                )
+                                .child(
+                                    scroll()
+                                        .flex_1()
+                                        .w_full()
+                                        .zoom_range(1., 4.)
+                                        .center_content(true)
+                                        .on_layout(move |bounds: &Bounds<Points>| {
+                                            size.set(bounds.size)
+                                        })
+                                        .child(
+                                            image(src)
+                                                .test_id("preview-image")
+                                                .w(move || size.get().width)
+                                                .h(move || size.get().height)
+                                                .object_fit(ResizeMode::Contain)
+                                                .on_error(move |_: &str| failed.set(true)),
+                                        ),
+                                )
+                                .child(when(failed, || {
+                                    text(tr("Unable to display this image.", "无法显示这张图片。"))
+                                        .text_color(WHITE)
+                                        .text_center()
+                                })),
+                        )
+                        .into_element(),
+                )
+            } else {
+                Some(
+                    sheet()
+                        .default_open(true)
+                        .close_on_swipe(true)
+                        .on_close(close)
+                        .accessibility_label(tr("File details", "文件详情"))
+                        .backdrop_style(|s| s.bg(VIEWER.opacity(0.36)))
+                        .child(
+                            view()
+                                .w_full()
+                                .bg(PANEL)
+                                .px_4()
+                                .pt_4()
+                                .pb_safe_area_plus(px(12.))
+                                .gap_3()
+                                .items_center()
+                                .child(icon(ICON_FILE, 36., BLUE))
+                                .child(
+                                    text(file.name.clone())
+                                        .text_center()
+                                        .text_color(INK)
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(
+                                    text(format!("{} · {}", file.mime, file.size))
+                                        .text_center()
+                                        .text_color(MUTED)
+                                        .text_sm(),
+                                )
+                                .child(
+                                    text(tr(
+                                        "Preview unavailable on this device.",
+                                        "此设备暂不支持预览该文件。",
+                                    ))
+                                    .text_color(MUTED)
+                                    .text_sm(),
+                                )
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .gap_1()
+                                        .child(action(
+                                            "copy-file-name",
+                                            || tr("Copy filename", "复制文件名"),
+                                            move || {
+                                                let _ = set_clipboard_text(file.name.clone());
+                                                close();
+                                            },
+                                        ))
+                                        .child(link("file-close", || tr("Done", "完成"), close)),
+                                ),
+                        )
+                        .into_element(),
+                )
+            }
+        })
+    }
+}

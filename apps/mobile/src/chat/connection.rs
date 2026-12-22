@@ -630,6 +630,7 @@ impl Chat {
                         }
                     };
                     let Update { reply, view } = update;
+                    let mut sent = false;
                     if reply != 0 {
                         if reply != id || pending.is_none() {
                             self.commands.replace(None);
@@ -638,14 +639,12 @@ impl Chat {
                         }
                         self.upload.set(None);
                         self.sending.set(false);
-                        if pending.take() == Some(true) && !matches!(view, View::Error { .. }) {
-                            self.clear_draft();
-                        }
+                        sent = pending.take() == Some(true) && !matches!(view, View::Error { .. });
                         self.pending.set(false);
                     }
                     // Ignore a stale cached snapshot until the requested view arrives.
                     if reply != 0 || !self.pending.get_untracked() {
-                        self.apply(view);
+                        self.apply(view, sent);
                         self.flush_navigation();
                     }
                 }

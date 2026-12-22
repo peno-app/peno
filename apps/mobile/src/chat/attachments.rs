@@ -4,6 +4,13 @@ use nsh_core::picker::{FilePickRequest, PickRequest, PickedFile, PickedStatus};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub(super) struct PendingPick {
+    photos: bool,
+    session: u64,
+    remaining: usize,
+    desktop: Option<String>,
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct DraftAttachment {
     pub meta: probe::app::AttachmentMeta,
@@ -16,7 +23,7 @@ impl DraftAttachment {
         self.data.len()
     }
 
-    fn prepare(file: PickedFile) -> Option<Self> {
+    pub(super) fn prepare(file: PickedFile) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if file.status != PickedStatus::Read
             || !(1..=MAX_ATTACHMENT_BYTES).contains(&file.data.len())
@@ -81,26 +88,61 @@ impl Chat {
     }
 
     pub(super) fn choose(self, photos: bool) {
-        self.attach_sheet_open.set(false);
         let Some(session) = self.current.get_untracked() else {
+            self.attach_sheet_open.set(false);
             return;
         };
         let remaining = MAX_ATTACHMENTS.saturating_sub(self.attachments.with_untracked(Vec::len));
         if remaining == 0 || self.pending.get_untracked() || self.picking.get_untracked() {
+            self.attach_sheet_open.set(false);
             return;
         }
-        let desktop = self.devices.with_untracked(Devices::draft_key);
+        self.pending_pick.replace(Some(PendingPick {
+            photos,
+            session: session.id,
+            remaining,
+            desktop: self.devices.with_untracked(Devices::draft_key),
+        }));
         self.picking.set(true);
+        self.attach_sheet_open.set(false);
+    }
+
+    pub(super) fn open_pending_picker(self) {
+        let Some(pending) = self.pending_pick.replace(None) else {
+            return;
+        };
+        if self.pending.get_untracked()
+            || self.devices.with_untracked(Devices::draft_key) != pending.desktop
+            || !self.current.with_untracked(|s| {
+                s.as_ref()
+                    .is_some_and(|s| s.id == pending.session && s.writable)
+            })
+        {
+            self.picking.set(false);
+            return;
+        }
         self.owner.run(|| {
             spawn(async move {
-                let picked = if photos {
-                    let mut request = PickRequest::new(true, remaining as u32);
+                // NSH emits SheetEvent::Close after the exit motion. Wait for
+                // UIKit to finish removing the modal before presenting system UI.
+                next_frame().await;
+                if self.devices.with_untracked(Devices::draft_key) != pending.desktop
+                    || !self.current.with_untracked(|s| {
+                        s.as_ref()
+                            .is_some_and(|s| s.id == pending.session && s.writable)
+                    })
+                {
+                    self.picking.set(false);
+                    return;
+                }
+                let picked = if pending.photos {
+                    let mut request = PickRequest::new(true, pending.remaining as u32);
                     request.max_dimension = Some(nsh_core::geometry::DevicePixels(2048));
                     request.quality = Some(Percentage(0.85));
                     pick_images(request).await
                 } else {
                     pick_files(
-                        FilePickRequest::new(true, remaining as u32)
+                        FilePickRequest::new(true, pending.remaining as u32)
                             .max_size(MAX_ATTACHMENT_BYTES as u64),
                     )
                     .await
@@ -116,9 +158,10 @@ impl Chat {
                 .unwrap_or_default();
                 self.picking.set(false);
                 if count == 0
-                    || desktop != self.devices.with_untracked(Devices::draft_key)
+                    || pending.desktop != self.devices.with_untracked(Devices::draft_key)
                     || !self.current.with_untracked(|s| {
-                        s.as_ref().is_some_and(|s| s.id == session.id && s.writable)
+                        s.as_ref()
+                            .is_some_and(|s| s.id == pending.session && s.writable)
                     })
                 {
                     return;
@@ -138,7 +181,7 @@ impl Chat {
                 } else {
                     String::new()
                 });
-                self.keep_files(session.id, files);
+                self.keep_files(pending.session, files);
             })
         });
     }
@@ -183,7 +226,100 @@ mod tests {
             writable: true,
             pinned: false,
         }));
-        chat.conversation()
+        chat.messages.set(
+            (1..=60)
+                .map(|id| Message::User {
+                    id,
+                    text: format!("Earlier message {id}"),
+                })
+                .collect(),
+        );
+        view().flex_1().child(chat.conversation()).child(
+            button()
+                .test_id("ack")
+                .child(text("Confirm upload"))
+                .on_press(move || {
+                    let reply = View::Conversation {
+                        session: chat.current.get_untracked().unwrap(),
+                        messages: vec![
+                            Message::User {
+                                id: 61,
+                                text: "Inspect this\nshot.png · 68 B\nnotes.txt · 5 B".into(),
+                            },
+                            // The acknowledgement can already contain a long reply.
+                            Message::Assistant {
+                                id: 62,
+                                text: "More detail about the image.\n\n".repeat(60),
+                                streaming: true,
+                            },
+                        ],
+                        interaction: None,
+                        queued: vec![],
+                        controls: empty_controls(),
+                        has_more: false,
+                        truncated: false,
+                        capabilities: chat.capabilities.get_untracked(),
+                    };
+                    chat.apply(reply, true);
+                }),
+        )
+    }
+
+    struct Documents;
+    impl PickerBackend for Documents {
+        fn pick_images(&self, request: PickRequest) -> PickFuture {
+            Photos.pick_images(request)
+        }
+        fn pick_files(&self, _: FilePickRequest) -> PickFuture {
+            Box::pin(async {
+                vec![PickedFile::new(
+                    "notes.txt",
+                    "text/plain",
+                    nsh_core::ImageData::new(b"hello".to_vec()),
+                )]
+            })
+        }
+    }
+
+    #[test]
+    fn draft_and_sent_attachments_open_without_losing_the_caption() {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<ComposerFixture>());
+        config.picker = Some(Arc::new(Documents));
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-input").unwrap();
+        app.type_text("id:chat-input", "Inspect this").unwrap();
+        for kind in ["photos", "files"] {
+            app.press("id:chat-attach").unwrap();
+            app.press(&format!("id:chat-pick-{kind}")).unwrap();
+            app.wait_for(if kind == "photos" {
+                "shot.png"
+            } else {
+                "notes.txt"
+            })
+            .unwrap();
+        }
+        for sent in [false, true] {
+            if sent {
+                app.scroll("id:chat-timeline", px(-1400.)).unwrap();
+                app.press("id:ack").unwrap();
+                app.wait_for("Inspect this").unwrap();
+                app.wait_for("id:sent-image").unwrap();
+                assert!(!app.shows("Inspect this\nshot.png · 68 B\nnotes.txt · 5 B"));
+            }
+            app.press("label:Preview image shot.png").unwrap();
+            app.wait_for("id:preview-image").unwrap();
+            app.press("id:preview-close").unwrap();
+            app.press("label:File details notes.txt").unwrap();
+            app.wait_for("text:text/plain · 5 B").unwrap();
+            app.press(if sent {
+                "id:copy-file-name"
+            } else {
+                "id:file-close"
+            })
+            .unwrap();
+            app.wait_for("Inspect this").unwrap();
+        }
+        assert_eq!(app.screen().clipboard(), Some("notes.txt"));
     }
 
     #[test]
