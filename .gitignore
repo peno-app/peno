@@ -8,3 +8,5 @@ target/
 /relay/relayd
 /relay/dist/
 /run.sh
+__pycache__/
+*.pyc
