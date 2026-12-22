@@ -24,6 +24,7 @@ pub enum Command {
         request_id: String,
         decision: Decision,
     },
+    History { session: u64, before: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,8 +49,15 @@ pub enum View {
         session: Session,
         messages: Vec<Message>,
         interaction: Option<Interaction>,
+        has_more: bool,
         truncated: bool,
         capabilities: Capabilities,
+    },
+    History {
+        session: u64,
+        messages: Vec<Message>,
+        has_more: bool,
+        truncated: bool,
     },
     Error {
         reason: Problem,
@@ -105,20 +113,54 @@ pub enum Status {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Message {
-    pub id: u64,
-    pub role: Role,
-    pub text: String,
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Message {
+    User {
+        id: u64,
+        text: String,
+    },
+    Assistant {
+        id: u64,
+        text: String,
+        streaming: bool,
+    },
+    Thinking {
+        id: u64,
+        text: String,
+        streaming: bool,
+        duration_ms: Option<u64>,
+    },
+    Tool {
+        id: u64,
+        name: String,
+        summary: String,
+        status: ToolStatus,
+        output: Option<String>,
+    },
+    Notice {
+        id: u64,
+        text: String,
+        tone: NoticeTone,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Role {
-    User,
-    Assistant,
-    Tool,
-    Notice,
+pub enum ToolStatus {
+    Running,
+    AwaitingPermission,
+    Denied,
+    Done,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeTone {
+    Info,
+    Warning,
+    Error,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

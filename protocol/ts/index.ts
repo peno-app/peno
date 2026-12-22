@@ -76,7 +76,8 @@ export type Command =
   | { type: "new" }
   | { type: "send"; session: number; text: string }
   | { type: "stop"; session: number }
-  | { type: "respond"; session: number; request_id: string; decision: Decision };
+  | { type: "respond"; session: number; request_id: string; decision: Decision }
+  | { type: "history"; session: number; before: number };
 
 // A zero reply indicates an unsolicited change to the current view.
 export type Update = { reply: number; view: View };
@@ -95,8 +96,16 @@ export type View =
       session: Session;
       messages: Message[];
       interaction: Interaction | null;
+      has_more: boolean;
       truncated: boolean;
       capabilities: Capabilities;
+    }
+  | {
+      type: "history";
+      session: number;
+      messages: Message[];
+      has_more: boolean;
+      truncated: boolean;
     }
   | { type: "error"; reason: Problem };
 
@@ -120,6 +129,26 @@ export type Session = {
 };
 
 export type Status = "loading" | "idle" | "running" | "approval";
-export type Message = { id: number; role: MessageRole; text: string };
-export type MessageRole = "user" | "assistant" | "tool" | "notice";
+export type Message =
+  | { type: "user"; id: number; text: string }
+  | { type: "assistant"; id: number; text: string; streaming: boolean }
+  | { type: "thinking"; id: number; text: string; streaming: boolean; duration_ms: number | null }
+  | {
+      type: "tool";
+      id: number;
+      name: string;
+      summary: string;
+      status: ToolStatus;
+      output: string | null;
+    }
+  | { type: "notice"; id: number; text: string; tone: NoticeTone };
+
+export type ToolStatus =
+  | "running"
+  | "awaiting_permission"
+  | "denied"
+  | "done"
+  | "failed"
+  | "interrupted";
+export type NoticeTone = "info" | "warning" | "error";
 export type Problem = "missing" | "read_only" | "busy" | "invalid_prompt" | "no_agent" | "stale";

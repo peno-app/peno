@@ -351,7 +351,12 @@ impl Share {
             if let Err(err) = link.send(&update).await {
                 return ServeEnd::Failed(err);
             }
-            if update.reply == 0 || !matches!(update.view, View::Error { .. }) {
+            if update.reply == 0
+                || matches!(
+                    update.view,
+                    View::Sessions { .. } | View::Conversation { .. }
+                )
+            {
                 last_view = Some(update.view);
             }
         }

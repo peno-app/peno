@@ -121,19 +121,25 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   `session` and interrupts its active turn, denying any pending approval first. `respond`
   takes the open `session`, the active approval `request_id`, and a `decision`
   (`allow_once`, `allow_always` or `deny`); an unknown or already resolved request returns
-  `error` with `stale` without changing state. No arbitrary paths, model or permission-mode
-  changes, or tool controls. Only active Ask-capable providers in Ask mode are writable.
-  Session IDs are scoped to the workspace shared at invitation creation.
+  `error` with `stale` without changing state. `history` takes the open `session` and the
+  oldest loaded message `before` and returns an older page. No arbitrary paths, model or
+  permission-mode changes, or tool controls. Only active Ask-capable providers in Ask mode are
+  writable. Session IDs are scoped to the workspace shared at invitation creation.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
   changed snapshots. Both session and conversation views carry `capabilities`
   (`stop`, `approvals`, `allow_always`); the phone disables actions whose flag is false.
-  `sessions` shows up to 96 most recently active rows. `conversation` shows up to 96 recent
-  text items, at most 24 KiB encoded text per item, preserving the tail, and `interaction`
-  (currently `{"type":"approval","request_id","tool","summary"}` or null) for the single
-  pending host prompt. Views indicate truncation. Status is `loading`, `idle`, `running` or
-  `approval`. `error` carries a typed reason (`missing`, `read_only`, `busy`,
-  `invalid_prompt`, `no_agent`, `stale`). No thinking, attachment bytes, raw tool inputs or
-  tool results are shared; approval summaries are one-line host-formatted text.
+  `sessions` shows up to 96 most recently active rows. `conversation` carries structured
+  messages (`user`, `assistant` with `streaming`, `thinking` with `streaming`/`duration_ms`,
+  `tool` with `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the
+  single pending `interaction` (currently `{"type":"approval","request_id","tool","summary"}`
+  or null), and `has_more`/`truncated` flags. The latest page is built from the tail within
+  the 60 KiB frame budget with no fixed item count; one long item may use the remaining
+  budget and is clipped with `truncated: true`. `history` returns an older page with its own
+  `has_more`/`truncated` flags and never replaces the host's latest window. Status is
+  `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
+  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`). Raw tool inputs, attachment
+  bytes and image payloads are not shared; tool summaries are one-line host-formatted text
+  and outputs are bounded by the frame budget.
 
 ### Future daemon frames
 

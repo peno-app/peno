@@ -1,15 +1,19 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
-use crate::i18n::{link_error, request_error, status_label};
+use crate::i18n::{
+    link_error, request_error, status_label, thinking_label, tool_status_label,
+};
+use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
     app::{
-        Capabilities, Command, Decision, Interaction, MAX_PROMPT_BYTES, Message, Problem, Query,
-        Role, Session, Status, Update, View,
+        Capabilities, Command, Decision, Interaction, MAX_PROMPT_BYTES, Message, NoticeTone,
+        Problem, Query, Session, Status, ToolStatus, Update, View,
     },
     sessions::{self, Credentials},
 };
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::{Notify, mpsc};
 
@@ -58,6 +62,45 @@ enum ServeEnd {
     Failed(Failure),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageKind {
+    User,
+    Assistant,
+    Thinking,
+    Tool,
+    Notice,
+}
+
+impl MessageKind {
+    fn of(message: &Message) -> Self {
+        match message {
+            Message::User { .. } => Self::User,
+            Message::Assistant { .. } => Self::Assistant,
+            Message::Thinking { .. } => Self::Thinking,
+            Message::Tool { .. } => Self::Tool,
+            Message::Notice { .. } => Self::Notice,
+        }
+    }
+}
+
+fn message_id(message: &Message) -> u64 {
+    match message {
+        Message::User { id, .. }
+        | Message::Assistant { id, .. }
+        | Message::Thinking { id, .. }
+        | Message::Tool { id, .. }
+        | Message::Notice { id, .. } => *id,
+    }
+}
+
+fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
+    let mut merged = BTreeMap::new();
+    for message in older.into_iter().chain(newer) {
+        merged.insert(message_id(&message), message);
+    }
+    merged.into_values().collect()
+}
+
 #[derive(Clone, PartialEq)]
 enum Phase {
     Offline,
@@ -84,6 +127,7 @@ pub(super) struct Chat {
     messages: Signal<Vec<Message>>,
     interaction: Signal<Option<Interaction>>,
     capabilities: Signal<Capabilities>,
+    has_more: Signal<bool>,
     truncated: Signal<bool>,
     pending: Signal<bool>,
     error: Signal<String>,
@@ -124,6 +168,7 @@ impl Chat {
             messages: signal(vec![]),
             interaction: signal(None),
             capabilities: signal(Capabilities::default()),
+            has_more: signal(false),
             truncated: signal(false),
             pending: signal(false),
             error: signal(String::new()),
@@ -369,6 +414,8 @@ impl Chat {
         self.messages.set(Vec::new());
         self.interaction.set(None);
         self.capabilities.set(Capabilities::default());
+        self.has_more.set(false);
+        self.truncated.set(false);
         self.agent.set(None);
         self.draft.set(String::new());
         self.drafts.with(|drafts| drafts.clear());
@@ -601,6 +648,7 @@ impl Chat {
                 }
                 self.current.set(None);
                 self.messages.set(Vec::new());
+                self.has_more.set(false);
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
             }
@@ -608,6 +656,7 @@ impl Chat {
                 session,
                 messages,
                 interaction,
+                has_more,
                 truncated,
                 capabilities,
             } => {
@@ -622,21 +671,58 @@ impl Chat {
                 }
                 self.capabilities.set(capabilities);
                 self.interaction.set(interaction);
-                self.truncated.set(truncated);
-                if self.current.with_untracked(|v| v.as_ref().map(|s| s.id)) != Some(session.id) {
+                let previous = self.current.with_untracked(|v| v.as_ref().map(|s| s.id));
+                if previous != Some(session.id) {
                     self.draft.set(
                         self.drafts
                             .with(|drafts| drafts.remove(&session.id).unwrap_or_default()),
                     );
+                    self.messages.set(messages);
+                    self.has_more.set(has_more);
+                    self.truncated.set(truncated);
+                } else {
+                    let old_first = self.messages.with_untracked(|rows| rows.first().map(message_id));
+                    let new_first = messages.first().map(message_id);
+                    let replace = old_first.is_none()
+                        || messages.is_empty()
+                        || new_first.is_some_and(|first| first <= old_first.unwrap());
+                    if replace {
+                        self.messages.set(messages);
+                        self.has_more.set(has_more);
+                        self.truncated.set(truncated);
+                    } else {
+                        let merged = merge_messages(
+                            self.messages.with_untracked(|rows| rows.clone()),
+                            messages,
+                        );
+                        self.messages.set(merged);
+                        self.truncated.set(self.truncated.get() || truncated);
+                    }
                 }
-                self.messages.set(messages);
                 self.current.set(Some(session));
+            }
+            View::History {
+                session,
+                messages,
+                has_more,
+                truncated,
+            } => {
+                if self.current.get_untracked().map(|s| s.id) == Some(session) {
+                    let merged = merge_messages(
+                        messages,
+                        self.messages.with_untracked(|rows| rows.clone()),
+                    );
+                    self.messages.set(merged);
+                    self.has_more.set(has_more);
+                    self.truncated.set(self.truncated.get() || truncated);
+                }
             }
             View::Error { reason } => {
                 self.error.set(request_error(reason).to_owned());
                 if reason == Problem::Missing {
                     self.current.set(None);
                     self.messages.set(vec![]);
+                    self.has_more.set(false);
                     self.interaction.set(None);
                     self.draft.set(String::new());
                     self.sessions.set(Vec::new());
@@ -677,6 +763,22 @@ impl Chat {
         self.request(Command::Send {
             session: s.id,
             text,
+        });
+    }
+
+    fn load_older(self) {
+        if !self.has_more.get_untracked() || self.pending.get_untracked() {
+            return;
+        }
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(before) = self.messages.with_untracked(|rows| rows.first().map(message_id)) else {
+            return;
+        };
+        self.request(Command::History {
+            session: session.id,
+            before,
         });
     }
 
@@ -1129,8 +1231,18 @@ impl Chat {
                 move || self.truncated.get(),
                 move || {
                     view().px(px(16.)).pt(px(8.)).child(label(|| {
-                        tr("Showing recent text only", "仅显示最近的文字内容")
+                        tr("Some message text was clipped.", "部分消息内容已截断。")
                     }))
+                },
+            ))
+            .child(when(
+                move || self.has_more.get() && !self.pending.get(),
+                move || {
+                    view().w_full().px(px(16.)).pt(px(8.)).child(link(
+                        "chat-history",
+                        || tr("Load earlier messages", "加载更早消息"),
+                        move || self.load_older(),
+                    ))
                 },
             ))
             .child(
@@ -1141,45 +1253,7 @@ impl Chat {
                         let row = computed(move || {
                             self.messages.with(|rows| rows.get(at.index()).cloned())
                         });
-                        let kind = computed(move || row.with(|item| item.as_ref().map(|r| r.role)));
-                        view()
-                            .w_full()
-                            .px(px(16.))
-                            .py(px(10.))
-                            .child(dynamic(move || {
-                                let role = kind.get();
-                                let user = role == Some(Role::User);
-                                let note = matches!(role, Some(Role::Notice | Role::Tool));
-                                view()
-                                    .w_full()
-                                    .gap(px(6.))
-                                    .pl(px(if user { 24. } else { 0. }))
-                                    .child(
-                                        text(move || match role {
-                                            Some(Role::User) => tr("You", "你"),
-                                            Some(Role::Tool) => tr("Tool", "工具"),
-                                            Some(Role::Notice) => tr("Notice", "提示"),
-                                            _ => tr("Assistant", "助手"),
-                                        })
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if user { BLUE } else { MUTED }),
-                                    )
-                                    .child(
-                                        text(move || row.get().map(|r| r.text).unwrap_or_default())
-                                            .selectable(true)
-                                            .text_size(px(if note { 14. } else { 16. }))
-                                            .line_height(px(24.))
-                                            .text_color(if note { MUTED } else { INK })
-                                            .p(px(if user { 12. } else { 0. }))
-                                            .rounded(px(14.))
-                                            .bg(if user {
-                                                BLUE.opacity(0.09)
-                                            } else {
-                                                AdaptiveColor::TRANSPARENT
-                                            }),
-                                    )
-                            }))
+                        message_row(row)
                     },
                 )
                 .estimated_item_size(px(92.))
@@ -1271,6 +1345,204 @@ impl Chat {
 }
 
 const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
+const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
+
+fn markdown_options() -> MarkdownOptions {
+    let mut options = MarkdownOptions::default();
+    options.math = false;
+    options.html = false;
+    options
+}
+
+fn tool_status_color(status: ToolStatus) -> AdaptiveColor {
+    match status {
+        ToolStatus::Running => BLUE,
+        ToolStatus::AwaitingPermission => AMBER,
+        ToolStatus::Denied | ToolStatus::Failed => RED,
+        ToolStatus::Done => GREEN,
+        ToolStatus::Interrupted => MUTED,
+    }
+}
+
+fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
+    let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
+    view()
+        .w_full()
+        .px(px(16.))
+        .py(px(10.))
+        .child(dynamic(move || match kind.get() {
+            Some(MessageKind::User) => view()
+                .w_full()
+                .gap(px(6.))
+                .pl(px(24.))
+                .child(
+                    text(|| tr("You", "你"))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(BLUE),
+                )
+                .child(
+                    text(move || match row.get() {
+                        Some(Message::User { text, .. }) => text,
+                        _ => String::new(),
+                    })
+                    .selectable(true)
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .text_color(INK)
+                    .p(px(12.))
+                    .rounded(px(14.))
+                    .bg(BLUE.opacity(0.09)),
+                )
+                .into_element(),
+            Some(MessageKind::Assistant) => view()
+                .w_full()
+                .gap(px(6.))
+                .child(
+                    text(|| tr("Assistant", "助手"))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(MUTED),
+                )
+                .child(
+                    nsh_base::text_view()
+                        .w_full()
+                        .markdown(move || match row.get() {
+                            Some(Message::Assistant { text, .. }) => Some(SharedString::from(text)),
+                            _ => None,
+                        })
+                        .options(markdown_options())
+                        .selectable(true)
+                        .text_color(INK)
+                        .code_block_actions(vec![TextViewCodeAction::new("copy")]),
+                )
+                .into_element(),
+            Some(MessageKind::Thinking) => view()
+                .w_full()
+                .gap(px(5.))
+                .child(
+                    text(move || match row.get() {
+                        Some(Message::Thinking {
+                            streaming,
+                            duration_ms,
+                            ..
+                        }) => thinking_label(streaming, duration_ms),
+                        _ => String::new(),
+                    })
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(MUTED),
+                )
+                .child(
+                    view()
+                        .w_full()
+                        .rounded(px(12.))
+                        .bg(MUTED.opacity(0.10))
+                        .px(px(12.))
+                        .py(px(9.))
+                        .child(
+                            text(move || match row.get() {
+                                Some(Message::Thinking { text, .. }) => text,
+                                _ => String::new(),
+                            })
+                            .selectable(true)
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .text_color(MUTED),
+                        ),
+                )
+                .into_element(),
+            Some(MessageKind::Tool) => view()
+                .w_full()
+                .rounded(px(12.))
+                .bg(PANEL)
+                .border_1()
+                .border_color(MUTED.opacity(0.16))
+                .p(px(10.))
+                .gap(px(5.))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.))
+                        .child(
+                            text(move || match row.get() {
+                                Some(Message::Tool { name, summary, .. }) => {
+                                    if summary.is_empty() {
+                                        name
+                                    } else {
+                                        format!("{name} · {summary}")
+                                    }
+                                }
+                                _ => String::new(),
+                            })
+                            .flex_1()
+                            .truncate()
+                            .font_family("monospace")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
+                            .text_color(INK),
+                        )
+                        .child(
+                            text(move || match row.get() {
+                                Some(Message::Tool { status, .. }) => tool_status_label(status),
+                                _ => "",
+                            })
+                            .text_size(px(12.))
+                            .text_color(move || match row.get() {
+                                Some(Message::Tool { status, .. }) => tool_status_color(status),
+                                _ => MUTED,
+                            }),
+                        ),
+                )
+                .child(when(
+                    move || match row.get() {
+                        Some(Message::Tool {
+                            output: Some(output),
+                            ..
+                        }) => !output.trim().is_empty(),
+                        _ => false,
+                    },
+                    move || {
+                        view().pt(px(4.)).child(
+                            text(move || match row.get() {
+                                Some(Message::Tool { output, .. }) => output.unwrap_or_default(),
+                                _ => String::new(),
+                            })
+                            .selectable(true)
+                            .font_family("monospace")
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(MUTED),
+                        )
+                    },
+                ))
+                .into_element(),
+            Some(MessageKind::Notice) => view()
+                .w_full()
+                .child(
+                    text(move || match row.get() {
+                        Some(Message::Notice { text, .. }) => text,
+                        _ => String::new(),
+                    })
+                    .selectable(true)
+                    .text_size(px(14.))
+                    .line_height(px(21.))
+                    .text_color(move || match row.get() {
+                        Some(Message::Notice { tone, .. }) => match tone {
+                            NoticeTone::Info => MUTED,
+                            NoticeTone::Warning => AMBER,
+                            NoticeTone::Error => RED,
+                        },
+                        _ => MUTED,
+                    }),
+                )
+                .into_element(),
+            None => view().into_element(),
+        }))
+}
+
 fn tint(status: Status) -> AdaptiveColor {
     match status {
         Status::Idle => MUTED,

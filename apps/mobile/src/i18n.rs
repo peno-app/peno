@@ -1,6 +1,6 @@
 use crate::probe::{
     Failure,
-    app::{Problem, Status},
+    app::{Problem, Status, ToolStatus},
 };
 
 pub fn invitation_error(ticket: &str) -> &'static str {
@@ -53,6 +53,40 @@ pub fn status_label(status: Status) -> &'static str {
     }
 }
 
+pub fn tool_status_label(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Running => tr("Running", "运行中"),
+        ToolStatus::AwaitingPermission => tr("Waiting", "等待审批"),
+        ToolStatus::Denied => tr("Denied", "已拒绝"),
+        ToolStatus::Done => tr("Done", "已完成"),
+        ToolStatus::Failed => tr("Failed", "失败"),
+        ToolStatus::Interrupted => tr("Interrupted", "已中断"),
+    }
+}
+
+fn chinese() -> bool {
+    locale().as_str().starts_with("zh")
+}
+
+pub fn thinking_label(streaming: bool, duration_ms: Option<u64>) -> String {
+    if streaming {
+        return tr("Thinking…", "正在思考…").to_owned();
+    }
+    if let Some(duration_ms) = duration_ms {
+        let seconds = duration_ms as f64 / 1000.0;
+        if seconds < 1.0 {
+            return tr("Thought for <1s", "思考了不到 1 秒").to_owned();
+        }
+        let seconds = seconds.round() as u64;
+        return if chinese() {
+            format!("思考了 {seconds} 秒")
+        } else {
+            format!("Thought for {seconds}s")
+        };
+    }
+    tr("Thought process", "思考过程").to_owned()
+}
+
 pub fn request_error(error: Problem) -> &'static str {
     match error {
         Problem::Missing => tr("This session is no longer available.", "此会话已不可用。"),
@@ -81,7 +115,7 @@ pub fn request_error(error: Problem) -> &'static str {
 use nsh_core::prelude::locale;
 
 pub fn tr(en: &'static str, zh: &'static str) -> &'static str {
-    if locale().as_str().starts_with("zh") {
+    if chinese() {
         zh
     } else {
         en

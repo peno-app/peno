@@ -447,9 +447,11 @@ when Settings closes; the UI engine task checks membership and Ask policy agains
 uses the existing provider-neutral history and send paths and sends only changed, bounded text
 snapshots (sampled every 160 ms). Selection and drafts are independent on the phone. The host
 advertises stop, approval and allow-always capabilities; the phone can stop the active turn and
-answer the single pending approval request (allowing once or for the session, or denying). Raw
-tool inputs and results stay on the desktop; only the tool name and one-line summary reach the
-phone. Pending approvals raise local system notifications with a badge; tapping one opens its
+answer the single pending approval request (allowing once or for the session, or denying).
+Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)
+with Markdown rendering on the phone and older-page history loading instead of a fixed
+96-item/24 KiB text window. Raw tool inputs stay on the desktop; the phone receives a
+one-line summary and a bounded output preview. Pending approvals raise local system notifications with a badge; tapping one opens its
 session. When the relay advertises push and the phone is not spliced, the desktop sends a
 content-free push wake; iOS builds register their APNs token through `nsh-extra`'s push module.
 This does not yet run outside the desktop process while the desktop app is closed.

@@ -44,10 +44,13 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     type Views = Extract<Fixture, Wire.Update>["view"];
     type Sessions = Extract<Views, {type: "sessions"}>["sessions"][number];
     type Messages = Extract<Views, {type: "conversation"}>["messages"][number];
+    type HistoryMessages = Extract<Views, {type: "history"}>["messages"][number];
     type MissingCommand = AssertNever<Exclude<Wire.Command["type"], Commands["type"]>>;
     type MissingView = AssertNever<Exclude<Wire.View["type"], Views["type"]>>;
     type MissingStatus = AssertNever<Exclude<Wire.Status, Sessions["status"]>>;
-    type MissingRole = AssertNever<Exclude<Wire.MessageRole, Messages["role"]>>;
+    type MissingMessage = AssertNever<Exclude<Wire.Message["type"], Messages["type"] | HistoryMessages["type"]>>;
+    type MissingToolStatus = AssertNever<Exclude<Wire.ToolStatus, Extract<Messages, {type: "tool"}>["status"]>>;
+    type MissingTone = AssertNever<Exclude<Wire.NoticeTone, Extract<Messages, {type: "notice"}>["tone"]>>;
     type MissingProblem = AssertNever<Exclude<Wire.Problem, Extract<Views, {type: "error"}>["reason"]>>;
     type Interactions = Extract<Views, {type: "conversation"}>["interaction"];
     type MissingDecision = AssertNever<Exclude<Wire.Decision, Extract<Commands, {type: "respond"}>["decision"]>>;
@@ -63,6 +66,8 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const stopIncomplete: Wire.Query = { id: 1, command: { type: "stop" } };
     // @ts-expect-error Respond requires a decision.
     const respondIncomplete: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1" } };
+    // @ts-expect-error History requires a before id.
+    const historyIncomplete: Wire.Query = { id: 1, command: { type: "history", session: 7 } };
     // @ts-expect-error Unknown decision.
     const badDecision: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1", decision: "maybe" } };
     // @ts-expect-error Unknown command.
