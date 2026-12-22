@@ -17,6 +17,7 @@ use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_base::{SelectEntry, SelectEvent, SelectItem, button, select};
 use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::ClipInset;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
@@ -43,6 +44,10 @@ const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" 
 const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
 const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
+
+const INPUT_PAD_X: f32 = 16.0;
+const INPUT_PAD_TOP: f32 = 12.0;
+const INPUT_PAD_BOTTOM: f32 = 32.0;
 
 fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
@@ -356,6 +361,7 @@ fn input_card(
         .test_id("composer-card")
         .w_full()
         .rounded(px(24.0))
+        .clip_path(ClipInset::new().rounded(px(24.0)))
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {
@@ -410,13 +416,11 @@ fn input_card(
                 notice.set(Some(errors.join(" ")));
             }
         })
-        // Input area + menus + attachments.
+        // Input area + menus + attachments. The card's horizontal and top
+        // padding belongs to the input itself so clicks there enter editing.
         .child(
             view()
                 .w_full()
-                .px(px(16.0))
-                .pt(px(8.0))
-                .pb(px(8.0))
                 .flex_col()
                 .child(trigger_menu(
                     store,
@@ -431,17 +435,27 @@ fn input_card(
                     move || {
                         view()
                             .w_full()
-                            .mb(px(8.0))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(move || theme().primary.opacity(0.5))
-                            .bg(move || theme().accent)
+                            .px(px(16.0))
+                            .pt(px(8.0))
                             .child(
-                                text(move || tr("Drop files here to attach them", "将文件拖到此处以添加附件"))
-                                    .text_size(px(12.0))
-                                    .text_color(move || theme().foreground),
+                                view()
+                                    .w_full()
+                                    .px(px(10.0))
+                                    .py(px(8.0))
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(move || theme().primary.opacity(0.5))
+                                    .bg(move || theme().accent)
+                                    .child(
+                                        text(move || {
+                                            tr(
+                                                "Drop files here to attach them",
+                                                "将文件拖到此处以添加附件",
+                                            )
+                                        })
+                                        .text_size(px(12.0))
+                                        .text_color(move || theme().foreground),
+                                    ),
                             )
                     },
                 ))
@@ -449,148 +463,164 @@ fn input_card(
                 .child(when(
                     move || notice.get().is_some(),
                     move || {
-                        text(move || notice.get().unwrap_or_default())
+                        view()
                             .w_full()
-                            .pb(px(8.0))
-                            .role(AccessibilityRole::Alert)
-                            .accessibility_live_region(|| LiveRegion::Assertive)
-                            .text_size(px(11.0))
-                            .text_color(move || theme().destructive)
+                            .px(px(16.0))
+                            .pt(px(8.0))
+                            .child(
+                                text(move || notice.get().unwrap_or_default())
+                                    .w_full()
+                                    .role(AccessibilityRole::Alert)
+                                    .accessibility_live_region(|| LiveRegion::Assertive)
+                                    .text_size(px(11.0))
+                                    .text_color(move || theme().destructive),
+                            )
                     },
                 ))
                 .child(
-                    input()
-                        .test_id("composer-input")
-                        .value(move || draft_sig.with(|draft| draft.text.clone()))
-                        .on_change(move |text: &str| {
-                            let next = text.to_owned();
-                            draft_sig.update(|draft| {
-                                let old_len = draft.text.encode_utf16().count() as u32;
-                                let new_len = next.encode_utf16().count() as u32;
-                                let was_at_end = draft.caret >= old_len;
-                                draft.text = next;
-                                if was_at_end && new_len >= old_len {
-                                    draft.caret = new_len;
-                                } else {
-                                    draft.caret = draft.caret.min(new_len);
-                                }
-                            });
-                            dismissed.set(false);
-                            highlight.set(0);
-                            notice.set(None);
-                        })
-                        .on_selection_change(move |selection: &Selection| {
-                            let end = selection.end;
-                            draft_sig.update(|draft| {
-                                let len = draft.text.encode_utf16().count() as u32;
-                                draft.caret = end.min(len);
-                            });
-                            highlight.set(0);
-                        })
-                        .on_key_press(move |key: &str| {
-                            let draft = draft_sig.get();
-                            if dismissed.get() {
-                                return;
-                            }
-                            let Some(trigger) =
-                                draft_model::detect_trigger(&draft.text, draft.caret)
-                            else {
-                                return;
-                            };
-                            let count = suggestion_items(store, session, &trigger).len();
-                            if count == 0 {
-                                return;
-                            }
-                            match key {
-                                "ArrowDown" => {
-                                    highlight.update(|index| *index = (*index + 1) % count);
-                                }
-                                "ArrowUp" => {
-                                    highlight.update(|index| {
-                                        *index = if *index == 0 { count - 1 } else { *index - 1 };
-                                    });
-                                }
-                                "Escape" => dismissed.set(true),
-                                _ => {}
-                            }
-                        })
-                        .on_paste(move |paste: &PasteEvent| {
-                            let mut errors = Vec::new();
-                            draft_sig.update(|draft| {
-                                let workspace = active_workspace_path(store);
-                                for uri in &paste.uris {
-                                    if let Err(error) =
-                                        draft_model::add_uri(draft, &workspace, uri)
-                                    {
-                                        errors.push(error);
-                                    }
-                                }
-                                for file in &paste.files {
-                                    if let Err(error) = draft_model::add_bytes(
-                                        draft,
-                                        &file.name,
-                                        &file.mime,
-                                        file.data.clone(),
-                                    ) {
-                                        errors.push(error);
-                                    }
-                                }
-                                for file in &paste.too_large {
-                                    errors.push(if chinese() {
-                                        format!("{} 过大，无法附加。", file.name)
-                                    } else {
-                                        format!("{} is too large to attach.", file.name)
-                                    });
-                                }
-                            });
-                            if !errors.is_empty() {
-                                notice.set(Some(errors.join(" ")));
-                            }
-                        })
-                        .placeholder(move || {
-                            let name = session.meta.with(|meta| meta.provider.display_name());
-                            if chinese() {
-                                format!("向 {name} 发送消息…（Enter 发送，Shift+Enter 换行）")
-                            } else {
-                                format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
-                            }
-                        })
-                        .label(move || {
-                            let name = session.meta.with(|meta| meta.provider.display_name());
-                            SharedString::from(if chinese() {
-                                format!("向 {name} 发送消息")
-                            } else {
-                                format!("Message {name}")
-                            })
-                        })
-                        .role(AccessibilityRole::Textbox)
-                        .multiline(true)
-                        .submit_behavior(SubmitBehavior::Submit)
-                        .auto_capitalize(AutoCapitalize::None)
-                        .auto_correct(false)
-                        .text_size(px(14.0))
-                        .text_color(move || theme().foreground)
-                        .placeholder_color(move || {
-                            nsh_core::element::color(theme().muted_foreground)
-                        })
-                        .bg(AdaptiveColor::TRANSPARENT)
+                    view()
+                        .test_id("composer-input-area")
+                        .accessible(false)
                         .w_full()
-                        .h(move || height.get().min(px(180.0)).max(px(22.0)) + px(8.0))
-                        .element_ref(&input_ref)
-                        .on_content_size_change(move |size: &Size<Points>| {
-                            height.set(size.height);
-                        })
-                        .on_submit(move |_: &str| {
-                            handle_submit(
-                                store,
-                                session,
-                                draft_sig,
-                                model_open,
-                                highlight,
-                                dismissed,
-                                input_ref,
-                            );
-                        }),
+                        .px(px(INPUT_PAD_X))
+                        .pt(px(INPUT_PAD_TOP))
+                        .pb(px(INPUT_PAD_BOTTOM))
+                        .cursor(Cursor::Text)
+                        .on_press(move || input_ref.focus())
+                        .child(
+                            input()
+                                .test_id("composer-input")
+                                .value(move || draft_sig.with(|draft| draft.text.clone()))
+                                .on_change(move |text: &str| {
+                                    let next = text.to_owned();
+                                    draft_sig.update(|draft| {
+                                        let old_len = draft.text.encode_utf16().count() as u32;
+                                        let new_len = next.encode_utf16().count() as u32;
+                                        let was_at_end = draft.caret >= old_len;
+                                        draft.text = next;
+                                        if was_at_end && new_len >= old_len {
+                                            draft.caret = new_len;
+                                        } else {
+                                            draft.caret = draft.caret.min(new_len);
+                                        }
+                                    });
+                                    dismissed.set(false);
+                                    highlight.set(0);
+                                    notice.set(None);
+                                })
+                                .on_selection_change(move |selection: &Selection| {
+                                    let end = selection.end;
+                                    draft_sig.update(|draft| {
+                                        let len = draft.text.encode_utf16().count() as u32;
+                                        draft.caret = end.min(len);
+                                    });
+                                    highlight.set(0);
+                                })
+                                .on_key_press(move |key: &str| {
+                                    let draft = draft_sig.get();
+                                    if dismissed.get() {
+                                        return;
+                                    }
+                                    let Some(trigger) =
+                                        draft_model::detect_trigger(&draft.text, draft.caret)
+                                    else {
+                                        return;
+                                    };
+                                    let count = suggestion_items(store, session, &trigger).len();
+                                    if count == 0 {
+                                        return;
+                                    }
+                                    match key {
+                                        "ArrowDown" => {
+                                            highlight.update(|index| *index = (*index + 1) % count);
+                                        }
+                                        "ArrowUp" => {
+                                            highlight.update(|index| {
+                                                *index = if *index == 0 { count - 1 } else { *index - 1 };
+                                            });
+                                        }
+                                        "Escape" => dismissed.set(true),
+                                        _ => {}
+                                    }
+                                })
+                                .on_paste(move |paste: &PasteEvent| {
+                                    let mut errors = Vec::new();
+                                    draft_sig.update(|draft| {
+                                        let workspace = active_workspace_path(store);
+                                        for uri in &paste.uris {
+                                            if let Err(error) =
+                                                draft_model::add_uri(draft, &workspace, uri)
+                                            {
+                                                errors.push(error);
+                                            }
+                                        }
+                                        for file in &paste.files {
+                                            if let Err(error) = draft_model::add_bytes(
+                                                draft,
+                                                &file.name,
+                                                &file.mime,
+                                                file.data.clone(),
+                                            ) {
+                                                errors.push(error);
+                                            }
+                                        }
+                                        for file in &paste.too_large {
+                                            errors.push(if chinese() {
+                                                format!("{} 过大，无法附加。", file.name)
+                                            } else {
+                                                format!("{} is too large to attach.", file.name)
+                                            });
+                                        }
+                                    });
+                                    if !errors.is_empty() {
+                                        notice.set(Some(errors.join(" ")));
+                                    }
+                                })
+                                .placeholder(move || {
+                                    let name = session.meta.with(|meta| meta.provider.display_name());
+                                    if chinese() {
+                                        format!("向 {name} 发送消息…（Enter 发送，Shift+Enter 换行）")
+                                    } else {
+                                        format!("Message {name}… (Enter to send, Shift+Enter for a new line)")
+                                    }
+                                })
+                                .label(move || {
+                                    let name = session.meta.with(|meta| meta.provider.display_name());
+                                    SharedString::from(if chinese() {
+                                        format!("向 {name} 发送消息")
+                                    } else {
+                                        format!("Message {name}")
+                                    })
+                                })
+                                .role(AccessibilityRole::Textbox)
+                                .multiline(true)
+                                .submit_behavior(SubmitBehavior::Submit)
+                                .auto_capitalize(AutoCapitalize::None)
+                                .auto_correct(false)
+                                .text_size(px(14.0))
+                                .text_color(move || theme().foreground)
+                                .placeholder_color(move || {
+                                    nsh_core::element::color(theme().muted_foreground)
+                                })
+                                .bg(AdaptiveColor::TRANSPARENT)
+                                .w_full()
+                                .h(move || height.get().min(px(180.0)).max(px(22.0)))
+                                .element_ref(&input_ref)
+                                .on_content_size_change(move |size: &Size<Points>| {
+                                    height.set(size.height);
+                                })
+                                .on_submit(move |_: &str| {
+                                    handle_submit(
+                                        store,
+                                        session,
+                                        draft_sig,
+                                        model_open,
+                                        highlight,
+                                        dismissed,
+                                        input_ref,
+                                    );
+                                }),
+                        ),
                 ),
         )
         // Controls row: attach and permissions on the left; agent/model/effort

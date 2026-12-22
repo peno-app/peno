@@ -146,14 +146,36 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
     let effort = bounds(&app, "id:effort-select");
     let send = bounds(&app, "id:composer-send");
 
-    let top_gap = input.origin.y.0 - card.origin.y.0;
+    // The input area owns the card's top and side padding so clicks above or
+    // beside the text still enter editing, while the native input fills the
+    // text box.
+    let right = |b: &Bounds<Points>| b.origin.x.0 + b.size.width.0;
+    let area = bounds(&app, "id:composer-input-area");
+    let area_top_gap = area.origin.y.0 - card.origin.y.0;
     assert!(
-        (4.0..=12.0).contains(&top_gap),
-        "composer input should sit close to the card top: gap {top_gap}"
+        area_top_gap <= 2.0,
+        "composer input area should reach the card top: gap {area_top_gap}"
+    );
+    let area_left_gap = area.origin.x.0 - card.origin.x.0;
+    let area_right_gap = right(&card) - right(&area);
+    assert!(
+        area_left_gap <= 2.0 && area_right_gap <= 2.0,
+        "composer input area should span the card width: left {area_left_gap}, right {area_right_gap}"
+    );
+    assert!(
+        (input.origin.y.0 - area.origin.y.0 - 12.0).abs() <= 1.5,
+        "composer text should start 12pt below the card top: {area:?} {input:?}"
+    );
+    assert!(
+        (input.origin.x.0 - area.origin.x.0 - 16.0).abs() <= 1.5,
+        "composer text should sit 16pt from the side: {area:?} {input:?}"
+    );
+    assert!(
+        area.size.height.0 >= input.size.height.0 + 43.0,
+        "composer input area should include its vertical padding: {area:?} {input:?}"
     );
 
     // Agent/model/effort are right-aligned in order, immediately left of Send.
-    let right = |b: &Bounds<Points>| b.origin.x.0 + b.size.width.0;
     assert!(attach.origin.x.0 < agent.origin.x.0, "{attach:?} {agent:?}");
     assert!(right(&agent) <= model.origin.x.0, "{agent:?} {model:?}");
     assert!(right(&model) <= effort.origin.x.0, "{model:?} {effort:?}");
