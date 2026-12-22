@@ -15,7 +15,7 @@ use general::general_tab;
 use nsh_base::theme;
 use nsh_base::button;
 use nsh_base::{
-    SelectEntry, SelectEvent, SelectItem, radio, radio_group, select, switch, tab, tabs,
+    SelectEntry, SelectEvent, SelectItem, SwitchElement, radio, radio_group, select, switch, tab, tabs,
 };
 use nsh_core::geometry::Axis;
 use nsh_core::element::{ImageSrc, input, svg};
@@ -36,6 +36,45 @@ const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14
 
 fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup)).flex_none().w(px(14.0)).h(px(14.0))
+}
+
+pub(super) fn settings_switch(
+    test_id: &'static str,
+    checked: impl Fn() -> bool + 'static,
+    on_change: impl Fn(&bool) + 'static,
+    accessibility_label: impl Fn() -> Option<SharedString> + 'static,
+) -> SwitchElement {
+    switch()
+        .test_id(test_id)
+        .checked(checked)
+        .on_change(on_change)
+        .accessibility_label(accessibility_label)
+        .cursor_pointer()
+        .active(|s| s.opacity(0.75))
+        .transition_opacity()
+        .track_style(|s| {
+            s.w(px(40.0))
+                .h(px(22.0))
+                .rounded(px(11.0))
+                .p(px(2.0))
+                .flex_row()
+                .items_center()
+                .bg(move || theme().muted)
+                .transition_colors()
+                .checked(|s| s.bg(move || theme().primary))
+        })
+        .thumb_style(|s| {
+            s.w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(9.0))
+                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
+                .translate_x(px(0.0))
+                .transition()
+                .checked(|s| {
+                    s.bg(move || theme().primary_foreground)
+                        .translate_x(px(18.0))
+                })
+        })
 }
 
 pub(super) fn panel_button(

@@ -51,37 +51,19 @@ fn title_naming_card(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                switch()
-                    .test_id("setting-auto-title-summary")
-                    .checked(enabled)
-                    .on_change(move |next: &bool| store.set_auto_title_summary(*next))
-                    .accessibility_label(move || {
+                settings_switch(
+                    "setting-auto-title-summary",
+                    enabled,
+                    move |next: &bool| store.set_auto_title_summary(*next),
+                    move || {
                         Some(SharedString::from(format!(
                             "{}: {}",
                             tr("Refine session titles with AI", "使用 AI 精炼会话标题"),
                             if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
                         )))
-                    })
-                    .flex_none()
-                    .cursor_pointer()
-                    .track_style(|s| {
-                        s.w(px(40.0))
-                            .h(px(22.0))
-                            .rounded(px(11.0))
-                            .p(px(2.0))
-                            .flex_row()
-                            .items_center()
-                            .bg(theme().muted)
-                            .checked(|s| s.bg(theme().primary))
-                    })
-                    .thumb_style(|s| {
-                        s.w(px(18.0))
-                            .h(px(18.0))
-                            .rounded(px(9.0))
-                            .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                            .ml(px(0.0))
-                            .checked(|s| s.ml(px(18.0)))
-                    }),
+                    },
+                )
+                .flex_none(),
             ),
     )
 }

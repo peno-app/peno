@@ -336,16 +336,14 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                         }
                     }),
                 )
-                .child(dynamic(move || {
-                    if available() {
-                        toggle_button(store, kind, status).into_element()
-                    } else {
-                        text(move || tr("Unavailable", "不可用"))
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground)
-                            .into_element()
-                    }
-                }))
+                .child(
+                    when(move || available(), move || toggle_button(store, kind, status))
+                        .otherwise(move || {
+                            text(move || tr("Unavailable", "不可用"))
+                                .text_size(px(12.0))
+                                .text_color(move || theme().muted_foreground)
+                        }),
+                )
                 .child(launch_toggle_button(store, kind, open)),
         )
         .child(when(
@@ -771,51 +769,32 @@ fn toggle_button(
     status: ReadSignal<AgentStatus>,
 ) -> impl IntoElement {
     let enabled = move || status.get().enabled;
-    switch()
-        .test_id(match kind {
+    settings_switch(
+        match kind {
             ProviderKind::Claude => "agent-toggle-claude",
             ProviderKind::Pi => "agent-toggle-pi",
             ProviderKind::Codex => "agent-toggle-codex",
             ProviderKind::Qoder => "agent-toggle-qoder",
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
             ProviderKind::Antigravity => "agent-toggle-antigravity",
-        })
-        .checked(enabled)
-        .on_change(move |next: &bool| {
+        },
+        enabled,
+        move |next: &bool| {
             if *next != enabled() {
                 store.toggle_agent(kind);
             }
-        })
-        .accessibility_label(move || {
+        },
+        move || {
             Some(SharedString::from(if enabled() {
                 format!("{} {}", tr("Disable", "停用"), kind.display_name())
             } else {
                 format!("{} {}", tr("Enable", "启用"), kind.display_name())
             }))
-        })
+        },
+    )
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .active(|s| s.opacity(0.75))
-        .cursor_pointer()
-        .track_style(|s| {
-            s.w(px(40.0))
-                .h(px(22.0))
-                .rounded(px(11.0))
-                .p(px(2.0))
-                .flex_row()
-                .items_center()
-                .bg(theme().muted)
-                .checked(|s| s.bg(theme().primary))
-        })
-        .thumb_style(|s| {
-            s.w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(9.0))
-                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                .ml(px(0.0))
-                .checked(|s| s.ml(px(18.0)))
-        })
         .child(
             text(move || {
                 if enabled() {
