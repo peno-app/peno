@@ -661,6 +661,66 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 }
 
 #[test]
+fn switching_agent_applies_configured_default_model() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-switch-default-model-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Default Model for New Sessions").unwrap();
+    app.press("id:default-agent-select").unwrap();
+    app.press("id:default-agent-pi").unwrap();
+    app.press("id:default-model-select").unwrap();
+    app.wait_for("Fake Pi Two").unwrap();
+    app.press("id:default-model-option-fake/fake-pi-two")
+        .unwrap();
+    app.wait_for("Fake Pi Two").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // The existing Claude session switches to Pi with Pi's configured default.
+    open_session_picker(&mut app);
+    app.press("id:agent-option-pi").unwrap();
+    wait_for_picker(&mut app, "Agent: Pi");
+    wait_for_picker(&mut app, "Model: Fake Pi Two");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
 fn model_catalog_is_shared_across_sessions_and_persisted() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(

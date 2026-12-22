@@ -239,10 +239,13 @@ immediately; sessions that already listed their own live catalog keep it.
 
 The cache is persisted in `state.json` under `agent_model_catalogs` and treated as fresh for six
 hours while its input stamp (detected binary path, launch command, arguments, environment) and CLI
-version match. Changing launch overrides or the CLI version triggers a debounced background
-re-validation; `refresh_agents` clears failure holds and re-validates without dropping listed
-models. A probe that lists nothing keeps the previous listing on display and holds off retries for
-30 seconds.
+version match. Switching an unstarted session to another provider selects that agent's configured
+default model from Settings, else the provider-reported default model in the catalog (ACP current
+model, the model Claude's `default` row resolves to, Codex `isDefault`); when neither is known it
+keeps the provider default. Changing launch overrides or the CLI version triggers a debounced
+background re-validation; `refresh_agents` clears failure holds and re-validates without dropping
+listed models. A probe that lists nothing keeps the previous listing on display and holds off
+retries for 30 seconds.
 
 ### Session permission modes
 

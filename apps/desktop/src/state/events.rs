@@ -325,6 +325,7 @@ impl Store {
             self.inner.with(|i| {
                 if let Some(rt) = i.runtime.get_mut(&session_id) {
                     rt.catalog_source = CatalogSource::Live;
+                    rt.awaiting_default_model = false;
                 }
             });
             if self.resolve_session_model(&model) {

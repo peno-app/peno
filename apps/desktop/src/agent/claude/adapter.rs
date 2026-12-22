@@ -306,7 +306,7 @@ fn models_from_control_response(success: bool, response: &Value) -> Vec<AgentEve
     else {
         return Vec::new();
     };
-    let models: Vec<ModelInfo> = models
+    let raw: Vec<(&str, Option<String>, String)> = models
         .iter()
         .filter_map(|model| {
             let value = model.get("value").and_then(Value::as_str)?;
@@ -318,20 +318,41 @@ fn models_from_control_response(success: bool, response: &Value) -> Vec<AgentEve
                 .get("displayName")
                 .and_then(Value::as_str)
                 .filter(|name| !name.is_empty())
-                .or_else(|| resolved.as_deref())
-                .unwrap_or(value);
-            Some(ModelInfo {
-                id: value.to_owned(),
-                provider: None,
-                name: name.to_owned(),
-                resolved,
-                context_window: None,
-                credit_multiplier: None,
-                reasoning_efforts: Vec::new(),
-                default_effort: None,
-            })
+                .map(str::to_owned)
+                .or_else(|| resolved.clone())
+                .unwrap_or_else(|| value.to_owned());
+            Some((value, resolved, name))
         })
         .collect();
+    let default_resolved = raw
+        .iter()
+        .find(|(value, _, _)| *value == "default")
+        .and_then(|(_, resolved, _)| resolved.clone());
+    let mut models: Vec<ModelInfo> = raw
+        .into_iter()
+        .map(|(value, resolved, name)| ModelInfo {
+            id: value.to_owned(),
+            provider: None,
+            name,
+            resolved,
+            context_window: None,
+            credit_multiplier: None,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
+            is_default: false,
+        })
+        .collect();
+    if let Some(default_resolved) = default_resolved {
+        if let Some(target) = models.iter_mut().find(|model| {
+            model.id != "default"
+                && (model.id == default_resolved
+                    || model.resolved.as_deref() == Some(default_resolved.as_str()))
+        }) {
+            target.is_default = true;
+        } else if let Some(default_row) = models.iter_mut().find(|model| model.id == "default") {
+            default_row.is_default = true;
+        }
+    }
     if models.is_empty() {
         Vec::new()
     } else {
@@ -392,7 +413,9 @@ mod tests {
                 assert_eq!(models[0].id, "default");
                 assert_eq!(models[0].name, "Default (recommended)");
                 assert_eq!(models[0].resolved.as_deref(), Some("claude-sonnet-4-5"));
+                assert!(models[0].is_default);
                 assert_eq!(models[1].id, "haiku");
+                assert!(!models[1].is_default);
             }
             other => panic!("unexpected {other:?}"),
         }

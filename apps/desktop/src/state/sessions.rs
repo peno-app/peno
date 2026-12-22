@@ -198,6 +198,7 @@ impl Store {
                     current_turn_id: None,
                     session_ready: false,
                     catalog_source: CatalogSource::None,
+                    awaiting_default_model: false,
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
                     spawned_effort: None,

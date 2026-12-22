@@ -229,6 +229,7 @@ impl PiAdapter {
                                     credit_multiplier: None,
                                     reasoning_efforts: Vec::new(),
                                     default_effort: None,
+                                    is_default: false,
                                 })
                             })
                             .collect()

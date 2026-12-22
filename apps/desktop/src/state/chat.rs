@@ -636,6 +636,7 @@ impl Store {
             rt.spawned_effort = None;
             rt.spawned_permission_mode = None;
             rt.catalog_source = CatalogSource::None;
+            rt.awaiting_default_model = true;
             rt.generation = generation;
             true
         });
@@ -809,6 +810,7 @@ impl Store {
                 .session_id()
                 .map(str::to_owned)
                 .or_else(|| rt.model.meta.get_untracked().session_id);
+            rt.awaiting_default_model = false;
             if let Some(process) = rt.process.clone() {
                 if let Some(line) = rt.provider.set_model_line(stored_id.as_deref(), &chosen) {
                     process.send_line(line);

@@ -535,6 +535,8 @@ pub(crate) struct SessionRuntime {
     pub session_ready: bool,
     /// Where the session's model catalog came from.
     pub catalog_source: CatalogSource,
+    /// A provider switch is waiting for the target catalog's default model.
+    pub awaiting_default_model: bool,
     /// Streaming timing of the turn in progress.
     turn_metrics: TurnMetrics,
     /// When the current turn was sent (fallback for providers without deltas).

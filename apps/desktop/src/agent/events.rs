@@ -250,6 +250,13 @@ pub struct ModelInfo {
     /// The model's default reasoning effort, when it reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
+    /// Whether the provider reports this as its default model for new sessions.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_default: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl ModelInfo {
@@ -265,6 +272,7 @@ impl ModelInfo {
             credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: false,
         }
     }
 

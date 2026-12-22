@@ -311,6 +311,7 @@ mod tests {
             credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: false,
         };
         let set_model: Value =
             serde_json::from_str(&INSTANCE.set_model_line(None, &model).unwrap()).unwrap();

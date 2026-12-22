@@ -590,6 +590,7 @@ mod tests {
                             credit_multiplier: Some("0.30x".into()),
                             reasoning_efforts: Vec::new(),
                             default_effort: None,
+                            is_default: false,
                         }))
                         .with_effort(Some("high".into()))
                         .with_permission_mode(Some("full-access".into()))
@@ -614,6 +615,7 @@ mod tests {
                     credit_multiplier: None,
                     reasoning_efforts: Vec::new(),
                     default_effort: None,
+                    is_default: false,
                 },
             )]),
             agent_launch: BTreeMap::from([(
@@ -637,6 +639,7 @@ mod tests {
                         credit_multiplier: None,
                         reasoning_efforts: Vec::new(),
                         default_effort: None,
+                        is_default: false,
                     }],
                     efforts: vec![EffortOption {
                         id: "high".into(),

@@ -657,6 +657,11 @@ mod tests {
         assert!(events.iter().any(
             |event| matches!(event, AgentEvent::ModelsListed { models } if models.len() == 2)
         ));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ModelsListed { models }
+                if models.iter().any(|model| model.id == "fast" && model.is_default)
+        )));
         assert!(
             events
                 .iter()

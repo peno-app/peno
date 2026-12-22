@@ -710,7 +710,35 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
     );
 }
 
-const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
+#[test]
+fn switching_agent_selects_its_default_model() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("agent-defaults");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // ACP reports its current model; switching selects it before any pick.
+    open_session_picker(&mut app);
+    app.press("id:agent-option-qoder").unwrap();
+    wait_for_picker(&mut app, "Agent: Qoder");
+    wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
+
+    // Claude's `default` listing row resolves to the listed model it runs.
+    open_session_picker(&mut app);
+    app.press("id:agent-option-claude").unwrap();
+    wait_for_picker(&mut app, "Agent: Claude Code");
+    wait_for_picker(&mut app, "Model: Sonnet");
+
+    // Picking another model replaces the default as before.
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-haiku").unwrap();
+    app.press("model-option-haiku").unwrap();
+    wait_for_picker(&mut app, "Model: Haiku");
+}
+
+
 
 fn acp_log(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
@@ -720,6 +748,8 @@ fn acp_log(tag: &str) -> PathBuf {
     }
     path
 }
+
+const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
 #[test]
 fn qoder_provider_chats_switches_models_approves_tools_and_stops() {

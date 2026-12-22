@@ -182,11 +182,21 @@ pub(super) fn is_auth_error(message: &str) -> bool {
 }
 
 pub(super) fn models_from_result(result: &Value) -> Vec<ModelInfo> {
+    let config_current = result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|options| current_model_from_config(options));
+    let state_current = result
+        .pointer("/models/currentModelId")
+        .and_then(Value::as_str)
+        .or_else(|| result.get("currentModelId").and_then(Value::as_str))
+        .map(str::to_owned);
+    let current = config_current.or(state_current);
     if let Some(list) = result
         .pointer("/models/availableModels")
         .and_then(Value::as_array)
     {
-        let models = models_from_available(list);
+        let models = models_from_available(list, current.as_deref());
         if !models.is_empty() {
             return models;
         }
@@ -198,7 +208,7 @@ pub(super) fn models_from_result(result: &Value) -> Vec<ModelInfo> {
         .unwrap_or_default()
 }
 
-pub(super) fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
+pub(super) fn models_from_available(list: &[Value], current: Option<&str>) -> Vec<ModelInfo> {
     let mut seen = HashSet::new();
     let mut models = Vec::new();
     for item in list {
@@ -226,6 +236,7 @@ pub(super) fn models_from_available(list: &[Value]) -> Vec<ModelInfo> {
             credit_multiplier: model_credit_multiplier(item),
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: current == Some(id),
         });
     }
     models
@@ -238,6 +249,7 @@ pub(super) fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
     }) else {
         return Vec::new();
     };
+    let current = current_model_from_config(options);
     let mut models = Vec::new();
     let mut seen = HashSet::new();
     for option in model_option
@@ -270,6 +282,7 @@ pub(super) fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
             credit_multiplier: model_credit_multiplier(option),
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: current.as_deref() == Some(id),
         });
     }
     models

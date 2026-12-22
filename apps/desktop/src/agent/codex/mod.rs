@@ -364,6 +364,7 @@ mod tests {
             credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: false,
         };
         let resumed = INSTANCE.initial_lines(
             Path::new("/example/project"),
@@ -406,6 +407,7 @@ mod tests {
             credit_multiplier: None,
             reasoning_efforts: Vec::new(),
             default_effort: None,
+            is_default: false,
         };
         let line = INSTANCE
             .user_message_line("hello", Some("th-1"), Some(&model), None)

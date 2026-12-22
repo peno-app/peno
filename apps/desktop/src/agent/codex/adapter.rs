@@ -572,6 +572,10 @@ fn models_from_result(result: &Value) -> Option<AgentEvent> {
                     .and_then(Value::as_str)
                     .filter(|value| !value.is_empty())
                     .map(str::to_owned),
+                is_default: model
+                    .get("isDefault")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             })
         })
         .collect();
@@ -634,7 +638,7 @@ mod tests {
             &[
                 json!({"jsonrpc":"2.0","id":"thread-start-1","result":{"thread":{"id":"th-1"},"model":"gpt-x"}}),
                 json!({"jsonrpc":"2.0","id":"model-list-1","result":{"data":[
-                    {"id":"gpt-x","model":"gpt-x","displayName":"GPT X","hidden":false},
+                    {"id":"gpt-x","model":"gpt-x","displayName":"GPT X","hidden":false,"isDefault":true},
                     {"id":"gpt-hidden","model":"gpt-hidden","displayName":"Hidden","hidden":true}
                 ]}}),
             ],
@@ -648,6 +652,7 @@ mod tests {
                 assert_eq!(models.len(), 1);
                 assert_eq!(models[0].id, "gpt-x");
                 assert_eq!(models[0].name, "GPT X");
+                assert!(models[0].is_default);
             }
             other => panic!("unexpected {other:?}"),
         }

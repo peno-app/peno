@@ -58,6 +58,7 @@ def notify_session_update(session_id, update):
 def models_payload():
     if FLAVOR == "antigravity":
         return {
+            "currentModelId": CURRENT_MODEL,
             "availableModels": [
                 {"modelId": "fake-agy-one", "name": "Fake Agy One"},
                 {"modelId": "fake-agy-two", "name": "Fake Agy Two"},
@@ -69,6 +70,7 @@ def models_payload():
             ("fake-cb-two", "Fake CB Two", "x1.20 credits"),
         ]
         return {
+            "currentModelId": CURRENT_MODEL,
             "availableModels": [
                 {
                     "modelId": model_id,
@@ -84,6 +86,7 @@ def models_payload():
         ("fake-qoder-two", "Fake Qoder Two", "Reasoning · Vision · 1.50x Credit"),
     ]
     return {
+        "currentModelId": CURRENT_MODEL,
         "availableModels": [
             {"modelId": model_id, "name": name, "description": description}
             for model_id, name, description in models

@@ -386,7 +386,19 @@ impl Store {
         kind: ProviderKind,
     ) -> bool {
         let catalog = self.agent_model_catalog(kind);
+        let awaiting = self.inner.with(|i| {
+            i.runtime
+                .get(&model.id)
+                .is_some_and(|rt| rt.awaiting_default_model)
+        });
         if !catalog.loaded {
+            if awaiting && model.meta.get_untracked().model.is_none() {
+                if let Some(chosen) = self.default_model_for(kind) {
+                    self.apply_session_model_choice(model, chosen);
+                    self.clear_awaiting_default_model(model.id);
+                    return true;
+                }
+            }
             return false;
         }
         let live = self.inner.with(|i| {
@@ -404,7 +416,33 @@ impl Store {
                 rt.catalog_source = CatalogSource::Shared;
             }
         });
-        let changed = self.resolve_session_model(&model);
+        let mut changed = self.resolve_session_model(&model);
+        if awaiting {
+            if model.meta.get_untracked().model.is_none() {
+                let preferred = self
+                    .default_model_for(kind)
+                    .map(|configured| {
+                        catalog
+                            .models
+                            .iter()
+                            .find(|option| configured.same_model(option))
+                            .cloned()
+                            .unwrap_or(configured)
+                    })
+                    .or_else(|| {
+                        catalog
+                            .models
+                            .iter()
+                            .find(|option| option.is_default)
+                            .cloned()
+                    });
+                if let Some(chosen) = preferred {
+                    self.apply_session_model_choice(model, chosen);
+                    changed = true;
+                }
+            }
+            self.clear_awaiting_default_model(model.id);
+        }
         if !catalog.efforts.is_empty() {
             let existing = model.effort.with_untracked(|state| state.selected.clone());
             let selected = match existing {
@@ -422,6 +460,32 @@ impl Store {
         }
         self.sync_effort_state(model);
         changed
+    }
+
+    fn apply_session_model_choice(&self, model: SessionModel, chosen: ModelInfo) {
+        let chosen_window = chosen.context_window;
+        model.meta.update(|m| {
+            m.model = Some(chosen.clone());
+            if let Some(window) = chosen_window {
+                m.context_window = Some(window);
+            }
+        });
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&model.id) {
+                if !rt.model.meta.get_untracked().started {
+                    rt.pending_model = Some(chosen.clone());
+                }
+            }
+        });
+        self.sync_effort_state(model);
+    }
+
+    fn clear_awaiting_default_model(&self, session_id: SessionId) {
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&session_id) {
+                rt.awaiting_default_model = false;
+            }
+        });
     }
 
     fn apply_catalog_to_sessions(&self, kind: ProviderKind) {
