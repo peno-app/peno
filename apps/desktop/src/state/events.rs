@@ -282,8 +282,21 @@ impl Store {
                         .cloned()
                 });
                 if let Some(resolved) = resolved {
+                    let resolved_window = resolved.context_window;
+                    let mut changed = false;
                     if resolved != current {
                         model.meta.update(|m| m.model = Some(resolved));
+                        changed = true;
+                    }
+                    if let Some(window) = resolved_window {
+                        model.meta.update(|m| {
+                            if m.context_window.is_none() {
+                                m.context_window = Some(window);
+                                changed = true;
+                            }
+                        });
+                    }
+                    if changed {
                         persist_selection = true;
                     }
                 }
@@ -493,9 +506,11 @@ impl Store {
         }
 
         let mut saved_on_turn = false;
+        let mut turn_had_no_usage = false;
         if let Some(finished) = turn {
             let cost = finished.total_cost_usd;
             let context_tokens = finished.usage.context_tokens();
+            turn_had_no_usage = context_tokens.is_none();
             let context_window = self.resolve_context_window(model, finished.context_window);
             if let Some(metrics) = finished_metrics.as_ref() {
                 if let Some(slot) = model
@@ -558,6 +573,7 @@ impl Store {
                 }
                 if let Some(tokens) = context_tokens {
                     m.context_tokens = Some(tokens);
+                    m.context_ratio = None;
                 }
                 if let Some(window) = context_window {
                     m.context_window = Some(window);
@@ -602,6 +618,9 @@ impl Store {
                 &model.meta.get_untracked().title,
             );
             self.drain_queued(session_id);
+        }
+        if turn_had_no_usage {
+            self.refresh_history_usage(session_id);
         }
         if persist_selection && !saved_on_turn {
             self.save_state();
@@ -672,7 +691,7 @@ impl Store {
     /// Context window precedence: the turn's own report (Claude's
     /// `modelUsage.contextWindow`), the selected/observed model entry, the
     /// provider catalog, then the model's catalog metadata.
-    fn resolve_context_window(&self, model: SessionModel, reported: Option<u64>) -> Option<u64> {
+    pub(super) fn resolve_context_window(&self, model: SessionModel, reported: Option<u64>) -> Option<u64> {
         if let Some(window) = reported.filter(|window| *window > 0) {
             return Some(window);
         }

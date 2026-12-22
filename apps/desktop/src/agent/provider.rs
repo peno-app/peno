@@ -302,7 +302,30 @@ pub trait Provider: Send + Sync {
 
     /// Load saved history for `session_id`: a replayed reducer and timeline.
     /// `None` when there is no saved history.
-    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)>;
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory>;
+
+    /// Re-read context usage from a saved transcript without replaying it.
+    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
+        let _ = (cwd, session_id);
+        None
+    }
+}
+
+/// Context usage recovered from a saved transcript.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HistoryUsage {
+    pub context_tokens: Option<u64>,
+    pub context_window: Option<u64>,
+    /// Provider-reported fraction of the context window used (Qoder), when
+    /// the window itself is not reported.
+    pub context_ratio: Option<f64>,
+}
+
+/// Saved history replayed into a timeline, plus the transcript's last context usage.
+pub struct LoadedHistory {
+    pub reducer: Reducer,
+    pub items: Vec<Item>,
+    pub usage: HistoryUsage,
 }
 
 /// Look up the provider for `kind`.

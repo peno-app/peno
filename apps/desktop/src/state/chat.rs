@@ -641,6 +641,7 @@ impl Store {
             m.permission_mode = next_permission_mode;
             m.context_tokens = None;
             m.context_window = None;
+            m.context_ratio = None;
             // An idle process started for the model catalog may already have
             // reported a session id of the previous provider; drop it.
             m.session_id = None;

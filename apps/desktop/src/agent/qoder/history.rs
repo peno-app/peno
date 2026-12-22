@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::agent::claude::history as claude_history;
 use crate::agent::events::AgentEvent;
+use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// The `~/.qoder/projects/<encoded cwd>` directory.
@@ -60,10 +61,25 @@ pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
     reducer::replay(transcript_events(text))
 }
 
-pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+pub fn transcript_usage(text: &str) -> HistoryUsage {
+    claude_history::transcript_usage(text)
+}
+
+pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     let path = transcript_path(cwd, session_id)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(replay_transcript(&text))
+    Some(transcript_usage(&text))
+}
+
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+    let path = transcript_path(cwd, session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let (reducer, items) = replay_transcript(&text);
+    Some(LoadedHistory {
+        reducer,
+        items,
+        usage: transcript_usage(&text),
+    })
 }
 
 #[cfg(test)]

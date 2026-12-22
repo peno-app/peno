@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
+use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent, Usage};
+use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Pi's session directory name for a workspace: leading separator removed,
@@ -265,13 +266,71 @@ pub fn parse_transcript(text: &str) -> Vec<Item> {
     replay_transcript(text).1
 }
 
-/// Load a session's history; `None` when there is no transcript for it.
-pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+/// Context usage from the latest assistant message that reported usage.
+pub fn transcript_usage(text: &str) -> HistoryUsage {
+    let mut usage = HistoryUsage::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(message) = value.get("message") else {
+            continue;
+        };
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        if let Some(raw) = message.get("usage") {
+            let n = |key: &str| raw.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let parsed = Usage {
+                input_tokens: n("input"),
+                output_tokens: n("output"),
+                cache_read_input_tokens: n("cacheRead"),
+                cache_creation_input_tokens: n("cacheWrite"),
+            };
+            if let Some(tokens) = parsed.context_tokens() {
+                usage.context_tokens = Some(tokens);
+            }
+        }
+        if let Some(window) = message
+            .get("contextWindow")
+            .or_else(|| message.get("context_window"))
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0)
+        {
+            usage.context_window = Some(window);
+        }
+    }
+    usage
+}
+
+/// Context usage from a Pi session transcript, without replaying it.
+pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     let (_, _, path) = session_files(cwd)
         .into_iter()
         .find(|(_, id, _)| id == session_id)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(replay_transcript(&text))
+    Some(transcript_usage(&text))
+}
+
+/// Load a session's history; `None` when there is no transcript for it.
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+    let (_, _, path) = session_files(cwd)
+        .into_iter()
+        .find(|(_, id, _)| id == session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let (reducer, items) = replay_transcript(&text);
+    Some(LoadedHistory {
+        reducer,
+        items,
+        usage: transcript_usage(&text),
+    })
 }
 
 #[cfg(test)]
@@ -309,5 +368,23 @@ mod tests {
                     && tool.result.as_deref() == Some("File created: note.txt")
         ));
         assert!(matches!(&items[4], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+    }
+
+    #[test]
+    fn transcript_usage_reads_assistant_usage() {
+        let text = [
+            r#"{"type":"message","message":{"role":"user","content":"hi"}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[],"usage":{"input":43,"output":4,"cacheRead":7616,"cacheWrite":0}}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[],"usage":{}}}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&text),
+            HistoryUsage {
+                context_tokens: Some(7663),
+                context_window: None,
+                context_ratio: None,
+            }
+        );
     }
 }

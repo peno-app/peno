@@ -160,6 +160,7 @@ fn restored_history_loads_in_background() {
         ),
         r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"old question"}]}}"#.to_owned(),
         r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"old answer"}]}}"#.to_owned(),
+        r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":12000,"cached_input_tokens":4096,"output_tokens":0,"total_tokens":12000},"model_context_window":200000}}}"#.to_owned(),
     ]
     .join("\n");
     std::fs::write(
@@ -199,11 +200,45 @@ fn restored_history_loads_in_background() {
     let mut app = Headless::start(config).expect("start headless app");
     app.wait_for("Old question").unwrap();
     app.wait_for("old answer").unwrap();
+    // 12,000 / 200,000 context window -> 6% in the status strip.
+    app.wait_for("6%").unwrap();
     assert!(
         app.screen().texts().iter().any(|t| *t == "old question"),
         "restored user message: {:?}",
         app.screen().texts()
     );
+    let saved = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(
+        saved.contains("\"context_tokens\": 12000")
+            && saved.contains("\"context_window\": 200000"),
+        "context usage saved: {saved}"
+    );
+    drop(app);
+
+    // The persisted context usage restores even when the transcript has no
+    // token_count event (older rollouts).
+    let rollout_path = rollout_dir.join(format!(
+        "rollout-2026-01-01T00-00-00-{session_id}.jsonl"
+    ));
+    let plain = [
+        format!(
+            r#"{{"type":"session_meta","payload":{{"id":"{session_id}","cwd":{}}}}}"#,
+            serde_json::to_string(&cwd).unwrap()
+        ),
+        r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"old question"}]}}"#.to_owned(),
+        r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"old answer"}]}}"#.to_owned(),
+    ]
+    .join("\n");
+    std::fs::write(&rollout_path, plain).unwrap();
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("restart headless app");
+    app.wait_for("Old question").unwrap();
+    app.wait_for("6%").unwrap();
     unsafe {
         std::env::remove_var("CODEX_HOME");
     }

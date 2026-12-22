@@ -378,7 +378,7 @@ fn parse_block(block: &Value) -> ContentBlock {
 /// Context window reported on a result frame. Claude Code puts it on each
 /// entry of `modelUsage` (`{ "<model>": { "contextWindow": 200000, ... } }`);
 /// also accept a top-level field for forward/backward compatibility.
-fn parse_context_window(value: &Value) -> Option<u64> {
+pub(super) fn parse_context_window(value: &Value) -> Option<u64> {
     let field = |obj: &Value| {
         obj.get("contextWindow")
             .or_else(|| obj.get("context_window"))
@@ -394,7 +394,7 @@ fn parse_context_window(value: &Value) -> Option<u64> {
         .and_then(|usage| usage.values().filter_map(field).max())
 }
 
-fn parse_usage(usage: Option<&Value>) -> Usage {
+pub(super) fn parse_usage(usage: Option<&Value>) -> Usage {
     let n = |key: &str| {
         usage
             .and_then(|u| u.get(key))

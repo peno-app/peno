@@ -11,10 +11,9 @@ use super::events::{
     AttachmentKind, InputAttachment, ModelInfo, PermissionMode, PermissionOption,
 };
 use super::provider::{
-    base64_encode, prompt_with_attachment_paths, Provider, ProviderKind, SessionAdapter,
-    TitleInvocation,
+    base64_encode, prompt_with_attachment_paths, LoadedHistory, Provider, ProviderKind,
+    SessionAdapter, TitleInvocation,
 };
-use super::reducer::{Item, Reducer};
 
 pub static INSTANCE: QoderProvider = QoderProvider;
 
@@ -244,8 +243,12 @@ impl Provider for QoderProvider {
         history::list_sessions(cwd)
     }
 
-    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
         history::load_session_history(cwd, session_id)
+    }
+
+    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+        history::load_session_usage(cwd, session_id)
     }
 }
 

@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use super::events::{ModelInfo, PermissionMode};
-use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
-use super::reducer::{Item, Reducer};
+use super::provider::{
+    LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+};
 use adapter::CodexAdapter;
 
 /// The single Codex provider instance.
@@ -303,8 +304,12 @@ impl Provider for CodexProvider {
         history::list_sessions_limited(cwd, limit)
     }
 
-    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
         history::load_session_history(cwd, session_id)
+    }
+
+    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+        history::load_session_usage(cwd, session_id)
     }
 }
 

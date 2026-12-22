@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
+use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// CodeBuddy's workspace directory name: canonicalize the cwd, strip the
@@ -256,10 +257,80 @@ pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
     reducer::replay(transcript_events(text))
 }
 
-pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+/// Context usage reported by CodeBuddy: the latest `context-usage` row
+/// (`contextTokens`), falling back to an assistant message's OpenAI-style
+/// token usage (`input_tokens` already includes cached input, so only add
+/// `output_tokens`).
+pub fn transcript_usage(text: &str) -> HistoryUsage {
+    let mut usage = HistoryUsage::default();
+    let mut reported_tokens = None;
+    let mut message_tokens = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(window) = value
+            .get("contextWindow")
+            .or_else(|| value.get("context_window"))
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0)
+        {
+            usage.context_window = Some(window);
+        }
+        match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "context-usage" => {
+                if let Some(tokens) = value
+                    .get("contextTokens")
+                    .and_then(Value::as_u64)
+                    .filter(|tokens| *tokens > 0)
+                {
+                    reported_tokens = Some(tokens);
+                }
+            }
+            "message" | "function_call" => {
+                let nested = value.get("message").and_then(|message| message.get("usage"));
+                let raw = nested.or_else(|| value.get("usage"));
+                if let Some(tokens) = raw.and_then(message_context_tokens) {
+                    message_tokens = Some(tokens);
+                }
+            }
+            _ => {}
+        }
+    }
+    usage.context_tokens = reported_tokens.or(message_tokens);
+    usage
+}
+
+fn message_context_tokens(usage: &Value) -> Option<u64> {
+    let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let total = n("total_tokens");
+    let tokens = if total > 0 {
+        total
+    } else {
+        n("input_tokens").saturating_add(n("output_tokens"))
+    };
+    (tokens > 0).then_some(tokens)
+}
+
+pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     let path = transcript_path(cwd, session_id)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(replay_transcript(&text))
+    Some(transcript_usage(&text))
+}
+
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+    let path = transcript_path(cwd, session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let (reducer, items) = replay_transcript(&text);
+    Some(LoadedHistory {
+        reducer,
+        items,
+        usage: transcript_usage(&text),
+    })
 }
 
 #[cfg(test)]
@@ -352,5 +423,31 @@ mod tests {
         assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("ok")));
         assert!(matches!(&items[3], Item::Assistant { text, .. } if text == "Done."));
         assert!(matches!(&items[4], Item::Tool { tool, .. } if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.is_error));
+    }
+
+    #[test]
+    fn transcript_usage_prefers_context_usage_and_falls_back_to_message_usage() {
+        let usage_line = r#"{"type":"message","role":"assistant","content":[],"message":{"usage":{"input_tokens":1000,"output_tokens":50,"total_tokens":1050,"cache_read_input_tokens":800}}}"#;
+        let reported = [
+            usage_line,
+            r#"{"type":"context-usage","contextTokens":1200}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&reported),
+            HistoryUsage {
+                context_tokens: Some(1200),
+                context_window: None,
+                context_ratio: None,
+            }
+        );
+        assert_eq!(
+            transcript_usage(usage_line),
+            HistoryUsage {
+                context_tokens: Some(1050),
+                context_window: None,
+                context_ratio: None,
+            }
+        );
     }
 }

@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
-use super::provider::{Provider, ProviderKind, SessionAdapter, TitleInvocation};
-use super::reducer::{Item, Reducer};
+use super::provider::{
+    LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+};
 use adapter::PiAdapter;
 
 /// The single Pi provider instance.
@@ -256,8 +257,12 @@ impl Provider for PiProvider {
         history::list_sessions(cwd)
     }
 
-    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
         history::load_session_history(cwd, session_id)
+    }
+
+    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+        history::load_session_usage(cwd, session_id)
     }
 }
 

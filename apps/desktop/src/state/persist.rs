@@ -95,6 +95,12 @@ pub enum PersistedSession {
         /// Selected permission mode (`"ask"` or `"full-access"`), restored after restart.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission_mode: Option<String>,
+        /// Context tokens used by the latest turn, restored after restart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_tokens: Option<u64>,
+        /// Context window of the session's model, restored after restart.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_window: Option<u64>,
         /// Pinned to the top of session lists.
         #[serde(default, skip_serializing_if = "is_false")]
         pinned: bool,
@@ -116,6 +122,8 @@ impl PersistedSession {
             model: None,
             effort: None,
             permission_mode: None,
+            context_tokens: None,
+            context_window: None,
             pinned: false,
             archived: false,
         }
@@ -286,6 +294,40 @@ impl PersistedSession {
         }
     }
 
+    /// Set the saved context token count and window.
+    pub fn with_context_usage(
+        mut self,
+        context_tokens: Option<u64>,
+        context_window: Option<u64>,
+    ) -> Self {
+        if let PersistedSession::Detailed {
+            context_tokens: tokens,
+            context_window: window,
+            ..
+        } = &mut self
+        {
+            *tokens = context_tokens;
+            *window = context_window;
+        }
+        self
+    }
+
+    /// Context tokens used by the latest saved turn, if recorded.
+    pub fn context_tokens(&self) -> Option<u64> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { context_tokens, .. } => *context_tokens,
+        }
+    }
+
+    /// Context window of the saved session's model, if recorded.
+    pub fn context_window(&self) -> Option<u64> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { context_window, .. } => *context_window,
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             PersistedSession::Legacy(id) => id,
@@ -371,6 +413,10 @@ impl Store {
                                             .with_permission_mode(Some(
                                                 meta.permission_mode.as_str().to_owned(),
                                             ))
+                                            .with_context_usage(
+                                                meta.context_tokens,
+                                                meta.context_window,
+                                            )
                                             .with_pinned(meta.pinned)
                                             .with_archived(meta.archived)
                                         })
@@ -466,7 +512,8 @@ mod tests {
                             default_effort: None,
                         }))
                         .with_effort(Some("high".into()))
-                        .with_permission_mode(Some("full-access".into())),
+                        .with_permission_mode(Some("full-access".into()))
+                        .with_context_usage(Some(12_500), Some(200_000)),
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),
@@ -513,6 +560,8 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].model(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].permission_mode(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].context_tokens(), None);
+        assert_eq!(legacy.workspaces[0].sessions[0].context_window(), None);
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
         assert_eq!(legacy.sidebar_width, None);

@@ -49,6 +49,8 @@ impl Store {
             default_model,
             None,
             None,
+            None,
+            None,
             false,
             false,
         );
@@ -70,6 +72,8 @@ impl Store {
         saved_model: Option<ModelInfo>,
         saved_effort: Option<String>,
         saved_permission_mode: Option<String>,
+        saved_context_tokens: Option<u64>,
+        saved_context_window: Option<u64>,
         pinned: bool,
         archived: bool,
     ) -> SessionEntry {
@@ -108,9 +112,13 @@ impl Store {
         let pending_model = saved_model.clone().filter(|model| {
             kind != ProviderKind::Pi || model.provider.is_some()
         });
-        let context_window = saved_model
-            .as_ref()
-            .and_then(|model| model.context_window);
+        let context_window = saved_context_window
+            .filter(|window| *window > 0)
+            .or_else(|| {
+                saved_model
+                    .as_ref()
+                    .and_then(|model| model.context_window)
+            });
         let supported_modes = provider::provider(kind).permission_modes();
         let permission_mode = saved_permission_mode
             .as_deref()
@@ -137,8 +145,9 @@ impl Store {
                 model: saved_model,
                 permission_mode,
                 cost_usd: None,
-                context_tokens: None,
+                context_tokens: saved_context_tokens,
                 context_window,
+                context_ratio: None,
                 updated_at: if updated_at == 0 {
                     now_unix_millis()
                 } else {
@@ -280,7 +289,7 @@ impl Store {
         &self,
         id: SessionId,
         stored_id: String,
-        loaded: Option<(Reducer, Vec<Item>)>,
+        loaded: Option<LoadedHistory>,
     ) {
         let exists = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&id) else {
@@ -293,7 +302,12 @@ impl Store {
         if !exists {
             return;
         }
-        let Some((replayed, items)) = loaded else {
+        let Some(LoadedHistory {
+            reducer: replayed,
+            items,
+            usage,
+        }) = loaded
+        else {
             return;
         };
         let Some(model) = self.session_model(id) else {
@@ -372,6 +386,98 @@ impl Store {
                     });
                 }
             }
+        }
+        let resolved_window = self.resolve_context_window(model, usage.context_window);
+        let mut context_changed = false;
+        model.meta.update(|m| {
+            let tokens = if has_items {
+                m.context_tokens.or(usage.context_tokens)
+            } else {
+                usage.context_tokens.or(m.context_tokens)
+            };
+            let window = if has_items {
+                m.context_window.or(resolved_window)
+            } else {
+                resolved_window.or(m.context_window)
+            };
+            let ratio = if has_items {
+                m.context_ratio.or(usage.context_ratio)
+            } else {
+                usage.context_ratio.or(m.context_ratio)
+            };
+            if m.context_tokens != tokens {
+                m.context_tokens = tokens;
+                context_changed = true;
+            }
+            if m.context_window != window {
+                m.context_window = window;
+                context_changed = true;
+            }
+            if m.context_ratio != ratio {
+                m.context_ratio = ratio;
+                context_changed = true;
+            }
+        });
+        if context_changed {
+            self.save_state();
+        }
+    }
+
+    /// Re-read context usage from the provider transcript after a turn that
+    /// reported no token usage (Qoder free models, Codex rollouts).
+    pub(super) fn refresh_history_usage(&self, id: SessionId) {
+        let Some((cwd, stored_id, prov)) = self.inner.with(|i| {
+            let rt = i.runtime.get(&id)?;
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id)?;
+            Some((rt.cwd.clone(), stored_id, rt.provider))
+        }) else {
+            return;
+        };
+        let store = *self;
+        spawn(async move {
+            let handle = background(async move { prov.session_usage(&cwd, &stored_id) });
+            if let Ok(Some(usage)) = handle.await {
+                store.apply_history_usage(id, usage);
+            }
+        });
+    }
+
+    fn apply_history_usage(&self, id: SessionId, usage: crate::agent::provider::HistoryUsage) {
+        let Some(model) = self.session_model(id) else {
+            return;
+        };
+        if model.meta.get_untracked().status != SessionStatus::Idle {
+            return;
+        }
+        let resolved_window = self.resolve_context_window(model, usage.context_window);
+        let mut changed = false;
+        model.meta.update(|m| {
+            let tokens = usage.context_tokens.or(m.context_tokens);
+            let window = resolved_window.or(m.context_window);
+            let ratio = if usage.context_tokens.is_some() {
+                None
+            } else {
+                usage.context_ratio.or(m.context_ratio)
+            };
+            if m.context_tokens != tokens {
+                m.context_tokens = tokens;
+                changed = true;
+            }
+            if m.context_window != window {
+                m.context_window = window;
+                changed = true;
+            }
+            if m.context_ratio != ratio {
+                m.context_ratio = ratio;
+                changed = true;
+            }
+        });
+        if changed {
+            self.save_state();
         }
     }
 

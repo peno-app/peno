@@ -77,6 +77,8 @@ impl Store {
                             model: None,
                             effort: None,
                             permission_mode: None,
+                            context_tokens: None,
+                            context_window: None,
                             pinned: false,
                             archived: false,
                         });
@@ -120,6 +122,8 @@ impl Store {
                     session.model,
                     session.effort,
                     session.permission_mode,
+                    session.context_tokens,
+                    session.context_window,
                     session.pinned,
                     session.archived,
                 )

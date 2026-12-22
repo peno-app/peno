@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agent::events::{image_attachment, tool_image_from_data_uri, tool_image_of, AgentEvent};
+use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Codex home: `$CODEX_HOME`, else `~/.codex`.
@@ -333,12 +334,86 @@ pub fn parse_transcript(text: &str) -> Vec<Item> {
     replay_transcript(text).1
 }
 
-/// Load a thread's history; `None` when there is no rollout for it.
-pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+/// Context usage from the rollout's latest `token_count` event.
+///
+/// Codex's `input_tokens` already includes cached input, so the context size
+/// is `total_tokens` (input + output); `model_context_window` is the window.
+pub fn transcript_usage(text: &str) -> HistoryUsage {
+    let mut usage = HistoryUsage::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) != Some("event_msg") {
+            if value.get("type").and_then(Value::as_str) == Some("turn_context") {
+                if let Some(window) = value
+                    .get("payload")
+                    .and_then(|payload| payload.get("model_context_window"))
+                    .and_then(Value::as_u64)
+                    .filter(|window| *window > 0)
+                {
+                    usage.context_window = Some(window);
+                }
+            }
+            continue;
+        }
+        let Some(payload) = value.get("payload") else {
+            continue;
+        };
+        if payload.get("type").and_then(Value::as_str) != Some("token_count") {
+            continue;
+        }
+        let Some(info) = payload.get("info") else {
+            continue;
+        };
+        if let Some(window) = info
+            .get("model_context_window")
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0)
+        {
+            usage.context_window = Some(window);
+        }
+        let Some(last) = info.get("last_token_usage") else {
+            continue;
+        };
+        let n = |key: &str| last.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let total = n("total_tokens");
+        let tokens = if total > 0 {
+            total
+        } else {
+            let input = n("input_tokens");
+            input.saturating_add(n("output_tokens"))
+        };
+        if tokens > 0 {
+            usage.context_tokens = Some(tokens);
+        }
+    }
+    usage
+}
+
+/// Context usage from a Codex rollout, without replaying it.
+pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     let _ = cwd;
     let path = find_rollout(session_id)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(replay_transcript(&text))
+    Some(transcript_usage(&text))
+}
+
+/// Load a thread's history; `None` when there is no rollout for it.
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+    let _ = cwd;
+    let path = find_rollout(session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let (reducer, items) = replay_transcript(&text);
+    Some(LoadedHistory {
+        reducer,
+        items,
+        usage: transcript_usage(&text),
+    })
 }
 
 #[cfg(test)]
@@ -366,5 +441,21 @@ mod tests {
                     && tool.result.as_deref() == Some("hi\n")
         ));
         assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+    }
+
+    #[test]
+    fn transcript_usage_reads_token_count_without_double_counting_cache() {
+        let text = [
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":12000,"cached_input_tokens":4096,"output_tokens":62,"total_tokens":12062},"model_context_window":200000}}}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&text),
+            HistoryUsage {
+                context_tokens: Some(12062),
+                context_window: Some(200000),
+                context_ratio: None,
+            }
+        );
     }
 }

@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::adapter::ClaudeAdapter;
 use super::protocol::{self, Event};
 use crate::agent::events::{image_attachment, tool_image_of, AgentEvent, MessageAttachment};
+use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 
 /// Claude Code's cwd encoding: every non-alphanumeric char becomes `-` (`/a/b` -> `-a-b`).
@@ -147,11 +148,88 @@ fn user_content_of(value: &Value) -> Option<(String, Vec<MessageAttachment>)> {
     }
 }
 
-/// Load a session's history; `None` when the file is missing or unreadable.
-pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<(Reducer, Vec<Item>)> {
+/// Context usage from the transcript's latest assistant row (and any
+/// runtime-config / result window it recorded).
+pub fn transcript_usage(text: &str) -> HistoryUsage {
+    let mut usage = HistoryUsage::default();
+    let mut ratio = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value
+            .get("isSidechain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "assistant" => {
+                let raw = value.get("message").and_then(|message| message.get("usage"));
+                if let Some(tokens) = protocol::parse_usage(raw).context_tokens() {
+                    usage.context_tokens = Some(tokens);
+                }
+                if let Some(value) = raw
+                    .and_then(|usage| usage.get("context_usage_ratio"))
+                    .and_then(Value::as_f64)
+                    .filter(|ratio| *ratio > 0.0)
+                {
+                    ratio = Some(value);
+                }
+            }
+            "runtime-config" => {
+                if let Some(window) = value
+                    .get("contextWindow")
+                    .and_then(Value::as_u64)
+                    .filter(|window| *window > 0)
+                {
+                    usage.context_window = Some(window);
+                }
+            }
+            "result" | "cost-state" => {
+                if let Some(window) = protocol::parse_context_window(&value) {
+                    usage.context_window = Some(window);
+                }
+            }
+            _ => {}
+        }
+    }
+    usage.context_ratio = ratio;
+    // Qoder records a context ratio rather than token counts; derive tokens
+    // from the window its runtime-config reported when both are present.
+    if usage.context_tokens.is_none() {
+        if let (Some(ratio), Some(window)) = (ratio, usage.context_window) {
+            let tokens = (ratio * window as f64).round() as u64;
+            if tokens > 0 {
+                usage.context_tokens = Some(tokens);
+            }
+        }
+    }
+    usage
+}
+
+/// Context usage from a session's transcript, without replaying the timeline.
+pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     let path = transcript_path(cwd, session_id)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(replay_transcript(&text))
+    Some(transcript_usage(&text))
+}
+
+/// Load a session's history; `None` when the file is missing or unreadable.
+pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+    let path = transcript_path(cwd, session_id)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let (reducer, items) = replay_transcript(&text);
+    Some(LoadedHistory {
+        reducer,
+        items,
+        usage: transcript_usage(&text),
+    })
 }
 
 #[cfg(test)]
@@ -216,5 +294,55 @@ mod tests {
         assert!(matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me"));
         assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == crate::agent::reducer::ToolStatus::Done && tool.result.as_deref() == Some("ok")));
         assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+    }
+
+    #[test]
+    fn transcript_usage_reads_latest_assistant_usage_and_window() {
+        let text = [
+            r#"{"type":"runtime-config","model":"m","contextWindow":400000}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":5}}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","usage":{"input_tokens":999,"output_tokens":999}}}"#,
+            r#"{"type":"result","modelUsage":{"m":{"contextWindow":200000}}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":40,"output_tokens":10,"cache_read_input_tokens":50,"cache_creation_input_tokens":0}}}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&text),
+            HistoryUsage {
+                context_tokens: Some(100),
+                context_window: Some(200000),
+                ..HistoryUsage::default()
+            }
+        );
+    }
+
+    #[test]
+    fn transcript_usage_derives_tokens_from_qoder_ratio() {
+        let text = [
+            r#"{"type":"runtime-config","model":"m","contextWindow":400000}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"context_usage_ratio":0.25}}}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&text),
+            HistoryUsage {
+                context_tokens: Some(100000),
+                context_window: Some(400000),
+                context_ratio: Some(0.25),
+            }
+        );
+        let unknown_window = [
+            r#"{"type":"runtime-config","model":"efficient","contextWindow":null}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"context_usage_ratio":0.13812}}}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            transcript_usage(&unknown_window),
+            HistoryUsage {
+                context_tokens: None,
+                context_window: None,
+                context_ratio: Some(0.13812),
+            }
+        );
     }
 }

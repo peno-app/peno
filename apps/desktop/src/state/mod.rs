@@ -44,7 +44,7 @@ use crate::agent::events::{
     AgentEvent, EffortState, InputAttachment, MessageAttachment, ModelInfo, PermissionMode,
     PermissionOption, SlashCommand, TurnFinished,
 };
-use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, Provider, ProviderKind};
+use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, LoadedHistory, Provider, ProviderKind};
 use crate::agent::reducer::{Change, Item, ItemId, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
 use crate::agent::title::{seed_title, TITLE_MAX_CHARS};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
@@ -234,6 +234,9 @@ pub struct SessionMeta {
     pub context_tokens: Option<u64>,
     /// Context window of the current model, when known.
     pub context_window: Option<u64>,
+    /// Fraction of the context window used, when the provider reports only
+    /// a ratio (Qoder history without a known window).
+    pub context_ratio: Option<f64>,
     /// Last activity time (Unix milliseconds) for the sidebar's relative time.
     pub updated_at: u64,
     /// Pinned to the top of session lists.
@@ -385,6 +388,8 @@ struct RestoredSession {
     model: Option<ModelInfo>,
     effort: Option<String>,
     permission_mode: Option<String>,
+    context_tokens: Option<u64>,
+    context_window: Option<u64>,
     pinned: bool,
     archived: bool,
 }
@@ -797,6 +802,8 @@ impl Store {
                         model: session.model().cloned(),
                         effort: session.effort().map(str::to_owned),
                         permission_mode: session.permission_mode().map(str::to_owned),
+                        context_tokens: session.context_tokens(),
+                        context_window: session.context_window(),
                         pinned: session.pinned(),
                         archived: session.archived(),
                     }
