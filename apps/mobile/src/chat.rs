@@ -238,7 +238,7 @@ pub(super) struct Chat {
     sessions: Signal<Vec<Session>>,
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
-    thinking_open: Signal<HashSet<u64>>,
+    expanded: Signal<HashSet<u64>>,
     reconnect: Signal<Option<ReconnectState>>,
     diag: Signal<Vec<DiagEntry>>,
     diag_open: Signal<bool>,
@@ -246,6 +246,7 @@ pub(super) struct Chat {
     interaction: Signal<Option<Interaction>>,
     capabilities: Signal<Capabilities>,
     has_more: Signal<bool>,
+    loading_older: Signal<bool>,
     truncated: Signal<bool>,
     pending: Signal<bool>,
     error: Signal<String>,
@@ -300,7 +301,7 @@ impl Chat {
             sessions: signal(vec![]),
             current: signal(None),
             messages: signal(vec![]),
-            thinking_open: signal(HashSet::new()),
+            expanded: signal(HashSet::new()),
             reconnect: signal(reconnect),
             diag: signal(diag),
             diag_open: signal(false),
@@ -308,6 +309,7 @@ impl Chat {
             interaction: signal(None),
             capabilities: signal(Capabilities::default()),
             has_more: signal(false),
+            loading_older: signal(false),
             truncated: signal(false),
             pending: signal(false),
             error: signal(String::new()),
@@ -632,10 +634,11 @@ impl Chat {
         self.current.set(None);
         self.sessions.set(Vec::new());
         self.messages.set(Vec::new());
-        self.thinking_open.update(HashSet::clear);
+        self.expanded.update(HashSet::clear);
         self.interaction.set(None);
         self.capabilities.set(Capabilities::default());
         self.has_more.set(false);
+        self.loading_older.set(false);
         self.truncated.set(false);
         self.agents.set(Vec::new());
         self.queued.set(Vec::new());
@@ -910,6 +913,7 @@ impl Chat {
 
     fn apply(self, view: View) {
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
+        self.loading_older.set(false);
         match view {
             View::Sessions {
                 workspace,
@@ -951,7 +955,7 @@ impl Chat {
                 }
                 self.current.set(None);
                 self.messages.set(Vec::new());
-                self.thinking_open.update(HashSet::clear);
+                self.expanded.update(HashSet::clear);
                 self.has_more.set(false);
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
@@ -988,7 +992,7 @@ impl Chat {
                         text
                     }));
                     self.messages.set(messages);
-                    self.thinking_open.update(HashSet::clear);
+                    self.expanded.update(HashSet::clear);
                     self.has_more.set(has_more);
                     self.truncated.set(truncated);
                     self.sheet_open.set(false);
@@ -1037,7 +1041,7 @@ impl Chat {
                 if reason == Problem::Missing {
                     self.current.set(None);
                     self.messages.set(vec![]);
-                    self.thinking_open.update(HashSet::clear);
+                    self.expanded.update(HashSet::clear);
                     self.has_more.set(false);
                     self.interaction.set(None);
                     self.draft.set(String::new());
@@ -1222,6 +1226,9 @@ impl Chat {
             session: session.id,
             before,
         });
+        if self.pending.get_untracked() {
+            self.loading_older.set(true);
+        }
     }
 
     fn stop(self) {
@@ -2792,16 +2799,6 @@ impl Chat {
                     )
                 },
             ))
-            .child(when(
-                move || self.has_more.get() && !self.pending.get(),
-                move || {
-                    view().w_full().items_center().pt(px(2.)).child(link(
-                        "chat-history",
-                        || tr("Load earlier messages", "加载更早消息"),
-                        move || self.load_older(),
-                    ))
-                },
-            ))
             .child(
                 list(
                     move || self.messages.with(Vec::len),
@@ -2810,13 +2807,25 @@ impl Chat {
                         let row = computed(move || {
                             self.messages.with(|rows| rows.get(at.index()).cloned())
                         });
-                        message_row(row, self.thinking_open)
+                        message_row(row, self.expanded)
                     },
                 )
                 .key_at(move |index| {
                     self.messages
                         .with(|rows| rows.get(index).map(message_id).unwrap_or_default())
                 })
+                .header(when(
+                    move || self.loading_older.get() && self.pending.get(),
+                    move || {
+                        view().w_full().items_center().py(px(10.)).child(
+                            text(|| tr("Loading earlier messages…", "正在加载更早消息…"))
+                                .test_id("chat-history-loading")
+                                .text_size(px(12.))
+                                .text_color(MUTED),
+                        )
+                    },
+                ))
+                .on_load_more_at_start(move || self.load_older())
                 .estimated_item_size(px(84.))
                 .initial_scroll_at_end()
                 .follow_end(px(96.))
@@ -3075,7 +3084,7 @@ fn tool_status_color(status: ToolStatus) -> AdaptiveColor {
 
 fn message_row(
     row: Memo<Option<Message>>,
-    thinking_open: Signal<HashSet<u64>>,
+    expanded: Signal<HashSet<u64>>,
 ) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
@@ -3126,7 +3135,7 @@ fn message_row(
                 let open = computed(move || {
                     row.with(|item| match item {
                         Some(Message::Thinking { id, .. }) => {
-                            thinking_open.with(|ids| ids.contains(id))
+                            expanded.with(|ids| ids.contains(id))
                         }
                         _ => false,
                     })
@@ -3184,7 +3193,7 @@ fn message_row(
                                         }) else {
                                             return;
                                         };
-                                        thinking_open.update(|ids| {
+                                        expanded.update(|ids| {
                                             if !ids.remove(&id) {
                                                 ids.insert(id);
                                             }
@@ -3219,74 +3228,142 @@ fn message_row(
                     )
                     .into_element()
             }
-            Some(MessageKind::Tool) => view()
-                .w_full()
-                .rounded(px(14.))
-                .bg(MUTED.opacity(0.06))
-                .border_1()
-                .border_color(MUTED.opacity(0.12))
-                .px(px(12.))
-                .py(px(9.))
-                .gap(px(4.))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(10.))
-                        .child(
-                            text(move || match row.get() {
-                                Some(Message::Tool { name, summary, .. }) => {
-                                    if summary.is_empty() {
-                                        name
-                                    } else {
-                                        format!("{name} · {summary}")
-                                    }
-                                }
-                                _ => String::new(),
-                            })
-                            .flex_1()
-                            .truncate()
-                            .font_family("monospace")
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(12.))
-                            .text_color(INK),
-                        )
-                        .child(
-                            text(move || match row.get() {
-                                Some(Message::Tool { status, .. }) => tool_status_label(status),
-                                _ => "",
-                            })
-                            .text_size(px(12.))
-                            .text_color(move || match row.get() {
-                                Some(Message::Tool { status, .. }) => tool_status_color(status),
-                                _ => MUTED,
-                            }),
-                        ),
-                )
-                .child(when(
-                    move || match row.get() {
+            Some(MessageKind::Tool) => {
+                let open = computed(move || {
+                    row.with(|item| match item {
+                        Some(Message::Tool { id, .. }) => expanded.with(|ids| ids.contains(id)),
+                        _ => false,
+                    })
+                });
+                let has_output = computed(move || {
+                    row.with(|item| match item {
                         Some(Message::Tool {
                             output: Some(output),
                             ..
                         }) => !output.trim().is_empty(),
                         _ => false,
-                    },
-                    move || {
-                        view().pt(px(4.)).child(
-                            text(move || match row.get() {
-                                Some(Message::Tool { output, .. }) => output.unwrap_or_default(),
-                                _ => String::new(),
-                            })
-                            .selectable(true)
-                            .font_family("monospace")
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(MUTED),
-                        )
-                    },
-                ))
-                .into_element(),
+                    })
+                });
+                view()
+                    .w_full()
+                    .rounded(px(14.))
+                    .bg(MUTED.opacity(0.06))
+                    .border_1()
+                    .border_color(MUTED.opacity(0.12))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .child(
+                        collapsible()
+                            .open(move || open.get())
+                            .reveal(true)
+                            .content(
+                                view()
+                                    .w_full()
+                                    .pb(px(4.))
+                                    .pl(px(10.))
+                                    .border_l_1()
+                                    .border_color(MUTED.opacity(0.35))
+                                    .child(
+                                        text(move || match row.get() {
+                                            Some(Message::Tool { output, .. }) => {
+                                                output.unwrap_or_default()
+                                            }
+                                            _ => String::new(),
+                                        })
+                                        .selectable(true)
+                                        .font_family("monospace")
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .text_color(MUTED),
+                                    ),
+                            )
+                            .child(
+                                button()
+                                    .test_id("chat-tool")
+                                    .w_full()
+                                    .min_h(px(36.))
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.))
+                                    .expanded(move || Some(open.get()))
+                                    .active(|s| s.opacity(0.6))
+                                    .on_press(move || {
+                                        if !has_output.with_untracked(|has| *has) {
+                                            return;
+                                        }
+                                        let Some(id) = row.with_untracked(|item| match item {
+                                            Some(Message::Tool { id, .. }) => Some(*id),
+                                            _ => None,
+                                        }) else {
+                                            return;
+                                        };
+                                        expanded.update(|ids| {
+                                            if !ids.remove(&id) {
+                                                ids.insert(id);
+                                            }
+                                        });
+                                    })
+                                    .child(
+                                        text(move || match row.get() {
+                                            Some(Message::Tool { name, summary, .. }) => {
+                                                if summary.is_empty() {
+                                                    name
+                                                } else {
+                                                    format!("{name} · {summary}")
+                                                }
+                                            }
+                                            _ => String::new(),
+                                        })
+                                        .flex_1()
+                                        .truncate()
+                                        .font_family("monospace")
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_size(px(12.))
+                                        .text_color(INK),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                text(move || match row.get() {
+                                                    Some(Message::Tool { status, .. }) => {
+                                                        tool_status_label(status)
+                                                    }
+                                                    _ => "",
+                                                })
+                                                .text_size(px(12.))
+                                                .text_color(move || match row.get() {
+                                                    Some(Message::Tool { status, .. }) => {
+                                                        tool_status_color(status)
+                                                    }
+                                                    _ => MUTED,
+                                                }),
+                                            )
+                                            .child(when(
+                                                move || has_output.get(),
+                                                move || {
+                                                    dynamic(move || {
+                                                        icon(
+                                                            if open.get() {
+                                                                ICON_CHEVRON_DOWN
+                                                            } else {
+                                                                ICON_CHEVRON_RIGHT
+                                                            },
+                                                            14.0,
+                                                            MUTED,
+                                                        )
+                                                        .into_element()
+                                                    })
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .into_element()
+            }
             Some(MessageKind::Notice) => view()
                 .w_full()
                 .child(
@@ -3401,6 +3478,40 @@ mod tests {
         let open = signal(HashSet::new());
         let row = computed(move || messages.with(|rows| rows.first().cloned()));
         view().child(message_row(row, open))
+    }
+
+    #[component]
+    fn ToolFixture() -> impl IntoElement {
+        let messages = signal(vec![Message::Tool {
+            id: 11,
+            name: "bash".into(),
+            summary: "ls".into(),
+            status: ToolStatus::Done,
+            output: Some("hidden output".into()),
+        }]);
+        let expanded = signal(HashSet::new());
+        let row = computed(move || messages.with(|rows| rows.first().cloned()));
+        view().child(message_row(row, expanded))
+    }
+
+    #[test]
+    fn tool_row_is_collapsed_until_pressed() {
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+            ToolFixture,
+        >()))
+        .unwrap();
+        app.wait_for("bash · ls").unwrap();
+        assert!(
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|text| text.contains("hidden output"))
+        );
+        app.press("id:chat-tool").unwrap();
+        app.wait_for("hidden output").unwrap();
+        app.press("id:chat-tool").unwrap();
+        app.wait_for_gone("hidden output", Duration::from_secs(2))
+            .unwrap();
     }
 
     #[test]
