@@ -150,12 +150,12 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
     phone.wait_for("Received: desktop question").unwrap();
+    phone.on_dialog(|_| DialogAnswer::TypeAndPress {
+        text: "Renamed from phone".into(),
+        button: "Rename".into(),
+    });
     phone.press("id:chat-manage").unwrap();
-    phone.wait_for("id:chat-rename-input").unwrap();
-    phone.clear("id:chat-rename-input").unwrap();
-    phone
-        .type_text("id:chat-rename-input", "Renamed from phone")
-        .unwrap();
+    phone.wait_for("id:chat-rename").unwrap();
     phone.press("id:chat-rename").unwrap();
     phone.wait_for("Renamed from phone").unwrap();
     desktop.wait_for("Renamed from phone").unwrap();

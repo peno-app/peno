@@ -44,6 +44,14 @@ pub fn link_error(error: Failure) -> &'static str {
     }
 }
 
+pub fn delete_session_message(title: &str) -> String {
+    if chinese() {
+        format!("“{title}”将被永久删除，此操作无法撤销。")
+    } else {
+        format!("“{title}” will be permanently deleted. This cannot be undone.")
+    }
+}
+
 pub fn status_label(status: Status) -> &'static str {
     match status {
         Status::Idle => tr("Ready", "就绪"),

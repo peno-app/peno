@@ -1,9 +1,11 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
 use crate::i18n::{
-    link_error, request_error, status_label, thinking_label, tool_status_label,
+    delete_session_message, link_error, request_error, status_label, thinking_label,
+    tool_status_label,
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
+use nsh_base::{AlertDialogInput, alert_dialog};
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
@@ -167,8 +169,6 @@ pub(super) struct Chat {
     new_agent: Signal<Option<String>>,
     controls_open: Signal<bool>,
     actions_open: Signal<bool>,
-    draft_title: Signal<String>,
-    delete_armed: Signal<bool>,
     saved: Stored<Option<Credentials>>,
     push_token: Signal<String>,
     push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
@@ -218,8 +218,6 @@ impl Chat {
             new_agent: signal(None),
             controls_open: signal(false),
             actions_open: signal(false),
-            draft_title: signal(String::new()),
-            delete_armed: signal(false),
             saved: stored(saved),
             push_token: signal(load_push_token()),
             push_tx: stored(None),
@@ -477,8 +475,6 @@ impl Chat {
         self.controls.set(empty_controls());
         self.controls_open.set(false);
         self.actions_open.set(false);
-        self.delete_armed.set(false);
-        self.draft_title.set(String::new());
         self.agent.set(None);
         self.draft.set(String::new());
         self.drafts.with(|drafts| {
@@ -733,7 +729,6 @@ impl Chat {
                 self.controls.set(empty_controls());
                 self.controls_open.set(false);
                 self.actions_open.set(false);
-                self.delete_armed.set(false);
                 if let Some(session) = self.current.get_untracked() {
                     let text = self.draft.get_untracked();
                     if !text.is_empty() {
@@ -786,7 +781,6 @@ impl Chat {
                     self.truncated.set(truncated);
                     self.controls_open.set(false);
                     self.actions_open.set(false);
-                    self.delete_armed.set(false);
                     self.set_conversation_route(Some(session.id));
                 } else {
                     let old_first = self.messages.with_untracked(|rows| rows.first().map(message_id));
@@ -916,18 +910,12 @@ impl Chat {
 
     fn toggle_controls(self) {
         self.actions_open.set(false);
-        self.delete_armed.set(false);
         self.controls_open.update(|open| *open = !*open);
     }
 
     fn toggle_actions(self) {
         self.controls_open.set(false);
-        self.delete_armed.set(false);
         let opening = !self.actions_open.get_untracked();
-        if opening {
-            self.draft_title
-                .set(self.current.get_untracked().map(|s| s.title).unwrap_or_default());
-        }
         self.actions_open.set(opening);
     }
 
@@ -935,29 +923,63 @@ impl Chat {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
-        let title = self.draft_title.get_untracked().trim().to_owned();
-        if title.is_empty() {
-            return;
-        }
-        self.request(Command::Rename {
-            session: session.id,
-            title,
-        });
         self.actions_open.set(false);
+        let previous = session.title.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Rename session", "重命名会话"))
+                    .input(
+                        AlertDialogInput::new()
+                            .default_value(previous.clone())
+                            .placeholder(tr("Session title", "会话标题"))
+                            .select_text_on_focus(true)
+                            .required(true),
+                    )
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("rename", tr("Rename", "重命名"))
+                    .show();
+                let Ok(result) = answer.await else {
+                    return;
+                };
+                if result.action.as_deref() != Some("rename") {
+                    return;
+                }
+                let Some(title) = result.value else {
+                    return;
+                };
+                let title = title.trim().to_owned();
+                if title.is_empty() || title == previous {
+                    return;
+                }
+                self.request(Command::Rename {
+                    session: session.id,
+                    title,
+                });
+            });
+        });
     }
 
     fn delete_session(self) {
         let Some(session) = self.current.get_untracked() else {
             return;
         };
-        if !self.delete_armed.get_untracked() {
-            self.delete_armed.set(true);
-            return;
-        }
-        self.delete_armed.set(false);
         self.actions_open.set(false);
-        self.request(Command::Delete {
-            session: session.id,
+        let message = delete_session_message(&session.title);
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Delete session?", "删除会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .destructive("delete", tr("Delete", "删除"))
+                    .show();
+                if answer.await.is_ok_and(|result| result.action.as_deref() == Some("delete")) {
+                    self.request(Command::Delete {
+                        session: session.id,
+                    });
+                }
+            });
         });
     }
 
@@ -1793,28 +1815,11 @@ impl Chat {
                     .border_1()
                     .border_color(MUTED.opacity(0.16))
                     .p(px(12.))
-                    .gap(px(10.))
                     .child(
                         view()
                             .flex_row()
-                            .items_center()
+                            .flex_wrap()
                             .gap(px(8.))
-                            .child(
-                                input()
-                                    .test_id("chat-rename-input")
-                                    .label(move || tr("Session title", "会话标题"))
-                                    .value(move || self.draft_title.get())
-                                    .on_change(move |value: &str| self.draft_title.set(value.into()))
-                                    .h(px(40.))
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .px(px(10.))
-                                    .rounded(px(10.))
-                                    .text_color(INK)
-                                    .text_size(px(14.))
-                                    .border_1()
-                                    .border_color(MUTED.opacity(0.2)),
-                            )
                             .child(
                                 button()
                                     .test_id("chat-rename")
@@ -1824,22 +1829,16 @@ impl Chat {
                                     .items_center()
                                     .justify_center()
                                     .disabled(move || self.pending.get())
-                                    .bg(BLUE_BUTTON)
-                                    .active(|s| s.opacity(0.78))
+                                    .bg(MUTED.opacity(0.12))
+                                    .active(|s| s.opacity(0.75))
                                     .on_press(move || self.rename())
                                     .child(
                                         text(|| tr("Rename", "重命名"))
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(WHITE),
+                                            .text_color(INK),
                                     ),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(8.))
+                            )
                             .child(
                                 button()
                                     .test_id("chat-pin")
@@ -1893,28 +1892,14 @@ impl Chat {
                                     .items_center()
                                     .justify_center()
                                     .disabled(move || self.pending.get())
-                                    .bg(move || {
-                                        if self.delete_armed.get() {
-                                            RED.opacity(0.82)
-                                        } else {
-                                            MUTED.opacity(0.12)
-                                        }
-                                    })
+                                    .bg(MUTED.opacity(0.12))
                                     .active(|s| s.opacity(0.75))
                                     .on_press(move || self.delete_session())
                                     .child(
-                                        text(move || {
-                                            if self.delete_armed.get() {
-                                                tr("Confirm delete", "确认删除")
-                                            } else {
-                                                tr("Delete", "删除")
-                                            }
-                                        })
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || {
-                                            if self.delete_armed.get() { WHITE } else { RED }
-                                        }),
+                                        text(|| tr("Delete", "删除"))
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(RED),
                                     ),
                             ),
                     ),
