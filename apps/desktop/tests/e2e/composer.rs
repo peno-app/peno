@@ -36,6 +36,71 @@ fn composer_shows_git_branch_and_context_usage() {
 }
 
 #[test]
+fn composer_shows_workspace_name_left_of_branch() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("composer-workspace");
+    let folder = project
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/feat/composer\n").unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("feat/composer").unwrap();
+
+    app.wait_for("id:composer-workspace").unwrap();
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+    let workspace = bounds(&app, "id:composer-workspace");
+    let branch = bounds(&app, "id:composer-git-branch");
+    assert!(
+        workspace.origin.x.0 + workspace.size.width.0 <= branch.origin.x.0 + 1.0,
+        "workspace chip should sit left of the branch chip: {workspace:?} {branch:?}"
+    );
+    let workspace_name = |app: &Headless| {
+        app.screen()
+            .accessibility(Some("id:composer-workspace"))
+            .unwrap()
+            .expect("workspace chip in accessibility tree")
+            .name
+    };
+    assert!(
+        workspace_name(&app).contains(&folder),
+        "workspace chip should show the workspace folder name: {} / {folder}",
+        workspace_name(&app)
+    );
+
+    // Renaming the workspace updates the composer chip.
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Rename").unwrap();
+    app.press("Rename").unwrap();
+    app.wait_for("Save").unwrap();
+    app.clear("id:workspace-rename-input").unwrap();
+    app.type_text("id:workspace-rename-input", "Renamed Project")
+        .unwrap();
+    app.press("Save").unwrap();
+    app.wait_for("Renamed Project").unwrap();
+    assert!(
+        workspace_name(&app).contains("Renamed Project"),
+        "workspace chip should follow workspace renames: {}",
+        workspace_name(&app)
+    );
+}
+
+#[test]
 fn status_chips_show_rich_tooltips_on_hover() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) =

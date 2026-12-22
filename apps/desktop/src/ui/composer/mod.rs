@@ -1,6 +1,6 @@
 //! Bottom composer: permission approval bar, input card, agent/model
-//! selectors, send/stop controls and the workspace status strip (Git branch
-//! on the left, context usage on the right).
+//! selectors, send/stop controls and the workspace status strip (workspace
+//! name and Git branch on the left, context usage on the right).
 
 mod attachments;
 mod selectors;
@@ -32,11 +32,13 @@ use crate::state::composer::{
 };
 use crate::state::{
     GitCheckout, PermissionDecision, PendingPermission, SessionMeta, SessionModel, SessionStats,
-    SessionStatus, Store,
+    SessionStatus, Store, WorkspaceModel,
 };
+use crate::ui::sidebar::workspace_display_name;
 use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
+const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
 const GIT_BRANCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>"#;
 const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>"#;
 const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
@@ -62,7 +64,8 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
         store.sync_draft_title(session.id);
     });
     let permission = session.permission;
-    let git = store.active_workspace().map(|workspace| workspace.git);
+    let workspace = store.active_workspace();
+    let git = workspace.map(|workspace| workspace.git);
     view()
         .flex_none()
         .w_full()
@@ -75,7 +78,7 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
             move || permission.get().is_some(),
             move || permission_bar(store, session),
         ))
-        .child(input_card(store, session, git))
+        .child(input_card(store, session, workspace, git))
 }
 
 fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
@@ -337,6 +340,7 @@ fn handle_submit(
 fn input_card(
     store: Store,
     session: SessionModel,
+    workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
 ) -> impl IntoElement {
     let draft_sig = session.draft;
@@ -660,8 +664,8 @@ fn input_card(
                         ),
                 ),
         )
-        // Status strip: Git branch bottom-left, context usage bottom-right.
-        .child(status_strip(session, git))
+        // Status strip: workspace and Git branch bottom-left, context usage bottom-right.
+        .child(status_strip(session, workspace, git))
 }
 
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {

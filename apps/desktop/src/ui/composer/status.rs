@@ -10,6 +10,7 @@ const TOOLTIP_INNER_WIDTH: f32 = TOOLTIP_WIDTH - TOOLTIP_PAD_X * 2.0;
 
 pub(super) fn status_strip(
     session: SessionModel,
+    workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
 ) -> impl IntoElement {
     view()
@@ -23,7 +24,19 @@ pub(super) fn status_strip(
         .items_center()
         .justify_between()
         .gap(px(10.0))
-        .child(git_chip(git))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(when(
+                    move || workspace.is_some(),
+                    move || workspace_chip(workspace.expect("checked by when")),
+                ))
+                .child(git_chip(git)),
+        )
         .child(
             view()
                 .flex_row()
@@ -31,6 +44,44 @@ pub(super) fn status_strip(
                 .gap(px(10.0))
                 .child(speed_chip(session))
                 .child(context_chip(session)),
+        )
+}
+
+/// Bottom-left workspace chip showing which workspace the session belongs to.
+fn workspace_chip(workspace: WorkspaceModel) -> impl IntoElement {
+    view()
+        .test_id("composer-workspace")
+        .accessible(true)
+        .role(AccessibilityRole::Status)
+        .label(move || {
+            format!(
+                "{}: {}",
+                tr("Workspace", "工作区"),
+                workspace_display_name(&workspace)
+            )
+        })
+        .min_w(px(0.0))
+        .max_w(px(200.0))
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .child(
+            view()
+                .flex_none()
+                .text_color(move || theme().muted_foreground)
+                .child(
+                    svg(ImageSrc::svg_markup(FOLDER_ICON))
+                        .flex_none()
+                        .w(px(14.0))
+                        .h(px(14.0)),
+                ),
+        )
+        .child(
+            text(move || workspace_display_name(&workspace))
+                .min_w(px(0.0))
+                .text_size(px(11.0))
+                .text_color(move || theme().muted_foreground)
+                .truncate(),
         )
 }
 
