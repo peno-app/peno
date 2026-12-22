@@ -6,6 +6,92 @@
 
 use super::*;
 
+/// Outcome of an agent accepting an in-flight permission-mode switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwitchSucceeded {
+    Ignore,
+    Applied {
+        requested: PermissionMode,
+    },
+    Downgraded {
+        requested: PermissionMode,
+        reported: PermissionMode,
+    },
+}
+
+fn switch_succeeded(
+    pending: Option<&(String, PermissionMode)>,
+    report: Option<PermissionMode>,
+    request_id: &str,
+) -> SwitchSucceeded {
+    let Some((pending_id, requested)) = pending else {
+        return SwitchSucceeded::Ignore;
+    };
+    if pending_id != request_id {
+        return SwitchSucceeded::Ignore;
+    }
+    match report {
+        Some(reported) if reported != *requested => SwitchSucceeded::Downgraded {
+            requested: *requested,
+            reported,
+        },
+        _ => SwitchSucceeded::Applied {
+            requested: *requested,
+        },
+    }
+}
+
+/// Outcome of an agent rejecting an in-flight permission-mode switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwitchFailed {
+    /// No matching in-flight request; runtime state stays untouched.
+    Ignore,
+    /// Matching request cleared; the fallback equals the desired mode.
+    Cleared,
+    Busy,
+    Retry,
+    RolledBack { fallback: PermissionMode },
+}
+
+struct FailedSwitch<'a> {
+    pending: Option<(&'a str, PermissionMode)>,
+    report: Option<PermissionMode>,
+    reported: Option<PermissionMode>,
+    desired: PermissionMode,
+    busy: bool,
+    default_mode: PermissionMode,
+    default_supported: bool,
+    request_id: &'a str,
+}
+
+fn fail_switch(input: FailedSwitch<'_>) -> SwitchFailed {
+    let Some((pending_id, requested)) = input.pending else {
+        return SwitchFailed::Ignore;
+    };
+    if pending_id != input.request_id {
+        return SwitchFailed::Ignore;
+    }
+    let reported = input.report.or(input.reported);
+    if input.busy {
+        return SwitchFailed::Busy;
+    }
+    if input.desired != requested {
+        return SwitchFailed::Retry;
+    }
+    let fallback = reported.unwrap_or_else(|| {
+        if input.default_supported {
+            input.default_mode
+        } else {
+            PermissionMode::Ask
+        }
+    });
+    if fallback == input.desired {
+        SwitchFailed::Cleared
+    } else {
+        SwitchFailed::RolledBack { fallback }
+    }
+}
+
 /// Reset permission-mode protocol state when a process ends or switches provider.
 pub(super) fn reset_permission_runtime(rt: &mut SessionRuntime) {
     rt.permission_config_id = None;
@@ -427,47 +513,31 @@ impl Store {
         model: SessionModel,
         request_id: String,
     ) -> bool {
-        enum Outcome {
-            Ignore,
-            Applied,
-            Downgraded {
-                requested: PermissionMode,
-                reported: PermissionMode,
-            },
-        }
-        let outcome = self
-            .inner
-            .with(|i| {
-                let Some(rt) = i.runtime.get_mut(&session_id) else {
-                    return Outcome::Ignore;
-                };
-                let Some((pending_id, requested)) = rt.pending_permission_request.clone()
-                else {
-                    return Outcome::Ignore;
-                };
-                if pending_id != request_id {
-                    return Outcome::Ignore;
-                }
+        let outcome = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return SwitchSucceeded::Ignore;
+            };
+            let outcome = switch_succeeded(
+                rt.pending_permission_request.as_ref(),
+                rt.pending_permission_report,
+                &request_id,
+            );
+            if !matches!(outcome, SwitchSucceeded::Ignore) {
                 rt.pending_permission_request = None;
-                let report = rt.pending_permission_report.take();
-                if let Some(reported) = report {
-                    if reported != requested {
-                        return Outcome::Downgraded {
-                            requested,
-                            reported,
-                        };
-                    }
+                rt.pending_permission_report = None;
+                if let SwitchSucceeded::Applied { requested } = outcome {
+                    rt.reported_permission_mode = Some(requested);
                 }
-                rt.reported_permission_mode = Some(requested);
-                Outcome::Applied
-            });
+            }
+            outcome
+        });
         match outcome {
-            Outcome::Ignore => false,
-            Outcome::Applied => {
+            SwitchSucceeded::Ignore => false,
+            SwitchSucceeded::Applied { .. } => {
                 self.continue_after_permission_sync(session_id, model);
                 false
             }
-            Outcome::Downgraded { requested, reported } => {
+            SwitchSucceeded::Downgraded { requested, reported } => {
                 let desired = model.meta.get_untracked().permission_mode;
                 let mut persisted = false;
                 if desired == requested {
@@ -501,63 +571,49 @@ impl Store {
         message: String,
         busy: bool,
     ) -> bool {
-        enum Outcome {
-            Ignore,
-            Busy,
-            Retry,
-            RolledBack,
-        }
-        let outcome = self
-            .inner
-            .with(|i| {
-                let Some(rt) = i.runtime.get_mut(&session_id) else {
-                    return Outcome::Ignore;
-                };
-                let matches = rt
+        let outcome = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return SwitchFailed::Ignore;
+            };
+            let report = rt.pending_permission_report;
+            let default = rt.provider.default_permission_mode();
+            let default_supported = rt
+                .model
+                .permission_modes
+                .with_untracked(|modes| modes.contains(&default));
+            let outcome = fail_switch(FailedSwitch {
+                pending: rt
                     .pending_permission_request
                     .as_ref()
-                    .is_some_and(|(id, _)| id == &request_id);
-                if !matches {
-                    return Outcome::Ignore;
-                }
-                let (_, requested) = rt.pending_permission_request.take().unwrap();
-                if let Some(reported) = rt.pending_permission_report.take() {
+                    .map(|(id, mode)| (id.as_str(), *mode)),
+                report,
+                reported: rt.reported_permission_mode,
+                desired: rt.model.meta.get_untracked().permission_mode,
+                busy,
+                default_mode: default,
+                default_supported,
+                request_id: &request_id,
+            });
+            if !matches!(outcome, SwitchFailed::Ignore) {
+                rt.pending_permission_request = None;
+                rt.pending_permission_report = None;
+                rt.permission_retry_on_idle = matches!(outcome, SwitchFailed::Busy);
+                if let Some(reported) = report {
                     rt.reported_permission_mode = Some(reported);
                 }
-                let desired = rt.model.meta.get_untracked().permission_mode;
-                if busy {
-                    rt.permission_retry_on_idle = true;
-                    return Outcome::Busy;
-                }
-                rt.permission_retry_on_idle = false;
-                if desired != requested {
-                    return Outcome::Retry;
-                }
-                let fallback = rt.reported_permission_mode.unwrap_or_else(|| {
-                    let default = rt.provider.default_permission_mode();
-                    if rt
-                        .model
-                        .permission_modes
-                        .with_untracked(|modes| modes.contains(&default))
-                    {
-                        default
-                    } else {
-                        PermissionMode::Ask
-                    }
-                });
-                if fallback != desired {
+                if let SwitchFailed::RolledBack { fallback } = outcome {
                     rt.model.meta.update(|m| m.permission_mode = fallback);
-                    return Outcome::RolledBack;
                 }
-                Outcome::Ignore
-            });
+            }
+            outcome
+        });
         let mut persisted = false;
         match outcome {
-            Outcome::Ignore | Outcome::Busy => {}
-            Outcome::Retry => {
+            SwitchFailed::Ignore | SwitchFailed::Cleared | SwitchFailed::Busy => {}
+            SwitchFailed::Retry => {
                 self.continue_after_permission_sync(session_id, model);
             }
-            Outcome::RolledBack => {
+            SwitchFailed::RolledBack { .. } => {
                 persisted = true;
                 self.push_notice(session_id, model, message, NoticeTone::Warning);
                 self.continue_after_permission_sync(session_id, model);
@@ -620,5 +676,152 @@ impl Store {
         }
         fallback
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn succeeded_switch_only_reacts_to_matching_request() {
+        use PermissionMode::{Ask, FullAccess};
+        let pending = ("req".to_owned(), FullAccess);
+        assert_eq!(switch_succeeded(None, None, "req"), SwitchSucceeded::Ignore);
+        assert_eq!(
+            switch_succeeded(Some(&pending), None, "other"),
+            SwitchSucceeded::Ignore
+        );
+        assert_eq!(
+            switch_succeeded(Some(&pending), None, "req"),
+            SwitchSucceeded::Applied {
+                requested: FullAccess
+            }
+        );
+        assert_eq!(
+            switch_succeeded(Some(&pending), Some(FullAccess), "req"),
+            SwitchSucceeded::Applied {
+                requested: FullAccess
+            }
+        );
+        assert_eq!(
+            switch_succeeded(Some(&pending), Some(Ask), "req"),
+            SwitchSucceeded::Downgraded {
+                requested: FullAccess,
+                reported: Ask
+            }
+        );
+    }
+
+    fn failed_switch(
+        pending: Option<(&'static str, PermissionMode)>,
+        report: Option<PermissionMode>,
+        reported: Option<PermissionMode>,
+        desired: PermissionMode,
+        busy: bool,
+        default_supported: bool,
+    ) -> SwitchFailed {
+        fail_switch(FailedSwitch {
+            pending,
+            report,
+            reported,
+            desired,
+            busy,
+            default_mode: PermissionMode::AcceptEdits,
+            default_supported,
+            request_id: "req",
+        })
+    }
+
+    #[test]
+    fn failed_switch_ignores_unknown_request() {
+        use PermissionMode::FullAccess;
+        assert_eq!(
+            failed_switch(None, None, None, FullAccess, false, true),
+            SwitchFailed::Ignore
+        );
+        assert_eq!(
+            failed_switch(
+                Some(("other", FullAccess)),
+                None,
+                None,
+                FullAccess,
+                false,
+                true
+            ),
+            SwitchFailed::Ignore
+        );
+    }
+
+    #[test]
+    fn failed_switch_retries_busy_or_changed_desired() {
+        use PermissionMode::{Ask, FullAccess};
+        assert_eq!(
+            failed_switch(Some(("req", FullAccess)), None, None, Ask, true, true),
+            SwitchFailed::Busy
+        );
+        assert_eq!(
+            failed_switch(Some(("req", FullAccess)), None, None, Ask, false, true),
+            SwitchFailed::Retry
+        );
+        // Busy takes precedence even when the desired mode also changed.
+        assert_eq!(
+            failed_switch(Some(("req", FullAccess)), None, None, Ask, true, true),
+            SwitchFailed::Busy
+        );
+    }
+
+    #[test]
+    fn failed_switch_rolls_back_to_report_or_supported_default() {
+        use PermissionMode::{AcceptEdits, Ask, Auto, FullAccess};
+        assert_eq!(
+            failed_switch(
+                Some(("req", FullAccess)),
+                Some(Ask),
+                Some(Auto),
+                FullAccess,
+                false,
+                true
+            ),
+            SwitchFailed::RolledBack { fallback: Ask }
+        );
+        assert_eq!(
+            failed_switch(
+                Some(("req", FullAccess)),
+                None,
+                Some(Auto),
+                FullAccess,
+                false,
+                true
+            ),
+            SwitchFailed::RolledBack { fallback: Auto }
+        );
+        assert_eq!(
+            failed_switch(Some(("req", FullAccess)), None, None, FullAccess, false, true),
+            SwitchFailed::RolledBack {
+                fallback: AcceptEdits
+            }
+        );
+        assert_eq!(
+            failed_switch(
+                Some(("req", FullAccess)),
+                None,
+                None,
+                FullAccess,
+                false,
+                false
+            ),
+            SwitchFailed::RolledBack { fallback: Ask }
+        );
+        assert_eq!(
+            failed_switch(
+                Some(("req", AcceptEdits)),
+                None,
+                None,
+                AcceptEdits,
+                false,
+                true
+            ),
+            SwitchFailed::Cleared
+        );
+    }
 }

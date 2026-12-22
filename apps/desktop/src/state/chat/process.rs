@@ -150,11 +150,14 @@ impl Store {
                 .get_untracked()
                 .permission_mode;
             if rt.process.is_some() {
-                let effort_changed = rt.provider.effort_in_launch_args()
-                    && rt.spawned_effort != desired_effort;
-                let permission_mode_changed = rt.provider.permission_mode_at_start()
-                    && rt.spawned_permission_mode != Some(desired_permission_mode);
-                if effort_changed || permission_mode_changed {
+                if needs_respawn(
+                    rt.provider.effort_in_launch_args(),
+                    rt.spawned_effort.as_deref(),
+                    desired_effort.as_deref(),
+                    rt.provider.permission_mode_at_start(),
+                    rt.spawned_permission_mode,
+                    desired_permission_mode,
+                ) {
                     // The launch-arg/handshake provider (Claude, Codex) needs a
                     // fresh process to carry the new effort or permission mode;
                     // the next spawn resumes its session.
@@ -304,6 +307,22 @@ impl Store {
     }
 }
 
+/// Whether a live process must be replaced to pick up launch-time effort or
+/// permission-mode changes.
+fn needs_respawn(
+    effort_in_launch_args: bool,
+    spawned_effort: Option<&str>,
+    desired_effort: Option<&str>,
+    permission_mode_at_start: bool,
+    spawned_permission_mode: Option<PermissionMode>,
+    desired_permission_mode: PermissionMode,
+) -> bool {
+    let effort_changed = effort_in_launch_args && spawned_effort != desired_effort;
+    let permission_mode_changed =
+        permission_mode_at_start && spawned_permission_mode != Some(desired_permission_mode);
+    effort_changed || permission_mode_changed
+}
+
 /// Outcome of deciding whether a session needs a process spawn.
 enum ProcessAction {
     Ready,
@@ -316,4 +335,64 @@ enum ProcessAction {
         launch_permission_mode: PermissionMode,
     },
     Missing,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::events::PermissionMode::{Ask, FullAccess};
+
+    #[test]
+    fn respawns_only_when_launch_time_options_change() {
+        assert!(!needs_respawn(
+            false,
+            Some("high"),
+            None,
+            false,
+            None,
+            FullAccess
+        ));
+        assert!(!needs_respawn(
+            true,
+            Some("high"),
+            Some("high"),
+            false,
+            None,
+            Ask
+        ));
+        assert!(needs_respawn(
+            true,
+            Some("high"),
+            Some("low"),
+            false,
+            None,
+            Ask
+        ));
+        assert!(needs_respawn(
+            true,
+            Some("high"),
+            None,
+            false,
+            None,
+            Ask
+        ));
+        assert!(!needs_respawn(true, None, None, false, None, Ask));
+        assert!(!needs_respawn(
+            false,
+            None,
+            None,
+            true,
+            Some(FullAccess),
+            FullAccess
+        ));
+        assert!(needs_respawn(
+            false,
+            None,
+            None,
+            true,
+            Some(FullAccess),
+            Ask
+        ));
+        assert!(needs_respawn(false, None, None, true, None, Ask));
+    }
 }

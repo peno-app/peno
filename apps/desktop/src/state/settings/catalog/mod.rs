@@ -408,3 +408,92 @@ impl Store {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog(fetched_at: Option<u64>) -> AgentModelCatalog {
+        AgentModelCatalog {
+            loaded: true,
+            fetched_at,
+            input_stamp: Some("stamp".into()),
+            cli_version: Some("1.0".into()),
+            ..AgentModelCatalog::default()
+        }
+    }
+
+    #[test]
+    fn catalog_freshness_requires_loaded_listing_with_timestamp() {
+        assert!(!Store::catalog_is_fresh(
+            &AgentModelCatalog::default(),
+            "stamp",
+            Some("1.0"),
+            1_000
+        ));
+        let mut unloaded = catalog(Some(1_000));
+        unloaded.loaded = false;
+        assert!(!Store::catalog_is_fresh(
+            &unloaded,
+            "stamp",
+            Some("1.0"),
+            1_000
+        ));
+        assert!(!Store::catalog_is_fresh(
+            &catalog(None),
+            "stamp",
+            Some("1.0"),
+            1_000
+        ));
+    }
+
+    #[test]
+    fn catalog_freshness_expires_at_ttl_boundary() {
+        let fetched = 1_000;
+        let now = fetched + MODEL_CATALOG_TTL_MS - 1;
+        let listing = catalog(Some(fetched));
+        assert!(Store::catalog_is_fresh(&listing, "stamp", Some("1.0"), now));
+        assert!(!Store::catalog_is_fresh(
+            &listing,
+            "stamp",
+            Some("1.0"),
+            now + 1
+        ));
+    }
+
+    #[test]
+    fn catalog_freshness_tracks_launch_stamp_and_cli_version() {
+        let now = 2_000;
+        let listing = catalog(Some(1_500));
+        assert!(Store::catalog_is_fresh(&listing, "stamp", Some("1.0"), now));
+        assert!(!Store::catalog_is_fresh(
+            &listing,
+            "other",
+            Some("1.0"),
+            now
+        ));
+        let mut unstamped = listing.clone();
+        unstamped.input_stamp = None;
+        assert!(!Store::catalog_is_fresh(
+            &unstamped,
+            "stamp",
+            Some("1.0"),
+            now
+        ));
+        assert!(!Store::catalog_is_fresh(
+            &listing,
+            "stamp",
+            Some("2.0"),
+            now
+        ));
+        assert!(Store::catalog_is_fresh(&listing, "stamp", None, now));
+        let mut unversioned = listing;
+        unversioned.cli_version = None;
+        assert!(Store::catalog_is_fresh(
+            &unversioned,
+            "stamp",
+            Some("2.0"),
+            now
+        ));
+    }
+}
