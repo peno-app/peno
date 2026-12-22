@@ -1,0 +1,127 @@
+//! Mobile projection tests.
+
+use super::attachments::stage_files;
+use super::conversation::{build_message, Built, MESSAGE_OVERHEAD};
+use super::*;
+use crate::agent::reducer::{ToolItem, ToolStatus as DesktopToolStatus};
+use crate::state::ItemData;
+use relay_probe::app::{Message, ToolStatus};
+
+#[test]
+fn uploads_are_ordered_verified_and_consumed_once() {
+    use relay_probe::app::{AttachmentMeta, PhoneFrame};
+    let mut host = SharedWorkspace::new(1);
+    host.open = Some(7);
+    let meta = AttachmentMeta {
+        id: 1,
+        name: "note.txt".into(),
+        mime: "text/plain".into(),
+        size: 3,
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+    };
+    let start = PhoneFrame::AttachmentStart {
+        meta: meta.clone(),
+        total: 1,
+    };
+    let chunk = |data: &str| PhoneFrame::AttachmentChunk {
+        id: 1,
+        index: 0,
+        total: 1,
+        data: data.into(),
+    };
+    let batch = std::slice::from_ref(&meta);
+    assert!(host.receive_phone_frame(chunk("YWJj")).is_err());
+    host.receive_phone_frame(start.clone()).unwrap();
+    assert!(host.take_attachments(batch).is_err());
+    host.receive_phone_frame(start.clone()).unwrap();
+    host.receive_phone_frame(chunk("YWJk")).unwrap();
+    assert!(host.take_attachments(batch).is_err());
+    host.receive_phone_frame(start).unwrap();
+    host.receive_phone_frame(chunk("YWJj")).unwrap();
+    let (dir, files) = stage_files(host.take_attachments(batch).unwrap()).unwrap();
+    assert!(host.take_attachments(batch).is_err());
+    let path = files[0].path.as_ref().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"abc");
+    drop(dir);
+    assert!(!path.exists());
+}
+
+#[test]
+fn history_preview_respects_frame_budget() {
+    let mut file = crate::agent::events::image_attachment(0, &crate::agent::events::ToolImage::new("image/jpeg", "/9j/2Q=="));
+    file.thumbnail = Some("/9j/2Q==".into());
+    let item = ItemData::User { text: "Is this?".into(), attachments: vec![file] };
+    for (budget, count) in [(MESSAGE_OVERHEAD + 20, 0), (1024, 1)] {
+        let mut left = budget;
+        let Built::Message(Message::User { text, thumbnails, .. }) = build_message(1, &item, &mut left, &mut false) else { panic!() };
+        assert_eq!(text, "Is this?\n[Image]");
+        assert_eq!(thumbnails.len(), count);
+    }
+}
+
+#[test]
+fn builds_structured_tool_messages() {
+    let item = ItemData::Tool(ToolItem {
+        tool_use_id: "tool_1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({"command": "cargo test"}),
+        status: DesktopToolStatus::Done,
+        result: Some("ok".into()),
+        images: Vec::new(),
+        is_error: false,
+    });
+    let mut remaining = 2_000;
+    let mut truncated = false;
+    let Built::Message(message) = build_message(4, &item, &mut remaining, &mut truncated)
+    else {
+        panic!("tool message was skipped");
+    };
+    assert!(matches!(
+        message,
+        Message::Tool {
+            id: 5,
+            status: ToolStatus::Done,
+            ..
+        }
+    ));
+    let Message::Tool {
+        name,
+        summary,
+        output,
+        ..
+    } = message
+    else {
+        unreachable!();
+    };
+    assert_eq!(name, "Bash");
+    assert_eq!(summary, "cargo test");
+    assert_eq!(output.as_deref(), Some("ok"));
+    assert!(!truncated);
+}
+
+#[test]
+fn clips_long_text_to_remaining_frame_budget() {
+    let item = ItemData::Assistant {
+        text: "x".repeat(400),
+        streaming: false,
+    };
+    let mut remaining = 250;
+    let mut truncated = false;
+    let Built::Message(message) = build_message(0, &item, &mut remaining, &mut truncated)
+    else {
+        panic!("assistant message was skipped");
+    };
+    let Message::Assistant {
+        id,
+        text,
+        streaming,
+    } = message
+    else {
+        panic!("wrong message kind");
+    };
+    assert_eq!(id, 1);
+    assert!(!streaming);
+    assert_eq!(text.len(), 58);
+    assert!(truncated);
+    assert!(remaining < MESSAGE_OVERHEAD);
+}

@@ -1,0 +1,48 @@
+//! Engine-thread projection of one desktop workspace. The phone has its own selection;
+//! neither selecting a conversation nor sending a prompt goes through the local composer.
+
+use std::cell::RefCell;
+
+use relay_probe::app::{Capabilities, Problem, View};
+
+use super::{SessionId, WorkspaceId};
+
+mod attachments;
+mod command;
+mod conversation;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use attachments::IncomingAttachments;
+
+pub(crate) struct SharedWorkspace {
+    id: WorkspaceId,
+    open: Option<SessionId>,
+    incoming: RefCell<IncomingAttachments>,
+}
+
+const MISSING: View = View::Error {
+    reason: Problem::Missing,
+};
+
+const CAPABILITIES: Capabilities = Capabilities {
+    stop: true,
+    approvals: true,
+    allow_always: true,
+    queue: true,
+    controls: true,
+    manage: true,
+    attachments: true,
+};
+
+impl SharedWorkspace {
+    pub(crate) fn new(id: WorkspaceId) -> Self {
+        Self {
+            id,
+            open: None,
+            incoming: RefCell::default(),
+        }
+    }
+}

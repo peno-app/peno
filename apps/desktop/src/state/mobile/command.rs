@@ -1,0 +1,338 @@
+//! Phone command dispatch onto desktop store actions.
+
+use super::attachments::stage_files;
+use super::conversation::history;
+use super::{SharedWorkspace, MISSING};
+
+use relay_probe::app::{Command, Decision, Problem, Status, View, MAX_PROMPT_BYTES};
+
+use crate::state::{
+    PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus,
+    Store, WorkspaceModel, provider,
+};
+
+impl SharedWorkspace {
+    pub(crate) fn dispatch(&mut self, store: Store, command: Command) -> View {
+        let Some(workspace) = store.workspace_by_id(self.id) else {
+            return MISSING;
+        };
+        match command {
+            Command::List {} => {
+                self.open = None;
+                self.incoming.borrow_mut().clear();
+            }
+            Command::New { agent } => {
+                self.incoming.borrow_mut().clear();
+                let kind = match agent.as_deref() {
+                    None => new_agent(store),
+                    Some(id) => ProviderKind::from_name(id)
+                        .filter(|kind| eligible_agents(store).contains(kind)),
+                };
+                let Some(kind) = kind else {
+                    return View::Error {
+                        reason: Problem::NoAgent,
+                    };
+                };
+                let entry = store.new_session_in(workspace, kind);
+                if entry.model.meta.get_untracked().provider != kind {
+                    store.set_session_provider(entry.id, kind);
+                }
+                let session = entry.id;
+                self.open = Some(session);
+                store.ensure_models_loaded(session);
+            }
+            Command::Open { session } => {
+                self.incoming.borrow_mut().clear();
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                store.ensure_history_loaded(session);
+                store.ensure_models_loaded(model.id);
+                self.open = Some(session);
+            }
+            Command::SendAttachments {
+                session,
+                text,
+                attachments,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    self.incoming.borrow_mut().clear();
+                    return MISSING;
+                };
+                if text.len() > MAX_PROMPT_BYTES
+                    || (text.trim().is_empty() && attachments.is_empty())
+                {
+                    self.incoming.borrow_mut().clear();
+                    return View::Error {
+                        reason: Problem::InvalidPrompt,
+                    };
+                }
+                let (status, writable) = access(store, model);
+                if !writable {
+                    self.incoming.borrow_mut().clear();
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
+                let attached = match self.take_attachments(&attachments) {
+                    Ok(attached) => attached,
+                    Err(reason) => return View::Error { reason },
+                };
+                if status != Status::Idle {
+                    return View::Error {
+                        reason: Problem::Busy,
+                    };
+                }
+                let Ok((dir, files)) = stage_files(attached) else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                if !store.send_message_with_attachments(session, &text, files) {
+                    return View::Error {
+                        reason: Problem::Busy,
+                    };
+                }
+                store.inner.with(|inner| {
+                    if let Some(runtime) = inner.runtime.get_mut(&session) {
+                        runtime.mobile_uploads.push(dir);
+                    }
+                });
+            }
+            Command::Send { session, text } => {
+                self.incoming.borrow_mut().clear();
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                if text.len() > MAX_PROMPT_BYTES || text.trim().is_empty() {
+                    return View::Error {
+                        reason: Problem::InvalidPrompt,
+                    };
+                }
+                let (status, writable) = access(store, model);
+                if !writable {
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
+                if status == Status::Idle {
+                    if !store.send_message(session, &text) {
+                        return View::Error {
+                            reason: Problem::Busy,
+                        };
+                    }
+                } else if !store.queue_message(session, &text) {
+                    return View::Error {
+                        reason: Problem::Busy,
+                    };
+                }
+            }
+            Command::Stop { session } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                store.stop_session(model.id);
+            }
+            Command::Respond {
+                session,
+                request_id,
+                decision,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let pending = model
+                    .permission
+                    .with_untracked(|pending| pending.as_ref().map(|p| p.request_id.clone()));
+                if pending.as_deref() != Some(request_id.as_str()) {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                }
+                let decision = match decision {
+                    Decision::AllowOnce => PermissionDecision::AllowOnce,
+                    Decision::AllowAlways => PermissionDecision::AllowAlways,
+                    Decision::Deny => PermissionDecision::Deny,
+                };
+                store.respond_permission(model.id, decision);
+            }
+            Command::History { session, before } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                return history(model, before);
+            }
+            Command::Rename { session, title } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                let title = title.trim();
+                if title.is_empty() {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.rename_session(workspace, model.id, title.to_owned());
+            }
+            Command::Delete { session } => {
+                if member(workspace, session).is_none() {
+                    return MISSING;
+                }
+                store.delete_session_in(workspace, session);
+                if self.open == Some(session) {
+                    self.open = None;
+                }
+            }
+            Command::Pin { session, pinned } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                store.set_session_pinned(workspace, model.id, pinned);
+            }
+            Command::Archive { session, archived } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                store.set_session_archived(workspace, model.id, archived);
+                if archived && self.open == Some(session) {
+                    self.open = None;
+                }
+            }
+            Command::SetModel {
+                session,
+                id,
+                provider,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let chosen = model
+                    .models
+                    .with_untracked(|models| {
+                        models
+                            .iter()
+                            .find(|option| {
+                                option.id == id && option.provider.as_deref() == provider.as_deref()
+                            })
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        model.meta.with_untracked(|meta| {
+                            meta.model.clone().filter(|option| {
+                                option.id == id && option.provider.as_deref() == provider.as_deref()
+                            })
+                        })
+                    });
+                let Some(chosen) = chosen else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                store.set_session_model(model.id, chosen);
+            }
+            Command::SetEffort { session, effort } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let valid = model.effort.with_untracked(|state| match &effort {
+                    Some(id) => state.supports(id),
+                    None => state.allow_default,
+                });
+                if !valid {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.set_session_effort(model.id, effort);
+            }
+            Command::SetPermissionMode { session, mode } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let Some(mode) = PermissionMode::from_name(&mode) else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                let supported = model
+                    .permission_modes
+                    .with_untracked(|modes| modes.contains(&mode));
+                if !supported {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.set_session_permission_mode(model.id, mode);
+            }
+        }
+        self.snapshot(store)
+    }
+}
+
+pub(super) fn member(workspace: WorkspaceModel, id: SessionId) -> Option<SessionModel> {
+    workspace.sessions.with_untracked(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.model)
+    })
+}
+
+pub(super) fn supports_ask(kind: ProviderKind) -> bool {
+    provider::provider(kind)
+        .permission_modes()
+        .contains(&PermissionMode::Ask)
+}
+
+pub(super) fn eligible_agents(store: Store) -> Vec<ProviderKind> {
+    let mut available = store.selectable_agents();
+    available.retain(|&kind| {
+        supports_ask(kind)
+            && provider::provider(kind).default_permission_mode() == PermissionMode::Ask
+    });
+    available
+}
+
+pub(super) fn new_agent(store: Store) -> Option<ProviderKind> {
+    let available = eligible_agents(store);
+    store
+        .default_agent_signal()
+        .get_untracked()
+        .filter(|kind| available.contains(kind))
+        .or_else(|| available.first().copied())
+}
+
+// Writability describes policy, not whether the current turn is still running.
+pub(super) fn access(store: Store, model: SessionModel) -> (Status, bool) {
+    let (status, writable) = model.meta.with_untracked(|meta| {
+        let writable = meta.permission_mode == PermissionMode::Ask
+            && supports_ask(meta.provider)
+            && store.is_agent_available(meta.provider);
+        (meta.status, writable)
+    });
+    let status = if status == SessionStatus::WaitingPermission
+        || model.permission.with_untracked(Option::is_some)
+    {
+        Status::Approval
+    } else if status == SessionStatus::Running {
+        Status::Running
+    } else if store.inner.with(|inner| {
+        inner
+            .runtime
+            .get(&model.id)
+            .is_some_and(|rt| rt.history_loading)
+    }) {
+        Status::Loading
+    } else {
+        Status::Idle
+    };
+    (status, writable)
+}
