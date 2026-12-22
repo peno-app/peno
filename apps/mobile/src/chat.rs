@@ -6,8 +6,8 @@ use crate::i18n::{
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
-    AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog, menu,
-    menu_item, menu_separator, select, sheet,
+    AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
+    collapsible, menu, menu_item, menu_separator, select, sheet,
 };
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::element::header::HeaderItem;
@@ -21,7 +21,7 @@ use probe::{
     },
     sessions::{self, Credentials},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{Notify, mpsc};
 
@@ -159,6 +159,7 @@ pub(super) struct Chat {
     sessions: Signal<Vec<Session>>,
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
+    thinking_open: Signal<HashSet<u64>>,
     interaction: Signal<Option<Interaction>>,
     capabilities: Signal<Capabilities>,
     has_more: Signal<bool>,
@@ -209,6 +210,7 @@ impl Chat {
             sessions: signal(vec![]),
             current: signal(None),
             messages: signal(vec![]),
+            thinking_open: signal(HashSet::new()),
             interaction: signal(None),
             capabilities: signal(Capabilities::default()),
             has_more: signal(false),
@@ -473,6 +475,7 @@ impl Chat {
         self.current.set(None);
         self.sessions.set(Vec::new());
         self.messages.set(Vec::new());
+        self.thinking_open.update(HashSet::clear);
         self.interaction.set(None);
         self.capabilities.set(Capabilities::default());
         self.has_more.set(false);
@@ -749,6 +752,7 @@ impl Chat {
                 }
                 self.current.set(None);
                 self.messages.set(Vec::new());
+                self.thinking_open.update(HashSet::clear);
                 self.has_more.set(false);
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
@@ -785,6 +789,7 @@ impl Chat {
                         text
                     }));
                     self.messages.set(messages);
+                    self.thinking_open.update(HashSet::clear);
                     self.has_more.set(has_more);
                     self.truncated.set(truncated);
                     self.sheet_open.set(false);
@@ -833,6 +838,7 @@ impl Chat {
                 if reason == Problem::Missing {
                     self.current.set(None);
                     self.messages.set(vec![]);
+                    self.thinking_open.update(HashSet::clear);
                     self.has_more.set(false);
                     self.interaction.set(None);
                     self.draft.set(String::new());
@@ -2407,9 +2413,13 @@ impl Chat {
                         let row = computed(move || {
                             self.messages.with(|rows| rows.get(at.index()).cloned())
                         });
-                        message_row(row)
+                        message_row(row, self.thinking_open)
                     },
                 )
+                .key_at(move |index| {
+                    self.messages
+                        .with(|rows| rows.get(index).map(message_id).unwrap_or_default())
+                })
                 .estimated_item_size(px(84.))
                 .initial_scroll_at_end()
                 .follow_end(px(96.))
@@ -2666,7 +2676,10 @@ fn tool_status_color(status: ToolStatus) -> AdaptiveColor {
     }
 }
 
-fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
+fn message_row(
+    row: Memo<Option<Message>>,
+    thinking_open: Signal<HashSet<u64>>,
+) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
         .w_full()
@@ -2712,41 +2725,103 @@ fn message_row(row: Memo<Option<Message>>) -> impl IntoElement {
                         .code_block_actions(vec![TextViewCodeAction::new("copy")]),
                 )
                 .into_element(),
-            Some(MessageKind::Thinking) => view()
-                .w_full()
-                .gap(px(4.))
-                .pl(px(2.))
-                .child(
-                    text(move || match row.get() {
-                        Some(Message::Thinking {
-                            streaming,
-                            duration_ms,
-                            ..
-                        }) => thinking_label(streaming, duration_ms),
-                        _ => String::new(),
+            Some(MessageKind::Thinking) => {
+                let open = computed(move || {
+                    row.with(|item| match item {
+                        Some(Message::Thinking { id, .. }) => {
+                            thinking_open.with(|ids| ids.contains(id))
+                        }
+                        _ => false,
                     })
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(MUTED),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .pl(px(10.))
-                        .border_l_1()
-                        .border_color(MUTED.opacity(0.35))
-                        .child(
-                            text(move || match row.get() {
-                                Some(Message::Thinking { text, .. }) => text,
-                                _ => String::new(),
-                            })
-                            .selectable(true)
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .text_color(MUTED),
-                        ),
-                )
-                .into_element(),
+                });
+                view()
+                    .w_full()
+                    .pl(px(2.))
+                    .child(
+                        collapsible()
+                            .open(move || open.get())
+                            .reveal(true)
+                            .content(
+                                view()
+                                    .w_full()
+                                    .pt(px(4.))
+                                    .pl(px(10.))
+                                    .border_l_1()
+                                    .border_color(MUTED.opacity(0.35))
+                                    .child(
+                                        text(move || match row.get() {
+                                            Some(Message::Thinking { text, .. }) => text,
+                                            _ => String::new(),
+                                        })
+                                        .selectable(true)
+                                        .text_size(px(13.))
+                                        .line_height(px(19.))
+                                        .text_color(MUTED),
+                                    ),
+                            )
+                            .child(
+                                button()
+                                    .test_id("chat-thinking")
+                                    .w_full()
+                                    .h(px(40.))
+                                    .rounded(px(8.))
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .expanded(move || Some(open.get()))
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(match row.get() {
+                                            Some(Message::Thinking {
+                                                streaming,
+                                                duration_ms,
+                                                ..
+                                            }) => thinking_label(streaming, duration_ms),
+                                            _ => String::new(),
+                                        }))
+                                    })
+                                    .active(|s| s.opacity(0.6))
+                                    .on_press(move || {
+                                        let Some(id) = row.with_untracked(|item| match item {
+                                            Some(Message::Thinking { id, .. }) => Some(*id),
+                                            _ => None,
+                                        }) else {
+                                            return;
+                                        };
+                                        thinking_open.update(|ids| {
+                                            if !ids.remove(&id) {
+                                                ids.insert(id);
+                                            }
+                                        });
+                                    })
+                                    .child(
+                                        text(move || match row.get() {
+                                            Some(Message::Thinking {
+                                                streaming,
+                                                duration_ms,
+                                                ..
+                                            }) => thinking_label(streaming, duration_ms),
+                                            _ => String::new(),
+                                        })
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(MUTED),
+                                    )
+                                    .child(dynamic(move || {
+                                        icon(
+                                            if open.get() {
+                                                ICON_CHEVRON_DOWN
+                                            } else {
+                                                ICON_CHEVRON_RIGHT
+                                            },
+                                            14.0,
+                                            MUTED,
+                                        )
+                                        .into_element()
+                                    })),
+                            ),
+                    )
+                    .into_element()
+            }
             Some(MessageKind::Tool) => view()
                 .w_full()
                 .rounded(px(14.))
@@ -2910,4 +2985,44 @@ fn icon(
         .w(px(size))
         .h(px(size))
         .text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+
+    #[component]
+    fn ThinkingFixture() -> impl IntoElement {
+        let messages = signal(vec![Message::Thinking {
+            id: 7,
+            text: "hidden thought".into(),
+            streaming: false,
+            duration_ms: Some(1200),
+        }]);
+        let open = signal(HashSet::new());
+        let row = computed(move || messages.with(|rows| rows.first().cloned()));
+        view().child(message_row(row, open))
+    }
+
+    #[test]
+    fn thinking_row_is_collapsed_until_pressed() {
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+            ThinkingFixture,
+        >()))
+        .unwrap();
+        app.wait_for("Thought for 1s").unwrap();
+        assert!(
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|text| text.contains("hidden thought"))
+        );
+        app.press("id:chat-thinking").unwrap();
+        app.wait_for("hidden thought").unwrap();
+        app.press("id:chat-thinking").unwrap();
+        app.wait_for_gone("hidden thought", Duration::from_secs(2))
+            .unwrap();
+    }
 }
