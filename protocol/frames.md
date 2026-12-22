@@ -116,28 +116,35 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 
 - Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request.
   Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
-  `open` takes a numeric `session`, `new` creates one with the default eligible agent, and
-  `send` takes the open `session` and nonblank `text` (up to 16 KiB). `stop` takes the open
-  `session` and interrupts its active turn, denying any pending approval first. `respond`
-  takes the open `session`, the active approval `request_id`, and a `decision`
-  (`allow_once`, `allow_always` or `deny`); an unknown or already resolved request returns
-  `error` with `stale` without changing state. `history` takes the open `session` and the
-  oldest loaded message `before` and returns an older page. No arbitrary paths, model or
-  permission-mode changes, or tool controls. Only active Ask-capable providers in Ask mode are
-  writable. Session IDs are scoped to the workspace shared at invitation creation.
+  `open` takes a numeric `session`, `new` creates one with an optional `agent` id from the
+  advertised agents (default when omitted), and `send` takes the open `session` and nonblank
+  `text` (up to 16 KiB). When the session is not idle, `send` queues the prompt for dispatch
+  after the active turn finishes (up to 8 queued prompts). `stop` takes the open `session` and
+  interrupts its active turn, denying any pending approval first. `respond` takes the open
+  `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
+  or `deny`); an unknown or already resolved request returns `error` with `stale` without
+  changing state. `history` takes the open `session` and the oldest loaded message `before`
+  and returns an older page. `rename` sets a nonempty title; `pin` and `archive` toggle the
+  session flags; `delete` removes the session. `set_model`, `set_effort` and
+  `set_permission_mode` change the open session controls; unsupported values return
+  `unavailable`. No arbitrary paths or tool controls. Only active Ask-capable providers in Ask
+  mode are writable. Session IDs are scoped to the workspace shared at invitation creation.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
   changed snapshots. Both session and conversation views carry `capabilities`
-  (`stop`, `approvals`, `allow_always`); the phone disables actions whose flag is false.
-  `sessions` shows up to 96 most recently active rows. `conversation` carries structured
-  messages (`user`, `assistant` with `streaming`, `thinking` with `streaming`/`duration_ms`,
-  `tool` with `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the
-  single pending `interaction` (currently `{"type":"approval","request_id","tool","summary"}`
-  or null), and `has_more`/`truncated` flags. The latest page is built from the tail within
+  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`); the phone disables
+  actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
+  non-archived rows (pinned first, then most recently active), and each row has `pinned`.
+  `conversation` carries structured messages (`user`, `assistant` with `streaming`,
+  `thinking` with `streaming`/`duration_ms`, `tool` with
+  `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the single
+  pending `interaction` (currently `{"type":"approval","request_id","tool","summary"}` or
+  null), `queued` phone prompts, `controls` (current/available model, effort options and
+  permission modes), and `has_more`/`truncated` flags. The latest page is built from the tail within
   the 60 KiB frame budget with no fixed item count; one long item may use the remaining
   budget and is clipped with `truncated: true`. `history` returns an older page with its own
   `has_more`/`truncated` flags and never replaces the host's latest window. Status is
   `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
-  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`). Raw tool inputs, attachment
+  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Raw tool inputs, attachment
   bytes and image payloads are not shared; tool summaries are one-line host-formatted text
   and outputs are bounded by the frame budget.
 

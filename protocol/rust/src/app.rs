@@ -16,7 +16,10 @@ pub struct Query {
 pub enum Command {
     List {},
     Open { session: u64 },
-    New {},
+    New {
+        #[serde(default)]
+        agent: Option<String>,
+    },
     Send { session: u64, text: String },
     Stop { session: u64 },
     Respond {
@@ -25,6 +28,22 @@ pub enum Command {
         decision: Decision,
     },
     History { session: u64, before: u64 },
+    Rename { session: u64, title: String },
+    Delete { session: u64 },
+    Pin { session: u64, pinned: bool },
+    Archive { session: u64, archived: bool },
+    SetModel {
+        session: u64,
+        id: String,
+        #[serde(default)]
+        provider: Option<String>,
+    },
+    SetEffort {
+        session: u64,
+        #[serde(default)]
+        effort: Option<String>,
+    },
+    SetPermissionMode { session: u64, mode: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +60,7 @@ pub enum View {
     Sessions {
         workspace: String,
         agent: Option<String>,
+        agents: Vec<AgentOption>,
         sessions: Vec<Session>,
         truncated: bool,
         capabilities: Capabilities,
@@ -49,6 +69,8 @@ pub enum View {
         session: Session,
         messages: Vec<Message>,
         interaction: Option<Interaction>,
+        queued: Vec<String>,
+        controls: SessionControls,
         has_more: bool,
         truncated: bool,
         capabilities: Capabilities,
@@ -72,6 +94,9 @@ pub struct Capabilities {
     pub stop: bool,
     pub approvals: bool,
     pub allow_always: bool,
+    pub queue: bool,
+    pub controls: bool,
+    pub manage: bool,
 }
 
 /// A host-side prompt that the phone may resolve.
@@ -95,12 +120,47 @@ pub enum Decision {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AgentOption {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Session {
     pub id: u64,
     pub title: String,
     pub agent: String,
     pub status: Status,
     pub writable: bool,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionControls {
+    pub model: Option<ModelOption>,
+    pub models: Vec<ModelOption>,
+    pub effort: Option<String>,
+    pub effort_options: Vec<EffortOption>,
+    pub allow_default_effort: bool,
+    pub permission_mode: String,
+    pub permission_modes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelOption {
+    pub id: String,
+    pub provider: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffortOption {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,4 +232,5 @@ pub enum Problem {
     InvalidPrompt,
     NoAgent,
     Stale,
+    Unavailable,
 }

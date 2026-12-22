@@ -139,6 +139,15 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
     phone.wait_for("Received: desktop question").unwrap();
+    phone.press("id:chat-manage").unwrap();
+    phone.wait_for("id:chat-rename-input").unwrap();
+    phone.clear("id:chat-rename-input").unwrap();
+    phone
+        .type_text("id:chat-rename-input", "Renamed from phone")
+        .unwrap();
+    phone.press("id:chat-rename").unwrap();
+    phone.wait_for("Renamed from phone").unwrap();
+    desktop.wait_for("Renamed from phone").unwrap();
     // Follow-ups go to the same desktop session; the phone can resolve the approval.
     phone
         .type_text("id:chat-input", "please write note.txt")
@@ -161,18 +170,33 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.wait_for("id:chat-new").unwrap();
     phone.press("id:chat-new").unwrap();
     phone.wait_for("id:chat-input").unwrap();
-    phone.type_text("id:chat-input", "from the phone").unwrap();
+    phone
+        .type_text(
+            "id:chat-input",
+            "from the phone please stream a longer message",
+        )
+        .unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("Received: from the phone").unwrap();
+    phone.wait_for("Claude Code · Working…").unwrap();
+    phone.type_text("id:chat-input", "queued follow-up").unwrap();
+    phone.press("id:chat-send").unwrap();
+    phone.wait_for("Queued for next turn").unwrap();
+    phone
+        .wait_for("Received: from the phone please stream a longer message")
+        .unwrap();
+    phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
     phone.press("id:chat-back").unwrap();
     phone.wait_for("id:chat-open-2").unwrap();
     phone.press("id:chat-open-2").unwrap();
-    phone.wait_for("from the phone").unwrap();
-    phone.wait_for("Received: from the phone").unwrap();
+    phone
+        .wait_for("from the phone please stream a longer message")
+        .unwrap();
+    phone.wait_for("Received: queued follow-up").unwrap();
     desktop.press("id:share-disconnect").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
+    assert!(!phone.screen().texts().contains(&"queued follow-up"));
     drop(daemon);
     unsafe {
         std::env::remove_var("NSH_AGENT_DAEMON_DIR");

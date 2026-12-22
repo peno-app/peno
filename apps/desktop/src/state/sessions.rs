@@ -49,6 +49,8 @@ impl Store {
             default_model,
             None,
             None,
+            false,
+            false,
         );
         workspace.sessions.update(|list| list.push(entry));
         entry
@@ -68,6 +70,8 @@ impl Store {
         saved_model: Option<ModelInfo>,
         saved_effort: Option<String>,
         saved_permission_mode: Option<String>,
+        pinned: bool,
+        archived: bool,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -140,6 +144,8 @@ impl Store {
                 } else {
                     updated_at
                 },
+                pinned,
+                archived,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -152,6 +158,7 @@ impl Store {
             effort: signal(effort_state),
             title_pending: signal(false),
             active_output: signal(false),
+            queued: signal(Vec::new()),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -395,6 +402,52 @@ impl Store {
             self.clear_attention(entry.model);
         }
         self.ensure_history_loaded(session_id);
+        self.save_state();
+    }
+
+    pub fn set_session_pinned(&self, workspace: WorkspaceModel, id: SessionId, pinned: bool) {
+        let Some(entry) = workspace
+            .sessions
+            .with_untracked(|list| list.iter().copied().find(|entry| entry.id == id))
+        else {
+            return;
+        };
+        if entry.model.meta.with_untracked(|meta| meta.pinned) == pinned {
+            return;
+        }
+        entry.model.meta.update(|meta| meta.pinned = pinned);
+        self.save_state();
+    }
+
+    pub fn set_session_archived(&self, workspace: WorkspaceModel, id: SessionId, archived: bool) {
+        let Some(entry) = workspace
+            .sessions
+            .with_untracked(|list| list.iter().copied().find(|entry| entry.id == id))
+        else {
+            return;
+        };
+        if entry.model.meta.with_untracked(|meta| meta.archived) == archived {
+            return;
+        }
+        entry.model.meta.update(|meta| meta.archived = archived);
+        if archived && workspace.active.get_untracked() == Some(id) {
+            let next = workspace.sessions.with_untracked(|list| {
+                list.iter()
+                    .find(|candidate| {
+                        candidate.id != id
+                            && !candidate.model.meta.get_untracked().archived
+                    })
+                    .map(|candidate| candidate.id)
+            });
+            if let Some(next) = next {
+                workspace.active.set(Some(next));
+                self.ensure_history_loaded(next);
+            } else {
+                let kind = self.default_new_provider();
+                let next = self.new_session_in(workspace, kind);
+                workspace.active.set(Some(next.id));
+            }
+        }
         self.save_state();
     }
 

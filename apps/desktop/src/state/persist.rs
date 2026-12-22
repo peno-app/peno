@@ -95,6 +95,12 @@ pub enum PersistedSession {
         /// Selected permission mode (`"ask"` or `"full-access"`), restored after restart.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission_mode: Option<String>,
+        /// Pinned to the top of session lists.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pinned: bool,
+        /// Hidden from the active session list.
+        #[serde(default, skip_serializing_if = "is_false")]
+        archived: bool,
     },
 }
 
@@ -110,6 +116,8 @@ impl PersistedSession {
             model: None,
             effort: None,
             permission_mode: None,
+            pinned: false,
+            archived: false,
         }
     }
 
@@ -228,6 +236,34 @@ impl PersistedSession {
         }
     }
 
+    pub fn with_pinned(mut self, pinned: bool) -> Self {
+        if let PersistedSession::Detailed { pinned: current, .. } = &mut self {
+            *current = pinned;
+        }
+        self
+    }
+
+    pub fn pinned(&self) -> bool {
+        match self {
+            PersistedSession::Legacy(_) => false,
+            PersistedSession::Detailed { pinned, .. } => *pinned,
+        }
+    }
+
+    pub fn with_archived(mut self, archived: bool) -> Self {
+        if let PersistedSession::Detailed { archived: current, .. } = &mut self {
+            *current = archived;
+        }
+        self
+    }
+
+    pub fn archived(&self) -> bool {
+        match self {
+            PersistedSession::Legacy(_) => false,
+            PersistedSession::Detailed { archived, .. } => *archived,
+        }
+    }
+
     /// Set the saved permission mode.
     pub fn with_permission_mode(mut self, permission_mode: Option<String>) -> Self {
         if let PersistedSession::Detailed {
@@ -335,6 +371,8 @@ impl Store {
                                             .with_permission_mode(Some(
                                                 meta.permission_mode.as_str().to_owned(),
                                             ))
+                                            .with_pinned(meta.pinned)
+                                            .with_archived(meta.archived)
                                         })
                                     })
                                 })

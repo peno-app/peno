@@ -601,6 +601,7 @@ impl Store {
                 &format!("{name} {}", tr("finished a turn", "已完成本轮")),
                 &model.meta.get_untracked().title,
             );
+            self.drain_queued(session_id);
         }
         if persist_selection && !saved_on_turn {
             self.save_state();

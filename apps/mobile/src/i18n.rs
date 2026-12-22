@@ -110,6 +110,10 @@ pub fn request_error(error: Problem) -> &'static str {
             "This approval is no longer pending.",
             "此审批请求已失效，无需再处理。",
         ),
+        Problem::Unavailable => tr(
+            "This option is no longer available.",
+            "此选项已不可用。",
+        ),
     }
 }
 use nsh_core::prelude::locale;

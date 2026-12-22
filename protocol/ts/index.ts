@@ -73,11 +73,18 @@ export type Query = { id: number; command: Command };
 export type Command =
   | { type: "list" }
   | { type: "open"; session: number }
-  | { type: "new" }
+  | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string }
   | { type: "stop"; session: number }
   | { type: "respond"; session: number; request_id: string; decision: Decision }
-  | { type: "history"; session: number; before: number };
+  | { type: "history"; session: number; before: number }
+  | { type: "rename"; session: number; title: string }
+  | { type: "delete"; session: number }
+  | { type: "pin"; session: number; pinned: boolean }
+  | { type: "archive"; session: number; archived: boolean }
+  | { type: "set_model"; session: number; id: string; provider?: string | null }
+  | { type: "set_effort"; session: number; effort?: string | null }
+  | { type: "set_permission_mode"; session: number; mode: string };
 
 // A zero reply indicates an unsolicited change to the current view.
 export type Update = { reply: number; view: View };
@@ -87,6 +94,7 @@ export type View =
       type: "sessions";
       workspace: string;
       agent: string | null;
+      agents: AgentOption[];
       sessions: Session[];
       truncated: boolean;
       capabilities: Capabilities;
@@ -96,6 +104,8 @@ export type View =
       session: Session;
       messages: Message[];
       interaction: Interaction | null;
+      queued: string[];
+      controls: SessionControls;
       has_more: boolean;
       truncated: boolean;
       capabilities: Capabilities;
@@ -109,7 +119,30 @@ export type View =
     }
   | { type: "error"; reason: Problem };
 
-export type Capabilities = { stop: boolean; approvals: boolean; allow_always: boolean };
+export type Capabilities = {
+  stop: boolean;
+  approvals: boolean;
+  allow_always: boolean;
+  queue: boolean;
+  controls: boolean;
+  manage: boolean;
+};
+
+export type AgentOption = { id: string; name: string };
+
+export type ModelOption = { id: string; provider: string | null; name: string };
+
+export type EffortOption = { id: string; name: string };
+
+export type SessionControls = {
+  model: ModelOption | null;
+  models: ModelOption[];
+  effort: string | null;
+  effort_options: EffortOption[];
+  allow_default_effort: boolean;
+  permission_mode: string;
+  permission_modes: string[];
+};
 
 export type Interaction = {
   type: "approval";
@@ -126,6 +159,7 @@ export type Session = {
   agent: string;
   status: Status;
   writable: boolean;
+  pinned: boolean;
 };
 
 export type Status = "loading" | "idle" | "running" | "approval";
@@ -151,4 +185,11 @@ export type ToolStatus =
   | "failed"
   | "interrupted";
 export type NoticeTone = "info" | "warning" | "error";
-export type Problem = "missing" | "read_only" | "busy" | "invalid_prompt" | "no_agent" | "stale";
+export type Problem =
+  | "missing"
+  | "read_only"
+  | "busy"
+  | "invalid_prompt"
+  | "no_agent"
+  | "stale"
+  | "unavailable";

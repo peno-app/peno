@@ -236,6 +236,10 @@ pub struct SessionMeta {
     pub context_window: Option<u64>,
     /// Last activity time (Unix milliseconds) for the sidebar's relative time.
     pub updated_at: u64,
+    /// Pinned to the top of session lists.
+    pub pinned: bool,
+    /// Hidden from active session lists.
+    pub archived: bool,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -353,6 +357,8 @@ pub struct SessionModel {
     /// Whether the timeline currently shows live work (streaming text,
     /// streaming thinking, or a running tool) for the current turn.
     pub active_output: Signal<bool>,
+    /// Phone prompts queued until the active turn finishes.
+    pub queued: Signal<Vec<String>>,
 }
 
 impl PartialEq for SessionModel {
@@ -379,6 +385,8 @@ struct RestoredSession {
     model: Option<ModelInfo>,
     effort: Option<String>,
     permission_mode: Option<String>,
+    pinned: bool,
+    archived: bool,
 }
 
 impl PartialEq for WorkspaceModel {
@@ -787,6 +795,8 @@ impl Store {
                         model: session.model().cloned(),
                         effort: session.effort().map(str::to_owned),
                         permission_mode: session.permission_mode().map(str::to_owned),
+                        pinned: session.pinned(),
+                        archived: session.archived(),
                     }
                 })
                 .collect();

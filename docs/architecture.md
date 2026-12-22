@@ -454,7 +454,10 @@ advertises stop, approval and allow-always capabilities; the phone can stop the 
 answer the single pending approval request (allowing once or for the session, or denying).
 Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)
 with Markdown rendering on the phone and older-page history loading instead of a fixed
-96-item/24 KiB text window. Raw tool inputs stay on the desktop; the phone receives a
+96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
+session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
+archive, delete or search sessions, and its per-session drafts persist in app storage across
+restarts. Raw tool inputs stay on the desktop; the phone receives a
 one-line summary and a bounded output preview. Pending approvals raise local system notifications with a badge; tapping one opens its
 session. When the relay advertises push and the phone is not spliced, the desktop sends a
 content-free push wake; iOS builds register their APNs token through `nsh-extra`'s push module.

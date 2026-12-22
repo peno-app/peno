@@ -55,6 +55,10 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     type Interactions = Extract<Views, {type: "conversation"}>["interaction"];
     type MissingDecision = AssertNever<Exclude<Wire.Decision, Extract<Commands, {type: "respond"}>["decision"]>>;
     type MissingCapability = AssertNever<Exclude<keyof Wire.Capabilities, keyof Extract<Views, {type: "sessions"}>["capabilities"]>>;
+    type Controls = Extract<Views, {type: "conversation"}>["controls"];
+    type MissingControl = AssertNever<Exclude<keyof Wire.SessionControls, keyof Controls>>;
+    type MissingControlModel = AssertNever<Exclude<keyof Wire.ModelOption, keyof Controls["models"][number]>>;
+    type MissingAgent = AssertNever<Exclude<keyof Wire.AgentOption, keyof Extract<Views, {type: "sessions"}>["agents"][number]>>;
 
     // @ts-expect-error Unexpected query field.
     const extraQuery: Wire.Query = { id: 1, command: { type: "list" }, extra: true };
@@ -68,16 +72,22 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const respondIncomplete: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1" } };
     // @ts-expect-error History requires a before id.
     const historyIncomplete: Wire.Query = { id: 1, command: { type: "history", session: 7 } };
+    // @ts-expect-error Pin requires pinned.
+    const pinIncomplete: Wire.Query = { id: 1, command: { type: "pin", session: 7 } };
+    // @ts-expect-error SetModel requires a model id.
+    const modelIncomplete: Wire.Query = { id: 1, command: { type: "set_model", session: 7 } };
     // @ts-expect-error Unknown decision.
     const badDecision: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1", decision: "maybe" } };
     // @ts-expect-error Unknown command.
-    const unknown: Wire.Query = { id: 1, command: { type: "delete", session: 7 } };
+    const unknown: Wire.Query = { id: 1, command: { type: "frobnicate", session: 7 } };
     // @ts-expect-error Unexpected update field.
     const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
     // @ts-expect-error Unexpected view field.
     const extraView: Wire.Update = { reply: 1, view: { type: "error", reason: "busy", extra: true } };
     const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
-    const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = { stop: true, approvals: true, allow_always: true };
+    const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
+      stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true,
+    };
   `);
 });
 

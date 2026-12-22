@@ -105,6 +105,44 @@ impl Store {
         self.send_message_with_attachments(session_id, text, Vec::new())
     }
 
+    /// Queue a phone prompt to be sent when the active turn finishes.
+    pub fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        let Some(model) = self.session_model(session_id) else {
+            return false;
+        };
+        let mut queued = false;
+        model.queued.update(|queue| {
+            if queue.len() < 8 {
+                queue.push(text.to_owned());
+                queued = true;
+            }
+        });
+        queued
+    }
+
+    /// Send the next queued prompt after a turn settles.
+    pub(super) fn drain_queued(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let next = model.queued.with_untracked(|queue| queue.first().cloned());
+        let Some(text) = next else {
+            return;
+        };
+        model.queued.update(|queue| {
+            if !queue.is_empty() {
+                queue.remove(0);
+            }
+        });
+        if !self.send_message(session_id, &text) {
+            model.queued.update(|queue| queue.insert(0, text));
+        }
+    }
+
     /// Send a user message with attachments to a session.
     pub fn send_message_with_attachments(
         &self,

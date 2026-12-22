@@ -77,6 +77,8 @@ impl Store {
                             model: None,
                             effort: None,
                             permission_mode: None,
+                            pinned: false,
+                            archived: false,
                         });
                     }
                 }
@@ -118,6 +120,8 @@ impl Store {
                     session.model,
                     session.effort,
                     session.permission_mode,
+                    session.pinned,
+                    session.archived,
                 )
             })
             .collect();

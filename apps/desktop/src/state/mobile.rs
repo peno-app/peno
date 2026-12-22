@@ -1,16 +1,14 @@
 //! Engine-thread projection of one desktop workspace. The phone has its own selection;
 //! neither selecting a conversation nor sending a prompt goes through the local composer.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::path::Path;
 
-use crate::agent::reducer::{
-    NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus,
-};
+use crate::agent::events::ModelInfo;
+use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
 use relay_probe::app::{
-    Capabilities, Command, Decision, Interaction, MAX_FRAME_BYTES, MAX_PROMPT_BYTES, Message,
-    NoticeTone, Problem, Session, Status, ToolStatus, View,
+    AgentOption, Capabilities, Command, Decision, EffortOption, Interaction, MAX_FRAME_BYTES,
+    MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone, Problem, Session, SessionControls,
+    Status, ToolStatus, View,
 };
 
 use super::{
@@ -31,6 +29,9 @@ const CAPABILITIES: Capabilities = Capabilities {
     stop: true,
     approvals: true,
     allow_always: true,
+    queue: true,
+    controls: true,
+    manage: true,
 };
 
 impl SharedWorkspace {
@@ -44,19 +45,27 @@ impl SharedWorkspace {
         };
         match command {
             Command::List {} => self.open = None,
-            Command::New {} => {
-                let Some(kind) = new_agent(store) else {
+            Command::New { agent } => {
+                let kind = match agent.as_deref() {
+                    None => new_agent(store),
+                    Some(id) => ProviderKind::from_name(id)
+                        .filter(|kind| eligible_agents(store).contains(kind)),
+                };
+                let Some(kind) = kind else {
                     return View::Error {
                         reason: Problem::NoAgent,
                     };
                 };
-                self.open = Some(store.new_session_in(workspace, kind).id);
+                let session = store.new_session_in(workspace, kind).id;
+                self.open = Some(session);
+                store.ensure_models_loaded(session);
             }
             Command::Open { session } => {
-                if member(workspace, session).is_none() {
+                let Some(model) = member(workspace, session) else {
                     return MISSING;
-                }
+                };
                 store.ensure_history_loaded(session);
+                store.ensure_models_loaded(model.id);
                 self.open = Some(session);
             }
             Command::Send { session, text } => {
@@ -75,7 +84,13 @@ impl SharedWorkspace {
                         reason: Problem::ReadOnly,
                     };
                 }
-                if status != Status::Idle || !store.send_message(session, &text) {
+                if status == Status::Idle {
+                    if !store.send_message(session, &text) {
+                        return View::Error {
+                            reason: Problem::Busy,
+                        };
+                    }
+                } else if !store.queue_message(session, &text) {
                     return View::Error {
                         reason: Problem::Busy,
                     };
@@ -119,6 +134,113 @@ impl SharedWorkspace {
                 };
                 return history(model, before);
             }
+            Command::Rename { session, title } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                let title = title.trim();
+                if title.is_empty() {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.rename_session(workspace, model.id, title.to_owned());
+            }
+            Command::Delete { session } => {
+                if member(workspace, session).is_none() {
+                    return MISSING;
+                }
+                store.delete_session_in(workspace, session);
+                if self.open == Some(session) {
+                    self.open = None;
+                }
+            }
+            Command::Pin { session, pinned } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                store.set_session_pinned(workspace, model.id, pinned);
+            }
+            Command::Archive { session, archived } => {
+                let Some(model) = member(workspace, session) else {
+                    return MISSING;
+                };
+                store.set_session_archived(workspace, model.id, archived);
+                if archived && self.open == Some(session) {
+                    self.open = None;
+                }
+            }
+            Command::SetModel {
+                session,
+                id,
+                provider,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let chosen = model
+                    .models
+                    .with_untracked(|models| {
+                        models
+                            .iter()
+                            .find(|option| {
+                                option.id == id && option.provider.as_deref() == provider.as_deref()
+                            })
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        model.meta.with_untracked(|meta| {
+                            meta.model.clone().filter(|option| {
+                                option.id == id && option.provider.as_deref() == provider.as_deref()
+                            })
+                        })
+                    });
+                let Some(chosen) = chosen else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                store.set_session_model(model.id, chosen);
+            }
+            Command::SetEffort { session, effort } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let valid = model.effort.with_untracked(|state| match &effort {
+                    Some(id) => state.supports(id),
+                    None => state.allow_default,
+                });
+                if !valid {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.set_session_effort(model.id, effort);
+            }
+            Command::SetPermissionMode { session, mode } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let Some(mode) = PermissionMode::from_name(&mode) else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                let supported = model.meta.with_untracked(|meta| {
+                    provider::provider(meta.provider)
+                        .permission_modes()
+                        .contains(&mode)
+                });
+                if !supported {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                store.set_session_permission_mode(model.id, mode);
+            }
         }
         self.snapshot(store)
     }
@@ -150,12 +272,17 @@ fn supports_ask(kind: ProviderKind) -> bool {
         .contains(&PermissionMode::Ask)
 }
 
-fn new_agent(store: Store) -> Option<ProviderKind> {
+fn eligible_agents(store: Store) -> Vec<ProviderKind> {
     let mut available = store.selectable_agents();
     available.retain(|&kind| {
         supports_ask(kind)
             && provider::provider(kind).default_permission_mode() == PermissionMode::Ask
     });
+    available
+}
+
+fn new_agent(store: Store) -> Option<ProviderKind> {
+    let available = eligible_agents(store);
     store
         .default_agent_signal()
         .get_untracked()
@@ -198,9 +325,9 @@ const MAX_SESSIONS: usize = 96;
 const HEADER_BYTES: usize = 1024;
 const _: () = assert!(HEADER_BYTES + MAX_SESSIONS * (128 + 6 * MAX_LABEL_CHARS) <= MAX_FRAME_BYTES);
 // Structured message frames reserve metadata for each entry and a larger
-// conversation header (session, interaction, capabilities, envelope).
+// conversation header (session, interaction, controls, queued prompts, envelope).
 const MESSAGE_OVERHEAD: usize = 192;
-const CONVERSATION_HEADER: usize = 2048;
+const CONVERSATION_HEADER: usize = 4096;
 const TEXT_BUDGET: usize = MAX_FRAME_BYTES - CONVERSATION_HEADER;
 
 fn label(text: &str, truncated: &mut bool) -> String {
@@ -217,6 +344,7 @@ fn summary(store: Store, model: SessionModel, truncated: &mut bool) -> Session {
         agent: meta.provider.display_name().to_owned(),
         status,
         writable,
+        pinned: meta.pinned,
     })
 }
 
@@ -230,25 +358,41 @@ fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         .or_else(|| Path::new(path.as_str()).file_name()?.to_str())
         .unwrap_or("/");
     let sessions = workspace.sessions.with_untracked(|entries| {
-        // Keep only the latest activity keys; don't copy or sort all session models on each poll.
-        let mut latest = BinaryHeap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            let updated = entry.model.meta.with_untracked(|meta| meta.updated_at);
-            latest.push(Reverse((updated, index)));
-            if latest.len() > MAX_SESSIONS {
-                latest.pop();
-                truncated = true;
-            }
+        let mut rows: Vec<(bool, u64, usize)> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                entry.model.meta.with_untracked(|meta| {
+                    (!meta.archived).then_some((meta.pinned, meta.updated_at, index))
+                })
+            })
+            .collect();
+        rows.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then(right.1.cmp(&left.1))
+                .then(left.2.cmp(&right.2))
+        });
+        if rows.len() > MAX_SESSIONS {
+            rows.truncate(MAX_SESSIONS);
+            truncated = true;
         }
-        latest
-            .into_sorted_vec()
-            .into_iter()
-            .map(|Reverse((_, index))| summary(store, entries[index].model, &mut truncated))
+        rows.into_iter()
+            .map(|(_, _, index)| summary(store, entries[index].model, &mut truncated))
             .collect()
     });
+    let agents = eligible_agents(store)
+        .into_iter()
+        .map(|kind| AgentOption {
+            id: kind.as_str().to_owned(),
+            name: kind.display_name().to_owned(),
+        })
+        .collect();
     View::Sessions {
         workspace: label(name, &mut truncated),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
+        agents,
         sessions,
         truncated,
         capabilities: CAPABILITIES,
@@ -313,7 +457,10 @@ fn build_message(
         ItemData::Thinking { text, streaming, .. } => !text.trim().is_empty() || *streaming,
         ItemData::Tool(_) => true,
         ItemData::Notice { text, .. } => !text.trim().is_empty(),
-        ItemData::TurnResult(turn) => turn.note.as_deref().is_some_and(|note| !note.trim().is_empty()),
+        ItemData::TurnResult(turn) => turn
+            .note
+            .as_deref()
+            .is_some_and(|note| !note.trim().is_empty()),
     };
     if !included {
         return Built::Skip;
@@ -412,6 +559,65 @@ fn page(
     (messages, has_more)
 }
 
+fn model_option(model: &ModelInfo) -> ModelOption {
+    ModelOption {
+        id: model.id.clone(),
+        provider: model.provider.clone(),
+        name: if model.name.is_empty() {
+            model.id.clone()
+        } else {
+            model.name.clone()
+        },
+    }
+}
+
+fn controls(model: SessionModel) -> SessionControls {
+    let (current, permission_mode, provider_kind) = model.meta.with_untracked(|meta| {
+        (meta.model.clone(), meta.permission_mode, meta.provider)
+    });
+    let mut models: Vec<ModelOption> = model
+        .models
+        .with_untracked(|catalog| catalog.iter().map(model_option).collect());
+    if let Some(current) = current.as_ref()
+        && !models
+            .iter()
+            .any(|option| option.id == current.id && option.provider == current.provider)
+    {
+        models.insert(0, model_option(current));
+    }
+    let (effort, effort_options, allow_default_effort) = model.effort.with_untracked(|state| {
+        (
+            state.selected.clone(),
+            state
+                .options
+                .iter()
+                .map(|option| EffortOption {
+                    id: option.id.clone(),
+                    name: if option.label.is_empty() {
+                        option.id.clone()
+                    } else {
+                        option.label.clone()
+                    },
+                })
+                .collect(),
+            state.allow_default,
+        )
+    });
+    SessionControls {
+        model: current.as_ref().map(model_option),
+        models,
+        effort,
+        effort_options,
+        allow_default_effort,
+        permission_mode: permission_mode.as_str().to_owned(),
+        permission_modes: provider::provider(provider_kind)
+            .permission_modes()
+            .iter()
+            .map(|mode| mode.as_str().to_owned())
+            .collect(),
+    }
+}
+
 fn conversation(store: Store, model: SessionModel) -> View {
     let mut truncated = false;
     let session = summary(store, model, &mut truncated);
@@ -425,10 +631,13 @@ fn conversation(store: Store, model: SessionModel) -> View {
             tool: pending.tool_name.clone(),
             summary: pending.summary.clone(),
         }));
+    let queued = model.queued.with_untracked(|queue| queue.clone());
     View::Conversation {
         session,
         messages,
         interaction,
+        queued,
+        controls: controls(model),
         has_more,
         truncated,
         capabilities: CAPABILITIES,
@@ -473,7 +682,11 @@ mod tests {
         };
         assert!(matches!(
             message,
-            Message::Tool { id: 5, status: ToolStatus::Done, .. }
+            Message::Tool {
+                id: 5,
+                status: ToolStatus::Done,
+                ..
+            }
         ));
         let Message::Tool {
             name,
@@ -502,7 +715,12 @@ mod tests {
         else {
             panic!("assistant message was skipped");
         };
-        let Message::Assistant { id, text, streaming } = message else {
+        let Message::Assistant {
+            id,
+            text,
+            streaming,
+        } = message
+        else {
             panic!("wrong message kind");
         };
         assert_eq!(id, 1);

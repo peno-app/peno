@@ -533,10 +533,16 @@ fn workspace_block(
         let sessions = workspace.sessions.get();
         if q.is_empty() || workspace_matches_query(&workspace, &q) {
             sessions
+                .into_iter()
+                .filter(|entry| !entry.model.meta.get().archived)
+                .collect()
         } else {
             sessions
                 .into_iter()
-                .filter(|entry| entry.model.meta.get().title.to_lowercase().contains(&q))
+                .filter(|entry| {
+                    !entry.model.meta.get().archived
+                        && entry.model.meta.get().title.to_lowercase().contains(&q)
+                })
                 .collect()
         }
     });

@@ -106,12 +106,16 @@ fn sample_update() -> Update {
         view: View::Sessions {
             workspace: "demo".into(),
             agent: None,
+            agents: vec![],
             sessions: vec![],
             truncated: false,
             capabilities: Capabilities {
                 stop: true,
                 approvals: true,
                 allow_always: true,
+                queue: true,
+                controls: true,
+                manage: true,
             },
         },
     }
