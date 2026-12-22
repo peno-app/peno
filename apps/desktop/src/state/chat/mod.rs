@@ -21,7 +21,12 @@ impl Store {
             return;
         }
         let text = draft.text.trim().to_owned();
-        if draft.attachments.is_empty()
+        let picked_leading = draft
+            .picked_skill
+            .as_deref()
+            .is_some_and(|token| token == composer::leading_token(&text));
+        if !picked_leading
+            && draft.attachments.is_empty()
             && let Some((name, _args)) = composer::parse_leading_slash(&text)
                 && self.handle_local_command(session, name) {
                     session.draft.update(ComposerDraft::clear);
@@ -43,17 +48,38 @@ impl Store {
         };
         match command.name {
             "help" => {
+                let provider = session.meta.get_untracked().provider;
+                let reported = session.slash_commands.get_untracked();
+                let scanned = self
+                    .active_workspace()
+                    .map(|workspace| self.agent_skills(workspace, provider))
+                    .unwrap_or_default();
+                let catalog = skills::build_catalog(provider, &reported, &scanned);
                 let mut lines = vec![tr("Available commands:", "可用命令：")];
                 for command in composer::LOCAL_COMMANDS {
                     lines.push(format!("/{} — {}", command.name, command.description()));
                 }
-                for command in session.slash_commands.get_untracked() {
+                for command in &catalog.commands {
                     let description = if command.description.is_empty() {
                         tr("Agent command", "智能体命令")
                     } else {
                         command.description.clone()
                     };
                     lines.push(format!("/{} — {description}", command.name));
+                }
+                if !catalog.skills.is_empty() {
+                    lines.push(tr("Skills:", "技能："));
+                    for skill in &catalog.skills {
+                        let description = if skill.description.is_empty() {
+                            tr("Skill", "技能")
+                        } else {
+                            skill.description.clone()
+                        };
+                        lines.push(format!(
+                            "{} — {description}",
+                            skills::skill_token(provider, &skill.name)
+                        ));
+                    }
                 }
                 lines.push(tr(
                     "Type @ to mention a workspace file.",

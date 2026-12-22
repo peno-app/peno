@@ -183,11 +183,20 @@ pub fn image_attachment(index: usize, image: &ToolImage) -> MessageAttachment {
     }
 }
 
-/// A slash command advertised by a provider (or a local composer command).
+/// Whether a provider-reported entry is a command or a skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlashCommandKind {
+    #[default]
+    Command,
+    Skill,
+}
+
+/// A slash command or skill advertised by a provider (or a local composer command).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlashCommand {
     pub name: String,
     pub description: String,
+    pub kind: SlashCommandKind,
 }
 
 /// One selectable reasoning/thinking effort level.

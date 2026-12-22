@@ -134,7 +134,10 @@ impl Store {
             return;
         }
         self.refresh_active_git_checkout();
-        self.inner.with(|i| i.file_index.borrow_mut().clear());
+        self.inner.with(|i| {
+            i.file_index.borrow_mut().clear();
+            i.skill_index.borrow_mut().clear();
+        });
         if let Some(session) = self.active_session()
             && session.attention.get_untracked() {
                 session.attention.set(false);

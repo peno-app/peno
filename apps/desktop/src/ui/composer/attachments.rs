@@ -95,15 +95,34 @@ pub(super) fn trigger_menu(
         if items.is_empty() {
             return view().into_element();
         }
+        let provider = session.meta.with(|meta| meta.provider);
         let selected = highlight.get().min(items.len() - 1);
         let mut list = view().w_full().flex_col().gap(px(2.0));
+        let mut last_group: Option<bool> = None;
         for (index, item) in items.into_iter().enumerate() {
             let is_selected = index == selected;
-            let (label, detail, test_id) = match &item {
+            let is_skill = matches!(item, Suggestion::Skill { .. });
+            if trigger.kind != TriggerKind::Mention && last_group != Some(is_skill) {
+                let heading = if is_skill {
+                    tr("Skills", "技能")
+                } else {
+                    tr("Commands", "命令")
+                };
+                list = list.child(
+                    text(heading)
+                        .px(px(8.0))
+                        .pt(px(6.0))
+                        .pb(px(4.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().muted_foreground),
+                );
+                last_group = Some(is_skill);
+            }
+            let (label, detail) = match &item {
                 Suggestion::Mention(path) => (
                     draft_model::format_mention(path),
                     String::new(),
-                    format!("trigger-option-{index}"),
                 ),
                 Suggestion::Command {
                     name,
@@ -116,11 +135,18 @@ pub(super) fn trigger_menu(
                     } else {
                         description.clone()
                     },
-                    format!("trigger-option-{index}"),
+                ),
+                Suggestion::Skill {
+                    name,
+                    description,
+                } => (
+                    skills::skill_token(provider, name),
+                    description.clone(),
                 ),
             };
-            let replacement = item.replacement();
+            let replacement = item.replacement(provider);
             let trigger_for_press = trigger.clone();
+            let item_for_press = item.clone();
             let option_label = if detail.is_empty() {
                 label.clone()
             } else {
@@ -128,7 +154,7 @@ pub(super) fn trigger_menu(
             };
             list = list.child(
                 button()
-                    .test_id(&test_id)
+                    .test_id(&format!("trigger-option-{index}"))
                     .selected(is_selected)
                     .accessibility_label(move || Some(SharedString::from(option_label.clone())))
                     .w_full()
@@ -148,10 +174,14 @@ pub(super) fn trigger_menu(
                     .active(|s| s.opacity(0.7))
                     .cursor_pointer()
                     .on_press(move || {
+                        let text = draft_sig.with(|draft| draft.text.clone());
+                        let picked =
+                            picked_skill_token(&item_for_press, provider, &text, &trigger_for_press);
                         apply_suggestion(
                             draft_sig,
                             &trigger_for_press,
                             &replacement,
+                            picked.as_deref(),
                             input_ref,
                         );
                         dismissed.set(false);

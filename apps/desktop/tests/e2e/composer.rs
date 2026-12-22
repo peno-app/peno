@@ -603,3 +603,40 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
 }
+
+#[test]
+fn composer_lists_workspace_skills_and_preserves_picked_local_names() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("slash-skills");
+    for (name, description) in [("deploy", "Deploy the app"), ("clear", "Clear a deploy cache")] {
+        let dir = project.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // A draft session has no provider process yet; workspace skills are still listed.
+    app.type_text(input_selector(), "/dep").unwrap();
+    app.wait_for("trigger-option-0").unwrap();
+    app.wait_for("Skills").unwrap();
+    app.press("id:trigger-option-0").unwrap();
+    app.wait_for("/deploy").ok();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /deploy").unwrap();
+
+    // A picked skill named like a local command reaches the provider instead of
+    // clearing the session locally.
+    app.type_text(input_selector(), "/clear").unwrap();
+    app.wait_for("trigger-option-1").unwrap();
+    app.press("id:trigger-option-1").unwrap();
+    app.wait_for("/clear").ok();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /clear").unwrap();
+}

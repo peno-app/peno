@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use crate::agent::events::{
-    tool_image_of, tool_images_of, AgentEvent, EffortOption, ModelInfo, SlashCommand, ToolImage,
-    TurnFinished, Usage,
+    tool_image_of, tool_images_of, AgentEvent, EffortOption, ModelInfo, SlashCommand,
+    SlashCommandKind, ToolImage, TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 
@@ -246,10 +246,16 @@ impl PiAdapter {
                         items
                             .iter()
                             .filter_map(|item| {
-                                let name = item.get("name").and_then(Value::as_str)?;
-                                if name.is_empty() {
+                                let raw_name = item.get("name").and_then(Value::as_str)?;
+                                if raw_name.is_empty() {
                                     return None;
                                 }
+                                let (name, kind) = match raw_name.strip_prefix("skill:") {
+                                    Some(rest) if !rest.is_empty() => {
+                                        (rest, SlashCommandKind::Skill)
+                                    }
+                                    _ => (raw_name, SlashCommandKind::Command),
+                                };
                                 let description = item
                                     .get("description")
                                     .and_then(Value::as_str)
@@ -258,6 +264,7 @@ impl PiAdapter {
                                 Some(SlashCommand {
                                     name: name.to_owned(),
                                     description,
+                                    kind,
                                 })
                             })
                             .collect()
@@ -869,16 +876,21 @@ mod tests {
             "data": {
                 "commands": [
                     {"name": "review", "description": "Review the changes", "source": "prompt"},
-                    {"name": "fix-tests", "description": "Fix failing tests"}
+                    {"name": "fix-tests", "description": "Fix failing tests"},
+                    {"name": "skill:deploy", "description": "Deploy the app"}
                 ]
             }
         }));
         match events.as_slice() {
             [AgentEvent::SlashCommandsListed { commands }] => {
-                assert_eq!(commands.len(), 2);
+                assert_eq!(commands.len(), 3);
                 assert_eq!(commands[0].name, "review");
                 assert_eq!(commands[0].description, "Review the changes");
+                assert_eq!(commands[0].kind, SlashCommandKind::Command);
                 assert_eq!(commands[1].name, "fix-tests");
+                assert_eq!(commands[2].name, "deploy");
+                assert_eq!(commands[2].description, "Deploy the app");
+                assert_eq!(commands[2].kind, SlashCommandKind::Skill);
             }
             other => panic!("unexpected {other:?}"),
         }

@@ -32,6 +32,7 @@ use crate::i18n::{chinese, tr};
 use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
+use crate::state::skills;
 use crate::state::{
     GitCheckout, PermissionDecision, PendingPermission, SessionMeta, SessionModel, SessionStats,
     SessionStatus, Store, WorkspaceModel,
@@ -190,6 +191,7 @@ fn active_workspace_path(store: Store) -> PathBuf {
         .unwrap_or_default()
 }
 
+#[derive(Clone)]
 enum Suggestion {
     Mention(String),
     Command {
@@ -197,16 +199,33 @@ enum Suggestion {
         description: String,
         local: bool,
     },
+    Skill {
+        name: String,
+        description: String,
+    },
 }
 
 impl Suggestion {
-    fn replacement(&self) -> String {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Suggestion::Mention(_) => None,
+            Suggestion::Command { name, .. } | Suggestion::Skill { name, .. } => Some(name),
+        }
+    }
+
+    fn replacement(&self, provider: ProviderKind) -> String {
         match self {
             Suggestion::Mention(path) => format!("{} ", draft_model::format_mention(path)),
             Suggestion::Command { name, .. } => format!("/{name} "),
+            Suggestion::Skill { name, .. } => {
+                format!("{} ", skills::skill_token(provider, name))
+            }
         }
     }
 }
+
+const COMMAND_RESULT_LIMIT: usize = 12;
+const SKILL_RESULT_LIMIT: usize = 30;
 
 fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> Vec<Suggestion> {
     let query = trigger.query.to_ascii_lowercase();
@@ -221,43 +240,110 @@ fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> V
                 .map(Suggestion::Mention)
                 .collect()
         }
-        TriggerKind::Slash => {
+        TriggerKind::Slash | TriggerKind::Skill => {
+            let provider = session.meta.with(|meta| meta.provider);
+            if trigger.kind == TriggerKind::Skill && provider != ProviderKind::Codex {
+                return Vec::new();
+            }
+            let reported = session.slash_commands.get();
+            let scanned = store
+                .active_workspace()
+                .map(|workspace| store.agent_skills(workspace, provider))
+                .unwrap_or_default();
+            let catalog = skills::build_catalog(provider, &reported, &scanned);
             let mut items = Vec::new();
-            let mut names = Vec::new();
-            for command in LOCAL_COMMANDS {
-                if query.is_empty() || command.name.contains(&query) {
-                    names.push(command.name.to_owned());
-                    items.push(Suggestion::Command {
-                        name: command.name.to_owned(),
-                        description: command.description(),
-                        local: true,
-                    });
-                }
-            }
-            let provider_commands = session.slash_commands.get();
-            for command in provider_commands {
-                if query.is_empty() || command.name.to_ascii_lowercase().contains(&query) {
-                    if names.iter().any(|name| name.eq_ignore_ascii_case(&command.name)) {
-                        continue;
+            if trigger.kind == TriggerKind::Slash {
+                let mut names = Vec::new();
+                for command in LOCAL_COMMANDS {
+                    if query.is_empty() || command.name.contains(&query) {
+                        names.push(command.name.to_owned());
+                        items.push(Suggestion::Command {
+                            name: command.name.to_owned(),
+                            description: command.description(),
+                            local: true,
+                        });
                     }
-                    let description = if command.description.is_empty() {
-                        tr("Agent command", "智能体命令")
-                    } else {
-                        command.description
-                    };
-                    items.push(Suggestion::Command {
-                        name: command.name,
-                        description,
-                        local: false,
-                    });
                 }
-                if items.len() >= 12 {
-                    break;
+                for command in catalog.commands {
+                    if query.is_empty() || command.name.to_ascii_lowercase().contains(&query) {
+                        if names.iter().any(|name| name.eq_ignore_ascii_case(&command.name)) {
+                            continue;
+                        }
+                        let description = if command.description.is_empty() {
+                            tr("Agent command", "智能体命令")
+                        } else {
+                            command.description
+                        };
+                        items.push(Suggestion::Command {
+                            name: command.name,
+                            description,
+                            local: false,
+                        });
+                    }
                 }
+                items.truncate(COMMAND_RESULT_LIMIT);
             }
-            items.truncate(12);
+            let search_description = trigger.kind == TriggerKind::Slash;
+            let mut ranked: Vec<(u8, String, Suggestion)> = catalog
+                .skills
+                .into_iter()
+                .filter_map(|skill| {
+                    let lower_name = skill.name.to_ascii_lowercase();
+                    let rank = if query.is_empty() {
+                        0
+                    } else if lower_name == query {
+                        1
+                    } else if lower_name.starts_with(&query) {
+                        2
+                    } else if lower_name.contains(&query) {
+                        3
+                    } else if search_description
+                        && skill.description.to_ascii_lowercase().contains(&query)
+                    {
+                        4
+                    } else {
+                        return None;
+                    };
+                    let description = if skill.description.is_empty() {
+                        tr("Skill", "技能")
+                    } else {
+                        skill.description
+                    };
+                    Some((
+                        rank,
+                        lower_name,
+                        Suggestion::Skill {
+                            name: skill.name,
+                            description,
+                        },
+                    ))
+                })
+                .collect();
+            ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            items.extend(
+                ranked
+                    .into_iter()
+                    .take(SKILL_RESULT_LIMIT)
+                    .map(|(_, _, item)| item),
+            );
             items
         }
+    }
+}
+
+fn picked_skill_token(
+    item: &Suggestion,
+    provider: ProviderKind,
+    text: &str,
+    trigger: &Trigger,
+) -> Option<String> {
+    match item {
+        Suggestion::Skill { name, .. }
+            if text[..trigger.start_byte.min(text.len())].trim().is_empty() =>
+        {
+            Some(skills::skill_token(provider, name))
+        }
+        _ => None,
     }
 }
 
@@ -265,13 +351,20 @@ fn apply_suggestion(
     draft_sig: Signal<ComposerDraft>,
     trigger: &Trigger,
     replacement: &str,
+    picked_skill: Option<&str>,
     input_ref: ElementRef,
 ) {
     let draft = draft_sig.get();
     let (text, caret) = draft_model::apply_trigger(&draft.text, trigger, replacement);
     draft_sig.update(|draft| {
+        let previous = draft.picked_skill.clone();
         draft.text = text;
         draft.caret = caret;
+        let leading = draft_model::leading_token(&draft.text).to_owned();
+        draft.picked_skill = match picked_skill {
+            Some(token) => Some(token.to_owned()),
+            None => previous.filter(|token| token == &leading),
+        };
     });
     input_ref.set_selection(caret, caret);
     input_ref.focus();
@@ -290,22 +383,36 @@ fn handle_submit(
     if draft.is_empty() {
         return;
     }
+    let provider = session.meta.with(|meta| meta.provider);
     if let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret)
         && !dismissed.get() {
             let items = suggestion_items(store, session, &trigger);
             if !items.is_empty() {
-                let exact_command = trigger.kind == TriggerKind::Slash
-                    && draft.text[..trigger.start_byte].trim().is_empty()
-                    && items.iter().any(|item| {
-                        matches!(item, Suggestion::Command { name, .. } if name.eq_ignore_ascii_case(&trigger.query))
-                    });
-                if exact_command {
-                    if draft.attachments.is_empty()
-                        && trigger.query.eq_ignore_ascii_case("model")
+                let index = highlight.get().min(items.len() - 1);
+                let selected = &items[index];
+                let leading_position = draft.text
+                    [..trigger.start_byte.min(draft.text.len())]
+                    .trim()
+                    .is_empty();
+                let exact = trigger.kind != TriggerKind::Mention
+                    && leading_position
+                    && selected
+                        .name()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&trigger.query));
+                if exact {
+                    if let Suggestion::Skill { name, .. } = selected {
+                        let token = skills::skill_token(provider, name);
+                        draft_sig.update(|draft| draft.picked_skill = Some(token));
+                    } else if let Suggestion::Command {
+                        name, local: true, ..
+                    } = selected
+                        && name.eq_ignore_ascii_case("model")
+                        && draft.attachments.is_empty()
                     {
                         draft_sig.update(|draft| {
                             draft.text.clear();
                             draft.caret = 0;
+                            draft.picked_skill = None;
                         });
                         store.ensure_models_loaded(session.id);
                         config_open.set(true);
@@ -315,18 +422,30 @@ fn handle_submit(
                     store.send_composer();
                     return;
                 }
-                let index = highlight.get().min(items.len() - 1);
-                let replacement = items[index].replacement();
-                apply_suggestion(draft_sig, &trigger, &replacement, input_ref);
+                let replacement = selected.replacement(provider);
+                let picked = picked_skill_token(selected, provider, &draft.text, &trigger);
+                apply_suggestion(
+                    draft_sig,
+                    &trigger,
+                    &replacement,
+                    picked.as_deref(),
+                    input_ref,
+                );
                 return;
             }
         }
-    if draft.attachments.is_empty()
+    let picked_leading = draft
+        .picked_skill
+        .as_deref()
+        .is_some_and(|token| token == draft_model::leading_token(&draft.text));
+    if !picked_leading
+        && draft.attachments.is_empty()
         && let Some((name, _args)) = draft_model::parse_leading_slash(&draft.text)
             && name.eq_ignore_ascii_case("model") {
                 draft_sig.update(|draft| {
                     draft.text.clear();
                     draft.caret = 0;
+                    draft.picked_skill = None;
                 });
                 store.ensure_models_loaded(session.id);
                 config_open.set(true);
@@ -505,6 +624,15 @@ fn input_card(
                                             draft.caret = new_len;
                                         } else {
                                             draft.caret = draft.caret.min(new_len);
+                                        }
+                                        let leading =
+                                            draft_model::leading_token(&draft.text).to_owned();
+                                        if draft
+                                            .picked_skill
+                                            .as_deref()
+                                            .is_some_and(|token| token != leading)
+                                        {
+                                            draft.picked_skill = None;
                                         }
                                     });
                                     dismissed.set(false);

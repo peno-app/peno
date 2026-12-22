@@ -23,6 +23,8 @@ pub struct ComposerDraft {
     /// Caret in UTF-16 code units (what the input's selection events report).
     pub caret: u32,
     pub attachments: Vec<Attachment>,
+    /// Skill token picked from the composer menu at the start of the draft.
+    pub picked_skill: Option<String>,
 }
 
 
@@ -35,6 +37,7 @@ impl ComposerDraft {
         self.text.clear();
         self.caret = 0;
         self.attachments.clear();
+        self.picked_skill = None;
     }
 
     pub fn remove_attachment(&mut self, id: u64) {
@@ -354,6 +357,8 @@ pub fn format_size(bytes: u64) -> String {
 pub enum TriggerKind {
     Mention,
     Slash,
+    /// `$` skill trigger (Codex).
+    Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,6 +413,20 @@ pub fn detect_trigger(text: &str, caret: u32) -> Option<Trigger> {
             end_byte: caret_byte,
         });
     }
+    if let Some(query) = token.strip_prefix('$') {
+        if query.contains('/') || query.contains('\\') {
+            return None;
+        }
+        if query.chars().any(|ch| ch.is_whitespace()) {
+            return None;
+        }
+        return Some(Trigger {
+            kind: TriggerKind::Skill,
+            query: query.to_owned(),
+            start_byte: start,
+            end_byte: caret_byte,
+        });
+    }
     if let Some(query) = token.strip_prefix('@') {
         if query.chars().any(|ch| ch.is_whitespace()) {
             return None;
@@ -452,6 +471,11 @@ pub fn format_mention(path: &str) -> String {
     } else {
         format!("@{path}")
     }
+}
+
+/// Leading whitespace-free token of a draft (empty for blank drafts).
+pub fn leading_token(text: &str) -> &str {
+    text.split_whitespace().next().unwrap_or("")
 }
 
 /// Parse a leading `/command args` message. Returns `None` for paths such as
@@ -653,6 +677,18 @@ mod tests {
         assert!(detect_trigger("/src/main.rs", 13).is_none());
         assert!(detect_trigger("mail@example.com", 17).is_none());
         assert!(detect_trigger("@table.tsx:12", 13).is_none());
+
+        let skill = detect_trigger("run $dep", 8).unwrap();
+        assert_eq!(skill.kind, TriggerKind::Skill);
+        assert_eq!(skill.query, "dep");
+        assert_eq!(skill.start_byte, 4);
+    }
+
+    #[test]
+    fn leading_token_matches_the_preceding_draft() {
+        assert_eq!(leading_token("  /clear args"), "/clear");
+        assert_eq!(leading_token("$deploy"), "$deploy");
+        assert_eq!(leading_token("   "), "");
     }
 
     #[test]

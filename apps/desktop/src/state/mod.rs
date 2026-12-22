@@ -23,6 +23,7 @@ mod settings;
 pub mod composer;
 mod git;
 pub(crate) mod mobile;
+pub mod skills;
 
 mod store;
 mod types;

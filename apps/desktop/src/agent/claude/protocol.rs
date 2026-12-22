@@ -85,6 +85,7 @@ pub enum Event {
         cwd: Option<String>,
         permission_mode: Option<String>,
         slash_commands: Vec<String>,
+        skills: Vec<String>,
     },
     /// `system/status` (e.g. `requesting`).
     Status {
@@ -180,18 +181,8 @@ fn parse_system(value: &Value) -> Event {
             model: str_of(value.get("model")),
             cwd: str_of(value.get("cwd")),
             permission_mode: str_of(value.get("permissionMode")),
-            slash_commands: value
-                .get("slash_commands")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            slash_commands: string_list(value.get("slash_commands")),
+            skills: string_list(value.get("skills")),
         },
         "status" => Event::Status {
             status: value
@@ -411,6 +402,20 @@ pub(super) fn parse_usage(usage: Option<&Value>) -> Usage {
 
 fn str_of(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_owned)
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Inline images carried in a tool result content array.
@@ -695,11 +700,16 @@ mod tests {
     #[test]
     fn init_parses_slash_commands_and_user_message_carries_images() {
         let ev = parse_line(
-            r#"{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/tmp","slash_commands":["review","deploy"]}"#,
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/tmp","slash_commands":["review","deploy"],"skills":["deploy","ops"]}"#,
         );
         match ev {
-            Event::Init { slash_commands, .. } => {
+            Event::Init {
+                slash_commands,
+                skills,
+                ..
+            } => {
                 assert_eq!(slash_commands, vec!["review", "deploy"]);
+                assert_eq!(skills, vec!["deploy", "ops"]);
             }
             other => panic!("unexpected {other:?}"),
         }

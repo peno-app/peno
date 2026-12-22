@@ -3,7 +3,7 @@
 use super::antigravity::is_antigravity_placeholder;
 use super::super::parse::*;
 use super::*;
-use crate::agent::events::{AgentEvent, SlashCommand};
+use crate::agent::events::{AgentEvent, SlashCommand, SlashCommandKind};
 use serde_json::Value;
 
 impl AcpAdapter {
@@ -103,6 +103,7 @@ impl AcpAdapter {
                                     Some(SlashCommand {
                                         name: name.to_owned(),
                                         description,
+                                        kind: SlashCommandKind::Command,
                                     })
                                 })
                                 .collect()

@@ -82,6 +82,8 @@ pub(crate) struct StoreInner {
     pub active_workspace: Signal<Option<usize>>,
     /// Cached workspace file lists for `@file` mentions.
     pub file_index: RefCell<HashMap<PathBuf, Vec<String>>>,
+    /// Cached skill catalogs per `(workspace, provider)`.
+    pub skill_index: RefCell<HashMap<(PathBuf, ProviderKind), Vec<super::skills::AgentSkill>>>,
     /// Known providers with local detection and enabled state.
     pub agents: Signal<Vec<AgentStatus>>,
     /// Whether the settings panel is shown instead of the workspace.
@@ -227,6 +229,7 @@ impl Store {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 file_index: RefCell::new(HashMap::new()),
+                skill_index: RefCell::new(HashMap::new()),
                 agents: signal(detect_agent_statuses(&disabled)),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),

@@ -12,7 +12,9 @@ use serde_json::Value;
 use super::protocol::{
     self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
 };
-use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, TurnFinished};
+use crate::agent::events::{
+    AgentEvent, ModelInfo, SlashCommand, SlashCommandKind, TurnFinished,
+};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -57,6 +59,7 @@ impl ClaudeAdapter {
                 model,
                 cwd,
                 slash_commands,
+                skills,
                 ..
             } => {
                 let mut events = vec![AgentEvent::SessionStarted {
@@ -64,16 +67,26 @@ impl ClaudeAdapter {
                     model,
                     cwd,
                 }];
-                if !slash_commands.is_empty() {
-                    events.push(AgentEvent::SlashCommandsListed {
-                        commands: slash_commands
-                            .into_iter()
-                            .map(|name| SlashCommand {
-                                name,
-                                description: String::new(),
-                            })
-                            .collect(),
-                    });
+                let skill_names: std::collections::HashSet<String> = skills
+                    .iter()
+                    .map(|name| name.to_ascii_lowercase())
+                    .collect();
+                let mut commands: Vec<SlashCommand> = slash_commands
+                    .into_iter()
+                    .filter(|name| !skill_names.contains(&name.to_ascii_lowercase()))
+                    .map(|name| SlashCommand {
+                        name,
+                        description: String::new(),
+                        kind: SlashCommandKind::Command,
+                    })
+                    .collect();
+                commands.extend(skills.into_iter().map(|name| SlashCommand {
+                    name,
+                    description: String::new(),
+                    kind: SlashCommandKind::Skill,
+                }));
+                if !commands.is_empty() {
+                    events.push(AgentEvent::SlashCommandsListed { commands });
                 }
                 events
             }
@@ -399,6 +412,32 @@ mod tests {
             e,
             AgentEvent::TextComplete { key: Some(key), text } if key == starts[0] && text == "Hello!"
         )));
+    }
+
+    #[test]
+    fn init_separates_reported_skills_from_slash_commands() {
+        let mut adapter = ClaudeAdapter::new();
+        let events = adapter.parse_line(
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/tmp","slash_commands":["review","deploy"],"skills":["deploy","ops"]}"#,
+        );
+        let commands = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::SlashCommandsListed { commands } => Some(commands),
+                _ => None,
+            })
+            .expect("command list");
+        assert_eq!(
+            commands
+                .iter()
+                .map(|command| (command.name.as_str(), command.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                ("review", SlashCommandKind::Command),
+                ("deploy", SlashCommandKind::Skill),
+                ("ops", SlashCommandKind::Skill),
+            ]
+        );
     }
 
     #[test]

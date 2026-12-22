@@ -51,6 +51,10 @@ pub(super) fn start_app_with_os(
 ) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
+    let home =
+        std::env::temp_dir().join(format!("nsh-agent-ide-home-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -60,6 +64,7 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
+        std::env::set_var("NSH_AGENT_IDE_HOME", &home);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

@@ -36,6 +36,23 @@ impl Store {
         })
     }
 
+    /// Cached skill catalog for a workspace and provider, scanning on first use.
+    pub fn agent_skills(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+    ) -> Vec<skills::AgentSkill> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let key = (path, kind);
+        if let Some(skills) = self.inner.with(|i| i.skill_index.borrow().get(&key).cloned()) {
+            return skills;
+        }
+        let found = skills::discover_skills(&key.0, kind);
+        self.inner
+            .with(|i| i.skill_index.borrow_mut().insert(key, found.clone()));
+        found
+    }
+
     /// Show the folder picker and add the chosen folder to the workspace list.
     pub fn open_folder_dialog(&self) {
         let store = *self;
