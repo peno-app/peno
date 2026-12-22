@@ -18,7 +18,7 @@ use nsh_base::text_view::{
     TextViewClasses, TextViewCodeAction, TextViewImageContext, TextViewLinks,
 };
 use nsh_base::theme;
-use nsh_base::{button, collapsible};
+use nsh_base::{button, collapsible, tooltip};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
@@ -34,6 +34,8 @@ const CIRCLE_X_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15
 const CIRCLE_ALERT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>"#;
 const CIRCLE_SLASH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>"#;
 const LOADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>"#;
+const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
+const COPY_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 
 fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
@@ -494,14 +496,14 @@ fn assistant_view(
                     .flex_row()
                     .items_center()
                     .gap(px(2.0))
-                    .mt(px(8.0))
-                    .ml(px(-7.0))
+                    .mt(px(6.0))
+                    .ml(px(-5.0))
                     .opacity(0.0)
                     .group_hover(|s| s.opacity(1.0))
                     .group_focus_within(|s| s.opacity(1.0))
                     .transition_opacity()
                     .duration(150.0)
-                    .child(copy_action("Copy reply", "复制回复", move || {
+                    .child(copy_icon_action("Copy reply", "复制回复", move || {
                         data.with(|item| match item {
                             ItemData::Assistant { text, .. } => text.clone(),
                             _ => String::new(),
@@ -518,9 +520,53 @@ fn copy_action(
     label_zh: &'static str,
     content: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
+    copy_button(label_en, label_zh, content, false)
+}
+
+/// Icon-only variant for the message footer.
+fn copy_icon_action(
+    label_en: &'static str,
+    label_zh: &'static str,
+    content: impl Fn() -> String + 'static,
+) -> impl IntoElement {
+    copy_button(label_en, label_zh, content, true)
+}
+
+fn copy_tooltip(
+    label_en: &'static str,
+    label_zh: &'static str,
+    copied: Signal<bool>,
+) -> impl IntoElement {
+    view()
+        .px(px(9.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.4))
+        .bg(move || theme().card.opacity(0.96))
+        .child(
+            text(move || {
+                if copied.get() {
+                    tr("Copied", "已复制")
+                } else {
+                    tr(label_en, label_zh)
+                }
+            })
+            .text_size(px(11.5))
+            .text_color(move || theme().foreground),
+        )
+}
+
+fn copy_button(
+    label_en: &'static str,
+    label_zh: &'static str,
+    content: impl Fn() -> String + 'static,
+    icon_only: bool,
+) -> impl IntoElement {
     let copied = signal(false);
     let generation = signal(0u32);
-    button()
+    let action = button()
         .accessibility_label(move || {
             Some(SharedString::from(if copied.get() {
                 format!(
@@ -532,8 +578,6 @@ fn copy_action(
                 tr(label_en, label_zh)
             }))
         })
-        .px(px(7.0))
-        .py(px(3.0))
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(|s| s.bg(move || theme().muted))
@@ -553,15 +597,46 @@ fn copy_action(
                     copied.set(false);
                 }
             });
-        })
-        .child(
-            text(move || {
+        });
+    if icon_only {
+        action
+            .flex_none()
+            .w(px(24.0))
+            .h(px(24.0))
+            .items_center()
+            .justify_center()
+            .tooltip(
+                tooltip()
+                    .placement(Placement::Top)
+                    .offset(Points(6.0))
+                    .child(copy_tooltip(label_en, label_zh, copied)),
+            )
+            .child(dynamic(move || {
                 if copied.get() {
-                    tr("Copied", "已复制")
+                    view()
+                        .text_color(move || theme().primary)
+                        .child(stroke_icon(COPY_CHECK_ICON, 14.0))
+                        .into_element()
                 } else {
-                    tr("Copy", "复制")
+                    view()
+                        .text_color(move || theme().muted_foreground)
+                        .child(stroke_icon(COPY_ICON, 14.0))
+                        .into_element()
                 }
-            })
+            }))
+            .into_element()
+    } else {
+        action
+            .px(px(7.0))
+            .py(px(3.0))
+            .child(
+                text(move || {
+                    if copied.get() {
+                        tr("Copied", "已复制")
+                    } else {
+                        tr("Copy", "复制")
+                    }
+                })
                 .text_size(px(11.0))
                 .text_color(move || {
                     if copied.get() {
@@ -570,7 +645,9 @@ fn copy_action(
                         theme().muted_foreground
                     }
                 }),
-        )
+            )
+            .into_element()
+    }
 }
 
 /// A chevron that turns down when `open` and returns when closed.

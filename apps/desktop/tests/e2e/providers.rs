@@ -137,17 +137,39 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
         .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
-    app.wait_for("Copy").unwrap();
+    app.wait_for("label:Copy reply").unwrap();
+    let copy_bounds = app
+        .screen()
+        .layout("label:Copy reply")
+        .unwrap()
+        .expect("reply copy action is laid out")
+        .bounds;
+    assert!(
+        (copy_bounds.size.width.0 - 24.0).abs() <= 1.0
+            && (copy_bounds.size.height.0 - 24.0).abs() <= 1.0,
+        "reply copy action should be a compact icon button: {copy_bounds:?}"
+    );
     let texts = app.screen().texts();
     assert!(
         texts.iter().any(|t| *t == "Checking the note first."),
         "commentary between steps is shown: {texts:?}"
     );
     assert_eq!(
-        texts.iter().filter(|t| **t == "Copy").count(),
+        app.screen().count("label:Copy reply").unwrap(),
         1,
         "only the turn's final answer offers Copy, not commentary: {texts:?}"
     );
+    assert!(
+        texts.iter().all(|t| *t != "Copy" && *t != "Copied"),
+        "the reply copy action should be icon-only: {texts:?}"
+    );
+    app.press("label:Copy reply").unwrap();
+    assert_eq!(
+        app.screen().clipboard(),
+        Some("Created note.txt."),
+        "reply copy action should copy the final answer"
+    );
+    app.wait_for("label:Copy reply — copied").unwrap();
 }
 
 #[test]
