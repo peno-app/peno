@@ -63,6 +63,7 @@ impl Store {
         let index = match existing {
             Some(index) => index,
             None => {
+                self.discard_leaving_workspace_draft(None);
                 // First open: include each provider's existing sessions for this directory.
                 let mut sessions: Vec<RestoredSession> = Vec::new();
                 for kind in provider::ALL_PROVIDERS {
@@ -126,6 +127,7 @@ impl Store {
                     session.context_window,
                     session.pinned,
                     session.archived,
+                    false,
                 )
             })
             .collect();
@@ -176,6 +178,7 @@ impl Store {
         else {
             return;
         };
+        self.discard_leaving_workspace_draft(Some(index));
         self.active_workspace_signal().set(Some(index));
         // Bootstrap already read the checkout while building the workspace.
         if save {

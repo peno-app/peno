@@ -33,6 +33,7 @@ impl Store {
             meta.title = title;
             meta.title_source = TitleSource::User;
             meta.title_stage = TitleStage::Refined;
+            meta.draft = false;
             meta.updated_at = now_unix_millis();
         });
         self.save_state();

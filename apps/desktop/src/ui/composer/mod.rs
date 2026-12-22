@@ -57,6 +57,10 @@ fn icon(markup: &str) -> impl IntoElement {
 }
 
 pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
+    effect(move || {
+        let _ = session.draft.get();
+        store.sync_draft_title(session.id);
+    });
     let permission = session.permission;
     let git = store.active_workspace().map(|workspace| workspace.git);
     view()

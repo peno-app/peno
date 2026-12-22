@@ -248,10 +248,11 @@ fn sidebar_search_collapse_all_and_session_menu() {
     app.wait_for("Collapse project").unwrap();
 
     // Session row More menu offers copy-ID (when saved) and delete.
-    app.press("Session actions for New Session").unwrap();
+    // Typing in the draft composer previews the seed title in the sidebar.
+    app.press("Session actions for Draft").unwrap();
     app.wait_for("Delete session").unwrap();
     app.press("Delete session").unwrap();
-    app.wait_for("Session actions for New Session").unwrap();
+    app.wait_for("New Session").unwrap();
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -265,6 +266,9 @@ fn sidebar_right_click_opens_workspace_and_session_menus() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
+    // An empty draft row stays out of the sidebar until something is typed.
+    app.type_text(input_selector(), "draft").unwrap();
+    app.wait_for("Session actions for Draft").unwrap();
 
     // Secondary click on the workspace row opens the workspace context menu.
     app.right_click("id:workspace-toggle-0").unwrap();
@@ -279,7 +283,7 @@ fn sidebar_right_click_opens_workspace_and_session_menus() {
     app.wait_for("Context Project").unwrap();
 
     // Secondary click on the session row opens the session context menu.
-    app.right_click("Session actions for New Session").unwrap();
+    app.right_click("Session actions for Draft").unwrap();
     app.wait_for("Rename session").unwrap();
     app.wait_for("Delete session").unwrap();
     app.press("Rename session").unwrap();
@@ -290,9 +294,158 @@ fn sidebar_right_click_opens_workspace_and_session_menus() {
     app.press("id:session-rename-save-1").unwrap();
     app.wait_for("Context Chat").unwrap();
 
-    // The workspace context menu can start a new session directly.
+    // The workspace context menu can start a new session directly; its draft
+    // appears once typed into.
     app.right_click("id:workspace-toggle-0").unwrap();
     app.wait_for("New session").unwrap();
     app.press("id:workspace-menu-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "next").unwrap();
     app.wait_for("id:session-more-2").unwrap();
+}
+
+fn new_session_text_count(app: &Headless) -> usize {
+    app.screen()
+        .texts()
+        .iter()
+        .filter(|text| **text == "New Session")
+        .count()
+}
+
+#[test]
+fn new_session_reuses_one_draft_and_discards_empty_drafts() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("new-session-draft");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Repeated new-session requests keep one hidden draft (header only).
+    app.press("id:workspace-new-session-0").unwrap();
+    app.press("id:workspace-new-session-0").unwrap();
+    assert_eq!(
+        new_session_text_count(&app),
+        1,
+        "repeated new session stacked draft rows: {:?}",
+        app.screen().texts()
+    );
+
+    // Typing previews the seed title in the sidebar; clearing restores it.
+    app.type_text(input_selector(), "fix login timeout").unwrap();
+    app.wait_for("Fix login timeout").unwrap();
+    app.clear(input_selector()).unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Sending commits the draft into a regular session.
+    app.type_text(input_selector(), "fix login timeout").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: fix login timeout").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    assert_eq!(
+        new_session_text_count(&app),
+        0,
+        "draft title should be replaced after commit: {:?}",
+        app.screen().texts()
+    );
+
+    // A fresh draft still replaces itself on repeated clicks.
+    app.press("id:workspace-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.press("id:workspace-new-session-0").unwrap();
+    assert_eq!(
+        new_session_text_count(&app),
+        1,
+        "repeated new session stacked after a commit: {:?}",
+        app.screen().texts()
+    );
+
+    // A draft with unsent text survives switching away and is reused on return.
+    app.type_text(input_selector(), "second draft notes").unwrap();
+    app.wait_for("Second draft notes").unwrap();
+    app.press("Fix login timeout").unwrap();
+    app.wait_for("Received: fix login timeout").unwrap();
+    assert!(
+        app.screen().texts().iter().any(|t| *t == "Second draft notes"),
+        "unsent draft should stay in the sidebar: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:workspace-new-session-0").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: second draft notes").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    // Leaving an empty draft discards it instead of keeping an empty row.
+    app.press("id:workspace-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+    assert_eq!(new_session_text_count(&app), 1);
+    app.press("Fix login timeout").unwrap();
+    app.wait_for("Received: fix login timeout").unwrap();
+    assert_eq!(
+        new_session_text_count(&app),
+        0,
+        "empty draft should be discarded after leaving: {:?}",
+        app.screen().texts()
+    );
+}
+
+#[test]
+fn draft_sessions_are_not_persisted_across_restarts() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-draft-persist-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.type_text(input_selector(), "unsent draft").unwrap();
+        app.wait_for("Unsent draft").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
+        assert!(
+            parsed["workspaces"][0]["sessions"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+            "draft session should not be persisted: {state}"
+        );
+    }
+    {
+        let mut app = start();
+        app.wait_for("New Session").unwrap();
+        assert!(
+            app.screen().texts().iter().all(|t| *t != "Unsent draft"),
+            "unsent draft content should not survive a restart: {:?}",
+            app.screen().texts()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
 }

@@ -256,6 +256,9 @@ pub struct SessionMeta {
     pub session_id: Option<String>,
     /// Whether the first message was sent; the agent is locked after that.
     pub started: bool,
+    /// Ephemeral "new session" draft: kept in memory only, reused by new-session
+    /// actions and cleared from `state.json` until the first message is sent.
+    pub draft: bool,
     /// Current or selected model (None: provider default).
     pub model: Option<ModelInfo>,
     /// Selected permission mode (normalized to the provider's supported modes).

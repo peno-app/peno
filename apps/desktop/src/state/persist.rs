@@ -436,6 +436,9 @@ impl Store {
                                         .effort
                                         .with_untracked(|state| state.selected.clone());
                                     entry.model.meta.with_untracked(|meta| {
+                                        if meta.draft {
+                                            return None;
+                                        }
                                         meta.session_id.clone().map(|id| {
                                             let titled =
                                                 meta.title_source != TitleSource::Default;

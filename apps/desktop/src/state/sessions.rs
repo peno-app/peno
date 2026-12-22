@@ -5,7 +5,8 @@ use super::helpers::now_unix_millis;
 use super::*;
 
 impl Store {
-    /// New session (sidebar button): append an empty session to the current workspace and select it.
+    /// New session (sidebar button): select the workspace's single draft
+    /// session, refreshing an untouched empty draft to the current defaults.
     pub fn new_session(&self) {
         let Some(workspace) = self.active_workspace() else {
             return;
@@ -17,12 +18,13 @@ impl Store {
     }
 
     /// New session in a specific project (the project row's "+"): makes that
-    /// project active, appends an empty session and selects it.
+    /// project active and selects its draft session.
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
         let index = self
             .workspaces_signal()
             .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
         if let Some(index) = index {
+            self.discard_leaving_workspace_draft(Some(index));
             self.active_workspace_signal().set(Some(index));
         }
         self.refresh_git_checkout(workspace);
@@ -33,6 +35,31 @@ impl Store {
     }
 
     pub(super) fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
+        // One draft per workspace: reuse a draft that already has composer
+        // content, refresh an untouched empty draft to current defaults.
+        let existing = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .copied()
+                .find(|entry| {
+                    entry.model.meta.with_untracked(|meta| meta.draft && !meta.archived)
+                })
+        });
+        let mut active_was_draft = false;
+        if let Some(entry) = existing {
+            if !entry.model.draft.with_untracked(ComposerDraft::is_empty) {
+                return entry;
+            }
+            active_was_draft = workspace.active.get_untracked() == Some(entry.id);
+            self.remove_session_entry(workspace, entry.id);
+        }
+        let entry = self.create_draft_session_in(workspace, kind);
+        if active_was_draft {
+            workspace.active.set(Some(entry.id));
+        }
+        entry
+    }
+
+    fn create_draft_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
         let default_model = self
             .default_models_signal()
@@ -53,6 +80,7 @@ impl Store {
             None,
             false,
             false,
+            true,
         );
         workspace.sessions.update(|list| list.push(entry));
         self.prefetch_session_catalog(entry.id);
@@ -77,6 +105,7 @@ impl Store {
         saved_context_window: Option<u64>,
         pinned: bool,
         archived: bool,
+        draft: bool,
     ) -> SessionEntry {
         let (id, generation) = self.inner.with(|i| {
             let id = i.next_session_id;
@@ -149,6 +178,7 @@ impl Store {
                 provider: kind,
                 session_id: session_id.clone(),
                 started,
+                draft,
                 model: saved_model,
                 permission_mode,
                 cost_usd: None,
@@ -212,6 +242,105 @@ impl Store {
         SessionEntry { id, model }
     }
 
+    /// Remove one session entry and its runtime from a workspace.
+    pub(super) fn remove_session_entry(&self, workspace: WorkspaceModel, id: SessionId) {
+        workspace
+            .sessions
+            .update(|list| list.retain(|entry| entry.id != id));
+        self.inner.with(|i| {
+            i.runtime.remove(&id);
+        });
+    }
+
+    /// Drop empty draft sessions from a workspace, keeping `keep` when given.
+    pub(super) fn discard_empty_drafts_except(
+        &self,
+        workspace: WorkspaceModel,
+        keep: Option<SessionId>,
+    ) {
+        let stale: Vec<SessionId> = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .filter(|entry| {
+                    Some(entry.id) != keep
+                        && entry.model.meta.get_untracked().draft
+                        && entry.model.draft.get_untracked().is_empty()
+                })
+                .map(|entry| entry.id)
+                .collect()
+        });
+        if stale.is_empty() {
+            return;
+        }
+        workspace
+            .sessions
+            .update(|list| list.retain(|entry| !stale.contains(&entry.id)));
+        self.inner.with(|i| {
+            for id in stale {
+                i.runtime.remove(&id);
+            }
+        });
+    }
+
+    /// Discard the active draft of a workspace being left when its composer is empty.
+    pub(super) fn discard_empty_active_draft(&self, workspace: WorkspaceModel) {
+        let Some(active) = workspace.active.get_untracked() else {
+            return;
+        };
+        let should_discard = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .find(|entry| entry.id == active)
+                .is_some_and(|entry| {
+                    entry.model.meta.get_untracked().draft
+                        && entry.model.draft.get_untracked().is_empty()
+                })
+        });
+        if !should_discard {
+            return;
+        }
+        self.remove_session_entry(workspace, active);
+        let next = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .find(|entry| !entry.model.meta.get_untracked().archived)
+                .map(|entry| entry.id)
+        });
+        workspace.active.set(next);
+    }
+
+    /// Discard the current workspace's empty active draft when switching away to `next_index`.
+    pub(super) fn discard_leaving_workspace_draft(&self, next_index: Option<usize>) {
+        let current = self.active_workspace_index();
+        if current == next_index {
+            return;
+        }
+        let Some(workspace) = current.and_then(|index| {
+            self.workspaces_signal()
+                .with_untracked(|list| list.get(index).copied())
+        }) else {
+            return;
+        };
+        self.discard_empty_active_draft(workspace);
+    }
+
+    /// Refresh a draft session's sidebar preview title from its composer content.
+    pub fn sync_draft_title(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let eligible = model.meta.with_untracked(|meta| {
+            meta.draft && meta.title_source == TitleSource::Default
+        });
+        if !eligible {
+            return;
+        }
+        let preview = model
+            .draft
+            .with_untracked(|draft| draft_preview_title(draft));
+        let changed = model.meta.with_untracked(|meta| meta.title != preview);
+        if changed {
+            model.meta.update(|meta| meta.title = preview);
+        }
+    }
+
     /// Select a session: clear its attention flag and load history if needed.
     pub fn select_session(&self, session: Option<SessionId>) {
         self.select_session_with_save(session, true);
@@ -229,6 +358,7 @@ impl Store {
             {
                 return;
             }
+            self.discard_empty_drafts_except(workspace, Some(id));
             workspace.active.set(Some(id));
         }
         if let Some(entry) = workspace.sessions.with_untracked(|list| {
@@ -509,9 +639,11 @@ impl Store {
             .workspaces_signal()
             .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
         if let Some(index) = index {
+            self.discard_leaving_workspace_draft(Some(index));
             self.active_workspace_signal().set(Some(index));
         }
         self.refresh_git_checkout(workspace);
+        self.discard_empty_drafts_except(workspace, Some(session_id));
         workspace.active.set(Some(session_id));
         if let Some(entry) = workspace
             .sessions
@@ -544,6 +676,11 @@ impl Store {
         else {
             return;
         };
+        if archived && entry.model.meta.with_untracked(|meta| meta.draft) {
+            // Drafts never persist; archiving one simply discards the row.
+            self.delete_session_in(workspace, id);
+            return;
+        }
         if entry.model.meta.with_untracked(|meta| meta.archived) == archived {
             return;
         }
@@ -571,12 +708,7 @@ impl Store {
 
     /// Delete one session in a workspace.
     pub fn delete_session_in(&self, workspace: WorkspaceModel, id: SessionId) {
-        workspace
-            .sessions
-            .update(|list| list.retain(|e| e.id != id));
-        self.inner.with(|i| {
-            i.runtime.remove(&id);
-        });
+        self.remove_session_entry(workspace, id);
         if workspace.active.get_untracked() == Some(id) {
             let next = workspace
                 .sessions
@@ -649,4 +781,23 @@ impl Store {
         self.inner
             .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
     }
+}
+
+/// Sidebar preview title for an unsent draft session, derived from the composer.
+fn draft_preview_title(draft: &ComposerDraft) -> String {
+    let text = draft.text.trim();
+    let title = if !text.is_empty() {
+        seed_title(text, TITLE_MAX_CHARS).or_else(|| {
+            text.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| truncate_chars(line, TITLE_MAX_CHARS))
+        })
+    } else {
+        draft.attachments.first().and_then(|attachment| {
+            seed_title(&attachment.name, TITLE_MAX_CHARS)
+                .or_else(|| Some(truncate_chars(&attachment.name, TITLE_MAX_CHARS)))
+        })
+    };
+    title.unwrap_or_else(|| tr("New Session", "新建会话").to_owned())
 }

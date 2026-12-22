@@ -23,8 +23,16 @@ use nsh_core::prelude::*;
 
 use crate::i18n::{reveal_label_en_zh, tr};
 use crate::state::{
-    SessionEntry, SessionStatus, Store, WorkspaceIcon, WorkspaceModel, clamp_sidebar_width,
+    SessionEntry, SessionModel, SessionStatus, Store, WorkspaceIcon, WorkspaceModel,
+    clamp_sidebar_width,
 };
+
+/// Sessions shown in the sidebar: archived rows are hidden, and an empty
+/// new-session draft stays out of the list until something is typed.
+fn session_visible(model: SessionModel) -> bool {
+    let (archived, draft) = model.meta.with(|meta| (meta.archived, meta.draft));
+    !archived && (!draft || !model.draft.with(|draft| draft.is_empty()))
+}
 
 pub fn sidebar(store: Store) -> impl IntoElement {
     let workspaces = store.workspaces_signal();
@@ -49,11 +57,10 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             .filter_map(|(index, workspace)| {
                 if q.is_empty()
                     || workspace_matches_query(&workspace, &q)
-                    || workspace
-                        .sessions
-                        .get()
-                        .iter()
-                        .any(|entry| entry.model.meta.get().title.to_lowercase().contains(&q))
+                    || workspace.sessions.get().iter().any(|entry| {
+                        session_visible(entry.model)
+                            && entry.model.meta.get().title.to_lowercase().contains(&q)
+                    })
                 {
                     Some((workspace, index))
                 } else {
@@ -537,13 +544,13 @@ fn workspace_block(
         if q.is_empty() || workspace_matches_query(&workspace, &q) {
             sessions
                 .into_iter()
-                .filter(|entry| !entry.model.meta.get().archived)
+                .filter(|entry| session_visible(entry.model))
                 .collect()
         } else {
             sessions
                 .into_iter()
                 .filter(|entry| {
-                    !entry.model.meta.get().archived
+                    session_visible(entry.model)
                         && entry.model.meta.get().title.to_lowercase().contains(&q)
                 })
                 .collect()

@@ -295,8 +295,10 @@ fn system_menu_shortcuts_open_settings_and_create_sessions() {
     app.wait_for_gone("id:settings-nav-general", std::time::Duration::from_secs(2))
         .unwrap();
 
-    // New Session (Cmd+N) appends and selects another session.
+    // New Session (Cmd+N) reuses the single draft; typing reveals its row.
     app.press_key("cmd+n").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
     app.wait_for("id:session-more-2").unwrap();
 
     // Workspace > Collapse/Expand All Workspaces (Cmd+Shift+E) toggles every

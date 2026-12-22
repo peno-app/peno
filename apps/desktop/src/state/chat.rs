@@ -313,6 +313,7 @@ impl Store {
             model.meta.update(|m| {
                 m.status = SessionStatus::Running;
                 m.started = true;
+                m.draft = false;
             });
             model.attention.set(false);
         }

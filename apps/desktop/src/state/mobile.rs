@@ -236,7 +236,11 @@ impl SharedWorkspace {
                         reason: Problem::NoAgent,
                     };
                 };
-                let session = store.new_session_in(workspace, kind).id;
+                let entry = store.new_session_in(workspace, kind);
+                if entry.model.meta.get_untracked().provider != kind {
+                    store.set_session_provider(entry.id, kind);
+                }
+                let session = entry.id;
                 self.open = Some(session);
                 store.ensure_models_loaded(session);
             }

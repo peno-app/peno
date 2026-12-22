@@ -968,6 +968,7 @@ mod tests {
             provider: ProviderKind::Qoder,
             session_id: None,
             started: false,
+            draft: false,
             model: None,
             permission_mode: PermissionMode::Ask,
             cost_usd: None,
