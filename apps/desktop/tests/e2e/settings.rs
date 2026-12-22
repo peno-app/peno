@@ -275,13 +275,13 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     );
     // Settings opens as its own window, so the main workspace stays on screen.
     assert!(
-        app.screen().texts().iter().any(|t| *t == "New Session"),
+        app.screen().texts().contains(&"New Session"),
         "main workspace should stay visible behind the settings window"
     );
     let texts = app.screen().texts();
-    assert!(texts.iter().any(|t| *t == "Claude Code"), "{texts:?}");
-    assert!(texts.iter().any(|t| *t == "Pi"), "{texts:?}");
-    assert!(texts.iter().any(|t| *t == "Codex"), "{texts:?}");
+    assert!(texts.contains(&"Claude Code"), "{texts:?}");
+    assert!(texts.contains(&"Pi"), "{texts:?}");
+    assert!(texts.contains(&"Codex"), "{texts:?}");
     assert!(texts.iter().all(|t| *t != "Not detected"), "{texts:?}");
     app.wait_for("fake-claude 1.4.2 (Claude Code)").unwrap();
     app.wait_for("fake-pi 0.30.1").unwrap();
@@ -909,7 +909,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:language-zh").unwrap();
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
-        assert!(app.screen().texts().iter().any(|t| *t == "设置"));
+        assert!(app.screen().texts().contains(&"设置"));
         app.press("id:settings-open").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();

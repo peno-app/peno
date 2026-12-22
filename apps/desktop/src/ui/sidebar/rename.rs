@@ -164,7 +164,7 @@ fn session_rename_button(
         .transition_colors()
         .active(|s| s.opacity(0.6))
         .cursor_pointer()
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(glyph)
                 .text_size(px(12.0))

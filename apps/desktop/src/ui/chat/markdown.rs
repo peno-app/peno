@@ -3,11 +3,12 @@
 use super::*;
 
 fn markdown_options(streaming: bool) -> MarkdownOptions {
-    let mut options = MarkdownOptions::default();
-    options.streaming = streaming;
-    options.math = false;
-    options.html = false;
-    options
+    MarkdownOptions {
+        streaming,
+        math: false,
+        html: false,
+        ..MarkdownOptions::default()
+    }
 }
 
 /// A small caret pulsing at the end of a streaming reply.
@@ -34,11 +35,10 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
     let body = nsh_base::text_view()
         .w_full()
         .document(Document::new(vec![Block::CodeBlock(block)]))
-        .options({
-            let mut options = MarkdownOptions::default();
-            options.math = false;
-            options.html = false;
-            options
+        .options(MarkdownOptions {
+            math: false,
+            html: false,
+            ..MarkdownOptions::default()
         })
         .selectable(true)
         .classes(TextViewClasses {
@@ -151,15 +151,13 @@ fn resolve_image_src(src: &str, workspace: &Path) -> String {
         let bytes = rest.as_bytes();
         let mut index = 0;
         while index < bytes.len() {
-            if bytes[index] == b'%' && index + 2 < bytes.len() {
-                if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
-                    if let Ok(value) = u8::from_str_radix(hex, 16) {
+            if bytes[index] == b'%' && index + 2 < bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3])
+                    && let Ok(value) = u8::from_str_radix(hex, 16) {
                         out.push(value);
                         index += 3;
                         continue;
                     }
-                }
-            }
             out.push(bytes[index]);
             index += 1;
         }

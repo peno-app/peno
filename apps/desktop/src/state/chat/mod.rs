@@ -21,14 +21,12 @@ impl Store {
             return;
         }
         let text = draft.text.trim().to_owned();
-        if draft.attachments.is_empty() {
-            if let Some((name, _args)) = composer::parse_leading_slash(&text) {
-                if self.handle_local_command(session, name) {
+        if draft.attachments.is_empty()
+            && let Some((name, _args)) = composer::parse_leading_slash(&text)
+                && self.handle_local_command(session, name) {
                     session.draft.update(ComposerDraft::clear);
                     return;
                 }
-            }
-        }
         let _ = workspace;
         let attachments = draft.attachments.clone();
         if self.send_message_with_attachments(session.id, &text, attachments) {
@@ -217,11 +215,10 @@ impl Store {
             .collect();
         // Record the user message in the reducer and show it immediately.
         let changes = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return None;
-            };
             Some(
-                rt.reducer
+                i.runtime
+                    .get_mut(&session_id)?
+                    .reducer
                     .user_message_with_attachments(text, message_attachments),
             )
         });

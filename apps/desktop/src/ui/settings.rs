@@ -111,7 +111,6 @@ pub(super) fn settings_segmented<T: Copy + PartialEq + 'static>(
                 .on_layout(move |frame: &Bounds<Points>| inner_width.set(frame.size.width))
                 .children(options.into_iter().map(|option| {
                     let value = option.value;
-                    let selected = selected;
                     let on_select = on_select.clone();
                     segment_radio(
                         option,
@@ -140,7 +139,7 @@ fn segment_radio<T: Copy + PartialEq + 'static>(
     } = option;
     let mut radio = radio()
         .test_id(test_id)
-        .checked(move || selected())
+        .checked(selected)
         .accessibility_label(move || {
             Some(SharedString::from(format!(
                 "{}: {}",
@@ -269,7 +268,7 @@ pub(super) fn panel_button(
         .transition_colors()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))

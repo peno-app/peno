@@ -97,12 +97,11 @@ pub fn shell(store: Store) -> impl IntoElement {
                     }
                 })
                 .content(move || {
-                    if let Some(id) = store.workspace_settings_signal().get() {
-                        if let Some(workspace) = store.workspace_by_id(id) {
+                    if let Some(id) = store.workspace_settings_signal().get()
+                        && let Some(workspace) = store.workspace_by_id(id) {
                             return workspace_settings::workspace_settings(store, workspace)
                                 .into_element();
                         }
-                    }
                     view().into_element()
                 }),
         )
@@ -191,12 +190,11 @@ fn image_viewer(store: Store) -> impl IntoElement {
                         }
                     })
                     .on_mouse_move(move |event: &MouseEvent| {
-                        if let Some((origin, start_x, start_y)) = drag_origin.get() {
-                            if event.pressed_button.is_some() {
+                        if let Some((origin, start_x, start_y)) = drag_origin.get()
+                            && event.pressed_button.is_some() {
                                 pan_x.set(start_x + event.page_position.x.0 - origin.x.0);
                                 pan_y.set(start_y + event.page_position.y.0 - origin.y.0);
                             }
-                        }
                     })
                     .on_press_up(move |_: &PressEvent| drag_origin.set(None))
                     .on_mouse_up(move |_: &MouseEvent| drag_origin.set(None))
@@ -279,7 +277,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
                                             .opacity(0.12))
                                     })
                                     .active(|s| s.opacity(0.7))
-                                    .on_press(move || reset())
+                                    .on_press(reset)
                                     .child(
                                         text(move || format!("{:.0}%", zoom.get() * 100.0))
                                             .text_size(px(12.0))
@@ -552,7 +550,7 @@ pub(crate) fn primary_button_with_label(
         .active(|s| s.opacity(0.8))
         .cursor_pointer()
         .accessibility_label(move || Some(SharedString::from(tr(accessibility_en, accessibility_zh))))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))
@@ -582,7 +580,7 @@ pub(crate) fn ghost_button(
         .active(|s| s.opacity(0.75))
         .cursor_pointer()
         .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(13.0))

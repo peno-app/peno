@@ -266,7 +266,7 @@ fn manual_regenerate_title_failure_keeps_title() {
     app.wait_for("Couldn't regenerate the title. Kept the current title.")
         .unwrap();
     assert!(
-        app.screen().texts().iter().any(|text| *text == "Hello"),
+        app.screen().texts().contains(&"Hello"),
         "seed title should remain: {:?}",
         app.screen().texts()
     );

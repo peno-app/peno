@@ -71,17 +71,15 @@ impl Store {
         session_id: SessionId,
         model: SessionModel,
         session_kind: Option<ProviderKind>,
-        config_id: Option<String>,
-        options: Vec<EffortOption>,
-        server_selected: Option<String>,
-        allow_default: bool,
+        listed: LiveEfforts,
     ) -> bool {
-        let live = (!options.is_empty()).then(|| LiveEfforts {
-            options: options.clone(),
-            config_id: config_id.clone(),
-            selected: server_selected.clone(),
+        let live = (!listed.options.is_empty()).then(|| listed.clone());
+        let LiveEfforts {
+            options,
+            config_id,
+            selected: server_selected,
             allow_default,
-        });
+        } = listed;
         let mut persisted = false;
         let existing = model.effort.with_untracked(|state| state.selected.clone());
         let selected = if options.is_empty() {
@@ -108,8 +106,8 @@ impl Store {
             allow_default,
             config_id,
         });
-        if should_apply {
-            if let Some(effort) = selected {
+        if should_apply
+            && let Some(effort) = selected {
                 let send = self.inner.with(|i| {
                     let rt = i.runtime.get(&session_id)?;
                     let process = rt.process.clone()?;
@@ -137,7 +135,6 @@ impl Store {
                     process.send_line(line);
                 }
             }
-        }
         if let (Some(kind), Some(efforts)) = (session_kind, live) {
             self.record_live_efforts(kind, efforts);
         }
@@ -187,9 +184,7 @@ impl Store {
         model: SessionModel,
     ) -> bool {
         let apply_pending = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return None;
-            };
+            let rt = i.runtime.get_mut(&session_id)?;
             rt.session_ready = true;
             let id = rt
                 .model
@@ -224,8 +219,8 @@ impl Store {
             };
             Some((rt.process.clone(), model_line, effort_line))
         });
-        if let Some((process, model_line, effort_line)) = apply_pending {
-            if let Some(process) = process {
+        if let Some((process, model_line, effort_line)) = apply_pending
+            && let Some(process) = process {
                 if let Some(line) = model_line {
                     process.send_line(line);
                 }
@@ -233,7 +228,6 @@ impl Store {
                     process.send_line(line);
                 }
             }
-        }
         let persisted = self.finish_session_start_permission(session_id, model);
         let permission_pending = self.send_permission_mode_if_needed(session_id);
         if !permission_pending {

@@ -290,8 +290,8 @@ fn handle_submit(
     if draft.is_empty() {
         return;
     }
-    if let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret) {
-        if !dismissed.get() {
+    if let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret)
+        && !dismissed.get() {
             let items = suggestion_items(store, session, &trigger);
             if !items.is_empty() {
                 let exact_command = trigger.kind == TriggerKind::Slash
@@ -321,10 +321,9 @@ fn handle_submit(
                 return;
             }
         }
-    }
-    if draft.attachments.is_empty() {
-        if let Some((name, _args)) = draft_model::parse_leading_slash(&draft.text) {
-            if name.eq_ignore_ascii_case("model") {
+    if draft.attachments.is_empty()
+        && let Some((name, _args)) = draft_model::parse_leading_slash(&draft.text)
+            && name.eq_ignore_ascii_case("model") {
                 draft_sig.update(|draft| {
                     draft.text.clear();
                     draft.caret = 0;
@@ -334,8 +333,6 @@ fn handle_submit(
                 input_ref.focus();
                 return;
             }
-        }
-    }
     store.send_composer();
 }
 

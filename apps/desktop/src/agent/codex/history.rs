@@ -49,7 +49,7 @@ fn rollout_files() -> Vec<(std::time::SystemTime, PathBuf)> {
     };
     let mut files = Vec::new();
     walk(&root, &mut files);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
     files
 }
 
@@ -111,11 +111,10 @@ pub fn list_sessions_limited(cwd: &Path, limit: usize) -> Vec<String> {
 /// Find the rollout file for a thread id (newest file whose header matches).
 fn find_rollout(thread_id: &str) -> Option<PathBuf> {
     for (_, path) in rollout_files() {
-        if let Some(meta) = read_session_meta(&path) {
-            if meta.id == thread_id {
+        if let Some(meta) = read_session_meta(&path)
+            && meta.id == thread_id {
                 return Some(path);
             }
-        }
     }
     None
 }
@@ -349,8 +348,8 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
             continue;
         };
         if value.get("type").and_then(Value::as_str) != Some("event_msg") {
-            if value.get("type").and_then(Value::as_str) == Some("turn_context") {
-                if let Some(window) = value
+            if value.get("type").and_then(Value::as_str) == Some("turn_context")
+                && let Some(window) = value
                     .get("payload")
                     .and_then(|payload| payload.get("model_context_window"))
                     .and_then(Value::as_u64)
@@ -358,7 +357,6 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
                 {
                     usage.context_window = Some(window);
                 }
-            }
             continue;
         }
         let Some(payload) = value.get("payload") else {

@@ -99,7 +99,7 @@ pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<Ti
 }
 
 fn slot_is_role(slot: ItemSlot, role: fn(&ItemData) -> bool) -> bool {
-    slot.data.with_untracked(|data| role(data))
+    slot.data.with_untracked(role)
 }
 
 /// One reply action holder per turn, matching Orca/Cindy: only the last
@@ -115,11 +115,10 @@ fn mark_final_answers(rows: &mut [TimelineRow], trailing_settled: bool) {
             ),
             TimelineRow::Process(_) => (false, false),
         };
-        if is_user {
-            if let Some(last) = pending.take() {
+        if is_user
+            && let Some(last) = pending.take() {
                 mark_final_answer(&mut rows[last]);
             }
-        }
         if is_assistant {
             // A later assistant row in the same turn takes ownership.
             pending = Some(index);
@@ -127,11 +126,10 @@ fn mark_final_answers(rows: &mut [TimelineRow], trailing_settled: bool) {
     }
     // The still-running trailing turn has no final answer yet; earlier turns
     // were flushed by their following user message.
-    if trailing_settled {
-        if let Some(last) = pending {
+    if trailing_settled
+        && let Some(last) = pending {
             mark_final_answer(&mut rows[last]);
         }
-    }
 }
 
 fn mark_final_answer(row: &mut TimelineRow) {

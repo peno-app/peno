@@ -26,11 +26,11 @@ fn composer_shows_git_branch_and_context_usage() {
     app.wait_for("6%").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "feat/composer"),
+        texts.contains(&"feat/composer"),
         "branch chip: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| *t == "6%"),
+        texts.contains(&"6%"),
         "context percent: {texts:?}"
     );
 }
@@ -157,7 +157,7 @@ fn status_chips_show_rich_tooltips_on_hover() {
         "187.5K tokens (94%)",
     ] {
         assert!(
-            texts.iter().any(|text| *text == expected),
+            texts.contains(&expected),
             "context tooltip missing {expected:?}: {texts:?}"
         );
     }
@@ -182,7 +182,7 @@ fn status_chips_show_rich_tooltips_on_hover() {
         "500",
     ] {
         assert!(
-            texts.iter().any(|text| *text == expected),
+            texts.contains(&expected),
             "token speed tooltip missing {expected:?}: {texts:?}"
         );
     }
@@ -209,7 +209,7 @@ fn assistant_markdown_code_blocks_render_with_header() {
     app.wait_for("Idle · $0.001").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "rust"),
+        texts.contains(&"rust"),
         "code block language label: {texts:?}"
     );
     assert!(
@@ -219,7 +219,7 @@ fn assistant_markdown_code_blocks_render_with_header() {
         "highlighted code content: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| *t == "Copy"),
+        texts.contains(&"Copy"),
         "code block copy button: {texts:?}"
     );
 }
@@ -247,7 +247,7 @@ fn token_speed_is_shown_for_completed_turns() {
         "turn output token count: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| *t == "2000 tok/s"),
+        texts.contains(&"2000 tok/s"),
         "speed chip: {texts:?}"
     );
 }

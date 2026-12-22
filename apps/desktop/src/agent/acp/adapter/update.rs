@@ -141,8 +141,8 @@ impl AcpAdapter {
                     if let Some(info) = permission_modes_from_config_update(options) {
                         events.extend(self.permission_mode_events(info));
                     }
-                    if let Some(model) = current_model_from_config(options) {
-                        if !(self.flavor == AcpFlavor::Antigravity
+                    if let Some(model) = current_model_from_config(options)
+                        && !(self.flavor == AcpFlavor::Antigravity
                             && is_antigravity_placeholder(&model))
                         {
                             events.push(AgentEvent::SessionStarted {
@@ -151,7 +151,6 @@ impl AcpAdapter {
                                 cwd: None,
                             });
                         }
-                    }
                     events
                 }
                 _ => Vec::new(),

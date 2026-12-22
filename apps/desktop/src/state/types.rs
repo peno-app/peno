@@ -428,16 +428,14 @@ impl WorkspaceIcon {
         let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
             return WorkspaceIcon::None;
         };
-        if let Some(id) = value.strip_prefix("builtin:") {
-            if BUILTIN_WORKSPACE_ICONS.contains(&id) {
+        if let Some(id) = value.strip_prefix("builtin:")
+            && BUILTIN_WORKSPACE_ICONS.contains(&id) {
                 return WorkspaceIcon::BuiltIn(id.to_owned());
             }
-        }
-        if let Some(path) = value.strip_prefix("file:") {
-            if !path.is_empty() && Path::new(path).is_file() {
+        if let Some(path) = value.strip_prefix("file:")
+            && !path.is_empty() && Path::new(path).is_file() {
                 return WorkspaceIcon::Image(path.to_owned());
             }
-        }
         WorkspaceIcon::None
     }
 }

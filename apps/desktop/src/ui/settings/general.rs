@@ -635,7 +635,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> AnyElement {
                 ),
         )
         .child(when(
-            move || selected(),
+            selected,
             move || {
                 text("✓")
                     .text_size(px(13.0))

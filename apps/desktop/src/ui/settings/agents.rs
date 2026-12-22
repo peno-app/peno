@@ -105,7 +105,7 @@ fn reset_button(
         .transition_colors()
         .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
         .active(|s| s.opacity(0.7))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(move || tr("Reset", "重置"))
                 .text_size(px(11.5))
@@ -320,7 +320,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                     }),
                 )
                 .child(
-                    when(move || available(), move || toggle_button(store, kind, status))
+                    when(available, move || toggle_button(store, kind, status))
                         .otherwise(move || {
                             text(move || tr("Unavailable", "不可用"))
                                 .text_size(px(12.0))
@@ -710,7 +710,7 @@ fn effort_field(
                 .active(|s| s.opacity(0.75))
                 .cursor_pointer()
                 .child(
-                    text(move || current_label())
+                    text(current_label)
                         .text_size(px(12.0))
                         .text_color(move || theme().foreground),
                 )

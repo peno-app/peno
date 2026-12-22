@@ -133,7 +133,11 @@ pub struct Store {
     pub(super) owner: Owner,
 }
 
-/// Tab selected in the standalone Settings window.
+impl Default for Store {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Store {
     /// Create the store and load previously saved workspaces (call once in the root component body).

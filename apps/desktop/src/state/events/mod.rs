@@ -5,6 +5,7 @@ mod process;
 mod selection;
 mod turn;
 
+use super::settings::LiveEfforts;
 use super::*;
 
 impl Store {
@@ -106,12 +107,12 @@ impl Store {
                 options,
                 selected,
                 allow_default,
-            } => Some((
-                config_id.clone(),
-                options.clone(),
-                selected.clone(),
-                *allow_default,
-            )),
+            } => Some(LiveEfforts {
+                options: options.clone(),
+                config_id: config_id.clone(),
+                selected: selected.clone(),
+                allow_default: *allow_default,
+            }),
             _ => None,
         };
         let changed_effort = match &event {
@@ -154,16 +155,9 @@ impl Store {
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);
         }
-        if let Some((config_id, options, server_selected, allow_default)) = listed_efforts {
-            persist_selection |= self.handle_efforts_listed(
-                session_id,
-                model,
-                session_kind,
-                config_id,
-                options,
-                server_selected,
-                allow_default,
-            );
+        if let Some(listed) = listed_efforts {
+            persist_selection |=
+                self.handle_efforts_listed(session_id, model, session_kind, listed);
         }
         if let Some(selected) = changed_effort {
             persist_selection |= self.handle_effort_changed(model, selected);

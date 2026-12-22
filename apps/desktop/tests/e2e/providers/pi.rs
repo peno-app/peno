@@ -74,7 +74,7 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.wait_for("Created note.txt.").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "Processed 2 steps"),
+        texts.contains(&"Processed 2 steps"),
         "consecutive thinking and tool steps form one settled process group: {texts:?}"
     );
     assert!(
@@ -150,7 +150,7 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
     );
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "Checking the note first."),
+        texts.contains(&"Checking the note first."),
         "commentary between steps is shown: {texts:?}"
     );
     assert_eq!(

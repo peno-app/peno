@@ -60,7 +60,7 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
             Some((modified, stem))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
     files.into_iter().map(|(_, id)| id).collect()
 }
 
@@ -202,14 +202,13 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
     usage.context_ratio = ratio;
     // Qoder records a context ratio rather than token counts; derive tokens
     // from the window its runtime-config reported when both are present.
-    if usage.context_tokens.is_none() {
-        if let (Some(ratio), Some(window)) = (ratio, usage.context_window) {
+    if usage.context_tokens.is_none()
+        && let (Some(ratio), Some(window)) = (ratio, usage.context_window) {
             let tokens = (ratio * window as f64).round() as u64;
             if tokens > 0 {
                 usage.context_tokens = Some(tokens);
             }
         }
-    }
     usage
 }
 

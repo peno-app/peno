@@ -383,7 +383,7 @@ pub(super) fn session_menu_items(
                             if let Some(id) =
                                 model.meta.with_untracked(|meta| meta.session_id.clone())
                             {
-                                let _ = set_clipboard_text(id);
+                                drop(set_clipboard_text(id));
                             }
                         })
                         .child(menu_item_label(COPY_ICON, "Copy session ID", "复制会话 ID", false)),

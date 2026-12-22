@@ -154,42 +154,38 @@ impl Timeline {
             match change {
                 Change::Append(item) => self.items.push(item.clone()),
                 Change::AppendText { id, text } => {
-                    if let Some(item) = self.items.iter_mut().find(|i| i.id() == *id) {
-                        match item {
-                            Item::Assistant { text: existing, .. }
-                            | Item::Thinking { text: existing, .. } => existing.push_str(text),
-                            _ => {}
-                        }
+                    if let Some(
+                        Item::Assistant { text: existing, .. }
+                        | Item::Thinking { text: existing, .. },
+                    ) = self.items.iter_mut().find(|i| i.id() == *id)
+                    {
+                        existing.push_str(text);
                     }
                 }
                 Change::FinalizeText { id, text } => {
-                    if let Some(item) = self.items.iter_mut().find(|i| i.id() == *id) {
-                        match item {
-                            Item::Assistant {
-                                text: existing,
-                                streaming,
-                                ..
-                            }
-                            | Item::Thinking {
-                                text: existing,
-                                streaming,
-                                ..
-                            } => {
-                                *existing = text.clone();
-                                *streaming = false;
-                            }
-                            _ => {}
+                    if let Some(
+                        Item::Assistant {
+                            text: existing,
+                            streaming,
+                            ..
                         }
+                        | Item::Thinking {
+                            text: existing,
+                            streaming,
+                            ..
+                        },
+                    ) = self.items.iter_mut().find(|i| i.id() == *id)
+                    {
+                        *existing = text.clone();
+                        *streaming = false;
                     }
                 }
                 Change::StopStreaming { id } => {
-                    if let Some(item) = self.items.iter_mut().find(|i| i.id() == *id) {
-                        match item {
-                            Item::Assistant { streaming, .. } | Item::Thinking { streaming, .. } => {
-                                *streaming = false
-                            }
-                            _ => {}
-                        }
+                    if let Some(
+                        Item::Assistant { streaming, .. } | Item::Thinking { streaming, .. },
+                    ) = self.items.iter_mut().find(|i| i.id() == *id)
+                    {
+                        *streaming = false;
                     }
                 }
                 Change::Tool {
@@ -309,7 +305,7 @@ impl Reducer {
         for id in self.streaming.drain(..) {
             changes.push(Change::StopStreaming { id });
         }
-        let mut ids: Vec<ItemId> = self.open_tools.drain(..).collect();
+        let mut ids: Vec<ItemId> = std::mem::take(&mut self.open_tools);
         for (_, id) in self.permissions.drain() {
             if !ids.contains(&id) {
                 ids.push(id);
@@ -477,12 +473,11 @@ impl Reducer {
     }
 
     fn complete_block(&mut self, key: Option<String>, text: String, assistant: bool) -> Vec<Change> {
-        if let Some(key) = key {
-            if let Some(id) = self.blocks.remove(&key) {
+        if let Some(key) = key
+            && let Some(id) = self.blocks.remove(&key) {
                 self.streaming.retain(|s| *s != id);
                 return vec![Change::FinalizeText { id, text }];
             }
-        }
         let id = self.alloc();
         if assistant {
             vec![Change::Append(Item::Assistant {

@@ -78,7 +78,7 @@ fn fail_switch(input: FailedSwitch<'_>) -> SwitchFailed {
     if input.desired != requested {
         return SwitchFailed::Retry;
     }
-    let fallback = reported.unwrap_or_else(|| {
+    let fallback = reported.unwrap_or({
         if input.default_supported {
             input.default_mode
         } else {
@@ -209,15 +209,15 @@ impl Store {
                 rt.allowed_tools.insert(pending.tool_name.clone());
             }
             if let Some(process) = &rt.process {
-                let line = rt.provider.permission_line(
-                    &pending.request_id,
-                    pending.raw_id.as_ref(),
-                    &pending.input,
-                    &pending.options,
+                let line = rt.provider.permission_line(&provider::PermissionAnswer {
+                    request_id: &pending.request_id,
+                    raw_id: pending.raw_id.as_ref(),
+                    input: &pending.input,
+                    options: &pending.options,
                     allow,
                     always,
-                    "The user declined this action.",
-                );
+                    message: "The user declined this action.",
+                });
                 if let Some(line) = line {
                     process.send_line(line);
                 }
@@ -345,21 +345,21 @@ impl Store {
         if auto_allow {
             let always = full_access;
             self.inner.with(|i| {
-                if let Some(rt) = i.runtime.get(&session_id) {
-                    if let Some(process) = &rt.process {
-                        if let Some(line) = rt.provider.permission_line(
-                            request_id,
-                            raw_id.as_ref(),
-                            input,
-                            options,
-                            true,
-                            always,
-                            "",
-                        ) {
+                if let Some(rt) = i.runtime.get(&session_id)
+                    && let Some(process) = &rt.process
+                        && let Some(line) =
+                            rt.provider.permission_line(&provider::PermissionAnswer {
+                                request_id,
+                                raw_id: raw_id.as_ref(),
+                                input,
+                                options,
+                                allow: true,
+                                always,
+                                message: "",
+                            })
+                        {
                             process.send_line(line);
                         }
-                    }
-                }
             });
             return;
         }
@@ -409,20 +409,17 @@ impl Store {
         current: Option<PermissionMode>,
     ) -> bool {
         let available = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return None;
-            };
+            let rt = i.runtime.get_mut(&session_id)?;
             rt.permission_config_id = config_id;
             rt.agent_permission_modes = modes;
             rt.permission_capability_known = true;
             if current.is_some() {
                 rt.reported_permission_mode = current;
             }
-            if rt.pending_permission_request.is_some() {
-                if let Some(current) = current {
+            if rt.pending_permission_request.is_some()
+                && let Some(current) = current {
                     rt.pending_permission_report = Some(current);
                 }
-            }
             let provider_modes = rt.provider.permission_modes();
             let available: Vec<PermissionMode> = provider_modes
                 .iter()
@@ -443,11 +440,10 @@ impl Store {
             if !available.is_empty() {
                 model.permission_modes.set(available);
             }
-            if ready && !pending {
-                if let Some(current) = current {
+            if ready && !pending
+                && let Some(current) = current {
                     persisted = self.apply_reported_permission_mode(session_id, model, current);
                 }
-            }
         }
         persisted
     }
@@ -464,18 +460,16 @@ impl Store {
                 return (false, false);
             };
             rt.reported_permission_mode = mode;
-            if rt.pending_permission_request.is_some() {
-                if let Some(mode) = mode {
+            if rt.pending_permission_request.is_some()
+                && let Some(mode) = mode {
                     rt.pending_permission_report = Some(mode);
                 }
-            }
             (rt.session_ready, rt.pending_permission_request.is_some())
         });
-        if ready && !pending {
-            if let Some(mode) = mode {
+        if ready && !pending
+            && let Some(mode) = mode {
                 return self.apply_reported_permission_mode(session_id, model, mode);
             }
-        }
         false
     }
 

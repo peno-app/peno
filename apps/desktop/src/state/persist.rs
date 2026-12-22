@@ -111,6 +111,8 @@ fn is_false(value: &bool) -> bool {
 
 /// One saved session. Old state files stored bare ids (Claude Code);
 /// new entries also record which provider owns the session id.
+// Kept inline so persisted JSON construction and field access stay direct.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum PersistedSession {

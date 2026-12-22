@@ -45,11 +45,10 @@ impl Store {
             } else {
                 "Choose Project Folder"
             });
-            if let Ok(Some(paths)) = pick_paths(dialog).await {
-                if let Some(path) = paths.into_iter().next() {
+            if let Ok(Some(paths)) = pick_paths(dialog).await
+                && let Some(path) = paths.into_iter().next() {
                     store.add_workspace(path);
                 }
-            }
         });
     }
 
@@ -334,11 +333,10 @@ impl Store {
                 WorkspaceIcon::Image(path) => Some(PathBuf::from(path)),
                 _ => None,
             });
-            if let Some(previous) = previous {
-                if previous != target && previous.parent() == Some(dir.as_path()) {
+            if let Some(previous) = previous
+                && previous != target && previous.parent() == Some(dir.as_path()) {
                     let _ = std::fs::remove_file(previous);
                 }
-            }
         }
         Ok(target_text)
     }

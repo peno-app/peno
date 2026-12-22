@@ -168,12 +168,11 @@ fn normalize_for_prefixes(text: &str) -> String {
         if ch.is_alphanumeric() || ch == '\'' {
             out.push(ch);
             last_space = false;
-        } else if ch.is_whitespace() || !ch.is_alphanumeric() {
-            if !last_space {
+        } else if (ch.is_whitespace() || !ch.is_alphanumeric())
+            && !last_space {
                 out.push(' ');
                 last_space = true;
             }
-        }
     }
     out.trim().to_owned()
 }
@@ -258,15 +257,14 @@ fn truncate_title(text: &str, max_chars: usize) -> String {
     let next_is_space = chars
         .get(max_chars)
         .is_none_or(|next| next.is_whitespace());
-    if !next_is_space {
-        if let Some(index) = hard.rfind(|c: char| c.is_whitespace()) {
+    if !next_is_space
+        && let Some(index) = hard.rfind(|c: char| c.is_whitespace()) {
             let before = hard[..index].trim_end();
             let before_chars = before.chars().count();
             if !before.is_empty() && before_chars * 100 >= max_chars * 55 {
                 return before.to_owned();
             }
         }
-    }
     hard.trim_end().to_owned()
 }
 

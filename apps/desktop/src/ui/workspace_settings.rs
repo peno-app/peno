@@ -356,7 +356,7 @@ fn builtin_icon_option(
     let (label_en, label_zh, markup) = builtin_icon_info(id);
     radio()
         .test_id(&format!("workspace-icon-option-{id}"))
-        .checked(move || selected())
+        .checked(selected)
         .accessibility_label(move || {
             Some(SharedString::from(format!(
                 "{} {}",
@@ -427,7 +427,7 @@ fn action_button(
         .transition_colors()
         .active(|s| s.opacity(0.65))
         .cursor_pointer()
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(move || tr(label_en, label_zh))
                 .text_size(px(12.5))

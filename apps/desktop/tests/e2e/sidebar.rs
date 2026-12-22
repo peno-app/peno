@@ -365,7 +365,7 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
     app.press("Fix login timeout").unwrap();
     app.wait_for("Received: fix login timeout").unwrap();
     assert!(
-        app.screen().texts().iter().any(|t| *t == "Second draft notes"),
+        app.screen().texts().contains(&"Second draft notes"),
         "unsent draft should stay in the sidebar: {:?}",
         app.screen().texts()
     );

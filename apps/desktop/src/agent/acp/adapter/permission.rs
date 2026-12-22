@@ -15,11 +15,10 @@ impl AcpAdapter {
             }
             let mut modes = Vec::new();
             for option in &info.modes {
-                if let Some(mode) = from_agent(&option.id) {
-                    if !modes.contains(&mode) {
+                if let Some(mode) = from_agent(&option.id)
+                    && !modes.contains(&mode) {
                         modes.push(mode);
                     }
-                }
             }
             let current = info.current.as_deref().and_then(from_agent);
             vec![AgentEvent::PermissionModesListed {

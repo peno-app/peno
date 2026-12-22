@@ -71,11 +71,10 @@ impl Store {
         if !catalog.efforts.is_empty() {
             return catalog.efforts;
         }
-        if let Some(model) = self.default_model_for(kind) {
-            if !model.reasoning_efforts.is_empty() {
+        if let Some(model) = self.default_model_for(kind)
+            && !model.reasoning_efforts.is_empty() {
                 return model.reasoning_efforts;
             }
-        }
         catalog
             .models
             .into_iter()

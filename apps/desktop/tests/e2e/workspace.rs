@@ -206,7 +206,7 @@ fn restored_history_loads_in_background() {
     // 12,000 / 200,000 context window -> 6% in the status strip.
     app.wait_for("6%").unwrap();
     assert!(
-        app.screen().texts().iter().any(|t| *t == "old question"),
+        app.screen().texts().contains(&"old question"),
         "restored user message: {:?}",
         app.screen().texts()
     );

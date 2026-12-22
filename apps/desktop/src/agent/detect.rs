@@ -191,11 +191,9 @@ fn expand_tilde(program: &str) -> String {
     if let Some(rest) = program
         .strip_prefix("~/")
         .or_else(|| program.strip_prefix("~\\"))
-    {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
             return PathBuf::from(home).join(rest).to_string_lossy().into_owned();
         }
-    }
     program.to_owned()
 }
 

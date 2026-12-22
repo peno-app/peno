@@ -220,14 +220,13 @@ fn read_transcript(session_id: &str) -> Option<String> {
         }
         let mut text = String::new();
         for file in files {
-            if let Ok(part) = std::fs::read_to_string(file) {
-                if !part.is_empty() {
+            if let Ok(part) = std::fs::read_to_string(file)
+                && !part.is_empty() {
                     text.push_str(&part);
                     if !text.ends_with('\n') {
                         text.push('\n');
                     }
                 }
-            }
         }
         if !text.is_empty() {
             return Some(text);
@@ -289,11 +288,10 @@ fn user_input_text(value: &Value) -> String {
     if let Some(text) = value.get("text").and_then(Value::as_str) {
         return text.to_owned();
     }
-    if let Some(input) = value.get("user_input") {
-        if let Some(text) = first_text(input, &["text", "content"]) {
+    if let Some(input) = value.get("user_input")
+        && let Some(text) = first_text(input, &["text", "content"]) {
             return text.to_owned();
         }
-    }
     value
         .get("items")
         .and_then(Value::as_array)
@@ -582,8 +580,11 @@ mod tests {
             serde_json::json!({ "conversations": Value::Object(conversations) }).to_string(),
         )
         .unwrap();
-        assert_eq!(list_sessions_in(&project, &[root.clone()]), vec![session.to_owned()]);
-        assert!(list_sessions_in(&other, &[root.clone()]).is_empty());
+        assert_eq!(
+            list_sessions_in(&project, std::slice::from_ref(&root)),
+            vec![session.to_owned()]
+        );
+        assert!(list_sessions_in(&other, std::slice::from_ref(&root)).is_empty());
 
         // load_session_history reads the real HOME roots, so exercise the pure parser here.
         let text = std::fs::read_to_string(logs.join("transcript.jsonl")).unwrap();

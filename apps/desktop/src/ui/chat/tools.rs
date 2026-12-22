@@ -51,11 +51,10 @@ fn input_text(input: &serde_json::Value, keys: &[&str]) -> Option<String> {
             }
             _ => None,
         };
-        if let Some(text) = text {
-            if !text.trim().is_empty() {
+        if let Some(text) = text
+            && !text.trim().is_empty() {
                 return Some(text);
             }
-        }
     }
     None
 }

@@ -60,7 +60,7 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
             Some((modified, stem))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
     files.into_iter().map(|(_, id)| id).collect()
 }
 
@@ -253,24 +253,21 @@ fn reasoning_text(value: &Value) -> String {
     let mut parts = Vec::new();
     if let Some(items) = value.get("rawContent").and_then(Value::as_array) {
         for item in items {
-            if let Some(text) = item.get("text").and_then(Value::as_str) {
-                if !text.is_empty() {
+            if let Some(text) = item.get("text").and_then(Value::as_str)
+                && !text.is_empty() {
                     parts.push(text);
                 }
-            }
         }
     }
-    if parts.is_empty() {
-        if let Some(items) = value.get("content").and_then(Value::as_array) {
+    if parts.is_empty()
+        && let Some(items) = value.get("content").and_then(Value::as_array) {
             for item in items {
-                if let Some(text) = item.get("text").and_then(Value::as_str) {
-                    if !text.is_empty() {
+                if let Some(text) = item.get("text").and_then(Value::as_str)
+                    && !text.is_empty() {
                         parts.push(text);
                     }
-                }
             }
         }
-    }
     parts.join("\n\n")
 }
 

@@ -98,7 +98,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.wait_for("Okay, cancelled the write.").unwrap();
     let denied_texts = app.screen().texts();
     assert!(
-        denied_texts.iter().any(|t| *t == "Processed 2 steps"),
+        denied_texts.contains(&"Processed 2 steps"),
         "denied turn settles as one process group: {denied_texts:?}"
     );
     assert!(

@@ -216,11 +216,10 @@ pub(super) fn resolve_default_agent(
     available: Vec<ProviderKind>,
     preferred: Option<ProviderKind>,
 ) -> ProviderKind {
-    if let Some(preferred) = preferred {
-        if available.contains(&preferred) {
+    if let Some(preferred) = preferred
+        && available.contains(&preferred) {
             return preferred;
         }
-    }
     if available.contains(&DEFAULT_PROVIDER) {
         DEFAULT_PROVIDER
     } else {

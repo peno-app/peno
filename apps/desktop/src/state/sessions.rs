@@ -343,7 +343,7 @@ impl Store {
         }
         let preview = model
             .draft
-            .with_untracked(|draft| draft_preview_title(draft));
+            .with_untracked(draft_preview_title);
         let changed = model.meta.with_untracked(|meta| meta.title != preview);
         if changed {
             model.meta.update(|meta| meta.title = preview);
@@ -500,15 +500,13 @@ impl Store {
             model.items.set(slots);
             if meta.title_source == TitleSource::Default
                 && (meta.title == default_title || meta.title.is_empty())
-            {
-                if let Some(history_title) = history_title.clone() {
+                && let Some(history_title) = history_title.clone() {
                     model.meta.update(|m| {
                         m.title = history_title;
                         m.title_source = TitleSource::Auto;
                         m.title_stage = TitleStage::Seed;
                     });
                 }
-            }
         } else {
             // A live message arrived while the transcript was loading: keep
             // the live reducer state and put history before it.
@@ -527,15 +525,13 @@ impl Store {
                     || meta.title.is_empty()
                     || meta.title == "New Session"
                     || meta.title == "新建会话")
-            {
-                if let Some(history_title) = history_title {
+                && let Some(history_title) = history_title {
                     model.meta.update(|m| {
                         m.title = history_title;
                         m.title_source = TitleSource::Auto;
                         m.title_stage = TitleStage::Seed;
                     });
                 }
-            }
         }
         let resolved_window = self.resolve_context_window(model, usage.context_window);
         let mut context_changed = false;

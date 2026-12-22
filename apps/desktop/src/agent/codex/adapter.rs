@@ -81,12 +81,11 @@ impl CodexAdapter {
         if id.starts_with("thread") {
             return thread_started(result).into_iter().collect();
         }
-        if id.starts_with("turn") {
-            if let Some(turn_id) = turn_id_of(result) {
+        if id.starts_with("turn")
+            && let Some(turn_id) = turn_id_of(result) {
                 self.turn_id = Some(turn_id.clone());
                 return vec![AgentEvent::TurnStarted { turn_id }];
             }
-        }
         Vec::new()
     }
 
@@ -421,11 +420,10 @@ fn reasoning_text(item: &Value) -> String {
                     if !text.is_empty() {
                         parts.push(text.to_owned());
                     }
-                } else if let Some(text) = entry.as_str() {
-                    if !text.is_empty() {
+                } else if let Some(text) = entry.as_str()
+                    && !text.is_empty() {
                         parts.push(text.to_owned());
                     }
-                }
             }
         }
         if !parts.is_empty() {
@@ -450,11 +448,10 @@ fn file_change_summary(changes: Option<&Value>) -> String {
             })
             .unwrap_or_default();
         parts.push(format!("{path} ({kind})"));
-        if let Some(diff) = change.get("diff").and_then(Value::as_str) {
-            if !diff.is_empty() {
+        if let Some(diff) = change.get("diff").and_then(Value::as_str)
+            && !diff.is_empty() {
                 parts.push(diff.to_owned());
             }
-        }
     }
     parts.join("\n")
 }

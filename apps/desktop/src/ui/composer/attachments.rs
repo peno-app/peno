@@ -11,7 +11,7 @@ fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
         .border_color(move || theme().border)
         .bg(move || theme().card)
         .child(
-            text(move || label())
+            text(label)
                 .text_size(px(11.0))
                 .text_color(move || theme().foreground),
         )

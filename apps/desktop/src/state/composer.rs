@@ -17,6 +17,7 @@ const MENTION_LIMIT: usize = 8;
 
 /// Per-session composer draft.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(Default)]
 pub struct ComposerDraft {
     pub text: String,
     /// Caret in UTF-16 code units (what the input's selection events report).
@@ -24,15 +25,6 @@ pub struct ComposerDraft {
     pub attachments: Vec<Attachment>,
 }
 
-impl Default for ComposerDraft {
-    fn default() -> Self {
-        Self {
-            text: String::new(),
-            caret: 0,
-            attachments: Vec::new(),
-        }
-    }
-}
 
 impl ComposerDraft {
     pub fn is_empty(&self) -> bool {
@@ -401,8 +393,7 @@ pub fn detect_trigger(text: &str, caret: u32) -> Option<Trigger> {
         .map(|(index, ch)| index + ch.len_utf8())
         .unwrap_or(0);
     let token = &text[start..caret_byte];
-    if token.starts_with('/') {
-        let query = &token[1..];
+    if let Some(query) = token.strip_prefix('/') {
         if query.contains('/') || query.contains('\\') {
             return None;
         }
@@ -422,15 +413,14 @@ pub fn detect_trigger(text: &str, caret: u32) -> Option<Trigger> {
             return None;
         }
         // `@path:12-20` is a line reference, not a file search query.
-        if let Some((_, line)) = query.rsplit_once(':') {
-            if !line.is_empty()
+        if let Some((_, line)) = query.rsplit_once(':')
+            && !line.is_empty()
                 && line
                     .chars()
                     .all(|ch| ch.is_ascii_digit() || ch == '-')
             {
                 return None;
             }
-        }
         return Some(Trigger {
             kind: TriggerKind::Mention,
             query: query.to_owned(),
@@ -561,11 +551,10 @@ fn collect_recursive(root: &Path, dir: &Path, limit: usize, out: &mut Vec<String
                 continue;
             }
             collect_recursive(root, &path, limit, out);
-        } else if file_type.is_file() {
-            if let Ok(relative) = path.strip_prefix(root) {
+        } else if file_type.is_file()
+            && let Ok(relative) = path.strip_prefix(root) {
                 out.push(relative.to_string_lossy().replace('\\', "/"));
             }
-        }
     }
 }
 

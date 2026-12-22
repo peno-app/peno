@@ -49,7 +49,7 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
             Some((modified, stem))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
     files.into_iter().map(|(_, id)| id).collect()
 }
 

@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{
-    AttachmentKind, InputAttachment, ModelInfo, PermissionMode, PermissionOption,
+    AttachmentKind, InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    base64_encode, prompt_with_attachment_paths, LoadedHistory, Provider, ProviderKind,
-    SessionAdapter, TitleInvocation,
+    base64_encode, prompt_with_attachment_paths, LoadedHistory, PermissionAnswer, Provider,
+    ProviderKind, SessionAdapter, TitleInvocation,
 };
 
 pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
@@ -178,19 +178,13 @@ impl Provider for CodeBuddyProvider {
         None
     }
 
-    fn permission_line(
-        &self,
-        _request_id: &str,
-        raw_id: Option<&Value>,
-        _input: &Value,
-        options: &[PermissionOption],
-        allow: bool,
-        always: bool,
-        _message: &str,
-    ) -> Option<String> {
-        let raw_id = raw_id?;
-        let option_id = protocol::select_option(options, allow, always);
-        Some(protocol::permission_response_line(raw_id, option_id.as_deref()))
+    fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        let option_id = protocol::select_option(answer.options, answer.allow, answer.always);
+        Some(protocol::permission_response_line(
+            raw_id,
+            option_id.as_deref(),
+        ))
     }
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {

@@ -40,14 +40,13 @@ impl AcpAdapter {
             return Cow::Borrowed(update);
         }
         let mut text = stdout.unwrap_or_default().to_owned();
-        if let Some(code) = exit_code {
-            if code != 0 {
+        if let Some(code) = exit_code
+            && code != 0 {
                 if !text.is_empty() {
                     text.push('\n');
                 }
                 text.push_str(&format!("Exit Code: {code}"));
             }
-        }
         let mut clone = update.clone();
         if let Some(object) = clone.as_object_mut() {
             object.insert("rawOutput".to_owned(), Value::String(text));

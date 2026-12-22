@@ -170,14 +170,12 @@ async fn probe_catalog(
         }
     }
     drop(handle);
-    if !models.is_empty() && !models.iter().any(|model| model.is_default) {
-        if let Some(observed) = observed_model.as_deref() {
-            if let Some(target) = models.iter_mut().find(|model| {
+    if !models.is_empty() && !models.iter().any(|model| model.is_default)
+        && let Some(observed) = observed_model.as_deref()
+            && let Some(target) = models.iter_mut().find(|model| {
                 model.id == observed || model.resolved.as_deref() == Some(observed)
             }) {
                 target.is_default = true;
             }
-        }
-    }
     (models, efforts)
 }

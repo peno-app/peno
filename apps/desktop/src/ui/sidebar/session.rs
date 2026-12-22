@@ -56,7 +56,7 @@ pub(super) fn session_row(
         .px(px(10.0))
         .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
-        .selected(move || selected())
+        .selected(selected)
         .accessibility_label(move || {
             Some(SharedString::from({
                 let meta = model.meta.get();

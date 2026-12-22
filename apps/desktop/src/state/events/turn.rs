@@ -29,8 +29,7 @@ impl Store {
             if let Some(slot) = model
                 .items
                 .with_untracked(|items| items.last().copied())
-            {
-                if matches!(slot.data.get_untracked(), ItemData::TurnResult(_)) {
+                && matches!(slot.data.get_untracked(), ItemData::TurnResult(_)) {
                     slot.data.update(|data| {
                         if let ItemData::TurnResult(summary) = data {
                             if metrics.output_tokens > 0 {
@@ -40,7 +39,6 @@ impl Store {
                         }
                     });
                 }
-            }
             model.stats.update(|stats| {
                 stats.turns = stats.turns.saturating_add(1);
                 stats.input_tokens = stats

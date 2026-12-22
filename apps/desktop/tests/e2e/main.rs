@@ -37,7 +37,7 @@ fn opens_folder_and_streams_a_reply() {
     app.wait_for("Idle · $0.001").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "hello"),
+        texts.contains(&"hello"),
         "user message: {texts:?}"
     );
     assert!(
@@ -237,9 +237,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Permissions: Full access ▾").unwrap();
         assert!(
             !app.screen()
-                .texts()
-                .iter()
-                .any(|t| *t == "Session 11111111"),
+                .texts().contains(&"Session 11111111"),
             "restored title should be the seeded one: {:?}",
             app.screen().texts()
         );

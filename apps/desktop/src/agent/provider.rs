@@ -327,6 +327,17 @@ pub trait SessionAdapter: Send {
     fn parse_line(&mut self, line: &str) -> Vec<AgentEvent>;
 }
 
+/// One tool-permission decision encoded for a provider.
+pub struct PermissionAnswer<'a> {
+    pub request_id: &'a str,
+    pub raw_id: Option<&'a Value>,
+    pub input: &'a Value,
+    pub options: &'a [PermissionOption],
+    pub allow: bool,
+    pub always: bool,
+    pub message: &'a str,
+}
+
 /// A provider integration: launch args, wire encoding, decoding and history.
 pub trait Provider: Send + Sync {
     fn kind(&self) -> ProviderKind;
@@ -486,21 +497,12 @@ pub trait Provider: Send + Sync {
     /// allow/deny protocol can rely on the default implementation; ACP
     /// providers choose one of the agent's offered `options` by `kind` and
     /// echo its original `option_id`.
-    fn permission_line(
-        &self,
-        request_id: &str,
-        raw_id: Option<&Value>,
-        input: &Value,
-        options: &[PermissionOption],
-        allow: bool,
-        always: bool,
-        message: &str,
-    ) -> Option<String> {
-        let _ = (options, always);
-        if allow {
-            self.allow_line(request_id, raw_id, input)
+    fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
+        let _ = (answer.options, answer.always);
+        if answer.allow {
+            self.allow_line(answer.request_id, answer.raw_id, answer.input)
         } else {
-            self.deny_line(request_id, raw_id, message)
+            self.deny_line(answer.request_id, answer.raw_id, answer.message)
         }
     }
 

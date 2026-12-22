@@ -141,7 +141,7 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                 .child(when(move || !busy(), move || panel_button("Start test", "开始测试", "desktop-probe-start", true, start)))
                 .child(when(move || matches!(state.get(), State::Waiting(_)), move || {
                     panel_button("Copy invitation", "复制邀请", "desktop-probe-copy", true, move || {
-                        if let State::Waiting(value) = state.get() { let _ = set_clipboard_text(value); }
+                        if let State::Waiting(value) = state.get() { drop(set_clipboard_text(value)); }
                     })
                 }))
                 .child(when(busy, move || panel_button("Cancel", "取消", "desktop-probe-stop", false, stop))))))))

@@ -387,8 +387,8 @@ fn user_attachment_view(
     attachment: crate::agent::events::MessageAttachment,
 ) -> impl IntoElement {
     use crate::agent::events::AttachmentKind;
-    if attachment.kind == AttachmentKind::Image {
-        if let Some(preview) = attachment.preview.clone() {
+    if attachment.kind == AttachmentKind::Image
+        && let Some(preview) = attachment.preview.clone() {
             let src = preview.clone();
             let alt = attachment.name.clone();
             let alt_for_press = alt.clone();
@@ -418,7 +418,6 @@ fn user_attachment_view(
                 )
                 .into_element();
         }
-    }
     let label = format!(
         "{} · {}",
         attachment.name,
@@ -588,15 +587,15 @@ fn copy_button(
             if value.is_empty() {
                 return;
             }
-            let _ = set_clipboard_text(value);
+            drop(set_clipboard_text(value));
             copied.set(true);
             let next = generation.get_untracked().wrapping_add(1);
             generation.set(next);
-            let _ = set_timeout(Duration::from_millis(1400), move || {
+            drop(set_timeout(Duration::from_millis(1400), move || {
                 if generation.get_untracked() == next {
                     copied.set(false);
                 }
-            });
+            }));
         });
     if icon_only {
         action
@@ -733,11 +732,10 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
     if let Some(cost) = summary.cost_usd {
         parts.push(format!("${cost:.3}"));
     }
-    if let Some(tokens) = summary.output_tokens {
-        if tokens > 0 {
+    if let Some(tokens) = summary.output_tokens
+        && tokens > 0 {
             parts.push(format!("{tokens} {}", tr("out", "输出")));
         }
-    }
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
     }

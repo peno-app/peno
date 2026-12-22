@@ -41,11 +41,10 @@ pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
         "Skill" => "skill",
         _ => "",
     };
-    if !field.is_empty() {
-        if let Some(value) = input.get(field).and_then(Value::as_str) {
+    if !field.is_empty()
+        && let Some(value) = input.get(field).and_then(Value::as_str) {
             return truncate_chars(value, 160);
         }
-    }
     let text = serde_json::to_string(input).unwrap_or_default();
     truncate_chars(&text, 160)
 }

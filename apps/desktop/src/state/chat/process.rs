@@ -225,11 +225,10 @@ impl Store {
                     .get_mut(&session_id)
                     .and_then(|rt| rt.pending_model.take())
             });
-            if let Some(model) = pending {
-                if let Some(line) = prov.set_model_line(resume, &model) {
+            if let Some(model) = pending
+                && let Some(line) = prov.set_model_line(resume, &model) {
                     handle.send_line(line);
                 }
-            }
         }
         // A live effort command that does not need a session id (Pi) can be
         // sent right after startup; ACP waits for SessionStarted.
@@ -243,13 +242,12 @@ impl Store {
                     .get_untracked();
                 state.selected.map(|effort| (effort, state.config_id))
             });
-            if let Some((effort, config_id)) = selected {
-                if let Some(line) =
+            if let Some((effort, config_id)) = selected
+                && let Some(line) =
                     prov.set_reasoning_effort_line(resume, config_id.as_deref(), &effort)
                 {
                     handle.send_line(line);
                 }
-            }
         }
     }
 
@@ -277,18 +275,19 @@ impl Store {
             let turn_id = rt.current_turn_id.clone();
             let process = rt.process.clone();
             if let Some(process) = process {
-                if let Some(pending) = &pending {
-                    if let Some(line) = rt.provider.permission_line(
-                        &pending.request_id,
-                        pending.raw_id.as_ref(),
-                        &pending.input,
-                        &pending.options,
-                        false,
-                        false,
-                        "The user stopped this turn.",
-                    ) {
-                        process.send_line(line);
-                    }
+                if let Some(pending) = &pending
+                    && let Some(line) =
+                        rt.provider.permission_line(&provider::PermissionAnswer {
+                            request_id: &pending.request_id,
+                            raw_id: pending.raw_id.as_ref(),
+                            input: &pending.input,
+                            options: &pending.options,
+                            allow: false,
+                            always: false,
+                            message: "The user stopped this turn.",
+                        })
+                {
+                    process.send_line(line);
                 }
                 if let Some(line) = rt
                     .provider

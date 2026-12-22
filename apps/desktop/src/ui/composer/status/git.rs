@@ -62,7 +62,7 @@ pub(super) fn git_chip(git: Option<Signal<Option<GitCheckout>>>) -> impl IntoEle
                     ))
                     .on_press(move || {
                         if let Some(checkout) = signal.get_untracked() {
-                            let _ = set_clipboard_text(checkout.copy_text());
+                            drop(set_clipboard_text(checkout.copy_text()));
                             copied.set(true);
                             set_timeout(Duration::from_millis(1200), move || copied.set(false));
                         }

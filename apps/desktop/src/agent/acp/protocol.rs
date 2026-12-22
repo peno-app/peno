@@ -230,14 +230,13 @@ pub fn select_option(options: &[PermissionOption], allow: bool, always: bool) ->
             return Some(option.option_id.clone());
         }
     }
-    if !allow {
-        if let Some(option) = options
+    if !allow
+        && let Some(option) = options
             .iter()
             .find(|option| normalized_kind(option).starts_with("reject"))
         {
             return Some(option.option_id.clone());
         }
-    }
     None
 }
 

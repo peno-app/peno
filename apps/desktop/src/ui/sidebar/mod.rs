@@ -275,7 +275,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .child(
                     when(
                         move || workspaces.get().is_empty(),
-                        move || sidebar_hint(),
+                        sidebar_hint,
                     ),
                 )
                 .child(when(

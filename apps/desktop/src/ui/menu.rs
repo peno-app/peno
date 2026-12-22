@@ -428,15 +428,14 @@ fn dispatch(store: Store, command: MenuCommand) {
         MenuCommand::StopSession => store.stop_active(),
         MenuCommand::RenameSession => store.request_rename_active_session(),
         MenuCommand::RegenerateTitle => {
-            if let Some(workspace) = store.active_workspace() {
-                if let Some(session) = store.active_session() {
+            if let Some(workspace) = store.active_workspace()
+                && let Some(session) = store.active_session() {
                     store.regenerate_session_title(workspace, session.id);
                 }
-            }
         }
         MenuCommand::CopySessionId => {
             if let Some(id) = store.active_session_id() {
-                let _ = set_clipboard_text(id);
+                drop(set_clipboard_text(id));
             }
         }
         MenuCommand::DeleteSession => store.confirm_delete_active_session(),

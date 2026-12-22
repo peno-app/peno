@@ -62,7 +62,7 @@ pub(super) fn icon_tooltip(label: impl Fn() -> String + 'static) -> impl IntoEle
         .border_color(move || theme().border.opacity(0.4))
         .bg(move || theme().card.opacity(0.96))
         .child(
-            text(move || label())
+            text(label)
                 .text_size(px(11.5))
                 .text_color(move || theme().foreground),
         )

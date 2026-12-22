@@ -57,9 +57,9 @@ pub(super) fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
         .get("toolName")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    if let Some(wrapped) = &wrapped_name {
-        if let Some(rest) = wrapped.strip_prefix("mcp__") {
-            if let Some(real) = rest.rsplit("__").next() {
+    if let Some(wrapped) = &wrapped_name
+        && let Some(rest) = wrapped.strip_prefix("mcp__")
+            && let Some(real) = rest.rsplit("__").next() {
                 let input = raw_input
                     .get("arguments")
                     .cloned()
@@ -67,8 +67,6 @@ pub(super) fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
                     .unwrap_or_else(|| raw_input.clone());
                 return (real.to_owned(), input);
             }
-        }
-    }
     let name = meta_name
         .or_else(|| wrapped_name.clone())
         .or_else(|| {
@@ -164,11 +162,10 @@ pub(super) fn content_text(update: &Value) -> String {
             _ => {}
         }
     }
-    if parts.is_empty() {
-        if let Some(text) = update.get("output").and_then(Value::as_str) {
+    if parts.is_empty()
+        && let Some(text) = update.get("output").and_then(Value::as_str) {
             parts.push(text.to_owned());
         }
-    }
     parts.join("\n")
 }
 
