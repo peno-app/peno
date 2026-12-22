@@ -99,14 +99,23 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 - Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request.
   Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
   `open` takes a numeric `session`, `new` creates one with the default eligible agent, and
-  `send` takes the open `session` and nonblank `text` (up to 16 KiB). No arbitrary paths,
-  permissions, tools or approval commands. Only active Ask-capable providers in Ask mode
-  are writable. Session IDs are scoped to the workspace shared at invitation creation.
+  `send` takes the open `session` and nonblank `text` (up to 16 KiB). `stop` takes the open
+  `session` and interrupts its active turn, denying any pending approval first. `respond`
+  takes the open `session`, the active approval `request_id`, and a `decision`
+  (`allow_once`, `allow_always` or `deny`); an unknown or already resolved request returns
+  `error` with `stale` without changing state. No arbitrary paths, model or permission-mode
+  changes, or tool controls. Only active Ask-capable providers in Ask mode are writable.
+  Session IDs are scoped to the workspace shared at invitation creation.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
-  changed snapshots. `sessions` shows up to 96 most recently active rows. `conversation` shows
-  up to 96 recent text items, at most 24 KiB encoded text per item, preserving the tail. Views
-  indicate truncation. Status is `loading`, `idle`, `running` or `approval`. `error` carries a
-  typed reason. No thinking, attachment bytes, tool inputs or tool results are shared.
+  changed snapshots. Both session and conversation views carry `capabilities`
+  (`stop`, `approvals`, `allow_always`); the phone disables actions whose flag is false.
+  `sessions` shows up to 96 most recently active rows. `conversation` shows up to 96 recent
+  text items, at most 24 KiB encoded text per item, preserving the tail, and `interaction`
+  (currently `{"type":"approval","request_id","tool","summary"}` or null) for the single
+  pending host prompt. Views indicate truncation. Status is `loading`, `idle`, `running` or
+  `approval`. `error` carries a typed reason (`missing`, `read_only`, `busy`,
+  `invalid_prompt`, `no_agent`, `stale`). No thinking, attachment bytes, raw tool inputs or
+  tool results are shared; approval summaries are one-line host-formatted text.
 
 ### Future daemon frames
 

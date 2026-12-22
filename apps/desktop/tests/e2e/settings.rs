@@ -127,14 +127,15 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
     phone.wait_for("Received: desktop question").unwrap();
-    // Follow-ups go to the same desktop session, with approvals resolved only on the Mac.
+    // Follow-ups go to the same desktop session; the phone can resolve the approval.
     phone
         .type_text("id:chat-input", "please write note.txt")
         .unwrap();
     phone.press("id:chat-send").unwrap();
     desktop.wait_for("Approval required").unwrap();
-    phone.wait_for("Claude Code · Approve on desktop").unwrap();
-    desktop.press("Deny").unwrap();
+    phone.wait_for("Claude Code · Approval required").unwrap();
+    phone.wait_for("id:chat-deny").unwrap();
+    phone.press("id:chat-deny").unwrap();
     phone.wait_for("Okay, cancelled the write.").unwrap();
     desktop.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
     desktop.press("id:permission-select").unwrap();

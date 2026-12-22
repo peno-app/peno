@@ -74,15 +74,42 @@ export type Command =
   | { type: "list" }
   | { type: "open"; session: number }
   | { type: "new" }
-  | { type: "send"; session: number; text: string };
+  | { type: "send"; session: number; text: string }
+  | { type: "stop"; session: number }
+  | { type: "respond"; session: number; request_id: string; decision: Decision };
 
 // A zero reply indicates an unsolicited change to the current view.
 export type Update = { reply: number; view: View };
 
 export type View =
-  | { type: "sessions"; workspace: string; agent: string | null; sessions: Session[]; truncated: boolean }
-  | { type: "conversation"; session: Session; messages: Message[]; truncated: boolean }
+  | {
+      type: "sessions";
+      workspace: string;
+      agent: string | null;
+      sessions: Session[];
+      truncated: boolean;
+      capabilities: Capabilities;
+    }
+  | {
+      type: "conversation";
+      session: Session;
+      messages: Message[];
+      interaction: Interaction | null;
+      truncated: boolean;
+      capabilities: Capabilities;
+    }
   | { type: "error"; reason: Problem };
+
+export type Capabilities = { stop: boolean; approvals: boolean; allow_always: boolean };
+
+export type Interaction = {
+  type: "approval";
+  request_id: string;
+  tool: string;
+  summary: string;
+};
+
+export type Decision = "allow_once" | "allow_always" | "deny";
 
 export type Session = {
   id: number;
@@ -95,4 +122,4 @@ export type Session = {
 export type Status = "loading" | "idle" | "running" | "approval";
 export type Message = { id: number; role: MessageRole; text: string };
 export type MessageRole = "user" | "assistant" | "tool" | "notice";
-export type Problem = "missing" | "read_only" | "busy" | "invalid_prompt" | "no_agent";
+export type Problem = "missing" | "read_only" | "busy" | "invalid_prompt" | "no_agent" | "stale";

@@ -1,6 +1,6 @@
 use relay_probe::{
     DEFAULT_URL, Failure,
-    app::{Command, Query, Update, View},
+    app::{Capabilities, Command, Query, Update, View},
     sessions,
 };
 use tokio::sync::oneshot;
@@ -85,6 +85,11 @@ async fn session_link_requires_both_confirmations_and_exchanges_frames() {
             agent: None,
             sessions: vec![],
             truncated: false,
+            capabilities: Capabilities {
+                stop: true,
+                approvals: true,
+                allow_always: true,
+            },
         },
     };
     desktop.send(&update).await.unwrap();

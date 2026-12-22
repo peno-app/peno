@@ -47,7 +47,7 @@ pub fn link_error(error: Failure) -> &'static str {
 pub fn status_label(status: Status) -> &'static str {
     match status {
         Status::Idle => tr("Ready", "就绪"),
-        Status::Approval => tr("Approve on desktop", "请在桌面审批"),
+        Status::Approval => tr("Approval required", "需要审批"),
         Status::Running => tr("Working…", "处理中…"),
         Status::Loading => tr("Loading history…", "正在加载历史…"),
     }
@@ -71,6 +71,10 @@ pub fn request_error(error: Problem) -> &'static str {
         Problem::NoAgent => tr(
             "Enable an agent with Ask mode on the desktop to start a session.",
             "请在桌面端启用支持询问模式的智能体，再新建会话。",
+        ),
+        Problem::Stale => tr(
+            "This approval is no longer pending.",
+            "此审批请求已失效，无需再处理。",
         ),
     }
 }

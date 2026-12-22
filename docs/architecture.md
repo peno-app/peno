@@ -442,7 +442,10 @@ shared workspace using [foreground sessions v1](../protocol/frames.md#foreground
 pairings are saved. The desktop window owns the opt-in link even when Settings closes; the UI
 engine task checks membership and Ask policy against `Store`, uses the existing provider-neutral
 history and send paths and sends only changed, bounded text snapshots (sampled every 160 ms).
-Selection and drafts are independent on the phone. Tool approvals remain desktop-only.
+Selection and drafts are independent on the phone. The host advertises stop, approval and
+allow-always capabilities; the phone can stop the active turn and answer the single pending
+approval request (allowing once or for the session, or denying). Raw tool inputs and results
+stay on the desktop; only the tool name and one-line summary reach the phone.
 This does not yet run outside the desktop process. Leaving the app or losing the connection
 requires a fresh invitation. The relay contract is unchanged.
 

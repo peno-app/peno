@@ -6,12 +6,13 @@ use std::collections::BinaryHeap;
 use std::path::Path;
 
 use relay_probe::app::{
-    Command, MAX_FRAME_BYTES, MAX_PROMPT_BYTES, Message, Problem, Role, Session, Status, View,
+    Capabilities, Command, Decision, Interaction, MAX_FRAME_BYTES, MAX_PROMPT_BYTES, Message,
+    Problem, Role, Session, Status, View,
 };
 
 use super::{
-    ItemData, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus, Store,
-    WorkspaceId, WorkspaceModel, provider,
+    ItemData, PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel,
+    SessionStatus, Store, WorkspaceId, WorkspaceModel, provider,
 };
 
 pub(crate) struct SharedWorkspace {
@@ -21,6 +22,12 @@ pub(crate) struct SharedWorkspace {
 
 const MISSING: View = View::Error {
     reason: Problem::Missing,
+};
+
+const CAPABILITIES: Capabilities = Capabilities {
+    stop: true,
+    approvals: true,
+    allow_always: true,
 };
 
 impl SharedWorkspace {
@@ -70,6 +77,37 @@ impl SharedWorkspace {
                         reason: Problem::Busy,
                     };
                 }
+            }
+            Command::Stop { session } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                store.stop_session(model.id);
+            }
+            Command::Respond {
+                session,
+                request_id,
+                decision,
+            } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let pending = model
+                    .permission
+                    .with_untracked(|pending| pending.as_ref().map(|p| p.request_id.clone()));
+                if pending.as_deref() != Some(request_id.as_str()) {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                }
+                let decision = match decision {
+                    Decision::AllowOnce => PermissionDecision::AllowOnce,
+                    Decision::AllowAlways => PermissionDecision::AllowAlways,
+                    Decision::Deny => PermissionDecision::Deny,
+                };
+                store.respond_permission(model.id, decision);
             }
         }
         self.snapshot(store)
@@ -200,6 +238,7 @@ fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         sessions,
         truncated,
+        capabilities: CAPABILITIES,
     }
 }
 
@@ -266,9 +305,18 @@ fn conversation(store: Store, model: SessionModel) -> View {
         }
     });
     messages.reverse();
+    let interaction = model
+        .permission
+        .with_untracked(|pending| pending.as_ref().map(|pending| Interaction::Approval {
+            request_id: pending.request_id.clone(),
+            tool: pending.tool_name.clone(),
+            summary: pending.summary.clone(),
+        }));
     View::Conversation {
         session,
         messages,
+        interaction,
         truncated,
+        capabilities: CAPABILITIES,
     }
 }

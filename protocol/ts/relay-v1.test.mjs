@@ -49,6 +49,9 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     type MissingStatus = AssertNever<Exclude<Wire.Status, Sessions["status"]>>;
     type MissingRole = AssertNever<Exclude<Wire.MessageRole, Messages["role"]>>;
     type MissingProblem = AssertNever<Exclude<Wire.Problem, Extract<Views, {type: "error"}>["reason"]>>;
+    type Interactions = Extract<Views, {type: "conversation"}>["interaction"];
+    type MissingDecision = AssertNever<Exclude<Wire.Decision, Extract<Commands, {type: "respond"}>["decision"]>>;
+    type MissingCapability = AssertNever<Exclude<keyof Wire.Capabilities, keyof Extract<Views, {type: "sessions"}>["capabilities"]>>;
 
     // @ts-expect-error Unexpected query field.
     const extraQuery: Wire.Query = { id: 1, command: { type: "list" }, extra: true };
@@ -56,12 +59,20 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const extraCommand: Wire.Query = { id: 1, command: { type: "list", session: 7 } };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
+    // @ts-expect-error Stop requires session.
+    const stopIncomplete: Wire.Query = { id: 1, command: { type: "stop" } };
+    // @ts-expect-error Respond requires a decision.
+    const respondIncomplete: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1" } };
+    // @ts-expect-error Unknown decision.
+    const badDecision: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1", decision: "maybe" } };
     // @ts-expect-error Unknown command.
     const unknown: Wire.Query = { id: 1, command: { type: "delete", session: 7 } };
     // @ts-expect-error Unexpected update field.
     const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
     // @ts-expect-error Unexpected view field.
     const extraView: Wire.Update = { reply: 1, view: { type: "error", reason: "busy", extra: true } };
+    const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
+    const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = { stop: true, approvals: true, allow_always: true };
   `);
 });
 

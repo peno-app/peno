@@ -3,7 +3,8 @@ use super::*;
 use crate::i18n::{link_error, request_error, status_label};
 use probe::{
     app::{
-        Command, MAX_PROMPT_BYTES, Message, Problem, Query, Role, Session, Status, Update, View,
+        Capabilities, Command, Decision, Interaction, MAX_PROMPT_BYTES, Message, Problem, Query,
+        Role, Session, Status, Update, View,
     },
     sessions,
 };
@@ -32,6 +33,8 @@ pub(super) struct Chat {
     sessions: Signal<Vec<Session>>,
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
+    interaction: Signal<Option<Interaction>>,
+    capabilities: Signal<Capabilities>,
     truncated: Signal<bool>,
     pending: Signal<bool>,
     error: Signal<String>,
@@ -54,6 +57,8 @@ impl Chat {
             sessions: signal(vec![]),
             current: signal(None),
             messages: signal(vec![]),
+            interaction: signal(None),
+            capabilities: signal(Capabilities::default()),
             truncated: signal(false),
             pending: signal(false),
             error: signal(String::new()),
@@ -93,6 +98,8 @@ impl Chat {
                 self.current.set(None);
                 self.sessions.set(Vec::new());
                 self.messages.set(Vec::new());
+                self.interaction.set(None);
+                self.capabilities.set(Capabilities::default());
                 self.workspace.set(String::new());
                 self.agent.set(None);
                 self.draft.set(String::new());
@@ -157,10 +164,13 @@ impl Chat {
                 agent,
                 sessions,
                 truncated,
+                capabilities,
             } => {
                 self.workspace.set(workspace);
                 self.agent.set(agent);
                 self.sessions.set(sessions);
+                self.capabilities.set(capabilities);
+                self.interaction.set(None);
                 if let Some(session) = self.current.get_untracked() {
                     let text = self.draft.get_untracked();
                     if !text.is_empty() {
@@ -178,8 +188,12 @@ impl Chat {
             View::Conversation {
                 session,
                 messages,
+                interaction,
                 truncated,
+                capabilities,
             } => {
+                self.capabilities.set(capabilities);
+                self.interaction.set(interaction);
                 self.truncated.set(truncated);
                 if self.current.with_untracked(|v| v.as_ref().map(|s| s.id)) != Some(session.id) {
                     self.draft.set(
@@ -195,6 +209,7 @@ impl Chat {
                 if reason == Problem::Missing {
                     self.current.set(None);
                     self.messages.set(vec![]);
+                    self.interaction.set(None);
                     self.draft.set(String::new());
                     self.sessions.set(Vec::new());
                     self.request(Command::List {});
@@ -235,6 +250,136 @@ impl Chat {
             session: s.id,
             text,
         });
+    }
+
+    fn stop(self) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        self.request(Command::Stop { session: s.id });
+    }
+
+    fn respond(self, decision: Decision) {
+        let Some(s) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(Interaction::Approval { request_id, .. }) = self.interaction.get_untracked()
+        else {
+            return;
+        };
+        self.request(Command::Respond {
+            session: s.id,
+            request_id,
+            decision,
+        });
+    }
+
+    fn decision_button(
+        self,
+        id: &'static str,
+        label: impl Fn() -> &'static str + 'static,
+        decision: Decision,
+        primary: bool,
+    ) -> impl IntoElement {
+        button()
+            .test_id(id)
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(42.))
+            .rounded(px(12.))
+            .items_center()
+            .justify_center()
+            .disabled(move || self.pending.get())
+            .bg(if primary {
+                BLUE_BUTTON
+            } else {
+                MUTED.opacity(0.14)
+            })
+            .active(|s| s.opacity(0.78))
+            .on_press(move || self.respond(decision))
+            .child(
+                text(label)
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if primary { WHITE } else { INK }),
+            )
+    }
+
+    fn approval_panel(self) -> impl IntoElement {
+        view()
+            .w_full()
+            .px(px(14.))
+            .pt(px(8.))
+            .child(when(
+                move || self.interaction.with(Option::is_some),
+                move || {
+                    view()
+                        .w_full()
+                        .rounded(px(16.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(RED.opacity(0.25))
+                        .p(px(12.))
+                        .gap(px(8.))
+                        .child(
+                            text(move || tr("Approval required", "需要审批"))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(RED),
+                        )
+                        .child(
+                            view()
+                                .gap(px(2.))
+                                .child(
+                                    text(move || match self.interaction.get() {
+                                        Some(Interaction::Approval { tool, .. }) => tool,
+                                        None => String::new(),
+                                    })
+                                    .font_family("monospace")
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(15.))
+                                    .text_color(INK),
+                                )
+                                .child(
+                                    text(move || match self.interaction.get() {
+                                        Some(Interaction::Approval { summary, .. }) => summary,
+                                        None => String::new(),
+                                    })
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(MUTED),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(8.))
+                                .child(self.decision_button(
+                                    "chat-deny",
+                                    || tr("Deny", "拒绝"),
+                                    Decision::Deny,
+                                    false,
+                                ))
+                                .child(self.decision_button(
+                                    "chat-allow-once",
+                                    || tr("Allow once", "允许一次"),
+                                    Decision::AllowOnce,
+                                    true,
+                                ))
+                                .child(when(
+                                    move || self.capabilities.with(|c| c.allow_always),
+                                    move || {
+                                        self.decision_button(
+                                            "chat-allow-always",
+                                            || tr("Always", "始终允许"),
+                                            Decision::AllowAlways,
+                                            false,
+                                        )
+                                    },
+                                )),
+                        )
+                },
+            ))
     }
 
     fn error_view(self) -> impl IntoElement {
@@ -524,7 +669,20 @@ impl Chat {
                                     self.current.get().map(|s| tint(s.status)).unwrap_or(MUTED)
                                 }),
                             ),
-                    ),
+                    )
+                    .child(when(
+                        move || {
+                            self.capabilities.with(|c| c.stop)
+                                && self.current.with(|s| {
+                                    s.as_ref().is_some_and(|s| {
+                                        matches!(s.status, Status::Running | Status::Approval)
+                                    })
+                                })
+                        },
+                        move || {
+                            link("chat-stop", || tr("Stop", "停止"), move || self.stop())
+                        },
+                    )),
             )
             .child(when(
                 move || self.truncated.get(),
@@ -594,6 +752,7 @@ impl Chat {
                     )
                 }))),
             )
+            .child(self.approval_panel())
             .child(
                 view()
                     .w_full()

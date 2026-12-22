@@ -27,6 +27,11 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
         r#"{"id":1,"command":{"type":"open","session":-1}}"#,
         r#"{"id":1,"command":{"type":"send","session":7}}"#,
         r#"{"id":1,"command":{"type":"delete","session":7}}"#,
+        r#"{"id":1,"command":{"type":"stop"}}"#,
+        r#"{"id":1,"command":{"type":"stop","session":7,"force":true}}"#,
+        r#"{"id":1,"command":{"type":"respond","session":7,"request_id":"req_1"}}"#,
+        r#"{"id":1,"command":{"type":"respond","session":7,"request_id":"req_1","decision":"maybe"}}"#,
+        r#"{"id":1,"command":{"type":"respond","session":7,"request_id":"req_1","decision":"deny","extra":true}}"#,
     ] {
         assert!(serde_json::from_str::<Query>(line).is_err(), "{line}");
     }
@@ -39,6 +44,12 @@ fn updates_reject_unexpected_fields_and_bad_views() {
         r#"{"reply":1,"view":{"type":"error","reason":"busy","extra":true}}"#,
         r#"{"reply":1,"view":{"type":"error","reason":"unknown"}}"#,
         r#"{"reply":1,"view":{"type":"list"}}"#,
+        r#"{"reply":1,"view":{"type":"sessions","workspace":"example","agent":null,"sessions":[],"truncated":false}}"#,
+        r#"{"reply":1,"view":{"type":"conversation","session":{"id":7,"title":"t","agent":"claude","status":"idle","writable":true},"messages":[],"interaction":{"type":"approval","request_id":"r","tool":"Write"},"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true}}}"#,
+        r#"{"reply":1,"view":{"type":"conversation","session":{"id":7,"title":"t","agent":"claude","status":"idle","writable":true},"messages":[],"interaction":null,"truncated":false,"capabilities":{"stop":true,"approvals":true}}}"#,
+        r#"{"reply":1,"view":{"type":"conversation","session":{"id":7,"title":"t","agent":"claude","status":"idle","writable":true},"messages":[],"interaction":{"type":"approval","request_id":"r","tool":"Write","summary":"x","extra":true},"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true}}}"#,
+        r#"{"reply":1,"view":{"type":"conversation","session":{"id":7,"title":"t","agent":"claude","status":"idle","writable":true},"messages":[],"interaction":null,"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"extra":true}}}"#,
+        r#"{"reply":1,"view":{"type":"sessions","workspace":"example","agent":null,"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true},"extra":true}}"#,
     ] {
         assert!(serde_json::from_str::<Update>(line).is_err(), "{line}");
     }
