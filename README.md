@@ -33,15 +33,17 @@ If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon 
 
 It builds and starts the local relay, then launches the desktop app and the mobile app in a
 booted iPhone simulator. The terminal prints the relay address (`ws://127.0.0.1:8080/v1/ws`);
-that is the default in both apps.
+for local development the script passes it to the desktop via `NSH_RELAY_URL`, while the iOS
+simulator build defaults to the loopback relay.
 
 1. Open or select a project on the desktop. In **Settings → Mobile test**, check the workspace,
    click **Create invitation**, then **Copy session invitation**. Keep the invitation private.
-2. In **Connect desktop** on the phone, paste the invitation and tap **Connect** within five minutes.
-   Check that the codes on both screens match before confirming on both devices. The pairing is
-   saved on both sides (the desktop pairing lives in `daemond`); network drops reconnect
-   automatically without a new invitation, and reopening the desktop app resumes a saved
-   pairing when its workspace is still open.
+2. In **Connect desktop** on the phone, scan the QR code shown on the desktop with the system
+   camera so the app opens automatically, or paste the invitation and tap **Connect**, within
+   five minutes. Check that the codes on both screens match before confirming on both devices.
+   The pairing is saved on both sides (the desktop pairing lives in `daemond`); network drops
+   reconnect automatically without a new invitation, and reopening the desktop app resumes a
+   saved pairing when its workspace is still open.
 3. Open a session, or tap **New session** and send a prompt. The phone shows recent text and
    live replies. Only available Ask-enabled agents can receive prompts; approvals can be
    resolved on the phone or the Mac. Full access and agents without an approval gate are
@@ -63,14 +65,16 @@ For manual startup, run `go run ./cmd/relayd` from `relay/`, build the backgroun
 from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The desktop spawns
 `daemon/target/debug/daemond` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
 the relay host, saved pairing and reconnect loop, while the desktop window connects to it over
-local loopback IPC. The mobile app's local default is `127.0.0.1:8080` on iOS simulator and
-`10.0.2.2:8080` on Android emulator.
-A physical phone needs a reachable `wss://host/v1/ws` address with a valid certificate; the
-loopback address is only for simulators on this Mac.
+local loopback IPC. Desktop and phone apps default to the official relay
+(`wss://agent-relay.isaced.com/v1/ws`); override it in the Relay address field or with
+`NSH_RELAY_URL`. The iOS simulator development host defaults to `ws://127.0.0.1:8080/v1/ws`
+for local testing; a physical phone needs a reachable `wss://host/v1/ws` address with a valid
+certificate, so the loopback address is only for simulators on this Mac.
 
 **Diagnostics only:** on the phone, **Test connection only** opens the self-test and the
 original **Desktop test**. Expand **Connection diagnostics only** on the desktop and use
-**Start test** for a diagnostic invitation (`test1:`); it cannot replace a `chat1:` invitation.
+**Start test** for a diagnostic invitation (`test1:`) and its QR code; it cannot replace a
+`chat1:` invitation.
 These disposable probes exchange only random packets, never sessions. A successful probe
 closes its sockets; it cannot grant access. Session links instead use [session v1](protocol/frames.md).
 

@@ -4,6 +4,7 @@ mod agents;
 mod appearance;
 mod general;
 mod mobile_test;
+mod qr;
 mod share;
 pub(crate) use share::Share;
 

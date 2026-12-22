@@ -429,7 +429,9 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
   mobile UI states whether the current relay supports push.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
-  suggested default).
+  suggested default). The official URL (`wss://agent-relay.isaced.com/v1/ws`) is built in as the
+  default address for desktop and mobile, overridable in settings or with `NSH_RELAY_URL`; the
+  iOS simulator development host defaults to loopback for local testing.
 - **Version skew:** self-hosters may run older relay versions; hello negotiates the control
   protocol and reports an explicit minimum-version error when incompatible. Control-plane
   stability is the point of keeping the relay blind to the business protocol.
@@ -440,6 +442,9 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) connects to one explicitly
 shared workspace using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
+Invitations are shown as QR codes encoding `nativeagent://pair?v=1&relay=…&ticket=…` links; the
+mobile app claims that URL scheme and listens for links at launch and while running, so scanning
+with the system camera opens the app and fills both the relay address and invitation.
 `apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
 invitation pairing, both sides save their device credentials, pinned peer key and PSK in
 app-private storage and reconnect automatically with backoff when the link drops; the desktop

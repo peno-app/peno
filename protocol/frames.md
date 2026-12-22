@@ -170,13 +170,19 @@ TBD:
 
 ## Pairing and E2EE
 
-The QR must bind the WSS URL, host id, one-time code, host key fingerprint and version.
-Persistent device enrollment, QR encoding, reconnect and rekeying remain open. Use the
-foreground session protocol above or synthetic packets; never send plaintext app data.
-The disposable `apps/relay-probe` diagnostic uses synthetic identities in the desktop and mobile
-apps or on the same device. Its local invitation format (`test1:<synthetic_host_key>:<code>`) is
-not a wire frame. The diagnostic marker and automatic confirmations are not authentication and
-must never be used for real pairings. Only diagnostic packets are exchanged.
+Desktop invitations are displayed as QR codes encoding the pairing link
+`nativeagent://pair?v=1&relay=<relay-wss-url>&ticket=<invitation>`. The link binds the WSS URL,
+the invitation and the link version; a `chat1` invitation carries the host id, host key,
+one-time code and secret, while a diagnostic `test1` invitation carries the synthetic host key
+and code. Clients validate the relay endpoint and invitation after scanning and treat the link
+as untrusted input. The mobile app claims the `nativeagent` URL scheme (`nsh.json` `schemes`) so
+the system camera can open the link directly. Persistent device enrollment, rekeying and
+background QR scanning remain open. Use the foreground session protocol above or synthetic
+packets; never send plaintext app data. The disposable `apps/relay-probe` diagnostic uses
+synthetic identities in the desktop and mobile apps or on the same device. Its local invitation
+format (`test1:<synthetic_host_key>:<code>`) is not a wire frame. The diagnostic marker and
+automatic confirmations are not authentication and must never be used for real pairings. Only
+diagnostic packets are exchanged.
 See `docs/architecture.md` for the required trust model.
 
 ## Fixtures

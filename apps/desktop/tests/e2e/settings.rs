@@ -34,6 +34,9 @@ fn mobile_test_with_ios_simulator() {
     let (mut app, _, _) = start_app("mobile-ios");
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
+    app.clear("id:desktop-relay-url").unwrap();
+    app.type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v1/ws")
+        .unwrap();
     app.press("id:desktop-diagnostics").unwrap();
     app.press("id:desktop-probe-start").unwrap();
     app.wait_for("id:desktop-probe-copy").unwrap();
@@ -100,6 +103,10 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     desktop.wait_for("Received: desktop question").unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.clear("id:desktop-relay-url").unwrap();
+    desktop
+        .type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v1/ws")
+        .unwrap();
     desktop.press("id:share-start").unwrap();
     desktop.wait_for("id:share-copy").unwrap();
     desktop.press("id:share-copy").unwrap();
@@ -112,6 +119,10 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     let mut phone =
         Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Phone>())).unwrap();
     phone.wait_for("id:chat-invite").unwrap();
+    phone.clear("id:chat-relay").unwrap();
+    phone
+        .type_text("id:chat-relay", "ws://127.0.0.1:8080/v1/ws")
+        .unwrap();
     phone.set_clipboard(Some(ticket));
     phone.press("id:chat-paste").unwrap();
     phone.press("id:chat-connect").unwrap();

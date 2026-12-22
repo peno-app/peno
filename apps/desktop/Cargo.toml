@@ -11,6 +11,7 @@ relay-probe = { path = "../relay-probe" }
 native-agent-daemon = { path = "../../daemon" }
 nsh-core = "0.10.1"
 nsh-base = "0.10.1"
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

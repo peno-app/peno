@@ -1,6 +1,6 @@
 //! Mobile sharing UI. The relay host and saved pairing live in `daemond`;
 //! this window connects over local IPC and bridges workspace commands.
-use super::{panel_button, settings_card};
+use super::{panel_button, qr, settings_card};
 use crate::{
     i18n::tr,
     state::{Store, mobile::SharedWorkspace},
@@ -73,7 +73,7 @@ impl Share {
             owner: Owner::current(),
             phase: signal(Phase::Off),
             workspace: signal(String::new()),
-            address: signal(relay_probe::DEFAULT_URL.to_owned()),
+            address: signal(relay_probe::default_url()),
             ticket: stored(String::new()),
             bridge: stored(None),
             started: stored(false),
@@ -351,12 +351,12 @@ impl Share {
             ),
             Phase::Connecting => tr("Connecting to relay…", "正在连接中继…"),
             Phase::Invite => tr(
-                "Paste this private invitation into Connect desktop on your phone within 5 minutes.",
-                "请在 5 分钟内将私密邀请粘贴到手机「连接桌面」。请勿转发。",
+                "Scan this QR code with your iPhone Camera, or paste the private invitation into Connect desktop within 5 minutes. Do not forward.",
+                "请在 5 分钟内用 iPhone 相机扫描二维码，或将私密邀请粘贴到手机「连接桌面」。请勿转发。",
             ),
             Phase::Copied => tr(
-                "Session invitation copied. Paste it on your phone and tap Connect.",
-                "已复制会话邀请。请在手机端粘贴，点击「连接」。",
+                "Session invitation copied. Scan the QR code or paste it on your phone and tap Connect.",
+                "已复制会话邀请。请扫码或在手机端粘贴，点击「连接」。",
             ),
             Phase::CopyFailed => tr(
                 "Clipboard access was blocked. Select and copy the chat1:… invitation manually.",
@@ -464,6 +464,19 @@ impl Share {
                         .text_size(px(13.))
                         .text_color(move || theme().muted_foreground),
                 )
+                .child(when(
+                    move || matches!(
+                        self.phase.get(),
+                        Phase::Invite | Phase::Copied | Phase::CopyFailed
+                    ),
+                    move || qr::panel(
+                        &self.address.get(),
+                        &self.ticket.get(),
+                        "share-qr",
+                        "Scan with your iPhone Camera. The phone opens the app and connects automatically.",
+                        "用 iPhone 相机扫码，手机会自动打开 App 并连接。",
+                    ),
+                ))
                 .child(when(
                     move || matches!(self.phase.get(), Phase::Verify(_)),
                     move || {

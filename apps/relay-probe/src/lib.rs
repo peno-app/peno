@@ -16,11 +16,32 @@ use tokio_tungstenite::{
 };
 use url::{Host, Url};
 
-pub const DEFAULT_URL: &str = if cfg!(target_os = "android") {
+/// Hosted official relay, built in as the default for desktop and phone clients.
+pub const OFFICIAL_URL: &str = "wss://agent-relay.isaced.com/v1/ws";
+/// Loopback relay for simulators and local development scripts.
+pub const LOCAL_URL: &str = if cfg!(target_os = "android") {
     "ws://10.0.2.2:8080/v1/ws"
 } else {
     "ws://127.0.0.1:8080/v1/ws"
 };
+
+/// The initial relay address: `NSH_RELAY_URL` when valid, local loopback on the
+/// iOS simulator development host, and the official relay everywhere else.
+pub fn default_url() -> String {
+    if let Ok(value) = std::env::var("NSH_RELAY_URL")
+        && let Ok(url) = endpoint(&value)
+    {
+        return url;
+    }
+    #[cfg(all(target_os = "ios", target_env = "sim"))]
+    {
+        LOCAL_URL.to_owned()
+    }
+    #[cfg(not(all(target_os = "ios", target_env = "sim")))]
+    {
+        OFFICIAL_URL.to_owned()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
@@ -58,6 +79,75 @@ fn endpoint(input: &str) -> Result<String> {
     }
     url.set_path("/v1/ws");
     Ok(url.into())
+}
+
+/// URL scheme the mobile app claims so the system camera can open a pairing link.
+pub const LINK_SCHEME: &str = "nativeagent";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairLink {
+    pub relay: String,
+    pub ticket: String,
+}
+
+fn valid_ticket(ticket: &str) -> bool {
+    sessions::is_session_invitation(ticket) || invitation(ticket).is_ok()
+}
+
+/// Local format check for a disposable diagnostic invitation (`test1:…`).
+pub fn is_test_invitation(raw: &str) -> bool {
+    invitation(raw).is_ok()
+}
+
+/// Builds the QR payload that carries both the relay address and the one-time invitation.
+pub fn pair_link(relay: &str, ticket: &str) -> Option<String> {
+    let relay = endpoint(relay).ok()?;
+    let ticket = ticket.trim();
+    if !valid_ticket(ticket) {
+        return None;
+    }
+    let mut url = Url::parse("nativeagent://pair").ok()?;
+    url.query_pairs_mut()
+        .append_pair("v", "1")
+        .append_pair("relay", &relay)
+        .append_pair("ticket", ticket);
+    Some(url.into())
+}
+
+/// Parses a scanned pairing link, rejecting anything but our scheme, version and validated parts.
+pub fn parse_pair_link(raw: &str) -> Option<PairLink> {
+    let url = Url::parse(raw.trim()).ok()?;
+    if url.scheme() != LINK_SCHEME
+        || url.host_str() != Some("pair")
+        || !matches!(url.path(), "" | "/")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut version = None;
+    let mut relay = None;
+    let mut ticket = None;
+    for (key, value) in url.query_pairs() {
+        let slot = match key.as_ref() {
+            "v" if version.is_none() => &mut version,
+            "relay" if relay.is_none() => &mut relay,
+            "ticket" if ticket.is_none() => &mut ticket,
+            _ => return None,
+        };
+        *slot = Some(value.into_owned());
+    }
+    if version.as_deref() != Some("1") {
+        return None;
+    }
+    let relay = endpoint(&relay?).ok()?;
+    let ticket = ticket?;
+    if !valid_ticket(&ticket) {
+        return None;
+    }
+    Some(PairLink { relay, ticket })
 }
 
 // The marker keeps diagnostics separate from regular keys. It is not a trust credential.
@@ -447,7 +537,8 @@ mod tests {
     #[test]
     fn normalizes_relay_addresses_without_allowing_url_secrets_or_remote_plaintext() {
         for valid in [
-            DEFAULT_URL,
+            OFFICIAL_URL,
+            LOCAL_URL,
             "ws://[::1]:8080/v1/ws",
             "ws://10.0.2.2:8080/v1/ws",
         ] {
@@ -471,12 +562,68 @@ mod tests {
     }
 
     #[test]
+    fn official_relay_is_the_default_address() {
+        if std::env::var_os("NSH_RELAY_URL").is_none() {
+            assert_eq!(default_url(), OFFICIAL_URL);
+        }
+    }
+
+    #[test]
     fn refuses_real_or_malformed_invitations() {
         let key = sample(MARKER).unwrap();
         assert!(invitation(&format!("test1:{key}:abc.def")).is_ok());
         assert!(invitation("abc.def").is_err());
         assert!(invitation(&format!("test1:{}:abc.def", sample(b"other").unwrap())).is_err());
         assert!(invitation(&format!("test1:{key}:")).is_err());
+    }
+
+    fn session_ticket() -> String {
+        format!(
+            "chat1:host_01:{}:abc.def:{}",
+            sample(b"K").unwrap(),
+            sample(b"S").unwrap()
+        )
+    }
+
+    #[test]
+    fn pairing_links_bind_the_relay_and_ticket_and_reject_other_inputs() {
+        let ticket = session_ticket();
+        let link = pair_link("wss://relay.example.com/", &ticket).unwrap();
+        assert!(link.starts_with("nativeagent://pair?"));
+        assert_eq!(
+            parse_pair_link(&link),
+            Some(PairLink {
+                relay: "wss://relay.example.com/v1/ws".into(),
+                ticket: ticket.clone(),
+            })
+        );
+
+        let key = sample(MARKER).unwrap();
+        let diagnostic = format!("test1:{key}:abc.def");
+        let diag_link = pair_link("ws://127.0.0.1:8080", &diagnostic).unwrap();
+        assert_eq!(
+            parse_pair_link(&diag_link),
+            Some(PairLink {
+                relay: "ws://127.0.0.1:8080/v1/ws".into(),
+                ticket: diagnostic,
+            })
+        );
+
+        assert!(pair_link("wss://user:secret@relay.example.com/v1/ws", &ticket).is_none());
+        assert!(pair_link("wss://relay.example.com/v1/ws", "not-a-ticket").is_none());
+        for bad in [
+            "https://relay.example.com/v1/ws",
+            "nativeagent://elsewhere?v=1&relay=wss://relay.example.com/v1/ws&ticket=x",
+            "nativeagent://pair?v=2&relay=wss://relay.example.com/v1/ws&ticket=x",
+            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws",
+            "nativeagent://pair?v=1&relay=ws://relay.example.com/v1/ws&ticket=x",
+            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x&extra=1",
+            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x#frag",
+        ] {
+            assert!(parse_pair_link(bad).is_none(), "accepted {bad}");
+        }
+        let bad_ticket = link.replace("chat1", "other");
+        assert!(parse_pair_link(&bad_ticket).is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]

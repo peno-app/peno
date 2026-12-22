@@ -78,11 +78,38 @@ struct Model {
     ticket: Signal<String>,
     report: Signal<Report>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
+    links: Stored<bool>,
 }
 
 impl Model {
     fn running(self) -> bool {
         self.report.get().state == State::Running
+    }
+
+    fn listen(self, chat: chat::Chat, diagnostics: Signal<bool>) {
+        if self.links.replace(true) {
+            return;
+        }
+        self.owner.run(|| {
+            spawn(async move {
+                loop {
+                    let url = next_url_scheme_open().await;
+                    let Some(link) = probe::parse_pair_link(&url) else {
+                        continue;
+                    };
+                    if probe::sessions::is_session_invitation(&link.ticket) {
+                        diagnostics.set(false);
+                        chat.accept_link(link);
+                    } else if probe::is_test_invitation(&link.ticket) {
+                        self.address.set(link.relay);
+                        self.desktop.set(true);
+                        self.ticket.set(link.ticket);
+                        diagnostics.set(true);
+                        self.run();
+                    }
+                }
+            });
+        });
     }
 
     fn run(self) {
@@ -339,15 +366,17 @@ pub fn App() -> impl IntoElement {
     let report = signal(Report::default());
     let model = Model {
         owner: Owner::current(),
-        address: signal(probe::DEFAULT_URL.to_owned()),
+        address: signal(probe::default_url()),
         desktop: signal(false),
         ticket: signal(String::new()),
         report,
         cancel: stored(None),
+        links: stored(false),
     };
     let diagnostics = signal(false);
     let chat = chat::Chat::new(model.address);
     chat.start();
+    model.listen(chat, diagnostics);
     // The opt-in integration test launches the simulator app with a one-use invitation.
     // Never accept a relay URL or a command from the environment.
     #[cfg(all(target_os = "ios", target_env = "sim"))]

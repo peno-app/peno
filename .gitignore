@@ -6,4 +6,5 @@ target/
 *.db-wal
 *.db-shm
 /relay/relayd
+/relay/dist/
 /run.sh

@@ -159,6 +159,7 @@ export NSH_AGENT_DAEMON_DIR="$STATE_DIR/daemon"
 
 (
     cd "$ROOT/apps/desktop"
+    export NSH_RELAY_URL="$RELAY_URL"
     exec nsh run --target macos
 ) >"$STATE_DIR/desktop.log" 2>&1 &
 DESKTOP_PID=$!
@@ -200,8 +201,8 @@ fi
 MOBILE_PID=$!
 
 printf '\nRelay is ready: %s\n' "$RELAY_URL"
-printf 'Desktop: open a project → Settings → Mobile test → Create invitation → Copy session invitation.\n'
-printf 'Phone: paste into Connect desktop → Connect. Compare the codes and confirm on both devices.\n'
+printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
+printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'
 printf 'Keep the desktop app running for replies and approvals. Disconnect removes the pairing.\n'
 if [ -n "$RELAY_PID" ]; then

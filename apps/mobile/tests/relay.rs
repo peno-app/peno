@@ -118,3 +118,28 @@ fn real_relay_round_trip() {
     app.wait_for("Relay test").unwrap();
     assert!(!app.screen().texts().iter().any(|s| s.ends_with(" ms")));
 }
+
+#[test]
+fn scanned_pairing_link_fills_the_fields_and_connects() {
+    let ticket = format!(
+        "chat1:host_01:{}:abc.def:{}",
+        "A".repeat(43),
+        "A".repeat(43)
+    );
+    let link = relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
+    let root = nsh_testing::windowed_root::<App>().url_schemes(["nativeagent"]);
+    let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
+    app.wait_for("Disconnected. Check the desktop and relay, then use a new invitation.")
+        .unwrap();
+}
+
+#[test]
+fn scanned_diagnostic_link_opens_the_desktop_test() {
+    let key = "TlNILXByb2JlLXYxOgAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let ticket = format!("test1:{key}:abc.def");
+    let link = relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
+    let root = nsh_testing::windowed_root::<App>().url_schemes(["nativeagent"]);
+    let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
+    app.wait_for("Connection steps").unwrap();
+    app.wait_for("Test failed").unwrap();
+}

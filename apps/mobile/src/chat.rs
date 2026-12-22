@@ -390,6 +390,15 @@ impl Chat {
         });
     }
 
+    pub(super) fn accept_link(self, link: probe::PairLink) {
+        if self.phase.get_untracked() != Phase::Offline {
+            return;
+        }
+        self.address.set(link.relay);
+        self.invitation.set(link.ticket);
+        self.connect();
+    }
+
     fn connect(self) {
         if self.phase.get_untracked() != Phase::Offline {
             return;
@@ -1165,7 +1174,7 @@ impl Chat {
                 .child(text(move || tr("Connect desktop", "连接桌面")).text_size(px(31.)).font_weight(FontWeight::BOLD).text_color(INK))
                 .child(when(move || idle() && !resuming(), move || {
                     view().gap(px(14.))
-                        .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create and copy a session invitation.", "在电脑上打开项目，前往「设置 → 手机联测」，生成并复制会话邀请。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
+                        .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create a session invitation, then scan its QR code with your camera (or copy the invitation).", "在电脑上打开项目，前往「设置 → 手机联测」，生成会话邀请后用相机扫描二维码（或复制邀请）。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
                         .child(view().rounded(px(16.)).bg(PANEL).px(px(16.)).py(px(14.)).gap(px(7.))
                             .child(label(|| tr("Relay address", "中继地址")))
                             .child(input().test_id("chat-relay").label(move || tr("Relay address", "中继地址"))

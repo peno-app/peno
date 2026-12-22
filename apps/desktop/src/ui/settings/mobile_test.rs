@@ -4,7 +4,7 @@ use nsh_core::{element::input, prelude::*};
 use relay_probe::Failure;
 use tokio::sync::oneshot;
 
-use super::{panel_button, section_header, settings_card};
+use super::{panel_button, qr, section_header, settings_card};
 use crate::i18n::tr;
 
 #[derive(Clone, PartialEq)]
@@ -28,8 +28,8 @@ impl State {
             ),
             Self::Connecting => tr("Connecting to relay…", "正在连接中继…"),
             Self::Waiting(_) => tr(
-                "Waiting for phone · Keep this tab open. Invitation expires in 5 minutes.",
-                "等待手机连接 · 请保持此页打开，邀请 5 分钟内有效。",
+                "Waiting for phone · Scan the QR code with Camera, or paste the invitation into Mobile → Desktop test. Keep this tab open; invitation expires in 5 minutes.",
+                "等待手机连接 · 用相机扫描二维码，或将邀请粘贴到手机「桌面联测」。请保持此页打开，邀请 5 分钟内有效。",
             ),
             Self::Finished(Ok(())) => tr("Phone round trip passed", "手机往返测试通过"),
             Self::Finished(Err(Failure::Cancelled)) => tr("Test cancelled", "测试已取消"),
@@ -124,6 +124,14 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
             .child(text(move || tr("Connection test only · No sessions", "仅测试连接 · 不共享会话")).font_weight(FontWeight::MEDIUM))
             .child(text(move || state.with(State::message)).test_id("desktop-probe-status")
                 .text_size(px(13.0)).text_color(move || theme().foreground))
+            .child(when(move || matches!(state.get(), State::Waiting(_)), move || {
+                let ticket = match state.get() { State::Waiting(ticket) => ticket, _ => String::new() };
+                qr::panel(
+                    &address.get(), &ticket, "desktop-probe-qr",
+                    "Open the camera app on your phone and scan this code to run the test.",
+                    "用手机系统相机扫描二维码，直接打开 App 联测。",
+                )
+            }))
             .child(when(move || matches!(state.get(), State::Waiting(_)), move || {
                 text(move || match state.get() { State::Waiting(s) => s, _ => String::new() })
                     .test_id("desktop-invitation").selectable(true).font_family("monospace")

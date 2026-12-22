@@ -1,5 +1,5 @@
 use relay_probe::{
-    DEFAULT_URL, Failure,
+    LOCAL_URL, Failure,
     app::{Capabilities, Command, Query, Update, View},
     sessions::{self, Credentials, Host, Phone},
 };
@@ -28,7 +28,7 @@ fn credentials_round_trip_as_json() {
 #[tokio::test]
 async fn diagnostic_invitation_cannot_open_sessions() {
     assert!(matches!(
-        sessions::phone_pair(DEFAULT_URL, "test1:probe:code", |_, _| panic!()).await,
+        sessions::phone_pair(LOCAL_URL, "test1:probe:code", |_, _| panic!()).await,
         Err(Failure::Invitation)
     ));
 }
@@ -37,10 +37,10 @@ async fn diagnostic_invitation_cannot_open_sessions() {
 #[ignore = "requires relayd on 127.0.0.1:8080"]
 async fn declining_confirmation_does_not_open_a_channel() {
     let (issue, ticket) = oneshot::channel();
-    let host = sessions::host_pair(DEFAULT_URL, |s| issue.send(s).unwrap(), |_, tx| drop(tx));
+    let host = sessions::host_pair(LOCAL_URL, |s| issue.send(s).unwrap(), |_, tx| drop(tx));
     let phone = async {
         let invitation = ticket.await.unwrap();
-        sessions::phone_pair(DEFAULT_URL, &invitation, |_, tx| {
+        sessions::phone_pair(LOCAL_URL, &invitation, |_, tx| {
             let _ = tx.send(());
         })
         .await
@@ -59,13 +59,13 @@ async fn pair_once() -> (Host, Credentials, Phone, Credentials) {
     let (host_code, host_confirm) = oneshot::channel();
     let (phone_code, phone_confirm) = oneshot::channel();
     let host = sessions::host_pair(
-        DEFAULT_URL,
+        LOCAL_URL,
         |s| issue.send(s).unwrap(),
         |code, tx| host_code.send((code, tx)).unwrap(),
     );
     let phone = async {
         let invitation = ticket.await.unwrap();
-        sessions::phone_pair(DEFAULT_URL, &invitation, |code, tx| {
+        sessions::phone_pair(LOCAL_URL, &invitation, |code, tx| {
             phone_code.send((code, tx)).unwrap()
         })
         .await

@@ -1,8 +1,9 @@
 {
   "name": "native-agent-mobile",
-  "id": "com.example.nativeagentmobile",
+  "id": "com.isaced.nativeagentmobile",
   "version": "0.1.0",
   "build": 1,
   "rust": ".",
-  "root": "App"
+  "root": "App",
+  "schemes": ["nativeagent"]
 }
