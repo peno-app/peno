@@ -142,10 +142,6 @@ impl Provider for CodexProvider {
         PERMISSION_MODES
     }
 
-    fn permission_mode_at_start(&self) -> bool {
-        true
-    }
-
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(CodexAdapter::new())
     }

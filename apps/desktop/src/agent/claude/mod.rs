@@ -107,10 +107,6 @@ impl Provider for ClaudeProvider {
         PERMISSION_MODES
     }
 
-    fn permission_mode_at_start(&self) -> bool {
-        true
-    }
-
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(ClaudeAdapter::new())
     }
@@ -196,10 +192,6 @@ impl Provider for ClaudeProvider {
             &protocol::new_request_id(),
             &model.id,
         )))
-    }
-
-    fn effort_in_launch_args(&self) -> bool {
-        true
     }
 
     fn default_effort_state(&self) -> EffortState {

@@ -245,6 +245,66 @@ impl ProviderKind {
             .copied()
             .find(|kind| kind.as_str() == name)
     }
+
+    /// Launch and handshake capability flags for this provider kind.
+    pub fn capabilities(self) -> ProviderCapabilities {
+        match self {
+            ProviderKind::Claude => ProviderCapabilities {
+                permission_mode_at_start: true,
+                effort_in_launch_args: true,
+                ..ProviderCapabilities::NONE
+            },
+            ProviderKind::Pi => ProviderCapabilities::NONE,
+            ProviderKind::Codex => ProviderCapabilities {
+                permission_mode_at_start: true,
+                ..ProviderCapabilities::NONE
+            },
+            ProviderKind::Qoder => ProviderCapabilities {
+                effort_tracks_model_config: true,
+                ..ProviderCapabilities::ACP
+            },
+            ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
+        }
+    }
+}
+
+/// Launch and handshake capabilities shared by every provider of one kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderCapabilities {
+    pub reports_effort_with_models: bool,
+    pub permission_mode_at_start: bool,
+    pub defers_permission_mode_until_session: bool,
+    pub effort_in_launch_args: bool,
+    pub defers_effort_until_session: bool,
+    pub effort_tracks_model_config: bool,
+    pub defers_model_until_session: bool,
+    pub defers_prompt_until_session_ready: bool,
+}
+
+impl ProviderCapabilities {
+    const NONE: Self = Self {
+        reports_effort_with_models: false,
+        permission_mode_at_start: false,
+        defers_permission_mode_until_session: false,
+        effort_in_launch_args: false,
+        defers_effort_until_session: false,
+        effort_tracks_model_config: false,
+        defers_model_until_session: false,
+        defers_prompt_until_session_ready: false,
+    };
+
+    /// ACP profile: the catalog probe also lists efforts and every session
+    /// mutation waits for the session handshake.
+    const ACP: Self = Self {
+        reports_effort_with_models: true,
+        permission_mode_at_start: false,
+        defers_permission_mode_until_session: true,
+        effort_in_launch_args: false,
+        defers_effort_until_session: true,
+        effort_tracks_model_config: false,
+        defers_model_until_session: true,
+        defers_prompt_until_session_ready: true,
+    };
 }
 
 /// One-shot command that generates a short session title without opening a
@@ -310,7 +370,7 @@ pub trait Provider: Send + Sync {
     /// Whether the provider's model-catalog probe also reports reasoning
     /// effort options (ACP `session/new` responses carry both).
     fn reports_effort_with_models(&self) -> bool {
-        false
+        self.kind().capabilities().reports_effort_with_models
     }
 
     /// Permission modes this provider offers for a session. Empty hides the
@@ -325,7 +385,7 @@ pub trait Provider: Send + Sync {
     /// Whether the permission mode is applied when the process starts (launch
     /// args or handshake), so changing it needs a fresh process.
     fn permission_mode_at_start(&self) -> bool {
-        false
+        self.kind().capabilities().permission_mode_at_start
     }
 
     /// A fresh stdout line decoder for one session. `resume` lets ACP
@@ -490,23 +550,23 @@ pub trait Provider: Send + Sync {
     /// Whether a live permission-mode write must wait for the provider's
     /// session handshake to produce a session id (ACP).
     fn defers_permission_mode_until_session(&self) -> bool {
-        false
+        self.kind().capabilities().defers_permission_mode_until_session
     }
 
     /// Whether the reasoning effort is fixed by process launch arguments.
     fn effort_in_launch_args(&self) -> bool {
-        false
+        self.kind().capabilities().effort_in_launch_args
     }
 
     /// Whether a live effort command must wait for the session handshake (ACP).
     fn defers_effort_until_session(&self) -> bool {
-        false
+        self.kind().capabilities().defers_effort_until_session
     }
 
     /// Whether the effort option is tied to the active model, so a model
     /// switch invalidates the old options until the agent reports new ones.
     fn effort_tracks_model_config(&self) -> bool {
-        false
+        self.kind().capabilities().effort_tracks_model_config
     }
 
     /// The effort choices known before the provider reports any.
@@ -517,13 +577,13 @@ pub trait Provider: Send + Sync {
     /// Whether a selected model has to wait until the provider has created or
     /// loaded its session id (ACP).
     fn defers_model_until_session(&self) -> bool {
-        false
+        self.kind().capabilities().defers_model_until_session
     }
 
     /// Whether a user prompt must wait until the provider's session handshake
     /// completed (`initialize` + `session/new|load` responded).
     fn defers_prompt_until_session_ready(&self) -> bool {
-        false
+        self.kind().capabilities().defers_prompt_until_session_ready
     }
 
     /// Session ids with saved history for `cwd`, most recent first.
@@ -689,6 +749,71 @@ pub fn base64_encode(data: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::agent::events::AttachmentKind;
+
+    fn capability_flags(kind: ProviderKind) -> [bool; 8] {
+        let caps = kind.capabilities();
+        [
+            caps.reports_effort_with_models,
+            caps.permission_mode_at_start,
+            caps.defers_permission_mode_until_session,
+            caps.effort_in_launch_args,
+            caps.defers_effort_until_session,
+            caps.effort_tracks_model_config,
+            caps.defers_model_until_session,
+            caps.defers_prompt_until_session_ready,
+        ]
+    }
+
+    #[test]
+    fn provider_capabilities_match_expected_matrix() {
+        let expected = [
+            (
+                ProviderKind::Claude,
+                [false, true, false, true, false, false, false, false],
+            ),
+            (
+                ProviderKind::Pi,
+                [false, false, false, false, false, false, false, false],
+            ),
+            (
+                ProviderKind::Codex,
+                [false, true, false, false, false, false, false, false],
+            ),
+            (
+                ProviderKind::Qoder,
+                [true, false, true, false, true, true, true, true],
+            ),
+            (
+                ProviderKind::CodeBuddy,
+                [true, false, true, false, true, false, true, true],
+            ),
+            (
+                ProviderKind::Antigravity,
+                [true, false, true, false, true, false, true, true],
+            ),
+        ];
+        for (kind, flags) in expected {
+            assert_eq!(capability_flags(kind), flags, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn provider_instances_follow_the_capability_table() {
+        for &kind in ALL_PROVIDERS {
+            let prov = provider(kind);
+            let actual = [
+                prov.reports_effort_with_models(),
+                prov.permission_mode_at_start(),
+                prov.defers_permission_mode_until_session(),
+                prov.effort_in_launch_args(),
+                prov.defers_effort_until_session(),
+                prov.effort_tracks_model_config(),
+                prov.defers_model_until_session(),
+                prov.defers_prompt_until_session_ready(),
+            ];
+            assert_eq!(actual, capability_flags(kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn base64_encodes_padded_and_unpadded_inputs() {

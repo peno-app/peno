@@ -82,10 +82,6 @@ impl Provider for CodeBuddyProvider {
         launch_args()
     }
 
-    fn reports_effort_with_models(&self) -> bool {
-        true
-    }
-
     fn permission_modes(&self) -> &'static [PermissionMode] {
         PERMISSION_MODES
     }
@@ -218,10 +214,6 @@ impl Provider for CodeBuddyProvider {
         ))
     }
 
-    fn defers_effort_until_session(&self) -> bool {
-        true
-    }
-
     fn set_permission_mode_line(
         &self,
         session_id: Option<&str>,
@@ -238,20 +230,8 @@ impl Provider for CodeBuddyProvider {
         })
     }
 
-    fn defers_permission_mode_until_session(&self) -> bool {
-        true
-    }
-
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(protocol::set_model_line(session_id?, &model.id))
-    }
-
-    fn defers_model_until_session(&self) -> bool {
-        true
-    }
-
-    fn defers_prompt_until_session_ready(&self) -> bool {
-        true
     }
 
     fn title_invocation(
