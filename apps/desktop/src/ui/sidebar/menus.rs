@@ -1,6 +1,16 @@
 //! Sidebar workspace and session action menus.
 
+use super::icons::{
+    COPY_ICON, FOLDER_OPEN_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, TRASH_ICON,
+    icon_sized,
+};
 use super::*;
+
+use nsh_base::theme;
+use nsh_base::{MenuEvent, MenuItemElement, menu, menu_item, menu_separator};
+use nsh_core::prelude::*;
+
+use crate::i18n::reveal_label_en_zh;
 
 pub(super) fn workspace_more_menu(
     store: Store,
