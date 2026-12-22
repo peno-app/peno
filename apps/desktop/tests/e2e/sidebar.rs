@@ -235,6 +235,15 @@ fn sidebar_search_collapse_all_and_session_menu() {
     app.press("id:sidebar-search-clear").unwrap();
     app.wait_for("Collapse project").unwrap();
 
+    // The whole search card is a focus target, not just the native input.
+    app.type_text(input_selector(), "draft").unwrap();
+    app.press_at("id:sidebar-search-card", point(px(3.0), px(14.0)))
+        .unwrap();
+    app.press_key("z").unwrap();
+    app.wait_for("No matches").unwrap();
+    app.press("id:sidebar-search-clear").unwrap();
+    app.wait_for("Collapse project").unwrap();
+
     // Session row More menu offers copy-ID (when saved) and delete.
     app.press("Session actions for New Session").unwrap();
     app.wait_for("Delete session").unwrap();
