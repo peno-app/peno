@@ -36,6 +36,100 @@ fn composer_shows_git_branch_and_context_usage() {
 }
 
 #[test]
+fn status_chips_show_rich_tooltips_on_hover() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("status-tooltips", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    app.hover("id:composer-context-usage").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:context-usage-tooltip").unwrap();
+    let tooltip = app
+        .screen()
+        .layout("id:context-usage-tooltip")
+        .unwrap()
+        .expect("context tooltip is laid out")
+        .bounds;
+    assert!(
+        (tooltip.size.width.0 - 268.0).abs() <= 1.0,
+        "context tooltip width: {tooltip:?}"
+    );
+    let chip = app
+        .screen()
+        .layout("id:composer-context-usage")
+        .unwrap()
+        .expect("context chip is laid out")
+        .bounds;
+    let tooltip_right = tooltip.origin.x.0 + tooltip.size.width.0;
+    let chip_right = chip.origin.x.0 + chip.size.width.0;
+    assert!(
+        (tooltip_right - chip_right).abs() <= 2.0,
+        "context tooltip should align its right edge with the chip: {tooltip:?} {chip:?}"
+    );
+    let tooltip_bottom = tooltip.origin.y.0 + tooltip.size.height.0;
+    assert!(
+        (chip.origin.y.0 - tooltip_bottom - 8.0).abs() <= 2.0,
+        "context tooltip should sit 8pt above the chip: {tooltip:?} {chip:?}"
+    );
+    let texts = app.screen().texts();
+    for expected in [
+        "Context usage",
+        "6%",
+        "12.5K / 200.0K tokens",
+        "Used",
+        "12.5K tokens",
+        "Window",
+        "200.0K tokens",
+        "Remaining",
+        "187.5K tokens (94%)",
+    ] {
+        assert!(
+            texts.iter().any(|text| *text == expected),
+            "context tooltip missing {expected:?}: {texts:?}"
+        );
+    }
+
+    app.hover("id:composer-token-speed").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:token-speed-tooltip").unwrap();
+    let texts = app.screen().texts();
+    for expected in [
+        "Token speed",
+        "2000 tok/s",
+        "Average",
+        "2000 tok/s · 1 turns",
+        "Peak",
+        "Cost",
+        "$0.001",
+        "Session",
+        "12.5K total tokens",
+        "In",
+        "12.0K",
+        "Out",
+        "500",
+    ] {
+        assert!(
+            texts.iter().any(|text| *text == expected),
+            "token speed tooltip missing {expected:?}: {texts:?}"
+        );
+    }
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("Last turn · 500 output tokens · ")),
+        "token speed tooltip missing last-turn summary: {texts:?}"
+    );
+}
+
+#[test]
 fn assistant_markdown_code_blocks_render_with_header() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("code-block");
