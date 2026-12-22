@@ -915,6 +915,7 @@ mod tests {
             mime: "image/png".to_owned(),
             kind: crate::agent::events::AttachmentKind::Image,
             size: 3,
+            thumbnail: None,
             preview: Some("data:image/png;base64,AAAA".to_owned()),
         };
         let (_, items) = replay([

@@ -178,9 +178,35 @@ mod tests {
                 previews.bubble(Some(Message::User {
                     id: 61,
                     text: "Is that?\n[Image]".into(),
+                    thumbnails: vec![],
                 }))
             }))
             .child(previews.overlay())
+    }
+
+    #[component]
+    fn EmptyCacheFixture() -> impl IntoElement {
+        let previews = Previews::new(signal(None));
+        view()
+            .flex_1()
+            .child(previews.bubble(Some(Message::User {
+                id: 1,
+                text: "Is this?\n[Image]".into(),
+                thumbnails: vec!["/9j/2Q==".into()],
+            })))
+            .child(previews.overlay())
+    }
+
+    #[test]
+    fn opens_replayed_preview_without_local_cache() {
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+            EmptyCacheFixture,
+        >()))
+        .unwrap();
+        app.wait_for("id:sent-image").unwrap();
+        app.wait_for("Is this?").unwrap();
+        app.press("label:Preview image image-1.jpg").unwrap();
+        app.wait_for("id:preview-image").unwrap();
     }
 
     #[test]
@@ -223,6 +249,34 @@ mod tests {
         drop(second);
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+fn replayed_images(body: String, thumbnails: Vec<String>) -> (String, Vec<AttachmentView>) {
+    if thumbnails.is_empty() || thumbnails.len() > MAX_ATTACHMENTS {
+        return (body, vec![]);
+    }
+    let mut caption = body.as_str();
+    let mut files = Vec::new();
+    for (index, jpeg) in thumbnails.into_iter().enumerate() {
+        let Some(prefix) = caption.strip_suffix("[Image]") else {
+            return (body, vec![]);
+        };
+        if !prefix.is_empty() && !prefix.ends_with('\n')
+            || jpeg.len() > 12 * 1024
+            || !jpeg.starts_with("/9j/")
+        {
+            return (body, vec![]);
+        }
+        caption = prefix.strip_suffix('\n').unwrap_or(prefix);
+        files.push(AttachmentView {
+            name: format!("image-{}.jpg", index + 1),
+            mime: "image/jpeg".into(),
+            size: String::new(),
+            digest: None,
+            image: Some(format!("data:image/jpeg;base64,{jpeg}").into()),
+        });
+    }
+    (caption.to_owned(), files)
 }
 
 fn attachment_body(caption: &str, files: &[AttachmentView]) -> String {
@@ -271,7 +325,7 @@ impl Chat {
         }
         // The desktop serializes attachments as text. Bind only a new, acknowledged
         // user row, never an arbitrary filename in a transcript or an older send.
-        let Some(Message::User { id, text }) = messages
+        let Some(Message::User { id, text, .. }) = messages
             .iter()
             .rev()
             .find(|m| matches!(m, Message::User { .. }))
@@ -400,7 +454,12 @@ impl Previews {
     }
 
     pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
-        let Some(Message::User { id, text: body }) = message else {
+        let Some(Message::User {
+            id,
+            text: body,
+            thumbnails,
+        }) = message
+        else {
             return view();
         };
         let session = self.session.get();
@@ -411,12 +470,20 @@ impl Previews {
                 .find(|e| Some(e.session) == session && e.message == id && e.matches_body(&body))
                 .cloned()
         });
-        let (caption, files) = match entry {
-            Some(e) if body.is_char_boundary(e.caption_len) => {
-                (body[..e.caption_len].to_owned(), e.files)
+        let matched = entry.filter(|e| body.is_char_boundary(e.caption_len) && e.matches_body(&body));
+        let (mut caption, mut files) = replayed_images(body.clone(), thumbnails);
+        if let Some(e) = matched {
+            caption = body[..e.caption_len].to_owned();
+            if files.is_empty() {
+                files = e.files;
+            } else {
+                for (replayed, cached) in files.iter_mut().zip(e.files.iter()) {
+                    if cached.image.is_some() {
+                        *replayed = cached.clone();
+                    }
+                }
             }
-            _ => (body, vec![]),
-        };
+        }
         view()
             .gap_2()
             .children(files.into_iter().map(|file| self.card(file, false)))

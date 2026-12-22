@@ -229,6 +229,7 @@ mod tests {
         chat.messages.set(
             (1..=60)
                 .map(|id| Message::User {
+                    thumbnails: vec![],
                     id,
                     text: format!("Earlier message {id}"),
                 })
@@ -243,6 +244,7 @@ mod tests {
                         session: chat.current.get_untracked().unwrap(),
                         messages: vec![
                             Message::User {
+                                thumbnails: vec![],
                                 id: 61,
                                 text: "Inspect this\nshot.png · 68 B\nnotes.txt · 5 B".into(),
                             },

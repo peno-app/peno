@@ -2583,6 +2583,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "env_logger",
+ "image",
  "log",
  "native-agent-daemon",
  "nsh-app-native-agent-mobile",

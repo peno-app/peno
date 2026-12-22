@@ -17,7 +17,7 @@
 {"id":11,"command":{"type":"respond","session":7,"request_id":"req_old","decision":"deny"}}
 {"reply":11,"view":{"type":"error","reason":"stale"}}
 {"id":13,"command":{"type":"history","session":7,"before":10}}
-{"reply":13,"view":{"type":"history","session":7,"messages":[{"type":"user","id":1,"text":"Earlier prompt."},{"type":"tool","id":2,"name":"Bash","summary":"cargo test","status":"done","output":null}],"has_more":true,"truncated":true}}
+{"reply":13,"view":{"type":"history","session":7,"messages":[{"type":"user","id":1,"text":"Earlier prompt.\n[Image]","thumbnails":["/9j/2Q=="]},{"type":"tool","id":2,"name":"Bash","summary":"cargo test","status":"done","output":null}],"has_more":true,"truncated":true}}
 {"id":14,"command":{"type":"rename","session":7,"title":"Renamed"}}
 {"reply":14,"view":{"type":"conversation","session":{"id":7,"title":"Renamed","agent":"claude","status":"idle","writable":true,"pinned":false},"messages":[],"interaction":null,"queued":[],"controls":{"model":{"id":"claude","provider":null,"name":"Claude"},"models":[{"id":"default","provider":null,"name":"Default"},{"id":"sonnet","provider":null,"name":"Sonnet"}],"effort":null,"effort_options":[{"id":"low","name":"Low"},{"id":"high","name":"High"}],"allow_default_effort":true,"permission_mode":"ask","permission_modes":["ask","full-access"]},"has_more":false,"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}}
 {"id":15,"command":{"type":"pin","session":7,"pinned":true}}

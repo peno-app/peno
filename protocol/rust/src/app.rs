@@ -264,6 +264,8 @@ pub enum Message {
     User {
         id: u64,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        thumbnails: Vec<String>,
     },
     Assistant {
         id: u64,

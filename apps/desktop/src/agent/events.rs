@@ -62,6 +62,8 @@ pub struct MessageAttachment {
     pub mime: String,
     pub kind: AttachmentKind,
     pub size: u64,
+    /// Bounded JPEG generated during history loading, never a file path.
+    pub thumbnail: Option<String>,
     /// Local image path (or cached pasted-image path) for the thumbnail.
     pub preview: Option<String>,
 }
@@ -176,6 +178,7 @@ pub fn image_attachment(index: usize, image: &ToolImage) -> MessageAttachment {
         mime: image.mime.clone(),
         kind: AttachmentKind::Image,
         size: image.byte_len(),
+        thumbnail: None,
         preview: Some(image.data_uri()),
     }
 }

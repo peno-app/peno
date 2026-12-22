@@ -6,10 +6,21 @@ STATE_DIR="$ROOT/.nsh/mobile-test"
 export NSH_RELAY_URL="${NSH_RELAY_URL:-wss://agent-relay.isaced.com/v1/ws}"
 DESKTOP_PID=
 MOBILE_PID=
+DAEMON_PID=
+DESKTOP_LOG_PID=
+MOBILE_LOG_PID=
 install_tmp=
 
 PATH="$HOME/.local/bin:$HOME/.nsh/bin:$PATH"
 export PATH
+NSH_VERBOSE=${NSH_VERBOSE:-1}
+export NSH_VERBOSE
+
+follow_log() {
+    log_file=$1
+    tail -n +1 -f "$log_file" &
+    FOLLOW_PID=$!
+}
 
 fail() {
     printf 'Error: %s\n' "$*" >&2
@@ -31,6 +42,9 @@ cleanup() {
     fi
     stop_pid "$MOBILE_PID"
     stop_pid "$DESKTOP_PID"
+    stop_pid "$MOBILE_LOG_PID"
+    stop_pid "$DESKTOP_LOG_PID"
+    stop_pid "$DAEMON_PID"
     rm -f "$LOCK_FILE"
     printf '\nStopped the mobile test processes. Logs are in %s\n' "$STATE_DIR"
 }
@@ -50,6 +64,41 @@ trap 'exit 143' TERM
 
 command -v xcrun >/dev/null 2>&1 || fail 'Xcode command line tools are required for the iOS simulator.'
 command -v curl >/dev/null 2>&1 || fail 'curl is required to install NSH.'
+
+available_kb=$(df -Pk "$ROOT" | awk 'NR == 2 { print $4 }')
+case "$available_kb" in
+    ''|*[!0-9]*) fail 'Could not determine available disk space.' ;;
+esac
+[ "$available_kb" -ge 8388608 ] || fail "Only $((available_kb / 1024)) MiB is available; at least 8192 MiB is needed to build both native apps. Free disk space and retry."
+
+wait_for_runner() {
+    label=$1
+    pid=$2
+    log_file=$3
+    marker=$4
+    attempt=0
+    timeout=${NSH_STARTUP_TIMEOUT:-1800}
+
+    while ! grep -Fq "$marker" "$log_file"; do
+        state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+        case "$state" in
+            ''|*Z*)
+                wait "$pid" 2>/dev/null || true
+                printf '%s exited before it started. See %s\n' "$label" "$log_file" >&2
+                cat "$log_file" >&2
+                return 1
+                ;;
+        esac
+        if [ "$attempt" -ge "$timeout" ]; then
+            printf '%s did not start within %s seconds. See %s\n' "$label" "$timeout" "$log_file" >&2
+            cat "$log_file" >&2
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+}
+
 
 install_nsh() {
     command -v python3 >/dev/null 2>&1 || fail 'Python 3 is required to read the NSH release metadata.'
@@ -125,18 +174,12 @@ fi
 
 printf 'Using relay: %s\n' "$NSH_RELAY_URL"
 
-rm -rf "$STATE_DIR/daemon"
+# Keep the paired desktop identity and its phone-side attachment cache across launches.
 mkdir -p "$STATE_DIR/daemon"
 printf 'Building the local daemon...\n'
 cargo build --manifest-path "$ROOT/daemon/Cargo.toml" --bin daemond
 export NSH_DAEMON_BIN="$ROOT/daemon/target/debug/daemond"
 export NSH_AGENT_DAEMON_DIR="$STATE_DIR/daemon"
-
-(
-    cd "$ROOT/apps/desktop"
-    exec nsh run --target macos
-) >"$STATE_DIR/desktop.log" 2>&1 &
-DESKTOP_PID=$!
 
 # Use the same device for the visible window and the NSH runner.
 device=$(xcrun simctl list devices available -j | python3 -c '
@@ -168,13 +211,94 @@ if [ -d "$hub" ]; then
 else
     open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
 fi
+
+# Restart the previous test daemon in place: retain its pairing state but run
+# the just-built protocol before the desktop connects to the iOS bridge.
+previous_daemon=$(python3 -c 'import json, pathlib, sys; p=pathlib.Path(sys.argv[1]); print(json.loads(p.read_text()).get("pid", "")) if p.exists() else print("")' "$NSH_AGENT_DAEMON_DIR/endpoint.json")
+case "$previous_daemon" in
+    ''|*[!0-9]*) ;;
+    *)
+        previous_binary=$(ps -p "$previous_daemon" -o comm= 2>/dev/null || true)
+        case "$previous_binary" in
+            "$NSH_DAEMON_BIN") kill "$previous_daemon" 2>/dev/null || true ;;
+        esac
+        ;;
+esac
+rm -f "$NSH_AGENT_DAEMON_DIR/endpoint.json"
+if [ -n "${previous_binary:-}" ] && [ "$previous_binary" = "$NSH_DAEMON_BIN" ]; then
+    attempt=0
+    while kill -0 "$previous_daemon" 2>/dev/null && [ "$attempt" -lt 50 ]; do
+        attempt=$((attempt + 1))
+        sleep 0.1
+    done
+fi
+"$NSH_DAEMON_BIN" --dir "$NSH_AGENT_DAEMON_DIR" >"$STATE_DIR/daemon.log" 2>&1 &
+DAEMON_PID=$!
+printf 'Building and starting the desktop app; details: %s/desktop.log\n' "$STATE_DIR"
+: >"$STATE_DIR/desktop.log"
+follow_log "$STATE_DIR/desktop.log"
+DESKTOP_LOG_PID=$FOLLOW_PID
+(
+    cd "$ROOT/apps/desktop"
+    exec nsh run -v --target macos
+) >"$STATE_DIR/desktop.log" 2>&1 &
+DESKTOP_PID=$!
+if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ Running native-agent-ide (Rust, no JS runtime)'; then
+    exit 1
+fi
+attempt=0
+timeout=${NSH_STARTUP_TIMEOUT:-1800}
+while [ ! -f "$NSH_AGENT_DAEMON_DIR/endpoint.json" ]; do
+    if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
+        printf 'Local daemon exited before startup. See %s/daemon.log\n' "$STATE_DIR" >&2
+        cat "$STATE_DIR/daemon.log" >&2
+        exit 1
+    fi
+    if [ "$attempt" -ge "$timeout" ]; then
+        printf 'Local daemon did not become ready within %s seconds. See %s/daemon.log\n' "$timeout" "$STATE_DIR" >&2
+        cat "$STATE_DIR/daemon.log" >&2
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
+
+printf 'Desktop app is running. Building and starting the iOS app; details: %s/mobile.log\n' "$STATE_DIR"
+: >"$STATE_DIR/mobile.log"
+follow_log "$STATE_DIR/mobile.log"
+MOBILE_LOG_PID=$FOLLOW_PID
 (
     cd "$ROOT/apps/mobile"
-    exec nsh run --target ios --device "$device"
+    exec nsh run -v --target ios --device "$device"
 ) >"$STATE_DIR/mobile.log" 2>&1 &
 MOBILE_PID=$!
+attempt=0
+timeout=${NSH_STARTUP_TIMEOUT:-1800}
+while :; do
+    mobile_process=$(xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$3 ~ /UIKitApplication:com[.]isaced[.]nativeagentmobile/ { print $1; exit }')
+    if [ -n "$mobile_process" ]; then
+        printf 'iOS simulator app started (PID %s).\n' "$mobile_process"
+        break
+    fi
+    state=$(ps -p "$MOBILE_PID" -o stat= 2>/dev/null || true)
+    case "$state" in
+        ''|*Z*)
+            wait "$MOBILE_PID" 2>/dev/null || true
+            printf 'iOS NSH runner exited before the simulator app started. See %s/mobile.log\n' "$STATE_DIR" >&2
+            cat "$STATE_DIR/mobile.log" >&2
+            exit 1
+            ;;
+    esac
+    if [ "$attempt" -ge "$timeout" ]; then
+        printf 'iOS app did not start within %s seconds. See %s/mobile.log\n' "$timeout" "$STATE_DIR" >&2
+        cat "$STATE_DIR/mobile.log" >&2
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
 
-printf '\nStarting desktop and iOS apps. The simulator build may take a few minutes.\n'
+printf '\nDesktop app and iOS simulator are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
 printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'

@@ -150,8 +150,11 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   budget and is clipped with `truncated: true`. `history` returns an older page with its own
   `has_more`/`truncated` flags and never replaces the host's latest window. Status is
   `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
-  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots exclude raw tool inputs, attachment
-  bytes and image payloads; tool summaries are one-line host-formatted text
+  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots exclude raw tool inputs and original attachment bytes. A replayed `user` message
+  may include `thumbnails` (ordered standard-base64 JPEG previews, at most 8, each at most
+  12 KiB encoded, one per trailing `[Image]` line). Omit the whole set if it does not fit;
+  never send local paths. Upgrade strict v1 clients before enabling a host that sends this field.
+  Tool summaries are one-line host-formatted text
   and outputs are bounded by the frame budget.
 
 #### Attachment uploads

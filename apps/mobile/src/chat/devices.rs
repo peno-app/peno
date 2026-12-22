@@ -112,6 +112,17 @@ impl Devices {
     }
 
     fn add(&mut self, credentials: Credentials) {
+        if let Some(existing) = self.entries.iter_mut().find(|entry| {
+            entry.credentials.url == credentials.url
+                && entry.credentials.device_id == credentials.device_id
+                && entry.credentials.pairing_id == credentials.pairing_id
+                && entry.credentials.peer_id == credentials.peer_id
+        }) {
+            self.active = Some(existing.id);
+            existing.credentials = credentials;
+            existing.workspace.clear();
+            return;
+        }
         self.serial += 1;
         self.active = Some(self.serial);
         self.entries.push(Device {
@@ -130,6 +141,40 @@ impl Devices {
 
     pub(super) fn draft_key(&self) -> Option<String> {
         self.active.map(|id| format!("desktop_drafts_v2:{id}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn credentials(token: &str, peer_id: &str) -> Credentials {
+        Credentials {
+            url: "wss://relay.example/v1/ws".into(),
+            device_id: "phone-1".into(),
+            token: token.into(),
+            private_key: "private".into(),
+            public_key: "public".into(),
+            pairing_id: "pair-1".into(),
+            peer_id: peer_id.into(),
+            peer_key: "peer-key".into(),
+            secret: "secret".into(),
+        }
+    }
+
+    #[test]
+    fn resumed_pairing_keeps_its_preview_cache_identity() {
+        let mut devices = Devices::default();
+        devices.add(credentials("old-token", "desktop-1"));
+        let old_key = devices.draft_key();
+        devices.add(credentials("rotated-token", "desktop-1"));
+        assert_eq!(devices.entries.len(), 1);
+        assert_eq!(devices.draft_key(), old_key);
+        assert_eq!(devices.current().unwrap().token, "rotated-token");
+
+        devices.add(credentials("other-peer-token", "desktop-2"));
+        assert_eq!(devices.entries.len(), 2);
+        assert_ne!(devices.draft_key(), old_key);
     }
 }
 

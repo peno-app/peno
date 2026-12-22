@@ -745,7 +745,14 @@ fn build_message(
     let message = match data {
         ItemData::User { text, attachments } => {
             let mut body = text.clone();
+            let mut thumbnails = Vec::new();
             for file in attachments {
+                if let Some(jpeg) = &file.thumbnail {
+                    if !body.is_empty() { body.push('\n'); }
+                    body.push_str("[Image]");
+                    thumbnails.push(jpeg.clone());
+                    continue;
+                }
                 if !body.is_empty() {
                     body.push('\n');
                 }
@@ -755,10 +762,16 @@ fn build_message(
                     super::composer::format_size(file.size)
                 ));
             }
-            Message::User {
-                id,
-                text: clipped(&body, remaining, truncated),
+            let text = clipped(&body, remaining, truncated);
+            if !thumbnails.is_empty() {
+                let cost = thumbnails.iter().map(|s| s.len() + 3).sum::<usize>() + 16;
+                if cost <= *remaining && text == body {
+                    *remaining -= cost;
+                } else {
+                    thumbnails.clear();
+                }
             }
+            Message::User { id, text, thumbnails }
         }
         ItemData::Assistant { text, streaming } => Message::Assistant {
             id,
@@ -985,6 +998,19 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
         drop(dir);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn history_preview_respects_frame_budget() {
+        let mut file = crate::agent::events::image_attachment(0, &crate::agent::events::ToolImage::new("image/jpeg", "/9j/2Q=="));
+        file.thumbnail = Some("/9j/2Q==".into());
+        let item = ItemData::User { text: "Is this?".into(), attachments: vec![file] };
+        for (budget, count) in [(MESSAGE_OVERHEAD + 20, 0), (1024, 1)] {
+            let mut left = budget;
+            let Built::Message(Message::User { text, thumbnails, .. }) = build_message(1, &item, &mut left, &mut false) else { panic!() };
+            assert_eq!(text, "Is this?\n[Image]");
+            assert_eq!(thumbnails.len(), count);
+        }
     }
 
     #[test]

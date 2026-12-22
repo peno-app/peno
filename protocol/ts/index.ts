@@ -175,7 +175,7 @@ export type Session = {
 
 export type Status = "loading" | "idle" | "running" | "approval";
 export type Message =
-  | { type: "user"; id: number; text: string }
+  | { type: "user"; id: number; text: string; thumbnails?: string[] }
   | { type: "assistant"; id: number; text: string; streaming: boolean }
   | { type: "thinking"; id: number; text: string; streaming: boolean; duration_ms: number | null }
   | {

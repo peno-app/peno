@@ -96,7 +96,7 @@ fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
     let content = value.get("content");
     let text = content_blocks_text(content);
     if role == "user" {
-        let attachments: Vec<_> = content
+        let mut attachments: Vec<_> = content
             .and_then(Value::as_array)
             .map(|blocks| {
                 blocks
@@ -110,7 +110,17 @@ fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
-        let text = normalize_clipboard_images(&strip_system_reminders(&text), attachments.len());
+        let stripped = strip_system_reminders(&text);
+        if attachments.is_empty() {
+            let paths = stripped.split("<image_local_path>").skip(1)
+                .filter_map(|s| s.split_once("</image_local_path>").map(|(path, _)| path.trim()))
+                .take(9).collect::<Vec<_>>();
+            if !paths.is_empty() && paths.len() <= 8 {
+                attachments = paths.iter().enumerate().map(|(i, path)| clipboard_image(i, Path::new(path)))
+                    .collect::<Option<Vec<_>>>().unwrap_or_default();
+            }
+        }
+        let text = normalize_clipboard_images(&stripped, attachments.len());
         if !text.trim().is_empty() || !attachments.is_empty() {
             events.push(AgentEvent::UserMessage { text, attachments });
         }
@@ -141,6 +151,48 @@ fn content_blocks_text(content: Option<&Value>) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+// Resolve only CodeBuddy-generated clipboard names inside the current user's
+// private temporary directory. Never use the transcript as a general file reader.
+fn clipboard_image(index: usize, path: &Path) -> Option<crate::agent::events::MessageAttachment> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use image::{ImageReader, Limits, codecs::jpeg::JpegEncoder};
+    use std::io::BufReader;
+    let dir = std::env::temp_dir().join("workbuddy-clipboard-images");
+    let name = path.file_name()?.to_str()?;
+    let (stem, ext) = name.strip_prefix("clipboard-")?.rsplit_once('.')?;
+    let (date, suffix) = stem.rsplit_once('-')?;
+    if !matches!(ext, "jpg" | "jpeg" | "png") || suffix.len() != 8
+        || !suffix.bytes().all(|c| c.is_ascii_hexdigit())
+        || date.len() != 24 || !date.ends_with('Z')
+        || !date.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'-' | b'T' | b'Z'))
+        || dir.symlink_metadata().ok()?.is_symlink()
+        || path.parent()?.canonicalize().ok()? != dir.canonicalize().ok()? {
+        return None;
+    }
+    let local = dir.join(name);
+    let meta = local.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 10 * 1024 * 1024 { return None; }
+    let mut reader = ImageReader::new(BufReader::new(std::fs::File::open(local).ok()?)).with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    for side in [256, 160, 96] {
+        let thumb = decoded.thumbnail(side, side).to_rgb8();
+        let mut bytes = Vec::new();
+        JpegEncoder::new_with_quality(&mut bytes, 68).encode_image(&thumb).ok()?;
+        if bytes.len() <= 9 * 1024 {
+            let image = crate::agent::events::ToolImage { mime: "image/jpeg".into(), data: STANDARD.encode(bytes) };
+            let mut attachment = image_attachment(index, &image);
+            attachment.thumbnail = Some(image.data);
+            return Some(attachment);
+        }
+    }
+    None
 }
 
 // CodeBuddy appends temporary clipboard paths to the user turn on replay.
@@ -386,6 +438,25 @@ mod tests {
         assert!(!encoded.contains('/'), "{encoded}");
         assert!(encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())), "{encoded}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restores_bounded_clipboard_preview() {
+        let dir = std::env::temp_dir().join("workbuddy-clipboard-images");
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("clipboard-2026-12-22T09-22-39-883Z-{:08x}.jpg", std::process::id());
+        let path = dir.join(&name);
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        image::DynamicImage::new_rgb8(520, 320).write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+        drop(file);
+        let record = json!({"type":"message", "role":"user", "content":format!("Is this?\n<image_local_path>{}</image_local_path>", path.display())});
+        let (_, items) = replay_transcript(&record.to_string());
+        std::fs::remove_file(path).unwrap();
+        let [Item::User { text, attachments, .. }] = items.as_slice() else { panic!() };
+        assert_eq!(text, "Is this?");
+        let jpeg = attachments[0].thumbnail.as_ref().unwrap();
+        assert!(jpeg.starts_with("/9j/") && jpeg.len() <= 12 * 1024);
+        assert!(clipboard_image(0, &std::env::temp_dir().join(name)).is_none());
     }
 
     #[test]

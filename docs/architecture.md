@@ -524,7 +524,9 @@ The phone prepares photo-library images at up to 2048 pixels on the longest side
 picks retain the original bytes. The phone sends [encrypted upload frames](../protocol/frames.md#attachment-uploads)
 only for an idle, writable session. The daemon forwards the decrypted frames over local IPC.
 The desktop validates the batch and passes temporary files to its normal provider-neutral
-send path. Only names and sizes return in the conversation. The phone clears the draft on
+send path. Live uploads return names and sizes. Replayed clipboard photos can carry bounded
+JPEG thumbnails in the encrypted conversation or history page. The phone prefers its paired
+local image cache over these previews. The phone clears the draft on
 a successful command reply, not when the last chunk leaves the phone.
 
 ### Notifications and diagnostics

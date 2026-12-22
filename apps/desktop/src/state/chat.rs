@@ -204,6 +204,7 @@ impl Store {
                 mime: attachment.mime.clone(),
                 kind: attachment.kind,
                 size: attachment.size,
+                thumbnail: None,
                 preview: attachment.preview_uri(),
             })
             .collect();

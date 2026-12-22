@@ -96,14 +96,20 @@ From the repository root on macOS, run:
 scripts/mobile-test
 ```
 
-The script builds `daemond`, launches the desktop app and an iPhone simulator, and uses
-`wss://agent-relay.isaced.com/v1/ws` by default. It does not start a local relay. It selects
-an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for Apple silicon.
+The script builds `daemond`, then starts and verifies the desktop app before building and
+starting the iPhone simulator app. It prints the pairing steps only after both app runners report
+ready. It uses `wss://agent-relay.isaced.com/v1/ws` by default and does not start a local relay.
+It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for
+Apple silicon. At least 8 GiB of free disk space is required for the native builds; the script
+checks this before starting.
 
-**The script resets its test daemon directory on each run.** Use the manual startup below
-with a persistent daemon directory to test saved pairings across restarts.
+The script preserves its test daemon directory across runs so the phone can resume the same
+pairing and reuse its sent image cache. Unpair explicitly to remove the saved link.
 
-Keep the terminal open; press `Ctrl+C` to stop both app runners. Logs are written under `.nsh/mobile-test/`.
+NSH's verbose build output is streamed to the terminal so you can see crate compilation and
+runner startup; the full output is also saved under `.nsh/mobile-test/`. The script confirms iOS
+launch through the simulator's app process because NSH does not print a separate iOS ready line.
+Keep the terminal open; press `Ctrl+C` to stop both app runners.
 
 When more than one iPhone simulator is booted, choose one explicitly with
 `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test` (a simulator UDID also works).
