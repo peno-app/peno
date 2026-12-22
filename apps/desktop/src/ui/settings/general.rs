@@ -259,7 +259,7 @@ pub(super) fn default_agent_card(store: Store) -> impl IntoElement {
                             .agents_signal()
                             .get()
                             .into_iter()
-                            .filter(|status| status.selectable())
+                            .filter(|status| store.is_status_selectable(status))
                             .map(|status| {
                                 SelectItem::new(status.kind.as_str(), status.kind.display_name())
                             })

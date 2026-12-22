@@ -97,7 +97,12 @@ impl Store {
         };
         let started = session_id.is_some();
         let mut effort_state = provider::provider(kind).default_effort_state();
-        if let Some(effort) = saved_effort.filter(|effort| !effort.is_empty()) {
+        let selected_effort = saved_effort.or_else(|| {
+            (session_id.is_none())
+                .then(|| self.agent_default_effort(kind))
+                .flatten()
+        });
+        if let Some(effort) = selected_effort.filter(|effort| !effort.is_empty()) {
             let supported = effort_state.options.is_empty()
                 || effort_state
                     .options

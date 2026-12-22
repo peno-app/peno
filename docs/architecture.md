@@ -216,6 +216,18 @@ changes, usage, titles). Inline images are normalized too: tool results may carr
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
 images, and Claude/Pi/Qoder/CodeBuddy/Antigravity send image attachments as native image content blocks.
 
+Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
+Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
+also show a Thinking level field when the provider/model catalog exposes reasoning effort
+options. Commands and arguments are parsed as literal tokens without a shell, environment
+values accept `KEY=VALUE` entries (single-line space-separated or one per line), and everything
+is persisted per provider under `agent_launch` in `state.json`. Overrides apply to session
+processes and model-catalog probes; an explicit command also makes an undetected agent
+selectable. Explicit environment values replace provider fallback values for the same key, and
+the configured Thinking level seeds new sessions and provider switches. There is no automatic
+third-party wrapper detection; Antigravity sends ACP `gemini-api-key` authentication only when
+`GEMINI_API_KEY` comes from the environment or the launch override.
+
 ### Session permission modes
 
 Every session carries a provider-neutral permission mode (`ask` or `full-access`), persisted in

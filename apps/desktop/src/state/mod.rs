@@ -41,10 +41,12 @@ use serde_json::Value;
 
 use crate::agent::detect;
 use crate::agent::events::{
-    AgentEvent, EffortState, InputAttachment, MessageAttachment, ModelInfo, PermissionMode,
-    PermissionOption, SlashCommand, TurnFinished,
+    AgentEvent, EffortOption, EffortState, InputAttachment, MessageAttachment, ModelInfo,
+    PermissionMode, PermissionOption, SlashCommand, TurnFinished,
 };
-use crate::agent::provider::{self, ALL_PROVIDERS, DEFAULT_PROVIDER, LoadedHistory, Provider, ProviderKind};
+use crate::agent::provider::{
+    self, ALL_PROVIDERS, DEFAULT_PROVIDER, LaunchConfig, LoadedHistory, Provider, ProviderKind,
+};
 use crate::agent::reducer::{Change, Item, ItemId, NoticeTone, Reducer, ToolItem, ToolStatus, TurnSummary};
 use crate::agent::title::{seed_title, TITLE_MAX_CHARS};
 use crate::agent::runtime::{ChildHandle, RuntimeEvent, spawn_process};
@@ -153,6 +155,8 @@ impl AgentStatus {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentModelCatalog {
     pub models: Vec<ModelInfo>,
+    /// Provider/model effort options reported alongside the catalog (ACP).
+    pub efforts: Vec<EffortOption>,
     pub loaded: bool,
     pub loading: bool,
 }
@@ -538,6 +542,8 @@ pub(crate) struct StoreInner {
     /// Preferred model per provider for new sessions. A missing entry uses
     /// the provider's default model.
     pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    /// Per-provider launch command and environment overrides.
+    pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
     /// Model catalogs loaded for the Settings panel (per provider).
     pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
     /// Appearance preference (System / Light / Dark).
@@ -644,6 +650,19 @@ impl Store {
                 (!model.id.is_empty()).then_some((kind, model))
             })
             .collect::<HashMap<_, _>>();
+        let agent_launch = std::mem::take(&mut persisted.agent_launch)
+            .into_iter()
+            .filter_map(|(name, config)| {
+                let kind = ProviderKind::from_name(&name)?;
+                let config = LaunchConfig {
+                    command: config.command,
+                    arguments: config.arguments,
+                    env: config.env,
+                    effort: config.effort,
+                };
+                config.is_configured().then_some((kind, config))
+            })
+            .collect::<HashMap<_, _>>();
         let theme = persisted
             .theme
             .as_deref()
@@ -676,6 +695,7 @@ impl Store {
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
                 default_models: signal(default_models),
+                agent_launch: signal(agent_launch),
                 agent_models: signal(HashMap::new()),
                 theme: signal(theme),
                 language: signal(language),
@@ -736,6 +756,7 @@ impl Store {
                 image_preview: signal(None),
                 default_agent: signal(None),
                 default_models: signal(HashMap::new()),
+                agent_launch: signal(HashMap::new()),
                 agent_models: signal(HashMap::new()),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),

@@ -404,26 +404,30 @@ impl Store {
         let model_choice = self
             .session_model(session_id)
             .and_then(|session| session.meta.get_untracked().model);
-        let program = detect::detected_path(prov.kind())
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|| prov.program());
-        let adapter = prov.adapter(resume.as_deref());
+        let launch = self.agent_launch_config(prov.kind());
+        let resolved = provider::resolve_launch(
+            prov,
+            &launch,
+            detect::detected_path(prov.kind())
+                .map(|path| path.to_string_lossy().into_owned()),
+            resume.as_deref(),
+            launch_effort.as_deref(),
+            launch_permission_mode,
+        );
+        let adapter = prov.adapter_for(resume.as_deref(), &launch);
         let (handle, events) = spawn_process(
-            program,
-            prov.launch_args(
-                resume.as_deref(),
-                launch_effort.as_deref(),
-                launch_permission_mode,
-            ),
-            prov.launch_env(),
+            resolved.program,
+            resolved.args,
+            resolved.env,
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines(
+        for line in prov.initial_lines_for(
             &cwd,
             resume.as_deref(),
             model_choice.as_ref(),
             launch_permission_mode,
+            &launch,
         ) {
             handle.send_line(line);
         }
@@ -649,9 +653,18 @@ impl Store {
         });
         model.models.set(Vec::new());
         model.models_loaded.set(false);
-        model
-            .effort
-            .set(provider::provider(kind).default_effort_state());
+        let mut effort_state = provider::provider(kind).default_effort_state();
+        if let Some(effort) = self.agent_default_effort(kind) {
+            let supported = effort_state.options.is_empty()
+                || effort_state
+                    .options
+                    .iter()
+                    .any(|option| option.id == effort);
+            if supported {
+                effort_state.selected = Some(effort);
+            }
+        }
+        model.effort.set(effort_state);
         model.permission.set(None);
     }
 

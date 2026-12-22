@@ -25,6 +25,9 @@ pub struct PersistedState {
     /// (keyed by provider name, e.g. `{"pi": {...}}`).
     #[serde(default)]
     pub default_models: BTreeMap<String, ModelInfo>,
+    /// Per-agent launch command and environment overrides, keyed by provider name.
+    #[serde(default)]
+    pub agent_launch: BTreeMap<String, PersistedAgentLaunch>,
     /// Appearance preference: `"system"`, `"light"` or `"dark"`
     /// (`None`: follow the system).
     #[serde(default)]
@@ -40,6 +43,18 @@ pub struct PersistedState {
     /// Sidebar width in points; absent uses the default width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PersistedAgentLaunch {
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub arguments: String,
+    #[serde(default)]
+    pub env: String,
+    #[serde(default)]
+    pub effort: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -452,6 +467,23 @@ impl Store {
                     .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
                     .collect()
             });
+            let agent_launch = i.agent_launch.with_untracked(|configs| {
+                configs
+                    .iter()
+                    .filter(|(_, config)| config.is_configured())
+                    .map(|(kind, config)| {
+                        (
+                            kind.as_str().to_owned(),
+                            PersistedAgentLaunch {
+                                command: config.command.clone(),
+                                arguments: config.arguments.clone(),
+                                env: config.env.clone(),
+                                effort: config.effort.clone(),
+                            },
+                        )
+                    })
+                    .collect()
+            });
             let theme = Some(
                 i.theme
                     .with_untracked(|value| *value)
@@ -472,6 +504,7 @@ impl Store {
                 disabled_agents,
                 default_agent,
                 default_models,
+                agent_launch,
                 theme,
                 language,
                 auto_title_summary,
@@ -536,6 +569,15 @@ mod tests {
                     default_effort: None,
                 },
             )]),
+            agent_launch: BTreeMap::from([(
+                "antigravity".into(),
+                PersistedAgentLaunch {
+                    command: "wrapper --profile work".into(),
+                    arguments: "--model test".into(),
+                    env: "GEMINI_API_KEY=test".into(),
+                    effort: "high".into(),
+                },
+            )]),
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
@@ -564,6 +606,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].context_window(), None);
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
+        assert!(legacy.agent_launch.is_empty());
         assert_eq!(legacy.sidebar_width, None);
         let _ = std::fs::remove_dir_all(&dir);
     }

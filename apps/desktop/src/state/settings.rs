@@ -19,6 +19,83 @@ impl Store {
         self.inner.with(|i| i.default_models)
     }
 
+    pub fn agent_launch_signal(&self) -> Signal<HashMap<ProviderKind, LaunchConfig>> {
+        self.inner.with(|i| i.agent_launch)
+    }
+
+    /// Launch overrides for `kind`, read without tracking.
+    pub fn agent_launch_config(&self, kind: ProviderKind) -> LaunchConfig {
+        self.agent_launch_signal()
+            .with_untracked(|configs| configs.get(&kind).cloned().unwrap_or_default())
+    }
+
+    pub fn set_agent_launch_command(&self, kind: ProviderKind, command: String) {
+        self.update_agent_launch(kind, |config| config.command = command);
+    }
+
+    pub fn set_agent_launch_arguments(&self, kind: ProviderKind, arguments: String) {
+        self.update_agent_launch(kind, |config| config.arguments = arguments);
+    }
+
+    pub fn set_agent_launch_env(&self, kind: ProviderKind, env: String) {
+        self.update_agent_launch(kind, |config| config.env = env);
+    }
+
+    pub fn set_agent_launch_effort(&self, kind: ProviderKind, effort: String) {
+        self.update_agent_launch(kind, |config| config.effort = effort);
+    }
+
+    /// Default thinking level configured for `kind`, if any.
+    pub fn agent_default_effort(&self, kind: ProviderKind) -> Option<String> {
+        let effort = self.agent_launch_config(kind).effort;
+        let trimmed = effort.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    /// Effort options a provider/model exposes for settings. Providers with
+    /// fixed options (Claude, Pi) report them directly; model-specific
+    /// providers use the loaded catalog (Codex models, ACP effort config).
+    pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<crate::agent::events::EffortOption> {
+        let provider_options = provider::provider(kind).default_effort_state().options;
+        if !provider_options.is_empty() {
+            return provider_options;
+        }
+        let catalog = self.agent_model_catalog(kind);
+        if !catalog.efforts.is_empty() {
+            return catalog.efforts;
+        }
+        if let Some(model) = self.default_model_for(kind) {
+            if !model.reasoning_efforts.is_empty() {
+                return model.reasoning_efforts;
+            }
+        }
+        catalog
+            .models
+            .into_iter()
+            .find(|model| !model.reasoning_efforts.is_empty())
+            .map(|model| model.reasoning_efforts)
+            .unwrap_or_default()
+    }
+
+    fn update_agent_launch(&self, kind: ProviderKind, update: impl FnOnce(&mut LaunchConfig)) {
+        let mut changed = false;
+        self.agent_launch_signal().update(|configs| {
+            let mut config = configs.get(&kind).cloned().unwrap_or_default();
+            update(&mut config);
+            if config.is_configured() {
+                if configs.get(&kind) != Some(&config) {
+                    configs.insert(kind, config);
+                    changed = true;
+                }
+            } else if configs.remove(&kind).is_some() {
+                changed = true;
+            }
+        });
+        if changed {
+            self.save_state();
+        }
+    }
+
     pub fn agent_models_signal(&self) -> Signal<HashMap<ProviderKind, AgentModelCatalog>> {
         self.inner.with(|i| i.agent_models)
     }
@@ -75,12 +152,13 @@ impl Store {
                 entry.loading = true;
             }
         });
+        let launch = self.agent_launch_config(kind);
         let installed = self.agents_signal().with_untracked(|list| {
             list.iter()
                 .any(|status| status.kind == kind && status.installed)
         });
-        if !installed {
-            self.apply_agent_models(kind, Vec::new());
+        if !installed && !launch.has_command() {
+            self.apply_agent_models(kind, Vec::new(), Vec::new());
             return;
         }
         let cwd = self
@@ -91,18 +169,29 @@ impl Store {
             .filter(|path| path.is_dir())
             .unwrap_or_else(std::env::temp_dir);
         let prov = provider::provider(kind);
-        let program = detect::detected_path(kind)
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|| prov.program());
-        let adapter = prov.adapter(None);
+        let resolved = provider::resolve_launch(
+            prov,
+            &launch,
+            detect::detected_path(kind).map(|path| path.to_string_lossy().into_owned()),
+            None,
+            None,
+            prov.default_permission_mode(),
+        );
+        let adapter = prov.adapter_for(None, &launch);
         let (handle, mut events) = spawn_process(
-            program,
-            prov.launch_args(None, None, prov.default_permission_mode()),
-            prov.launch_env(),
+            resolved.program,
+            resolved.args,
+            resolved.env,
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines(&cwd, None, None, prov.default_permission_mode()) {
+        for line in prov.initial_lines_for(
+            &cwd,
+            None,
+            None,
+            prov.default_permission_mode(),
+            &launch,
+        ) {
             handle.send_line(line);
         }
         if let Some(line) = prov.commands_request_line() {
@@ -119,6 +208,8 @@ impl Store {
                     let deadline =
                         tokio::time::Instant::now() + std::time::Duration::from_secs(15);
                     let mut models = Vec::new();
+                    let mut efforts = Vec::new();
+                    let mut saw_models = false;
                     loop {
                         let remaining =
                             deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -135,7 +226,26 @@ impl Store {
                                 models: listed,
                             }))) => {
                                 models = listed;
-                                break;
+                                if prov.reports_effort_with_models() {
+                                    saw_models = true;
+                                } else {
+                                    break;
+                                }
+                            }
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ReasoningEffortsListed {
+                                options,
+                                ..
+                            }))) => {
+                                efforts = options;
+                                if saw_models {
+                                    break;
+                                }
+                            }
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted { .. })))
+                            | Ok(Some(RuntimeEvent::Agent(AgentEvent::TurnFinished(_)))) => {
+                                if saw_models {
+                                    break;
+                                }
                             }
                             Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
                                 log::warn!(
@@ -150,18 +260,26 @@ impl Store {
                         }
                     }
                     drop(handle);
-                    models
+                    (models, efforts)
                 });
-                let models = task.await.unwrap_or_default();
-                store.apply_agent_models(kind, models);
+                let (models, efforts) = task.await.unwrap_or_default();
+                store.apply_agent_models(kind, models, efforts);
             });
         });
     }
 
-    fn apply_agent_models(&self, kind: ProviderKind, models: Vec<ModelInfo>) {
+    fn apply_agent_models(
+        &self,
+        kind: ProviderKind,
+        models: Vec<ModelInfo>,
+        efforts: Vec<crate::agent::events::EffortOption>,
+    ) {
         self.agent_models_signal().update(|catalogs| {
             let entry = catalogs.entry(kind).or_default();
             entry.models = models;
+            if !efforts.is_empty() {
+                entry.efforts = efforts;
+            }
             entry.loaded = true;
             entry.loading = false;
         });
@@ -231,7 +349,7 @@ impl Store {
             .agents_signal()
             .get()
             .into_iter()
-            .filter(|status| status.selectable())
+            .filter(|status| self.is_status_selectable(status))
             .map(|status| status.kind)
             .collect();
         let preferred = self.default_agent_signal().get();
@@ -416,11 +534,24 @@ impl Store {
         self.set_agent_enabled(kind, !enabled);
     }
 
-    /// Whether `kind` is detected and enabled (selectable for new sessions).
+    /// Detected or explicitly configured via a launch command override, and
+    /// enabled by the user; selectable for new sessions.
+    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
+        status.enabled
+            && (status.installed
+                || self
+                    .agent_launch_signal()
+                    .get()
+                    .get(&status.kind)
+                    .is_some_and(LaunchConfig::has_command))
+    }
+
+    /// Whether `kind` is detected or has a launch command override, and is enabled.
     pub fn is_agent_available(&self, kind: ProviderKind) -> bool {
         self.agents_signal().with_untracked(|list| {
-            list.iter()
-                .any(|status| status.kind == kind && status.selectable())
+            list.iter().any(|status| {
+                status.kind == kind && self.is_status_selectable(status)
+            })
         })
     }
 
@@ -428,7 +559,7 @@ impl Store {
     pub fn selectable_agents(&self) -> Vec<ProviderKind> {
         self.agents_signal().with_untracked(|list| {
             list.iter()
-                .filter(|status| status.selectable())
+                .filter(|status| self.is_status_selectable(status))
                 .map(|status| status.kind)
                 .collect()
         })

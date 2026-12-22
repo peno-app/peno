@@ -15,6 +15,171 @@ use super::events::{
 };
 use super::reducer::{Item, Reducer};
 
+/// User-provided launch overrides for one provider: a command (program plus
+/// literal prefix arguments), extra literal arguments, environment variables
+/// and an optional default thinking level. Empty fields keep the provider's
+/// stock launch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchConfig {
+    pub command: String,
+    pub arguments: String,
+    pub env: String,
+    pub effort: String,
+}
+
+impl LaunchConfig {
+    pub fn has_command(&self) -> bool {
+        !self.command.trim().is_empty()
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.has_command()
+            || !self.arguments.trim().is_empty()
+            || !self.env.trim().is_empty()
+            || !self.effort.trim().is_empty()
+    }
+
+    pub fn env_pairs(&self) -> Vec<(String, String)> {
+        parse_env_lines(&self.env)
+    }
+}
+
+/// Program and literal arguments parsed from a launch command override.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchCommand {
+    pub program: String,
+    pub prefix_args: Vec<String>,
+}
+
+/// Parse a launch command without invoking a shell. Quotes group tokens;
+/// shell operators and expansions are rejected so the value is only a program
+/// and literal arguments.
+pub fn parse_launch_command(input: &str) -> Option<LaunchCommand> {
+    let tokens = tokenize_command(input)?;
+    let (program, prefix_args) = tokens.split_first()?;
+    if program.trim().is_empty() {
+        return None;
+    }
+    Some(LaunchCommand {
+        program: program.clone(),
+        prefix_args: prefix_args.to_vec(),
+    })
+}
+
+/// Parse extra literal launch arguments without invoking a shell.
+pub fn parse_launch_arguments(input: &str) -> Option<Vec<String>> {
+    if input.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    tokenize_command(input)
+}
+
+fn tokenize_command(input: &str) -> Option<Vec<String>> {
+    const FORBIDDEN: &[char] = &[
+        '$', '`', ';', '|', '&', '>', '<', '(', ')', '{', '}', '\n', '\r', '\0',
+    ];
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut has_token = false;
+    let mut escaped = false;
+    for ch in input.chars() {
+        if escaped {
+            if ch == '\n' || ch == '\0' {
+                return None;
+            }
+            token.push(ch);
+            has_token = true;
+            escaped = false;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if FORBIDDEN.contains(&ch) && active == '"' && matches!(ch, '$' | '`') {
+                return None;
+            } else {
+                token.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' | '"' => {
+                quote = Some(ch);
+                has_token = true;
+            }
+            ch if ch.is_whitespace() => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut token));
+                    has_token = false;
+                }
+            }
+            ch if FORBIDDEN.contains(&ch) => return None,
+            ch => {
+                token.push(ch);
+                has_token = true;
+            }
+        }
+    }
+    if escaped || quote.is_some() {
+        return None;
+    }
+    if has_token {
+        tokens.push(token);
+    }
+    Some(tokens)
+}
+
+/// Parse `KEY=VALUE` entries. Multi-line input uses one entry per line with
+/// blank lines and `#` comments ignored; single-line input accepts
+/// whitespace-separated entries with quoted values, matching Orca.
+pub fn parse_env_lines(input: &str) -> Vec<(String, String)> {
+    if !input.contains('\n') {
+        let trimmed = input.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return Vec::new();
+        }
+        if let Some(tokens) = tokenize_command(trimmed) {
+            return tokens
+                .into_iter()
+                .filter_map(|token| parse_env_pair(&token))
+                .collect();
+        }
+    }
+    input
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            parse_env_pair(line)
+        })
+        .collect()
+}
+
+fn parse_env_pair(token: &str) -> Option<(String, String)> {
+    let (key, value) = token.split_once('=')?;
+    let key = key.trim();
+    if key.is_empty() || key.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            value
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(value);
+    Some((key.to_owned(), value.to_owned()))
+}
+
 /// Identifies a provider (stored on sessions and in persisted state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderKind {
@@ -115,6 +280,12 @@ pub trait Provider: Send + Sync {
         Vec::new()
     }
 
+    /// Fallback environment before user launch overrides are layered on top.
+    fn launch_env_for(&self, launch: &LaunchConfig) -> Vec<(String, String)> {
+        let _ = launch;
+        self.launch_env()
+    }
+
     /// Launch arguments, optionally resuming an existing session and
     /// carrying a reasoning effort and permission mode chosen at launch.
     fn launch_args(
@@ -123,6 +294,24 @@ pub trait Provider: Send + Sync {
         effort: Option<&str>,
         permission_mode: PermissionMode,
     ) -> Vec<String>;
+
+    /// Provider launch arguments after considering user overrides.
+    fn launch_args_for(
+        &self,
+        resume: Option<&str>,
+        effort: Option<&str>,
+        permission_mode: PermissionMode,
+        launch: &LaunchConfig,
+    ) -> Vec<String> {
+        let _ = launch;
+        self.launch_args(resume, effort, permission_mode)
+    }
+
+    /// Whether the provider's model-catalog probe also reports reasoning
+    /// effort options (ACP `session/new` responses carry both).
+    fn reports_effort_with_models(&self) -> bool {
+        false
+    }
 
     /// Permission modes this provider offers for a session. Empty hides the
     /// composer's permission selector (e.g. Pi has no approval protocol yet).
@@ -143,6 +332,12 @@ pub trait Provider: Send + Sync {
     /// providers suppress the history replay emitted by `session/load`.
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter>;
 
+    /// Adapter after considering user launch overrides (auth method, ...).
+    fn adapter_for(&self, resume: Option<&str>, launch: &LaunchConfig) -> Box<dyn SessionAdapter> {
+        let _ = launch;
+        self.adapter(resume)
+    }
+
     /// Lines to send right after spawning (handshake, thread creation, ...).
     fn initial_lines(
         &self,
@@ -153,6 +348,19 @@ pub trait Provider: Send + Sync {
     ) -> Vec<String> {
         let _ = (cwd, resume, model, permission_mode);
         Vec::new()
+    }
+
+    /// Handshake lines after considering user launch overrides.
+    fn initial_lines_for(
+        &self,
+        cwd: &Path,
+        resume: Option<&str>,
+        model: Option<&ModelInfo>,
+        permission_mode: PermissionMode,
+        launch: &LaunchConfig,
+    ) -> Vec<String> {
+        let _ = launch;
+        self.initial_lines(cwd, resume, model, permission_mode)
     }
 
     /// Wire line opening or loading a session after `initialize` completes
@@ -351,6 +559,46 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
     }
 }
 
+/// Concrete process launch after applying user overrides over the provider's
+/// stock program, arguments and fallback environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+pub fn resolve_launch(
+    provider: &dyn Provider,
+    launch: &LaunchConfig,
+    detected_program: Option<String>,
+    resume: Option<&str>,
+    effort: Option<&str>,
+    permission_mode: PermissionMode,
+) -> LaunchSpec {
+    let command = parse_launch_command(&launch.command);
+    let program = command
+        .as_ref()
+        .map(|command| command.program.clone())
+        .or(detected_program)
+        .unwrap_or_else(|| provider.program());
+    let mut args = command
+        .map(|command| command.prefix_args)
+        .unwrap_or_default();
+    args.extend(provider.launch_args_for(resume, effort, permission_mode, launch));
+    args.extend(parse_launch_arguments(&launch.arguments).unwrap_or_default());
+    let mut env = provider.launch_env_for(launch);
+    for (key, value) in launch.env_pairs() {
+        env.retain(|(existing, _)| existing != &key);
+        env.push((key, value));
+    }
+    LaunchSpec {
+        program,
+        args,
+        env,
+    }
+}
+
 /// Append `@path` references for attachments to the text prompt. Providers
 /// with native image blocks use their own override instead.
 pub fn prompt_with_attachment_paths(text: &str, attachments: &[InputAttachment]) -> String {
@@ -419,6 +667,232 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
+    }
+
+    struct NoopAdapter;
+
+    impl SessionAdapter for NoopAdapter {
+        fn parse_line(&mut self, _line: &str) -> Vec<AgentEvent> {
+            Vec::new()
+        }
+    }
+
+    struct StubProvider;
+
+    impl Provider for StubProvider {
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Claude
+        }
+
+        fn program(&self) -> String {
+            "stub-cli".to_owned()
+        }
+
+        fn launch_env(&self) -> Vec<(String, String)> {
+            vec![
+                ("SHARED".to_owned(), "fallback".to_owned()),
+                ("ONLY".to_owned(), "fallback".to_owned()),
+            ]
+        }
+
+        fn launch_args(
+            &self,
+            resume: Option<&str>,
+            effort: Option<&str>,
+            _permission_mode: PermissionMode,
+        ) -> Vec<String> {
+            let mut args = Vec::new();
+            if let Some(resume) = resume {
+                args.extend(["--resume".to_owned(), resume.to_owned()]);
+            }
+            if let Some(effort) = effort {
+                args.extend(["--effort".to_owned(), effort.to_owned()]);
+            }
+            args
+        }
+
+        fn permission_modes(&self) -> &'static [PermissionMode] {
+            &[]
+        }
+
+        fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
+            Box::new(NoopAdapter)
+        }
+
+        fn user_message_line(
+            &self,
+            _text: &str,
+            _session_id: Option<&str>,
+            _model: Option<&ModelInfo>,
+            _effort: Option<&str>,
+        ) -> Option<String> {
+            None
+        }
+
+        fn allow_line(
+            &self,
+            _request_id: &str,
+            _raw_id: Option<&Value>,
+            _input: &Value,
+        ) -> Option<String> {
+            None
+        }
+
+        fn deny_line(
+            &self,
+            _request_id: &str,
+            _raw_id: Option<&Value>,
+            _message: &str,
+        ) -> Option<String> {
+            None
+        }
+
+        fn interrupt_line(
+            &self,
+            _session_id: Option<&str>,
+            _turn_id: Option<&str>,
+        ) -> Option<String> {
+            None
+        }
+
+        fn models_request_line(&self) -> String {
+            String::new()
+        }
+
+        fn set_model_line(&self, _session_id: Option<&str>, _model: &ModelInfo) -> Option<String> {
+            None
+        }
+
+        fn list_sessions(&self, _cwd: &Path) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn load_history(&self, _cwd: &Path, _session_id: &str) -> Option<LoadedHistory> {
+            None
+        }
+    }
+
+    #[test]
+    fn launch_command_parses_quotes_and_rejects_shell_syntax() {
+        let parsed = parse_launch_command(r#"/opt/my wrapper --profile "work mode" --flag='a b'"#)
+            .unwrap();
+        assert_eq!(parsed.program, "/opt/my");
+        assert_eq!(
+            parsed.prefix_args,
+            vec!["wrapper", "--profile", "work mode", "--flag=a b"]
+        );
+        assert!(parse_launch_command("   ").is_none());
+        assert!(parse_launch_command("wrapper; rm -rf /").is_none());
+        assert!(parse_launch_command("wrapper $(whoami)").is_none());
+        assert!(parse_launch_command("wrapper `id`").is_none());
+        assert!(parse_launch_command("wrapper | cat").is_none());
+        assert!(parse_launch_command("wrapper 'unterminated").is_none());
+    }
+
+    #[test]
+    fn env_lines_parse_values_and_skip_comments() {
+        let pairs = parse_env_lines(
+            "# comment\n\nA=1\nB = two words \nC=\"quoted value\"\nD='single'\nINVALID\nE=\n",
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "two words".to_owned()),
+                ("C".to_owned(), "quoted value".to_owned()),
+                ("D".to_owned(), "single".to_owned()),
+                ("E".to_owned(), String::new()),
+            ]
+        );
+        assert_eq!(
+            parse_env_lines("A=1 B=\"two words\" C='three words'"),
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "two words".to_owned()),
+                ("C".to_owned(), "three words".to_owned()),
+            ]
+        );
+        assert!(parse_env_lines("# only a comment").is_empty());
+    }
+
+    #[test]
+    fn resolve_launch_applies_command_and_env_overrides() {
+        let provider = StubProvider;
+        let base = resolve_launch(
+            &provider,
+            &LaunchConfig::default(),
+            Some("/usr/local/bin/stub".to_owned()),
+            Some("sid-1"),
+            Some("high"),
+            PermissionMode::Ask,
+        );
+        assert_eq!(base.program, "/usr/local/bin/stub");
+        assert_eq!(base.args, vec!["--resume", "sid-1", "--effort", "high"]);
+        assert_eq!(
+            base.env,
+            vec![
+                ("SHARED".to_owned(), "fallback".to_owned()),
+                ("ONLY".to_owned(), "fallback".to_owned()),
+            ]
+        );
+
+        let launch = LaunchConfig {
+            command: r#"/tmp/wrapper --profile "work mode""#.to_owned(),
+            arguments: r#"--extra "two words""#.to_owned(),
+            env: "# gateway\nSHARED=override\nEXTRA='two words'\n".to_owned(),
+            effort: "high".to_owned(),
+        };
+        let resolved = resolve_launch(
+            &provider,
+            &launch,
+            Some("/usr/local/bin/stub".to_owned()),
+            Some("sid-2"),
+            None,
+            PermissionMode::Ask,
+        );
+        assert_eq!(resolved.program, "/tmp/wrapper");
+        assert_eq!(
+            resolved.args,
+            vec![
+                "--profile",
+                "work mode",
+                "--resume",
+                "sid-2",
+                "--extra",
+                "two words"
+            ]
+        );
+        assert_eq!(
+            resolved.env,
+            vec![
+                ("ONLY".to_owned(), "fallback".to_owned()),
+                ("SHARED".to_owned(), "override".to_owned()),
+                ("EXTRA".to_owned(), "two words".to_owned()),
+            ]
+        );
+
+        let invalid = LaunchConfig {
+            command: "wrapper | cat".to_owned(),
+            arguments: String::new(),
+            env: "SHARED=override".to_owned(),
+            effort: String::new(),
+        };
+        let fallback = resolve_launch(
+            &provider,
+            &invalid,
+            None,
+            None,
+            None,
+            PermissionMode::Ask,
+        );
+        assert_eq!(fallback.program, "stub-cli");
+        assert_eq!(
+            fallback.env,
+            vec![
+                ("ONLY".to_owned(), "fallback".to_owned()),
+                ("SHARED".to_owned(), "override".to_owned()),
+            ]
+        );
     }
 
     #[test]

@@ -161,7 +161,7 @@ fn session_config_panel(
                                                             .agents_signal()
                                                             .get()
                                                             .iter()
-                                                            .any(|status| status.selectable())
+                                                            .any(|status| store.is_status_selectable(status))
                                                     },
                                                     move || {
                                                         each(
@@ -170,7 +170,7 @@ fn session_config_panel(
                                                                     .agents_signal()
                                                                     .get()
                                                                     .into_iter()
-                                                                    .filter(|status| status.selectable())
+                                                                    .filter(|status| store.is_status_selectable(status))
                                                                     .map(|status| status.kind)
                                                                     .collect::<Vec<_>>()
                                                             },
@@ -189,7 +189,7 @@ fn session_config_panel(
                                                             .agents_signal()
                                                             .get()
                                                             .iter()
-                                                            .any(|status| status.selectable())
+                                                            .any(|status| store.is_status_selectable(status))
                                                     },
                                                     move || {
                                                         text(move || {

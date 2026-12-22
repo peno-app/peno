@@ -55,6 +55,10 @@ impl Provider for QoderProvider {
         launch_args()
     }
 
+    fn reports_effort_with_models(&self) -> bool {
+        true
+    }
+
     fn permission_modes(&self) -> &'static [PermissionMode] {
         PERMISSION_MODES
     }

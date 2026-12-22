@@ -18,7 +18,7 @@ use nsh_base::{
     SelectEntry, SelectEvent, SelectItem, radio, radio_group, select, switch, tab, tabs,
 };
 use nsh_core::geometry::Axis;
-use nsh_core::element::{ImageSrc, svg};
+use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
 

@@ -3,8 +3,6 @@
 pub mod history;
 
 use std::path::Path;
-use std::process::Command;
-use std::sync::OnceLock;
 
 use serde_json::Value;
 
@@ -13,8 +11,8 @@ use super::events::{
     AttachmentKind, InputAttachment, ModelInfo, PermissionMode, PermissionOption,
 };
 use super::provider::{
-    base64_encode, prompt_with_attachment_paths, LoadedHistory, Provider, ProviderKind,
-    SessionAdapter,
+    LaunchConfig, base64_encode, prompt_with_attachment_paths, LoadedHistory, Provider,
+    ProviderKind, SessionAdapter,
 };
 
 pub static INSTANCE: AntigravityProvider = AntigravityProvider;
@@ -38,103 +36,16 @@ pub fn launch_args() -> Vec<String> {
     BASE_ARGS.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
-/// Environment and launch flags from a local magpie install wrapping `agy`.
-struct MagpieLaunch {
-    args_prefix: Vec<String>,
-    env: Vec<(String, String)>,
-}
-
-fn magpie_binary() -> Option<String> {
-    if let Some(path) = std::env::var("MAGPIE_BIN")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-    {
-        return Some(path);
-    }
-    let mut candidates = vec![
-        "/Applications/magpie.app/Contents/MacOS/magpie".to_owned(),
-        "/opt/homebrew/bin/magpie".to_owned(),
-        "/usr/local/bin/magpie".to_owned(),
-    ];
-    if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(
-            Path::new(&home)
-                .join("Applications/magpie.app/Contents/MacOS/magpie")
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
-    candidates
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-}
-
-/// Shells out to `magpie agy env`, the same source the user's shell wrapper
-/// uses for `agy`. Skipped when tests override the binary.
-fn magpie_launch() -> Option<&'static MagpieLaunch> {
-    static MAGPIE: OnceLock<Option<MagpieLaunch>> = OnceLock::new();
-    MAGPIE
-        .get_or_init(|| {
-            if std::env::var("NSH_ANTIGRAVITY_BIN")
-                .ok()
-                .is_some_and(|value| !value.trim().is_empty())
-            {
-                return None;
-            }
-            let binary = magpie_binary()?;
-            let output = Command::new(binary).args(["agy", "env"]).output().ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            parse_magpie_env(&String::from_utf8_lossy(&output.stdout))
-        })
-        .as_ref()
-}
-
-fn parse_magpie_env(output: &str) -> Option<MagpieLaunch> {
-    let mut env = Vec::new();
-    let mut settings = None;
-    let mut model = None;
-    for line in output.lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        match key {
-            "GEMINI_API_KEY" | "GOOGLE_GEMINI_BASE_URL" => {
-                env.push((key.to_owned(), value.to_owned()));
-            }
-            "settings" => settings = Some(value.to_owned()),
-            "model" => model = Some(value.to_owned()),
-            _ => {}
-        }
-    }
-    if env.is_empty() {
-        return None;
-    }
-    let mut args_prefix = Vec::new();
-    if let Some(settings) = settings.filter(|path| Path::new(path).is_file()) {
-        args_prefix.push("--settings".to_owned());
-        args_prefix.push(settings);
-        if let Some(model) = model {
-            args_prefix.push("--model".to_owned());
-            args_prefix.push(model);
-        }
-    }
-    Some(MagpieLaunch { args_prefix, env })
-}
-
 /// ACP `authenticate` method used when a Gemini API key is available.
-fn auth_method() -> Option<&'static str> {
-    let has_key = magpie_launch().is_some()
-        || std::env::var("GEMINI_API_KEY")
-            .ok()
-            .is_some_and(|value| !value.trim().is_empty());
-    has_key.then_some("gemini-api-key")
+fn auth_method_for(launch: &LaunchConfig) -> Option<&'static str> {
+    let explicit_key = launch
+        .env_pairs()
+        .into_iter()
+        .any(|(key, value)| key == "GEMINI_API_KEY" && !value.trim().is_empty());
+    let ambient_key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty());
+    (explicit_key || ambient_key).then_some("gemini-api-key")
 }
 
 impl Provider for AntigravityProvider {
@@ -152,17 +63,11 @@ impl Provider for AntigravityProvider {
         _effort: Option<&str>,
         _permission_mode: PermissionMode,
     ) -> Vec<String> {
-        let mut args = magpie_launch()
-            .map(|launch| launch.args_prefix.clone())
-            .unwrap_or_default();
-        args.extend(launch_args());
-        args
+        launch_args()
     }
 
-    fn launch_env(&self) -> Vec<(String, String)> {
-        magpie_launch()
-            .map(|launch| launch.env.clone())
-            .unwrap_or_default()
+    fn reports_effort_with_models(&self) -> bool {
+        true
     }
 
     fn permission_modes(&self) -> &'static [PermissionMode] {
@@ -170,8 +75,12 @@ impl Provider for AntigravityProvider {
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
+        self.adapter_for(resume, &LaunchConfig::default())
+    }
+
+    fn adapter_for(&self, resume: Option<&str>, launch: &LaunchConfig) -> Box<dyn SessionAdapter> {
         let mut adapter = AcpAdapter::for_resume(AcpFlavor::Antigravity, resume);
-        if let Some(method) = auth_method() {
+        if let Some(method) = auth_method_for(launch) {
             adapter = adapter.with_auth(method);
         }
         Box::new(adapter)
@@ -181,12 +90,29 @@ impl Provider for AntigravityProvider {
         &self,
         cwd: &Path,
         resume: Option<&str>,
+        model: Option<&ModelInfo>,
+        permission_mode: PermissionMode,
+    ) -> Vec<String> {
+        self.initial_lines_for(
+            cwd,
+            resume,
+            model,
+            permission_mode,
+            &LaunchConfig::default(),
+        )
+    }
+
+    fn initial_lines_for(
+        &self,
+        cwd: &Path,
+        resume: Option<&str>,
         _model: Option<&ModelInfo>,
         _permission_mode: PermissionMode,
+        launch: &LaunchConfig,
     ) -> Vec<String> {
         let _ = (cwd, resume);
         let mut lines = vec![protocol::initialize_line()];
-        if let Some(method) = auth_method() {
+        if let Some(method) = auth_method_for(launch) {
             lines.push(protocol::authenticate_line(method));
         }
         lines
@@ -364,37 +290,37 @@ mod tests {
     }
 
     #[test]
-    fn magpie_env_keeps_gateway_and_settings_flags() {
-        let settings = std::env::temp_dir().join(format!(
-            "nsh-antigravity-magpie-settings-{}.json",
-            std::process::id()
-        ));
-        std::fs::write(&settings, "{}").unwrap();
-        let output = format!(
-            "GEMINI_API_KEY=secret\nGOOGLE_GEMINI_BASE_URL=http://127.0.0.1:3425\nsettings={}\nmodel=magpie/provider/model\n",
-            settings.display()
+    fn explicit_launch_overrides_use_explicit_auth_and_command_prefix() {
+        let launch = LaunchConfig {
+            env: "GEMINI_API_KEY=test-key".to_owned(),
+            ..LaunchConfig::default()
+        };
+        assert_eq!(auth_method_for(&launch), Some("gemini-api-key"));
+        let lines = INSTANCE.initial_lines_for(
+            Path::new("/tmp"),
+            None,
+            None,
+            PermissionMode::Ask,
+            &launch,
         );
-        let launch = parse_magpie_env(&output).expect("magpie launch");
-        assert_eq!(
-            launch.env,
-            vec![
-                ("GEMINI_API_KEY".to_owned(), "secret".to_owned()),
-                (
-                    "GOOGLE_GEMINI_BASE_URL".to_owned(),
-                    "http://127.0.0.1:3425".to_owned()
-                ),
-            ]
+        assert!(lines.iter().any(|line| line.contains("\"method\":\"authenticate\"")));
+        assert!(lines.iter().any(|line| line.contains("gemini-api-key")));
+
+        let command = LaunchConfig {
+            command: "/tmp/wrapper --profile work".to_owned(),
+            ..LaunchConfig::default()
+        };
+        let spec = super::super::provider::resolve_launch(
+            &INSTANCE,
+            &command,
+            None,
+            None,
+            None,
+            PermissionMode::Ask,
         );
-        assert_eq!(
-            launch.args_prefix,
-            vec![
-                "--settings".to_owned(),
-                settings.to_string_lossy().into_owned(),
-                "--model".to_owned(),
-                "magpie/provider/model".to_owned(),
-            ]
-        );
-        let _ = std::fs::remove_file(settings);
+        assert_eq!(spec.program, "/tmp/wrapper");
+        assert_eq!(spec.args, vec!["--profile", "work", "acp"]);
+        assert!(spec.env.is_empty());
     }
 
     #[test]

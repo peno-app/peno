@@ -324,6 +324,103 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 }
 
 #[test]
+fn agent_launch_overrides_persist_and_apply_to_sessions() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-launch-override-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let wrapper = data_dir.join("custom-claude");
+    let wrapper_log = data_dir.join("wrapper.log");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"$NSH_LAUNCH_TEST\" >> \"{}\"\nexec \"{}\" \"$@\"\n",
+            wrapper_log.display(),
+            fake_claude().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_pick_paths(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.press("id:agent-launch-claude").unwrap();
+    app.wait_for("Arguments").unwrap();
+    app.clear("id:agent-launch-command-claude").unwrap();
+    app.type_text(
+        "id:agent-launch-command-claude",
+        &format!("{} --custom-flag", wrapper.display()),
+    )
+    .unwrap();
+    app.clear("id:agent-launch-args-claude").unwrap();
+    app.type_text("id:agent-launch-args-claude", "--custom-arg extra")
+        .unwrap();
+    app.clear("id:agent-launch-env-claude").unwrap();
+    app.type_text("id:agent-launch-env-claude", "NSH_LAUNCH_TEST=from-settings")
+        .unwrap();
+    app.press("id:agent-launch-effort-claude").unwrap();
+    app.wait_for("id:agent-launch-effort-option-claude-high")
+        .unwrap();
+    app.press("id:agent-launch-effort-option-claude-high").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press("id:workspace-new-session-0").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(state.contains("\"agent_launch\""), "{state}");
+    assert!(state.contains("--custom-flag"), "{state}");
+    assert!(state.contains("--custom-arg extra"), "{state}");
+    assert!(state.contains("NSH_LAUNCH_TEST=from-settings"), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    let logged = std::fs::read_to_string(&wrapper_log).expect("wrapper invoked");
+    assert!(
+        logged.lines().any(|line| {
+            line.starts_with("--custom-flag ")
+                && line.contains("--effort high")
+                && line.ends_with("--custom-arg extra|from-settings")
+        }),
+        "custom command prefix and env override should reach the process: {logged}"
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
 fn disabled_agent_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
