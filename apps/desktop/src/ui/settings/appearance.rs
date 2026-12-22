@@ -7,9 +7,7 @@ pub(super) fn appearance_tab(store: Store) -> impl IntoElement {
         .w_full()
         .flex_col()
         .gap(px(24.0))
-        .child(section_header(
-            "Appearance",
-            "外观",
+        .child(section_description(
             "Choose how the app looks. System follows your computer's light or dark mode.",
             "选择应用的显示方式。跟随系统会自动匹配电脑的浅色或深色模式。",
         ))

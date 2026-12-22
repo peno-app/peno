@@ -20,6 +20,7 @@ use nsh_base::{
     SelectEntry, SelectEvent, SelectItem, SwitchElement, radio, radio_group, select, switch, tab, tabs,
 };
 use nsh_core::geometry::Axis;
+use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
@@ -303,17 +304,17 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
                         .w_full()
                         .flex_none()
                         .h(px(48.0))
-                        .px(px(20.0))
+                        .px(px(28.0))
                         .flex_row()
                         .items_center()
-                        .gap(px(12.0))
                         .window_drag(true)
                         .child(
-                            text(move || tr("Settings", "设置"))
+                            text(move || settings_tab_title(tab.get()))
                                 .role(AccessibilityRole::Header)
                                 .accessibility_level(1)
-                                .text_size(px(15.5))
-                                .font_weight(FontWeight::SEMIBOLD),
+                                .text_size(px(16.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
                         ),
                 )
                 .child(
@@ -321,10 +322,10 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
                         view()
                             .w_full()
                             .max_w(px(780.0))
-                            .px(px(36.0))
-                            .py(px(28.0))
+                            .px(px(28.0))
+                            .py(px(22.0))
                             .flex_col()
-                            .gap(px(22.0))
+                            .gap(px(20.0))
                             .child(when(
                                 move || tab.get() == SettingsTab::General,
                                 move || general_tab(store),
@@ -346,25 +347,51 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
         )
 }
 
+fn settings_tab_title(tab: SettingsTab) -> String {
+    match tab {
+        SettingsTab::General => tr("General", "通用"),
+        SettingsTab::Appearance => tr("Appearance", "外观"),
+        SettingsTab::Agents => tr("Agents", "智能体"),
+        SettingsTab::MobileTest => tr("Mobile test", "手机联测"),
+    }
+}
+
 fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
     view()
         .w(px(228.0))
         .flex_none()
         .h_full()
         .flex_col()
-        .bg(move || theme().sidebar)
-        .border_r_1()
-        .border_r_color(move || theme().sidebar_border.opacity(0.55))
+        .bg(move || theme().sidebar.opacity(0.55))
+        .child(
+            view()
+                .flex_none()
+                .h(px(48.0))
+                .pl(move || title_bar().left + px(10.0))
+                .pr(px(12.0))
+                .flex_row()
+                .items_center()
+                .window_drag(true)
+                .child(
+                    text(move || tr("Settings", "设置"))
+                        .role(AccessibilityRole::Header)
+                        .accessibility_level(2)
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().sidebar_foreground)
+                        .truncate(),
+                ),
+        )
         .child(
             tabs()
                 .orientation(Axis::Vertical)
                 .w_full()
                 .flex_1()
-                .px(px(12.0))
-                .pt(px(12.0))
+                .px(px(10.0))
+                .pt(px(4.0))
                 .pb(px(10.0))
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(3.0))
                 .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
                 .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
                 .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
@@ -393,22 +420,14 @@ fn nav_item(
         .py(px(9.0))
         .rounded(px(10.0))
         .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || {
-            if selected() {
-                theme().border.opacity(0.30)
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
         .bg(move || {
             if selected() {
-                theme().foreground.opacity(0.08)
+                theme().sidebar_foreground.opacity(0.09)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.05)))
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.05)))
         .transition_colors()
         .cursor_pointer()
         .active(|s| s.opacity(0.6))
@@ -416,7 +435,7 @@ fn nav_item(
             view()
                 .text_color(move || {
                     if selected() {
-                        theme().foreground
+                        theme().sidebar_foreground
                     } else {
                         theme().muted_foreground
                     }
@@ -429,7 +448,7 @@ fn nav_item(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if selected() {
-                        theme().foreground
+                        theme().sidebar_foreground
                     } else {
                         theme().muted_foreground
                     }
@@ -437,29 +456,10 @@ fn nav_item(
         )
 }
 
-fn section_header(
-    title_en: &'static str,
-    title_zh: &'static str,
-    description_en: &'static str,
-    description_zh: &'static str,
-) -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_col()
-        .gap(px(6.0))
-        .child(
-            text(move || tr(title_en, title_zh))
-                .role(AccessibilityRole::Header)
-                .accessibility_level(2)
-                .text_size(px(19.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
-        )
-        .child(
-            text(move || tr(description_en, description_zh))
-                .text_size(px(13.0))
-                .text_color(move || theme().muted_foreground),
-        )
+fn section_description(description_en: &'static str, description_zh: &'static str) -> impl IntoElement {
+    text(move || tr(description_en, description_zh))
+        .text_size(px(13.0))
+        .text_color(move || theme().muted_foreground)
 }
 
 fn settings_card(content: impl IntoElement) -> impl IntoElement {

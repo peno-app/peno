@@ -8,9 +8,7 @@ pub(super) fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl
         .w_full()
         .flex_col()
         .gap(px(20.0))
-        .child(section_header(
-            "Agents",
-            "智能体",
+        .child(section_description(
             "Choose the default agent and manage the CLIs installed on this machine.",
             "选择新会话的默认智能体，并管理本机已安装的命令行工具。",
         ))

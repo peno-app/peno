@@ -4,7 +4,7 @@ use nsh_core::{element::input, prelude::*};
 use relay_probe::Failure;
 use tokio::sync::oneshot;
 
-use super::{panel_button, qr, section_header, settings_card};
+use super::{panel_button, qr, section_description, settings_card};
 use crate::i18n::tr;
 
 #[derive(Clone, PartialEq)]
@@ -101,7 +101,7 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
         }
     };
     view().gap(px(18.0))
-        .child(section_header("Mobile test", "手机联测",
+        .child(section_description(
             "Use the same relay on both devices. Share one workspace, or run a connection test only.",
             "两端使用同一个中继。可以共享一个工作区的会话，或仅测试连接。"))
         .child(settings_card(view().p(px(18.0)).gap(px(14.0))

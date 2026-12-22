@@ -7,9 +7,7 @@ pub(super) fn general_tab(store: Store) -> impl IntoElement {
         .w_full()
         .flex_col()
         .gap(px(24.0))
-        .child(section_header(
-            "General",
-            "通用",
+        .child(section_description(
             "Defaults for new sessions in this app.",
             "此应用中新会话的默认设置。",
         ))

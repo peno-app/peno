@@ -9,7 +9,9 @@ mod workspace_settings;
 
 use nsh_base::theme;
 use nsh_base::button;
-use nsh_core::desktop::{WindowAttributes, WindowPosition};
+use nsh_core::desktop::{
+    Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowPosition,
+};
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use nsh_core::{GlassEffect, LiveRegion};
@@ -51,7 +53,21 @@ pub fn shell(store: Store) -> impl IntoElement {
                 })
                 .title(move || tr("Settings", "设置"))
                 .attributes({
+                    let mut bar = TitleBarOptions::default();
+                    bar.style = TitleBarStyle::Hidden;
+                    bar.height = Some(px(48.0));
+                    bar.controls_offset = Some(Point {
+                        x: Points(17.0),
+                        y: Points(17.0),
+                    });
                     let mut attributes = WindowAttributes::default();
+                    attributes.title_bar = Some(bar);
+                    attributes.transparent = Some(true);
+                    attributes.backdrop = Some(Backdrop::Sidebar);
+                    attributes.min_size = Some(Some(Size {
+                        width: px(700.0),
+                        height: px(480.0),
+                    }));
                     attributes.close_on_escape = Some(true);
                     attributes
                 })
