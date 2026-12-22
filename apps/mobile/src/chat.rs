@@ -1402,14 +1402,14 @@ impl Chat {
                 .flex_1()
                 .w_full()
                 .items_center()
+                .pl_safe_area()
+                .pr_safe_area()
                 .pb_keyboard()
                 .child(
                     view()
                         .w_full()
                         .flex_1()
                         .max_w(px(620.))
-                        .pl_safe_area()
-                        .pr_safe_area()
                         .pb_safe_area_plus(px(10.))
                         .child(when(
                             move || self.phase.get() != Phase::Online,
@@ -1507,14 +1507,14 @@ impl Chat {
                 .flex_1()
                 .w_full()
                 .items_center()
+                .pl_safe_area()
+                .pr_safe_area()
                 .pb_keyboard()
                 .child(
                     view()
                         .w_full()
                         .flex_1()
                         .max_w(px(620.))
-                        .pl_safe_area()
-                        .pr_safe_area()
                         .pb_safe_area_plus(px(10.))
                         .child(self.conversation()),
                 ),
@@ -2259,13 +2259,7 @@ impl Chat {
                                             "新建会话智能体",
                                         ))
                                         .item_class("rounded-[10px] focus:bg-accent")
-                                        .popup_style(|s| {
-                                            s.p(px(4.))
-                                                .rounded(px(14.))
-                                                .border_1()
-                                                .border_color(MUTED.opacity(0.18))
-                                                .bg(PANEL)
-                                        })
+                                        .popup_style(picker_popup_style)
                                         .render_item(|entry: &SelectEntry| {
                                             picker_item(
                                                 format!("chat-agent-{}", entry.value),
@@ -2380,13 +2374,7 @@ impl Chat {
                                         .disabled(move || self.pending.get())
                                         .accessibility_label(tr("Model", "模型"))
                                         .item_class("rounded-[10px] focus:bg-accent")
-                                        .popup_style(|s| {
-                                            s.p(px(4.))
-                                                .rounded(px(14.))
-                                                .border_1()
-                                                .border_color(MUTED.opacity(0.18))
-                                                .bg(PANEL)
-                                        })
+                                        .popup_style(picker_popup_style)
                                         .render_item(|entry: &SelectEntry| {
                                             let id = entry
                                                 .value
@@ -2464,13 +2452,7 @@ impl Chat {
                                         .disabled(move || self.pending.get())
                                         .accessibility_label(tr("Reasoning effort", "思考强度"))
                                         .item_class("rounded-[10px] focus:bg-accent")
-                                        .popup_style(|s| {
-                                            s.p(px(4.))
-                                                .rounded(px(14.))
-                                                .border_1()
-                                                .border_color(MUTED.opacity(0.18))
-                                                .bg(PANEL)
-                                        })
+                                        .popup_style(picker_popup_style)
                                         .render_item(|entry: &SelectEntry| {
                                             let test_id =
                                                 if entry.value.as_ref() == DEFAULT_EFFORT {
@@ -2533,13 +2515,7 @@ impl Chat {
                                         .disabled(move || self.pending.get())
                                         .accessibility_label(tr("Permissions", "权限模式"))
                                         .item_class("rounded-[10px] focus:bg-accent")
-                                        .popup_style(|s| {
-                                            s.p(px(4.))
-                                                .rounded(px(14.))
-                                                .border_1()
-                                                .border_color(MUTED.opacity(0.18))
-                                                .bg(PANEL)
-                                        })
+                                        .popup_style(picker_popup_style)
                                         .render_item(|entry: &SelectEntry| {
                                             picker_item(
                                                 format!("chat-permission-{}", entry.value),
@@ -2569,7 +2545,9 @@ impl Chat {
                 s.bg(AdaptiveColor::rgb(0x0f172a, 0x000000).opacity(0.36))
             })
             .popup_style(|s| {
-                s.p(px(8.))
+                s.pt(px(8.))
+                    .pl_safe_area_plus(px(8.))
+                    .pr_safe_area_plus(px(8.))
                     .pb_safe_area_plus(px(8.))
                     .rounded_t(px(24.))
                     .bg(PANEL)
@@ -2695,6 +2673,8 @@ impl Chat {
             .w_full()
             .bg(PAPER)
             .rounded_t(px(24.))
+            .pl_safe_area()
+            .pr_safe_area()
             .pb_safe_area_plus(px(4.))
             .gap(px(2.))
             .child(
@@ -3045,6 +3025,19 @@ fn picker_trigger(id: &'static str, value: impl Fn() -> String + 'static) -> imp
         .gap(px(8.))
         .child(text(value).truncate().text_size(px(14.)).text_color(INK))
         .child(icon(ICON_CHEVRON_DOWN, 16.0, MUTED))
+}
+
+fn picker_popup_style(
+    s: nsh_core::element::StyleRefinement,
+) -> nsh_core::element::StyleRefinement {
+    s.pt(px(4.))
+        .pl_safe_area_plus(px(4.))
+        .pr_safe_area_plus(px(4.))
+        .pb_safe_area_plus(px(4.))
+        .rounded(px(14.))
+        .border_1()
+        .border_color(MUTED.opacity(0.18))
+        .bg(PANEL)
 }
 
 fn picker_item(test_id: String, label: String) -> AnyElement {
