@@ -275,44 +275,6 @@ impl Store {
         self.inner.with(|i| i.clock)
     }
 
-    /// For tests/previews only: does not read persisted state.
-    pub fn empty() -> Self {
-        let clock = signal(Instant::now());
-        let store = Store {
-            owner: Owner::current(),
-            inner: stored(StoreInner {
-                workspaces: signal(Vec::new()),
-                active_workspace: signal(None),
-                file_index: RefCell::new(HashMap::new()),
-                agents: signal(detect_agent_statuses(&HashSet::new())),
-                settings_open: signal(false),
-                settings_tab: signal(SettingsTab::General),
-                session_rename_request: signal(None),
-                sidebar_search_focus_request: signal(false),
-                workspace_settings: signal(None),
-                image_preview: signal(None),
-                default_agent: signal(None),
-                default_models: signal(HashMap::new()),
-                agent_launch: signal(HashMap::new()),
-                agent_models: signal(HashMap::new()),
-                theme: signal(ThemePreference::System),
-                language: signal(LanguagePreference::Auto),
-                auto_title_summary: signal(false),
-                sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
-                clock,
-                data_dir: None,
-                runtime: HashMap::new(),
-                next_session_id: 1,
-                next_workspace_id: 1,
-                next_generation: 1,
-                next_item_key: 1,
-            }),
-        };
-        set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
-        store.probe_agent_versions();
-        store
-    }
-
     fn bootstrap(&self, persisted: persist::PersistedState) {
         for workspace in persisted.workspaces {
             let path = PathBuf::from(&workspace.path);

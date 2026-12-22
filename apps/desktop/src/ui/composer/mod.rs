@@ -10,6 +10,8 @@ use attachments::{attach_button, attachment_strip, trigger_menu};
 use selectors::{permission_select, session_config_picker};
 use status::status_strip;
 
+use super::labels::effort_label;
+
 use std::path::PathBuf;
 use std::time::Duration;
 

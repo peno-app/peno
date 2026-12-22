@@ -305,7 +305,7 @@ fn session_config_panel(
                                                                 |option| EffortChoice {
                                                                     label: effort_label(
                                                                         &option.id,
-                                                                        &option.label,
+                                                                        Some(&option.label),
                                                                     ),
                                                                     value: Some(option.id),
                                                                 },
@@ -600,29 +600,14 @@ fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement 
         .into_element()
 }
 
-fn effort_label(id: &str, fallback: &str) -> String {
-    match id {
-        "off" | "none" | "disabled" => tr("Off", "关闭"),
-        "enabled" => tr("Default", "默认"),
-        "minimal" => tr("Minimal", "极简"),
-        "low" => tr("Low", "低"),
-        "medium" => tr("Medium", "中"),
-        "high" => tr("High", "高"),
-        "xhigh" => tr("Extra high", "超高"),
-        "max" => tr("Max", "最高"),
-        _ if !fallback.is_empty() => fallback.to_owned(),
-        _ => id.to_owned(),
-    }
-}
-
 fn selected_effort_label(state: &EffortState) -> String {
     match &state.selected {
         Some(id) => state
             .options
             .iter()
             .find(|option| option.id == *id)
-            .map(|option| effort_label(&option.id, &option.label))
-            .unwrap_or_else(|| effort_label(id, id)),
+            .map(|option| effort_label(&option.id, Some(&option.label)))
+            .unwrap_or_else(|| effort_label(id, None)),
         None => tr("Default", "默认"),
     }
 }

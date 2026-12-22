@@ -2,6 +2,7 @@
 
 mod chat;
 mod composer;
+mod labels;
 mod menu;
 mod settings;
 mod sidebar;

@@ -12,6 +12,8 @@ use agents::agents_tab;
 use appearance::appearance_tab;
 use general::general_tab;
 
+use super::labels::effort_label;
+
 use std::rc::Rc;
 
 use nsh_base::theme;

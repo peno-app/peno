@@ -80,21 +80,6 @@ fn agent_key(kind: ProviderKind) -> &'static str {
     }
 }
 
-fn effort_label(id: &str) -> String {
-    match id {
-        "off" | "none" | "disabled" => tr("Off", "关闭"),
-        "minimal" => tr("Minimal", "极简"),
-        "low" => tr("Low", "低"),
-        "medium" => tr("Medium", "中"),
-        "high" => tr("High", "高"),
-        "xhigh" => tr("Extra high", "超高"),
-        "max" => tr("Max", "最高"),
-        "ultra" => tr("Ultra", "Ultra"),
-        "persistent" => tr("Persistent", "Persistent"),
-        _ => id.to_owned(),
-    }
-}
-
 fn launch_field_label(label_en: &'static str, label_zh: &'static str) -> impl IntoElement {
     text(move || tr(label_en, label_zh))
         .text_size(px(11.5))
@@ -616,7 +601,7 @@ fn effort_field(
         if value.is_empty() {
             tr("Default", "默认").to_owned()
         } else {
-            effort_label(&value)
+            effort_label(&value, None)
         }
     };
     let overridden = move || !current().trim().is_empty();
@@ -628,7 +613,7 @@ fn effort_field(
                 tr("Default", "默认"),
             )];
             items.extend(options().into_iter().map(|option| {
-                SelectItem::new(option.id.clone(), effort_label(&option.id))
+                SelectItem::new(option.id.clone(), effort_label(&option.id, None))
             }));
             items
         })
