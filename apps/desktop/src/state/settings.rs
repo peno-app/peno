@@ -240,6 +240,7 @@ impl Store {
                         tokio::time::Instant::now() + std::time::Duration::from_secs(15);
                     let mut models = Vec::new();
                     let mut efforts: Option<LiveEfforts> = None;
+                    let mut observed_model: Option<String> = None;
                     let mut saw_models = false;
                     loop {
                         let remaining =
@@ -281,8 +282,18 @@ impl Store {
                                     break;
                                 }
                             }
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted { .. })))
-                            | Ok(Some(RuntimeEvent::Agent(AgentEvent::TurnFinished(_)))) => {
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
+                                model,
+                                ..
+                            }))) => {
+                                if let Some(model) = model {
+                                    observed_model = Some(model);
+                                }
+                                if saw_models {
+                                    break;
+                                }
+                            }
+                            Ok(Some(RuntimeEvent::Agent(AgentEvent::TurnFinished(_)))) => {
                                 if saw_models {
                                     break;
                                 }
@@ -300,6 +311,16 @@ impl Store {
                         }
                     }
                     drop(handle);
+                    if !models.is_empty() && !models.iter().any(|model| model.is_default) {
+                        if let Some(observed) = observed_model.as_deref() {
+                            if let Some(target) = models.iter_mut().find(|model| {
+                                model.id == observed
+                                    || model.resolved.as_deref() == Some(observed)
+                            }) {
+                                target.is_default = true;
+                            }
+                        }
+                    }
                     (models, efforts)
                 });
                 let (models, efforts) = task.await.unwrap_or_default();

@@ -671,6 +671,7 @@ impl Store {
         model.permission.set(None);
         self.seed_session_from_catalog(model, kind);
         self.ensure_agent_models_loaded(kind);
+        self.save_state();
     }
 
     /// Choose a permission mode for a session. Switching to Full access asks

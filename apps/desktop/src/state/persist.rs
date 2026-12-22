@@ -60,10 +60,15 @@ pub struct PersistedAgentLaunch {
     pub effort: String,
 }
 
+/// Cached model catalog format revision; bump when cached fields need re-probing.
+pub(super) const MODEL_CATALOG_SCHEMA_VERSION: u32 = 1;
+
 /// Cached model catalog for one provider; refreshed in the background when
 /// stale, reused instantly on the next app start.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PersistedModelCatalog {
+    #[serde(default)]
+    pub schema_version: u32,
     #[serde(default)]
     pub models: Vec<ModelInfo>,
     #[serde(default)]
@@ -517,6 +522,7 @@ impl Store {
                         (
                             kind.as_str().to_owned(),
                             PersistedModelCatalog {
+                                schema_version: MODEL_CATALOG_SCHEMA_VERSION,
                                 models: catalog.models.clone(),
                                 efforts: catalog.efforts.clone(),
                                 effort_config_id: catalog.effort_config_id.clone(),
@@ -630,6 +636,7 @@ mod tests {
             agent_model_catalogs: BTreeMap::from([(
                 "antigravity".into(),
                 PersistedModelCatalog {
+                    schema_version: MODEL_CATALOG_SCHEMA_VERSION,
                     models: vec![crate::agent::events::ModelInfo {
                         id: "gemini-4-neon".into(),
                         provider: None,

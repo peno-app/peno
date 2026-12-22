@@ -736,6 +736,12 @@ fn switching_agent_selects_its_default_model() {
     app.wait_for("id:model-option-haiku").unwrap();
     app.press("model-option-haiku").unwrap();
     wait_for_picker(&mut app, "Model: Haiku");
+
+    // Pi's state reports its active model when the list has no default flag.
+    open_session_picker(&mut app);
+    app.press("id:agent-option-pi").unwrap();
+    wait_for_picker(&mut app, "Agent: Pi");
+    wait_for_picker(&mut app, "Model: Fake Pi One");
 }
 
 

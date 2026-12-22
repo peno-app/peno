@@ -125,6 +125,7 @@ impl Store {
                     .as_ref()
                     .and_then(|model| model.context_window)
             });
+        let awaiting_default_model = session_id.is_none() && saved_model.is_none();
         let supported_modes = provider::provider(kind).permission_modes();
         let permission_mode = saved_permission_mode
             .as_deref()
@@ -198,7 +199,7 @@ impl Store {
                     current_turn_id: None,
                     session_ready: false,
                     catalog_source: CatalogSource::None,
-                    awaiting_default_model: false,
+                    awaiting_default_model,
                     turn_metrics: TurnMetrics::default(),
                     turn_started_at: None,
                     spawned_effort: None,

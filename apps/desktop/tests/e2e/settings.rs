@@ -594,17 +594,17 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Model for New Sessions").unwrap();
         app.press("id:default-model-select").unwrap();
-        app.wait_for("Sonnet").unwrap();
-        app.press("id:default-model-option-sonnet").unwrap();
-        app.wait_for("Sonnet").unwrap();
+        app.wait_for("Haiku").unwrap();
+        app.press("id:default-model-option-haiku").unwrap();
+        app.wait_for("Haiku").unwrap();
         app.press("id:settings-open").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
-        // Existing sessions keep their model; new sessions use the default.
-        wait_for_picker(&mut app, "Model: Default");
-        app.press("id:workspace-new-session-0").unwrap();
+        // Existing sessions keep the provider default; new sessions use the configured default.
         wait_for_picker(&mut app, "Model: Sonnet");
+        app.press("id:workspace-new-session-0").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
 
         // The model options follow the selected default agent.
         app.press("id:settings-open").unwrap();
@@ -785,7 +785,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         );
 
         app.press("id:workspace-new-session-0").unwrap();
-        wait_for_picker(&mut app, "Model: Default");
+        wait_for_picker(&mut app, "Model: Sonnet");
         open_session_picker(&mut app);
         app.wait_for("id:model-option-sonnet").unwrap();
         app.press_key("escape").unwrap();
@@ -804,7 +804,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         let mut app = start();
         app.wait_for("New Session").unwrap();
         app.press("id:workspace-new-session-0").unwrap();
-        wait_for_picker(&mut app, "Model: Default");
+        wait_for_picker(&mut app, "Model: Sonnet");
         open_session_picker(&mut app);
         app.wait_for("id:model-option-sonnet").unwrap();
         app.press_key("escape").unwrap();

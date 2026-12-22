@@ -699,7 +699,9 @@ impl Store {
             .into_iter()
             .filter_map(|(name, saved)| {
                 let kind = ProviderKind::from_name(&name)?;
-                if saved.models.is_empty() {
+                if saved.schema_version < persist::MODEL_CATALOG_SCHEMA_VERSION
+                    || saved.models.is_empty()
+                {
                     return None;
                 }
                 Some((
