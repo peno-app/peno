@@ -1,0 +1,285 @@
+//! Session process lifecycle: spawn, interrupt and pending prompt delivery.
+
+use super::super::*;
+
+impl Store {
+    /// Send prompts queued while the session handshake or a permission-mode
+    /// write was still in flight.
+    pub(in crate::state) fn flush_pending_texts(&self, session_id: SessionId, model: SessionModel) {
+        let blocked = self.inner.with(|i| {
+            i.runtime.get(&session_id).is_some_and(|rt| {
+                rt.pending_permission_request.is_some() || rt.permission_retry_on_idle
+            })
+        });
+        if blocked {
+            return;
+        }
+        let effort_choice = self.effective_effort(model);
+        let (process, lines) = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return (None, Vec::new());
+            };
+            if rt.pending_texts.is_empty() || !rt.session_ready {
+                return (None, Vec::new());
+            }
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let Some(stored_id) = stored_id else {
+                return (None, Vec::new());
+            };
+            let texts = std::mem::take(&mut rt.pending_texts);
+            let model_choice = rt.model.meta.get_untracked().model;
+            let lines: Vec<String> = texts
+                .into_iter()
+                .filter_map(|pending| {
+                    rt.provider.user_message_line_with_attachments(
+                        &pending.text,
+                        &pending.attachments,
+                        Some(&stored_id),
+                        model_choice.as_ref(),
+                        effort_choice.as_deref(),
+                    )
+                })
+                .collect();
+            (rt.process.clone(), lines)
+        });
+        if let Some(process) = process {
+            for line in lines {
+                process.send_line(line);
+            }
+        }
+    }
+
+    /// Make sure the session has a live process; otherwise spawn one with the cwd and Claude session id.
+    pub(super) fn ensure_process(&self, session_id: SessionId) -> bool {
+        enum Action {
+            Ready,
+            Spawn {
+                cwd: PathBuf,
+                resume: Option<String>,
+                generation: u64,
+                provider: &'static dyn Provider,
+                launch_effort: Option<String>,
+                launch_permission_mode: PermissionMode,
+            },
+            Missing,
+        }
+        let action = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return Action::Missing;
+            };
+            let desired_effort = if rt.provider.effort_in_launch_args() {
+                rt.model.effort.get_untracked().selected.clone()
+            } else {
+                None
+            };
+            let desired_permission_mode = rt
+                .model
+                .meta
+                .get_untracked()
+                .permission_mode;
+            if rt.process.is_some() {
+                let effort_changed = rt.provider.effort_in_launch_args()
+                    && rt.spawned_effort != desired_effort;
+                let permission_mode_changed = rt.provider.permission_mode_at_start()
+                    && rt.spawned_permission_mode != Some(desired_permission_mode);
+                if effort_changed || permission_mode_changed {
+                    // The launch-arg/handshake provider (Claude, Codex) needs a
+                    // fresh process to carry the new effort or permission mode;
+                    // the next spawn resumes its session.
+                    rt.process = None;
+                    rt.session_ready = false;
+                    rt.spawned_effort = None;
+                    rt.spawned_permission_mode = None;
+                } else {
+                    return Action::Ready;
+                }
+            }
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            rt.generation = generation;
+            let resume = rt
+                .model
+                .meta
+                .get_untracked()
+                .session_id
+                .or_else(|| rt.reducer.session_id().map(str::to_owned));
+            Action::Spawn {
+                cwd: rt.cwd.clone(),
+                resume,
+                generation,
+                provider: rt.provider,
+                launch_effort: desired_effort,
+                launch_permission_mode: desired_permission_mode,
+            }
+        });
+        let (cwd, resume, generation, prov, launch_effort, launch_permission_mode) = match action {
+            Action::Ready => return true,
+            Action::Missing => return false,
+            Action::Spawn {
+                cwd,
+                resume,
+                generation,
+                provider,
+                launch_effort,
+                launch_permission_mode,
+            } => (
+                cwd,
+                resume,
+                generation,
+                provider,
+                launch_effort,
+                launch_permission_mode,
+            ),
+        };
+        let model_choice = self
+            .session_model(session_id)
+            .and_then(|session| session.meta.get_untracked().model);
+        let launch = self.agent_launch_config(prov.kind());
+        let resolved = provider::resolve_launch(
+            prov,
+            &launch,
+            detect::detected_path(prov.kind())
+                .map(|path| path.to_string_lossy().into_owned()),
+            resume.as_deref(),
+            launch_effort.as_deref(),
+            launch_permission_mode,
+        );
+        let adapter = prov.adapter_for(resume.as_deref(), &launch);
+        let (handle, events) = spawn_process(
+            resolved.program,
+            resolved.args,
+            resolved.env,
+            cwd.clone(),
+            adapter,
+        );
+        for line in prov.initial_lines_for(
+            &cwd,
+            resume.as_deref(),
+            model_choice.as_ref(),
+            launch_permission_mode,
+            &launch,
+        ) {
+            handle.send_line(line);
+        }
+        if let Some(line) = prov.commands_request_line() {
+            handle.send_line(line);
+        }
+        // A model picked before the process existed takes effect right away for
+        // protocols that can switch before the session id is known. ACP waits
+        // for `SessionStarted` so `session/set_model` has a session id.
+        if !prov.defers_model_until_session() {
+            let pending = self.inner.with(|i| {
+                i.runtime
+                    .get_mut(&session_id)
+                    .and_then(|rt| rt.pending_model.take())
+            });
+            if let Some(model) = pending {
+                if let Some(line) = prov.set_model_line(resume.as_deref(), &model) {
+                    handle.send_line(line);
+                }
+            }
+        }
+        // A live effort command that does not need a session id (Pi) can be
+        // sent right after startup; ACP waits for SessionStarted.
+        if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
+            let selected = self.inner.with(|i| {
+                let state = i
+                    .runtime
+                    .get(&session_id)?
+                    .model
+                    .effort
+                    .get_untracked();
+                state.selected.map(|effort| (effort, state.config_id))
+            });
+            if let Some((effort, config_id)) = selected {
+                if let Some(line) =
+                    prov.set_reasoning_effort_line(resume.as_deref(), config_id.as_deref(), &effort)
+                {
+                    handle.send_line(line);
+                }
+            }
+        }
+        let stored = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return false;
+            };
+            rt.process = Some(handle);
+            rt.session_ready = false;
+            rt.spawned_effort = launch_effort;
+            rt.spawned_permission_mode = Some(launch_permission_mode);
+            true
+        });
+        if !stored {
+            return false;
+        }
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let mut events = events;
+                while let Some(event) = events.recv().await {
+                    if !store.handle_runtime_event(session_id, generation, event) {
+                        break;
+                    }
+                }
+            });
+        });
+        true
+    }
+
+    /// Stop the current turn of the active session (sends interrupt to the CLI).
+    pub fn stop_active(&self) {
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        self.stop_session(session.id);
+    }
+
+    pub fn stop_session(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let pending = model.permission.get_untracked();
+        // Deny any pending approval first to unblock the CLI, then interrupt.
+        let changes = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&session_id)?;
+            let thread_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let turn_id = rt.current_turn_id.clone();
+            let process = rt.process.clone();
+            if let Some(process) = process {
+                if let Some(pending) = &pending {
+                    if let Some(line) = rt.provider.permission_line(
+                        &pending.request_id,
+                        pending.raw_id.as_ref(),
+                        &pending.input,
+                        &pending.options,
+                        false,
+                        false,
+                        "The user stopped this turn.",
+                    ) {
+                        process.send_line(line);
+                    }
+                }
+                if let Some(line) = rt
+                    .provider
+                    .interrupt_line(thread_id.as_deref(), turn_id.as_deref())
+                {
+                    process.send_line(line);
+                }
+            }
+            Some(rt.reducer.stop())
+        });
+        if let Some(changes) = changes {
+            self.apply_changes(model, changes);
+        }
+        model.permission.set(None);
+        self.clear_live_speed(session_id, model);
+    }
+}

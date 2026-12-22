@@ -1,0 +1,330 @@
+//! Session actions: composing and sending messages.
+
+mod process;
+mod selection;
+
+use super::helpers::now_unix_millis;
+use super::*;
+
+impl Store {
+    /// Send what is in the active session's composer draft.
+    pub fn send_composer(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let Some(session) = self.active_session() else {
+            self.new_session();
+            return;
+        };
+        let draft = session.draft.get_untracked();
+        if draft.is_empty() {
+            return;
+        }
+        let text = draft.text.trim().to_owned();
+        if draft.attachments.is_empty() {
+            if let Some((name, _args)) = composer::parse_leading_slash(&text) {
+                if let Some(command) = composer::local_command(name) {
+                    match command.name {
+                        "help" => {
+                            let mut lines = vec![tr("Available commands:", "可用命令：")];
+                            for command in composer::LOCAL_COMMANDS {
+                                lines.push(format!("/{} — {}", command.name, command.description()));
+                            }
+                            for command in session.slash_commands.get_untracked() {
+                                let description = if command.description.is_empty() {
+                                    tr("Agent command", "智能体命令")
+                                } else {
+                                    command.description.clone()
+                                };
+                                lines.push(format!("/{} — {description}", command.name));
+                            }
+                            lines.push(tr(
+                                "Type @ to mention a workspace file.",
+                                "输入 @ 可引用工作区文件。",
+                            ));
+                            self.push_notice(
+                                session.id,
+                                session,
+                                lines.join("\n"),
+                                NoticeTone::Info,
+                            );
+                        }
+                        "context" => {
+                            let meta = session.meta.get_untracked();
+                            let message = match (meta.context_tokens, meta.context_window) {
+                                (Some(tokens), Some(window)) if window > 0 => {
+                                    let pct =
+                                        ((tokens as f64 / window as f64) * 100.0).round() as u64;
+                                    format!(
+                                        "{}: {tokens} / {window} tokens ({pct}%)",
+                                        tr("Context", "上下文")
+                                    )
+                                }
+                                (Some(tokens), _) => {
+                                    format!("{}: {tokens} tokens", tr("Context", "上下文"))
+                                }
+                                _ => tr(
+                                    "No context data yet — send a message first.",
+                                    "暂无上下文数据——请先发送一条消息。",
+                                ),
+                            };
+                            self.push_notice(
+                                session.id,
+                                session,
+                                message,
+                                NoticeTone::Info,
+                            );
+                        }
+                        "clear" => {
+                            self.new_session();
+                        }
+                        "model" => {
+                            self.push_notice(
+                                session.id,
+                                session,
+                                tr(
+                                    "Choose a model from the Model selector.",
+                                    "请从模型选择器中选择一个模型。",
+                                ),
+                                NoticeTone::Info,
+                            );
+                        }
+                        _ => {}
+                    }
+                    session.draft.update(ComposerDraft::clear);
+                    return;
+                }
+            }
+        }
+        let _ = workspace;
+        let attachments = draft.attachments.clone();
+        if self.send_message_with_attachments(session.id, &text, attachments) {
+            session.draft.update(ComposerDraft::clear);
+        }
+    }
+
+    /// Send a user message to a session. Returns whether it was sent.
+    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.send_message_with_attachments(session_id, text, Vec::new())
+    }
+
+    /// Queue a phone prompt to be sent when the active turn finishes.
+    pub fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        let Some(model) = self.session_model(session_id) else {
+            return false;
+        };
+        let mut queued = false;
+        model.queued.update(|queue| {
+            if queue.len() < 8 {
+                queue.push(text.to_owned());
+                queued = true;
+            }
+        });
+        queued
+    }
+
+    /// Send the next queued prompt after a turn settles.
+    pub(in crate::state) fn drain_queued(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let next = model.queued.with_untracked(|queue| queue.first().cloned());
+        let Some(text) = next else {
+            return;
+        };
+        model.queued.update(|queue| {
+            if !queue.is_empty() {
+                queue.remove(0);
+            }
+        });
+        if !self.send_message(session_id, &text) {
+            model.queued.update(|queue| queue.insert(0, text));
+        }
+    }
+
+    /// Send a user message with attachments to a session.
+    pub fn send_message_with_attachments(
+        &self,
+        session_id: SessionId,
+        text: &str,
+        attachments: Vec<Attachment>,
+    ) -> bool {
+        let text = text.trim();
+        if text.is_empty() && attachments.is_empty() {
+            return false;
+        }
+        let Some(model) = self.session_model(session_id) else {
+            return false;
+        };
+        let meta = model.meta.get_untracked();
+        if meta.status != SessionStatus::Idle {
+            return false;
+        }
+        // Convert attachments into the provider-neutral input form, resolving
+        // relative paths against the session's workspace and reading image
+        // bytes up front.
+        let input_attachments: Vec<InputAttachment> = {
+            let workspace = self
+                .inner
+                .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
+                .unwrap_or_default();
+            attachments
+                .iter()
+                .map(|attachment| {
+                    let path = attachment
+                        .path
+                        .as_ref()
+                        .or(attachment.preview.as_ref())
+                        .map(|path| composer::prompt_path(&workspace, path));
+                    let data = if attachment.kind == crate::agent::events::AttachmentKind::Image {
+                        attachment.data.clone().or_else(|| {
+                            attachment
+                                .path
+                                .as_ref()
+                                .and_then(|path| std::fs::read(path).ok())
+                        })
+                    } else {
+                        attachment.data.clone()
+                    };
+                    InputAttachment {
+                        name: attachment.name.clone(),
+                        mime: attachment.mime.clone(),
+                        kind: attachment.kind,
+                        path,
+                        data,
+                    }
+                })
+                .collect()
+        };
+        let message_attachments: Vec<MessageAttachment> = attachments
+            .iter()
+            .map(|attachment| MessageAttachment {
+                name: attachment.name.clone(),
+                mime: attachment.mime.clone(),
+                kind: attachment.kind,
+                size: attachment.size,
+                thumbnail: None,
+                preview: attachment.preview_uri(),
+            })
+            .collect();
+        // Record the user message in the reducer and show it immediately.
+        let changes = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return None;
+            };
+            Some(
+                rt.reducer
+                    .user_message_with_attachments(text, message_attachments),
+            )
+        });
+        if let Some(changes) = changes {
+            self.apply_changes(model, changes);
+        }
+        model
+            .meta
+            .update(|meta| meta.updated_at = now_unix_millis());
+        if model
+            .meta
+            .with_untracked(|meta| meta.title_source == TitleSource::Default)
+        {
+            let title = if !text.is_empty() {
+                seed_title(text, TITLE_MAX_CHARS)
+                    .or_else(|| {
+                        let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+                        Some(truncate_chars(line, TITLE_MAX_CHARS))
+                    })
+                    .or_else(|| {
+                        attachments
+                            .first()
+                            .and_then(|attachment| seed_title(&attachment.name, TITLE_MAX_CHARS))
+                    })
+            } else {
+                attachments
+                    .first()
+                    .and_then(|attachment| seed_title(&attachment.name, TITLE_MAX_CHARS))
+                    .or_else(|| {
+                        attachments
+                            .first()
+                            .map(|attachment| truncate_chars(&attachment.name, TITLE_MAX_CHARS))
+                    })
+            }
+            .unwrap_or_else(|| tr("New Session", "新建会话").to_owned());
+            model.meta.update(|m| {
+                m.title = title;
+                m.title_source = TitleSource::Auto;
+                m.title_stage = TitleStage::Seed;
+            });
+        }
+        // Start a process if none is running (passing --resume for restored sessions).
+        let started = self.ensure_process(session_id);
+        if !started {
+            return true;
+        }
+        let effort_choice = self.effective_effort(model);
+        let sent = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return false;
+            };
+            let Some(process) = rt.process.clone() else {
+                return false;
+            };
+            let stored_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let model_choice = rt.model.meta.get_untracked().model;
+            let permission_blocked = rt.provider.defers_permission_mode_until_session()
+                && (rt.pending_permission_request.is_some() || rt.permission_retry_on_idle);
+            if (rt.provider.defers_prompt_until_session_ready() && !rt.session_ready)
+                || permission_blocked
+            {
+                rt.pending_texts.push(PendingPrompt {
+                    text: text.to_owned(),
+                    attachments: input_attachments,
+                });
+            } else {
+                match rt.provider.user_message_line_with_attachments(
+                    text,
+                    &input_attachments,
+                    stored_id.as_deref(),
+                    model_choice.as_ref(),
+                    effort_choice.as_deref(),
+                ) {
+                    Some(line) => process.send_line(line),
+                    // Not ready yet (no session id): queue and send once known.
+                    None => rt.pending_texts.push(PendingPrompt {
+                        text: text.to_owned(),
+                        attachments: input_attachments,
+                    }),
+                }
+            }
+            true
+        });
+        if sent {
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&session_id) {
+                    rt.turn_metrics = TurnMetrics::default();
+                    rt.turn_started_at = Some(Instant::now());
+                }
+            });
+            model.stats.update(|stats| {
+                stats.live_output_tokens = None;
+                stats.live_active_ms = None;
+                stats.live_speed_tps = None;
+            });
+            model.meta.update(|m| {
+                m.status = SessionStatus::Running;
+                m.started = true;
+                m.draft = false;
+            });
+            model.attention.set(false);
+        }
+        self.save_state();
+        sent
+    }
+}
