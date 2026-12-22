@@ -36,6 +36,7 @@ impl Store {
                         rt.spawned_effort = None;
                     }
                 });
+                model.models_loaded.set(true);
                 let name = model.meta.get_untracked().provider.display_name();
                 self.push_notice(
                     session_id,
@@ -66,6 +67,7 @@ impl Store {
                         rt.spawned_permission_mode = None;
                     }
                 });
+                model.models_loaded.set(true);
                 model.permission.set(None);
                 if was_busy {
                     let name = model.meta.get_untracked().provider.display_name();

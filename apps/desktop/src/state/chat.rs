@@ -415,6 +415,7 @@ impl Store {
                 launch_effort.as_deref(),
                 launch_permission_mode,
             ),
+            prov.launch_env(),
             cwd.clone(),
             adapter,
         );

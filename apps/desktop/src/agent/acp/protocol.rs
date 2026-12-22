@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::super::events::PermissionOption;
 
 pub const INIT_ID: &str = "acp-init";
+pub const AUTH_ID: &str = "acp-authenticate";
 pub const SESSION_NEW_ID: &str = "acp-session-new";
 pub const SESSION_LOAD_ID: &str = "acp-session-load";
 pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
@@ -37,6 +38,15 @@ pub fn initialize_line() -> String {
                 "fs": { "readTextFile": false, "writeTextFile": false }
             }
         }
+    }))
+}
+
+pub fn authenticate_line(method_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": AUTH_ID,
+        "method": "authenticate",
+        "params": { "methodId": method_id }
     }))
 }
 

@@ -447,18 +447,28 @@ class Agent:
             params = msg.get("params", {})
             if method == "initialize":
                 self.initialized = True
+                auth_methods = (
+                    [
+                        {"id": "oauth-personal", "name": "Continue with Google"},
+                        {"id": "gemini-api-key", "name": "Gemini API key"},
+                    ]
+                    if FLAVOR == "antigravity"
+                    else [{"id": "fake-login", "name": "Fake login"}]
+                )
                 send(
                     {
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {
                             "protocolVersion": 1,
-                            "authMethods": [{"id": "fake-login", "name": "Fake login"}],
+                            "authMethods": auth_methods,
                             "agentInfo": {"name": FLAVOR, "title": FLAVOR.title(), "version": "fake"},
                             "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": False, "embeddedContext": False}},
                         },
                     }
                 )
+            elif method == "authenticate":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/new":
                 if not self.initialized:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/new'"}})

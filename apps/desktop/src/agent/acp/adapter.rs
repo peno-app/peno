@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::parse::*;
 use super::protocol;
 use crate::agent::events::{
-    AgentEvent, PermissionOption, SlashCommand, TurnFinished, Usage,
+    AgentEvent, ModelInfo, PermissionOption, SlashCommand, TurnFinished, Usage,
 };
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
@@ -54,6 +54,9 @@ pub struct AcpAdapter {
     /// blocks, so a provider reusing (or omitting) `messageId` cannot merge a
     /// final reply into the preamble that appeared before the tools.
     block_epoch: u64,
+    /// Method id sent right after `initialize`; session open waits for its
+    /// response instead of firing on `initialize`.
+    auth_method: Option<String>,
 }
 
 impl AcpAdapter {
@@ -65,6 +68,7 @@ impl AcpAdapter {
             started_text: HashSet::new(),
             started_thinking: HashSet::new(),
             block_epoch: 0,
+            auth_method: None,
         }
     }
 
@@ -73,6 +77,13 @@ impl AcpAdapter {
         let mut adapter = Self::new(flavor, resume.is_some());
         adapter.resumed_session_id = resume.map(str::to_owned);
         adapter
+    }
+
+    /// Provider sends `authenticate` after `initialize` and waits for it before
+    /// opening the session (ACP servers that require credentials first).
+    pub fn with_auth(mut self, method: &str) -> Self {
+        self.auth_method = Some(method.to_owned());
+        self
     }
 
     /// Provider-quirk tool extraction: Antigravity capitalizes raw command
@@ -229,17 +240,24 @@ impl AcpAdapter {
                     return Vec::new();
                 };
                 let mut events = Vec::new();
-                let models = models_from_config_options(options);
+                let mut models = models_from_config_options(options);
+                if self.flavor == AcpFlavor::Antigravity {
+                    models.retain(|model| !is_antigravity_placeholder(&model.id));
+                }
                 if !models.is_empty() {
                     events.push(AgentEvent::ModelsListed { models });
                 }
                 events.push(effort_event_from_config(options));
                 if let Some(model) = current_model_from_config(options) {
-                    events.push(AgentEvent::SessionStarted {
-                        session_id: None,
-                        model: Some(model),
-                        cwd: None,
-                    });
+                    if !(self.flavor == AcpFlavor::Antigravity
+                        && is_antigravity_placeholder(&model))
+                    {
+                        events.push(AgentEvent::SessionStarted {
+                            session_id: None,
+                            model: Some(model),
+                            cwd: None,
+                        });
+                    }
                 }
                 events
             }
@@ -379,6 +397,7 @@ impl AcpAdapter {
                 self.loading_history = false;
                 let text = format!("{}: {formatted}", self.flavor.label());
                 return vec![
+                    AgentEvent::ModelsListed { models: Vec::new() },
                     AgentEvent::Notice {
                         text,
                         tone: NoticeTone::Error,
@@ -412,6 +431,15 @@ impl AcpAdapter {
                     context_window: None,
                 })];
             }
+            if id == protocol::AUTH_ID {
+                return vec![
+                    AgentEvent::Notice {
+                        text: format!("{}: {formatted}", self.flavor.label()),
+                        tone: NoticeTone::Warning,
+                    },
+                    AgentEvent::ProviderReady,
+                ];
+            }
             if id == protocol::INIT_ID {
                 return vec![AgentEvent::Notice {
                     text: format!("{}: {formatted}", self.flavor.label()),
@@ -421,7 +449,13 @@ impl AcpAdapter {
             return Vec::new();
         }
         let result = value.get("result").cloned().unwrap_or(Value::Null);
+        if id == protocol::AUTH_ID {
+            return vec![AgentEvent::ProviderReady];
+        }
         if id == protocol::INIT_ID {
+            if self.auth_method.is_some() {
+                return Vec::new();
+            }
             return vec![AgentEvent::ProviderReady];
         }
         if id == protocol::SESSION_NEW_ID || id == protocol::SESSION_LOAD_ID {
@@ -445,8 +479,16 @@ impl AcpAdapter {
                         .get("currentModelId")
                         .and_then(Value::as_str)
                         .map(str::to_owned)
+                })
+                .filter(|model| {
+                    self.flavor != AcpFlavor::Antigravity
+                        || !is_antigravity_placeholder(model)
                 });
-            let models = models_from_result(&result);
+            let models = if self.flavor == AcpFlavor::Antigravity {
+                antigravity_models_from_result(&result)
+            } else {
+                models_from_result(&result)
+            };
             if !models.is_empty() {
                 events.push(AgentEvent::ModelsListed { models });
             }
@@ -518,6 +560,28 @@ impl SessionAdapter for AcpAdapter {
         }
         Vec::new()
     }
+}
+
+fn is_antigravity_placeholder(model_id: &str) -> bool {
+    model_id.trim().starts_with("MODEL_PLACEHOLDER_")
+}
+
+/// Real `agy acp` returns family models in `configOptions` beside a
+/// `thought_level` option, while `models.availableModels` may list leveled
+/// variants (`gemini-4-neon-high`). Prefer the config options so the picker
+/// offers families and lets the thinking selector pick the level.
+fn antigravity_models_from_result(result: &Value) -> Vec<ModelInfo> {
+    if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
+        let mut models = models_from_config_options(options);
+        models.retain(|model| !is_antigravity_placeholder(&model.id));
+        if !models.is_empty() {
+            return models;
+        }
+    }
+    models_from_result(result)
+        .into_iter()
+        .filter(|model| !is_antigravity_placeholder(&model.id))
+        .collect()
 }
 
 fn antigravity_command_input(input: Value) -> Value {
@@ -714,6 +778,15 @@ mod tests {
             &[r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1}}"#],
         );
         assert!(matches!(events.as_slice(), [AgentEvent::ProviderReady]), "{events:#?}");
+    }
+
+    #[test]
+    fn auth_waits_for_authenticate_response_before_session_open() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false).with_auth("gemini-api-key");
+        let init = adapter.parse_line(r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1}}"#);
+        assert!(init.is_empty(), "{init:#?}");
+        let ready = adapter.parse_line(r#"{"jsonrpc":"2.0","id":"acp-authenticate","result":{}}"#);
+        assert!(matches!(ready.as_slice(), [AgentEvent::ProviderReady]), "{ready:#?}");
     }
 
     #[test]

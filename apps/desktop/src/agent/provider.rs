@@ -109,6 +109,12 @@ pub trait Provider: Send + Sync {
     /// Executable to spawn (tests may override it via an env var).
     fn program(&self) -> String;
 
+    /// Extra environment variables for the provider process (e.g. a local
+    /// gateway and its key). Values are never logged.
+    fn launch_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// Launch arguments, optionally resuming an existing session and
     /// carrying a reasoning effort and permission mode chosen at launch.
     fn launch_args(

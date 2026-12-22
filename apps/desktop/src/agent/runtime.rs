@@ -46,6 +46,7 @@ impl ChildHandle {
 pub fn spawn_process(
     program: String,
     args: Vec<String>,
+    env: Vec<(String, String)>,
     cwd: PathBuf,
     adapter: Box<dyn SessionAdapter>,
 ) -> (ChildHandle, UnboundedReceiver<RuntimeEvent>) {
@@ -55,7 +56,9 @@ pub fn spawn_process(
     // Grab a tokio runtime handle, then run the supervisor task on its worker pool.
     nsh_core::element::blocking(move || {
         let handle = tokio::runtime::Handle::current();
-        handle.spawn(supervise(program, args, cwd, adapter, events_tx, lines_rx));
+        handle.spawn(supervise(
+            program, args, env, cwd, adapter, events_tx, lines_rx,
+        ));
     });
 
     (ChildHandle { to_child: lines_tx }, events_rx)
@@ -64,6 +67,7 @@ pub fn spawn_process(
 async fn supervise(
     program: String,
     args: Vec<String>,
+    env: Vec<(String, String)>,
     cwd: PathBuf,
     mut adapter: Box<dyn SessionAdapter>,
     events_tx: UnboundedSender<RuntimeEvent>,
@@ -73,6 +77,7 @@ async fn supervise(
     let mut command = Command::new(&program);
     command
         .args(&args)
+        .envs(env)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

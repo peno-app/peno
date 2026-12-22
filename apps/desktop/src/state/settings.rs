@@ -98,6 +98,7 @@ impl Store {
         let (handle, mut events) = spawn_process(
             program,
             prov.launch_args(None, None, prov.default_permission_mode()),
+            prov.launch_env(),
             cwd.clone(),
             adapter,
         );
