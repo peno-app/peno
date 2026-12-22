@@ -7,7 +7,7 @@ use relay_probe as probe;
 use std::time::Duration;
 
 use i18n::{problem, tr};
-use nsh_base::button;
+use nsh_base::{button, nav_page, nav_stack};
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use probe::Failure;
@@ -27,6 +27,27 @@ const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x92abff);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x087765, 0x5de0bf);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xb02f47, 0xff91a2);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Route {
+    Home,
+    Conversation(u64),
+    Diagnostics,
+}
+
+fn open_diagnostics(routes: Signal<Vec<Route>>) {
+    if !routes.with(|routes| routes.contains(&Route::Diagnostics)) {
+        routes.update(|routes| routes.push(Route::Diagnostics));
+    }
+}
+
+fn close_diagnostics(routes: Signal<Vec<Route>>) {
+    routes.update(|routes| routes.retain(|route| *route != Route::Diagnostics));
+}
+
+fn header_style(page: NavPage) -> NavPage {
+    page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(BLUE))
+}
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum State {
@@ -86,7 +107,7 @@ impl Model {
         self.report.get().state == State::Running
     }
 
-    fn listen(self, chat: chat::Chat, diagnostics: Signal<bool>) {
+    fn listen(self, chat: chat::Chat, routes: Signal<Vec<Route>>) {
         if self.links.replace(true) {
             return;
         }
@@ -98,13 +119,13 @@ impl Model {
                         continue;
                     };
                     if probe::sessions::is_session_invitation(&link.ticket) {
-                        diagnostics.set(false);
+                        close_diagnostics(routes);
                         chat.accept_link(link);
                     } else if probe::is_test_invitation(&link.ticket) {
                         self.address.set(link.relay);
                         self.desktop.set(true);
                         self.ticket.set(link.ticket);
-                        diagnostics.set(true);
+                        open_diagnostics(routes);
                         self.run();
                     }
                 }
@@ -373,32 +394,41 @@ pub fn App() -> impl IntoElement {
         cancel: stored(None),
         links: stored(false),
     };
-    let diagnostics = signal(false);
-    let chat = chat::Chat::new(model.address);
+    let routes = signal(vec![Route::Home]);
+    let chat = chat::Chat::new(model.address, routes);
     chat.start();
-    model.listen(chat, diagnostics);
+    model.listen(chat, routes);
     // The opt-in integration test launches the simulator app with a one-use invitation.
     // Never accept a relay URL or a command from the environment.
     #[cfg(all(target_os = "ios", target_env = "sim"))]
     if app_info().is_some_and(|info| info.development)
         && let Ok(ticket) = std::env::var("NSH_RELAY_TEST_INVITATION")
     {
-        diagnostics.set(true);
+        open_diagnostics(routes);
         model.desktop.set(true);
         model.ticket.set(ticket);
         model.run();
     }
-    view().flex_1().bg(PAPER).pt_safe_area().pl_safe_area().pr_safe_area().pb_keyboard()
-        .child(when(move || !diagnostics.get(), move || chat.screen(diagnostics)))
-        .child(when(move || diagnostics.get(), move || diagnostic_screen(model, diagnostics)))
+    view().flex_1().bg(PAPER).child(
+        nav_stack()
+            .flex_1()
+            .w_full()
+            .child(each(
+                move || routes.get(),
+                |route: &Route| *route,
+                move |route, _| match route.get_untracked() {
+                    Route::Home => chat.home_page(routes),
+                    Route::Conversation(_) => chat.conversation_page(),
+                    Route::Diagnostics => diagnostic_page(model, routes),
+                },
+            )),
+    )
 }
 
-fn diagnostic_screen(model: Model, diagnostics: Signal<bool>) -> impl IntoElement {
+fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPage {
     let report = model.report;
     let content = view().w_full().max_w(px(540.0)).px(px(22.0)).pt(px(14.0)).pb_safe_area_plus(px(24.0)).gap(px(16.0))
-        .child(view().gap(px(6.0))
-            .child(text("NATIVE AGENT  /  NSH").font_family("monospace").font_weight(FontWeight::SEMIBOLD).letter_spacing(px(1.3)).text_size(px(12.0)).text_color(BLUE))
-            .child(text(move || report.get().title()).test_id("result").font_weight(FontWeight::BOLD).text_color(INK).text_size(px(31.0))))
+        .child(text("NATIVE AGENT  /  NSH").font_family("monospace").font_weight(FontWeight::SEMIBOLD).letter_spacing(px(1.3)).text_size(px(12.0)).text_color(BLUE))
         .child(route(report, model.desktop))
         .child(controls(model))
         .child(view().gap(px(10.0))
@@ -416,17 +446,36 @@ fn diagnostic_screen(model: Model, diagnostics: Signal<bool>) -> impl IntoElemen
                 tr("Both test devices run here. Only random test packets go through the relay. Sockets close after the test.", "本机模拟手机和主机，仅通过中继收发随机测试包。测试结束后自动断开。")
             })
                 .text_size(px(13.0)).line_height(px(19.0)).text_color(MUTED)));
-    view()
-        .flex_1()
-        .child(button().test_id("back-to-chat").h(px(44.)).px(px(22.)).justify_center().disabled(move || model.running())
-            .on_press(move || { model.ticket.set(String::new()); model.report.set(Report::default()); diagnostics.set(false); })
-            .child(text(move || tr("‹ Connect desktop", "‹ 连接桌面")).text_color(BLUE)))
-        .child(
-            scroll()
-                .flex_1()
-                .w_full()
-                .keyboard_taps(KeyboardTaps::Handled)
-                .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-                .child(view().w_full().items_center().child(content)),
-        )
+    header_style(
+        nav_page()
+            .title(move || report.get().title())
+            .header_title(
+                text(move || report.get().title())
+                    .test_id("result")
+                    .text_size(px(17.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK),
+            )
+            .pop_on_back(move || !model.running())
+            .on_dismiss(move || {
+                model.ticket.set(String::new());
+                model.report.set(Report::default());
+                close_diagnostics(routes);
+            }),
+    )
+    .child(
+        scroll()
+            .flex_1()
+            .w_full()
+            .keyboard_taps(KeyboardTaps::Handled)
+            .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+            .child(
+                view()
+                    .w_full()
+                    .items_center()
+                    .pl_safe_area()
+                    .pr_safe_area()
+                    .child(content),
+            ),
+    )
 }

@@ -177,7 +177,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone
         .wait_for_gone("id:chat-input", Duration::from_secs(3))
         .unwrap();
-    phone.press("id:chat-back").unwrap();
+    phone.back().unwrap();
     phone.wait_for("id:chat-new").unwrap();
     phone.press("id:chat-new").unwrap();
     phone.wait_for("id:chat-input").unwrap();
@@ -197,7 +197,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
         .unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
-    phone.press("id:chat-back").unwrap();
+    phone.back().unwrap();
     phone.wait_for("id:chat-open-2").unwrap();
     phone.press("id:chat-open-2").unwrap();
     phone

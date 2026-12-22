@@ -7,7 +7,7 @@ use nsh_testing::Headless;
 
 fn screen(url: &str) -> Headless {
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
-    app.wait_for("Connect desktop").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
     app.press("id:show-diagnostics").unwrap();
     app.wait_for("Relay test").unwrap();
     app.clear("id:relay-url").unwrap();
@@ -31,7 +31,7 @@ fn diagnostics_cannot_grant_access_to_chats() {
         .unwrap();
     app.press("id:show-diagnostics").unwrap();
     app.wait_for("id:run-probe").unwrap();
-    app.press("id:back-to-chat").unwrap();
+    app.back().unwrap();
     app.wait_for("id:chat-invite").unwrap();
 }
 

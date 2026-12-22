@@ -141,6 +141,7 @@ enum Phase {
 pub(super) struct Chat {
     owner: Owner,
     address: Signal<String>,
+    routes: Signal<Vec<Route>>,
     invitation: Signal<String>,
     phase: Signal<Phase>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
@@ -178,7 +179,7 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-    pub(super) fn new(address: Signal<String>) -> Self {
+    pub(super) fn new(address: Signal<String>, routes: Signal<Vec<Route>>) -> Self {
         let saved = load_link();
         if let Some(credentials) = &saved {
             address.set(credentials.url.clone());
@@ -191,6 +192,7 @@ impl Chat {
         Self {
             owner: Owner::current(),
             address,
+            routes,
             invitation: signal(String::new()),
             phase: signal(phase),
             cancel: stored(None),
@@ -462,6 +464,7 @@ impl Chat {
         self.close_approval_notice();
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
         self.pending_open.replace(None);
+        self.set_conversation_route(None);
         self.current.set(None);
         self.sessions.set(Vec::new());
         self.messages.set(Vec::new());
@@ -746,6 +749,7 @@ impl Chat {
                 self.has_more.set(false);
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
+                self.set_conversation_route(None);
             }
             View::Conversation {
                 session,
@@ -783,6 +787,7 @@ impl Chat {
                     self.controls_open.set(false);
                     self.actions_open.set(false);
                     self.delete_armed.set(false);
+                    self.set_conversation_route(Some(session.id));
                 } else {
                     let old_first = self.messages.with_untracked(|rows| rows.first().map(message_id));
                     let new_first = messages.first().map(message_id);
@@ -829,6 +834,7 @@ impl Chat {
                     self.interaction.set(None);
                     self.draft.set(String::new());
                     self.sessions.set(Vec::new());
+                    self.set_conversation_route(None);
                     self.request(Command::List {});
                 }
             }
@@ -1014,6 +1020,21 @@ impl Chat {
         });
     }
 
+    fn set_conversation_route(self, id: Option<u64>) {
+        self.routes.update(|routes| {
+            routes.retain(|route| !matches!(route, Route::Conversation(_)));
+            if let Some(id) = id {
+                routes.push(Route::Conversation(id));
+            }
+        });
+    }
+
+    fn leave_conversation(self) {
+        self.set_conversation_route(None);
+        dismiss_keyboard();
+        self.request(Command::List {});
+    }
+
     fn decision_button(
         self,
         id: &'static str,
@@ -1135,43 +1156,116 @@ impl Chat {
         )
     }
 
-    pub(super) fn screen(self, diagnostics: Signal<bool>) -> impl IntoElement {
-        view().flex_1().w_full().items_center().child(
+    pub(super) fn home_page(self, routes: Signal<Vec<Route>>) -> NavPage {
+        let title = move || {
+            if self.phase.get() == Phase::Online {
+                tr("Sessions", "会话")
+            } else {
+                tr("Connect desktop", "连接桌面")
+            }
+        };
+        header_style(nav_page().title(title).header_back_title(title)).child(
             view()
-                .w_full()
                 .flex_1()
-                .max_w(px(620.))
-                .pb_safe_area_plus(px(10.))
-                .child(when(
-                    move || self.phase.get() != Phase::Online,
-                    move || self.pairing(diagnostics),
-                ))
-                .child(when(
-                    move || self.phase.get() == Phase::Online,
-                    move || {
-                        view()
-                            .flex_1()
-                            .w_full()
-                            .child(when(
-                                move || self.current.with(Option::is_none),
-                                move || self.index(),
-                            ))
-                            .child(when(
-                                move || self.current.with(Option::is_some),
-                                move || self.conversation(),
-                            ))
-                    },
-                )),
+                .w_full()
+                .items_center()
+                .pb_keyboard()
+                .child(
+                    view()
+                        .w_full()
+                        .flex_1()
+                        .max_w(px(620.))
+                        .pl_safe_area()
+                        .pr_safe_area()
+                        .pb_safe_area_plus(px(10.))
+                        .child(when(
+                            move || self.phase.get() != Phase::Online,
+                            move || self.pairing(routes),
+                        ))
+                        .child(when(
+                            move || self.phase.get() == Phase::Online,
+                            move || self.index(),
+                        )),
+                ),
         )
     }
 
-    fn pairing(self, diagnostics: Signal<bool>) -> impl IntoElement {
+    pub(super) fn conversation_page(self) -> NavPage {
+        let title = move || {
+            self.current
+                .get()
+                .map(|s| s.title)
+                .unwrap_or_default()
+        };
+        let status = move || {
+            self.current
+                .get()
+                .map(|s| format!("{} · {}", s.agent, status_label(s.status)))
+                .unwrap_or_default()
+        };
+        let stoppable = move || {
+            self.capabilities.with(|c| c.stop)
+                && self.current.with(|s| {
+                    s.as_ref().is_some_and(|s| {
+                        matches!(s.status, Status::Running | Status::Approval)
+                    })
+                })
+        };
+        header_style(
+            nav_page()
+                .title(title)
+                .header_title(
+                    view()
+                        .items_center()
+                        .min_w(px(0.))
+                        .gap(px(1.))
+                        .child(
+                            text(title)
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(16.))
+                                .text_color(INK),
+                        )
+                        .child(
+                            text(status)
+                                .test_id("chat-status")
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(move || {
+                                    self.current.get().map(|s| tint(s.status)).unwrap_or(MUTED)
+                                }),
+                        ),
+                )
+                .header_right(when(stoppable, move || {
+                    link("chat-stop", || tr("Stop", "停止"), move || self.stop())
+                }))
+                .on_dismiss(move || self.leave_conversation()),
+        )
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .items_center()
+                .pb_keyboard()
+                .child(
+                    view()
+                        .w_full()
+                        .flex_1()
+                        .max_w(px(620.))
+                        .pl_safe_area()
+                        .pr_safe_area()
+                        .pb_safe_area_plus(px(10.))
+                        .child(self.conversation()),
+                ),
+        )
+    }
+
+    fn pairing(self, routes: Signal<Vec<Route>>) -> impl IntoElement {
         let idle = move || self.phase.get() == Phase::Offline;
         let resuming = move || self.saved.with(|saved| saved.is_some());
         scroll().flex_1().w_full().keyboard_taps(KeyboardTaps::Handled).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-            .child(view().w_full().px(px(22.)).pt(px(28.)).gap(px(18.))
+            .child(view().w_full().px(px(22.)).pt(px(16.)).gap(px(18.))
                 .child(text("NATIVE AGENT  /  NSH").font_family("monospace").text_size(px(12.)).text_color(BLUE))
-                .child(text(move || tr("Connect desktop", "连接桌面")).text_size(px(31.)).font_weight(FontWeight::BOLD).text_color(INK))
                 .child(when(move || idle() && !resuming(), move || {
                     view().gap(px(14.))
                         .child(text(move || tr("Open a project on your computer. In Settings → Mobile test, create a session invitation, then scan its QR code with your camera (or copy the invitation).", "在电脑上打开项目，前往「设置 → 手机联测」，生成会话邀请后用相机扫描二维码（或复制邀请）。" )).text_size(px(16.)).line_height(px(24.)).text_color(MUTED))
@@ -1187,7 +1281,7 @@ impl Chat {
                                     let answer = clipboard_text();
                                     self.owner.run(|| { spawn(async move {
                                         let pasted = answer.await;
-                                        if !idle() || diagnostics.get_untracked() { return; }
+                                        if !idle() { return; }
                                         if sessions::is_session_invitation(&pasted) {
                                             self.invitation.set(pasted.trim().to_owned());
                                             self.error.set(String::new());
@@ -1204,7 +1298,7 @@ impl Chat {
                                 .on_submit(move |_: &str| self.connect()).h(px(44.)).text_color(INK).text_size(px(16.))))
                         .child(action("chat-connect", || tr("Connect", "连接"), move || self.connect()))
                         .child(self.error_view())
-                        .child(link("show-diagnostics", || tr("Test connection only", "仅测试连接"), move || { self.invitation.set(String::new()); diagnostics.set(true); }))
+                        .child(link("show-diagnostics", || tr("Test connection only", "仅测试连接"), move || { self.invitation.set(String::new()); open_diagnostics(routes); }))
                 }))
                 .child(when(move || !idle() && resuming(), move || {
                     view().gap(px(14.))
@@ -1256,6 +1350,7 @@ impl Chat {
             .w_full()
             .flex_1()
             .px(px(20.))
+            .pt(px(8.))
             .gap(px(10.))
             .child(
                 view()
@@ -1276,13 +1371,6 @@ impl Chat {
                         || tr("Disconnect", "断开连接"),
                         move || self.disconnect(),
                     )),
-            )
-            .child(
-                text(move || tr("Sessions", "会话"))
-                    .test_id("chat-sessions")
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(31.))
-                    .text_color(INK),
             )
             .child(
                 view()
@@ -1884,69 +1972,6 @@ impl Chat {
         view()
             .w_full()
             .flex_1()
-            .child(
-                view()
-                    .w_full()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .bg(PANEL)
-                    .border_b_1()
-                    .border_color(MUTED.opacity(0.14))
-                    .flex_row()
-                    .gap(px(14.))
-                    .items_center()
-                    .child(link(
-                        "chat-back",
-                        || tr("‹ Sessions", "‹ 会话"),
-                        move || {
-                            dismiss_keyboard();
-                            self.request(Command::List {});
-                        },
-                    ))
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(3.))
-                            .child(
-                                text(move || {
-                                    self.current.get().map(|s| s.title).unwrap_or_default()
-                                })
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(16.))
-                                .truncate()
-                                .text_color(INK),
-                            )
-                            .child(
-                                text(move || {
-                                    self.current
-                                        .get()
-                                        .map(|s| {
-                                            format!("{} · {}", s.agent, status_label(s.status))
-                                        })
-                                        .unwrap_or_default()
-                                })
-                                .test_id("chat-status")
-                                .text_size(px(13.))
-                                .text_color(move || {
-                                    self.current.get().map(|s| tint(s.status)).unwrap_or(MUTED)
-                                }),
-                            ),
-                    )
-                    .child(when(
-                        move || {
-                            self.capabilities.with(|c| c.stop)
-                                && self.current.with(|s| {
-                                    s.as_ref().is_some_and(|s| {
-                                        matches!(s.status, Status::Running | Status::Approval)
-                                    })
-                                })
-                        },
-                        move || {
-                            link("chat-stop", || tr("Stop", "停止"), move || self.stop())
-                        },
-                    )),
-            )
             .child(when(
                 move || {
                     self.capabilities
@@ -1959,7 +1984,7 @@ impl Chat {
                         .items_center()
                         .gap(px(16.))
                         .px(px(16.))
-                        .pt(px(6.))
+                        .pt(px(8.))
                         .child(when(
                             move || self.capabilities.with(|c| c.controls),
                             move || {

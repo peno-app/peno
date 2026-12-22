@@ -442,7 +442,10 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 The [NSH mobile MVP](../README.md#mobile-relay-test-nsh--rust) connects to one explicitly
 shared workspace using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
-Invitations are shown as QR codes encoding `nativeagent://pair?v=1&relay=…&ticket=…` links; the
+The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
+on iOS with the system header, back button and swipe back): the root page shows pairing or the
+session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
+session or resets the probe). Invitations are shown as QR codes encoding `nativeagent://pair?v=1&relay=…&ticket=…` links; the
 mobile app claims that URL scheme and listens for links at launch and while running, so scanning
 with the system camera opens the app and fills both the relay address and invitation.
 `apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
