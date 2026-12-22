@@ -2508,6 +2508,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-agent-daemon"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "native-agent-protocol",
+ "relay-probe",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "native-agent-protocol"
 version = "0.1.0"
 dependencies = [
@@ -2570,6 +2583,7 @@ version = "0.1.0"
 dependencies = [
  "env_logger",
  "log",
+ "native-agent-daemon",
  "nsh-app-native-agent-mobile",
  "nsh-base",
  "nsh-core",

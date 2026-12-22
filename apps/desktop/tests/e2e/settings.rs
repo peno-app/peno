@@ -77,6 +77,18 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     use nsh_app_native_agent_mobile::App as Phone;
     use std::time::Duration;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let daemon_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-daemon-{}-{}",
+        std::process::id(),
+        "mobile-sessions"
+    ));
+    let _ = std::fs::remove_dir_all(&daemon_dir);
+    let daemon =
+        native_agent_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
+    unsafe {
+        std::env::set_var("NSH_AGENT_DAEMON_DIR", &daemon_dir);
+        std::env::remove_var("NSH_DAEMON_BIN");
+    }
     let (mut desktop, _, _) = start_app("mobile-sessions");
     desktop.wait_for("Open Folder").unwrap();
     desktop.press("Open Folder").unwrap();
@@ -161,6 +173,11 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     desktop.press("id:share-disconnect").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
+    drop(daemon);
+    unsafe {
+        std::env::remove_var("NSH_AGENT_DAEMON_DIR");
+    }
+    let _ = std::fs::remove_dir_all(&daemon_dir);
 }
 
 #[test]

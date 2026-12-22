@@ -10,6 +10,9 @@ path = "src/main.rs"
 
 [dependencies]
 native-agent-protocol = { path = "../protocol/rust" }
+relay-probe = { path = "../apps/relay-probe" }
+base64 = "0.22"
+getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros", "time", "net", "signal"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "rt-multi-thread", "macros", "time", "net", "signal"] }

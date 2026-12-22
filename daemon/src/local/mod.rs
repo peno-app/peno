@@ -1,2 +1,322 @@
-//! Local IPC server for the desktop UI (Unix domain socket / Windows named
-//! pipe).
+//! Local IPC between the desktop UI and the background daemon.
+//!
+//! The daemon listens on a loopback TCP port; the endpoint file (mode 0600)
+//! carries the port and a per-launch bearer token. Each line is one JSON frame.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use native_agent_protocol::app::{Command as SessionCommand, View};
+use relay_probe::Failure;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoint {
+    pub port: u16,
+    pub token: String,
+    pub pid: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    Address,
+    Invitation,
+    Transport,
+    Tls,
+    Timeout,
+    RateLimited,
+    Rejected,
+    Protocol,
+    Mismatch,
+    Cancelled,
+}
+
+impl From<Failure> for FailureKind {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Address => Self::Address,
+            Failure::Invitation => Self::Invitation,
+            Failure::Transport => Self::Transport,
+            Failure::Tls => Self::Tls,
+            Failure::Timeout => Self::Timeout,
+            Failure::RateLimited => Self::RateLimited,
+            Failure::Rejected => Self::Rejected,
+            Failure::Protocol => Self::Protocol,
+            Failure::Mismatch => Self::Mismatch,
+            Failure::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+impl From<FailureKind> for Failure {
+    fn from(kind: FailureKind) -> Self {
+        match kind {
+            FailureKind::Address => Failure::Address,
+            FailureKind::Invitation => Failure::Invitation,
+            FailureKind::Transport => Failure::Transport,
+            FailureKind::Tls => Failure::Tls,
+            FailureKind::Timeout => Failure::Timeout,
+            FailureKind::RateLimited => Failure::RateLimited,
+            FailureKind::Rejected => Failure::Rejected,
+            FailureKind::Protocol => Failure::Protocol,
+            FailureKind::Mismatch => Failure::Mismatch,
+            FailureKind::Cancelled => Failure::Cancelled,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostStatus {
+    Off,
+    Connecting,
+    Invite,
+    Confirmed,
+    Online,
+    Reconnecting,
+    Failed { failure: FailureKind },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DesktopMessage {
+    Hello { token: String },
+    Attach {
+        workspace: String,
+        workspace_name: String,
+    },
+    Begin {
+        address: String,
+        workspace: String,
+        workspace_name: String,
+    },
+    Confirm,
+    Forget,
+    Reply { id: u64, view: View },
+    Snapshot { view: View },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ServerMessage {
+    Welcome {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_workspace: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_workspace_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_address: Option<String>,
+    },
+    Status { status: HostStatus },
+    Invitation { ticket: String },
+    Verify { code: String },
+    Request { id: u64, command: SessionCommand },
+}
+
+pub fn state_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("NSH_AGENT_DAEMON_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library/Application Support/native-agent-ide/daemon");
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("native-agent-ide/daemon");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+            return PathBuf::from(state).join("native-agent-ide/daemon");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(".local/state/native-agent-ide/daemon");
+        }
+    }
+    std::env::temp_dir().join("native-agent-ide-daemon")
+}
+
+pub fn endpoint_path(dir: &Path) -> PathBuf {
+    dir.join(crate::state::ENDPOINT_FILE)
+}
+
+pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
+    let text = std::fs::read_to_string(endpoint_path(dir)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn write_endpoint(dir: &Path, endpoint: &Endpoint) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_string(endpoint)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let target = endpoint_path(dir);
+    let temp = dir.join("endpoint.json.tmp");
+    std::fs::write(&temp, text)?;
+    crate::state::set_private(&temp)?;
+    std::fs::rename(&temp, &target)?;
+    Ok(())
+}
+
+pub fn random_token() -> Result<String, String> {
+    use base64::Engine;
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "cannot generate daemon token".to_owned())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub fn has_saved_link() -> bool {
+    crate::state::has_saved_link(&state_dir())
+}
+
+async fn connect_endpoint(dir: &Path) -> Option<(TcpStream, String)> {
+    let endpoint = read_endpoint(dir)?;
+    let connection = tokio::time::timeout(
+        Duration::from_millis(500),
+        TcpStream::connect(("127.0.0.1", endpoint.port)),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    Some((connection, endpoint.token))
+}
+
+pub async fn send_line<W: AsyncWriteExt + Unpin, T: Serialize>(
+    writer: &mut W,
+    message: &T,
+) -> std::io::Result<()> {
+    let mut bytes = serde_json::to_vec(message)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    bytes.push(b'\n');
+    writer.write_all(&bytes).await?;
+    writer.flush().await
+}
+
+pub async fn read_line<R: tokio::io::AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
+    reader: &mut BufReader<R>,
+) -> std::io::Result<Option<T>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line).await? == 0 {
+        return Ok(None);
+    }
+    serde_json::from_str(&line)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
+/// Connect to a running daemon, or spawn `daemond` for this state directory.
+pub async fn connect_or_spawn() -> Result<(TcpStream, String), String> {
+    let dir = state_dir();
+    if let Some(found) = connect_endpoint(&dir).await {
+        return Ok(found);
+    }
+    let binary = daemon_binary().ok_or_else(|| "daemond binary not found".to_owned())?;
+    let mut command = Command::new(&binary);
+    command.arg("--dir").arg(&dir);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", binary.display()))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(found) = connect_endpoint(&dir).await {
+            return Ok(found);
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            return Err("daemond exited during startup".to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err("daemond did not start in time".to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+}
+
+fn daemon_binary() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("NSH_DAEMON_BIN") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in ["daemond", "daemond.exe"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/daemond");
+        if dev.is_file() {
+            return Some(dev);
+        }
+    }
+    None
+}
+
+pub struct Background {
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Starts a daemon server on its own runtime thread (tests and embedded tools).
+pub fn spawn_background(dir: PathBuf) -> Result<Background, String> {
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let thread_dir = dir.clone();
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("daemon test runtime");
+        let _ = ready_tx.send(());
+        let _ = runtime.block_on(crate::server::serve_until(thread_dir, async move {
+            let _ = shutdown_rx.await;
+        }));
+    });
+    let _ = ready_rx.recv();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !endpoint_path(&dir).is_file() {
+        if Instant::now() >= deadline {
+            return Err("daemon test server did not write its endpoint".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(Background {
+        shutdown: Some(shutdown_tx),
+        thread: Some(thread),
+    })
+}

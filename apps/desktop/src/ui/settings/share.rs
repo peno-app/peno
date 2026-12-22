@@ -1,19 +1,24 @@
-//! A single user-authorized link. It belongs to the desktop window, not the Settings tab.
+//! Mobile sharing UI. The relay host and saved pairing live in `daemond`;
+//! this window connects over local IPC and bridges workspace commands.
 use super::{panel_button, settings_card};
 use crate::{
     i18n::tr,
-    state::{PersistedMobileLink, Store, WorkspaceId, mobile::SharedWorkspace},
+    state::{Store, mobile::SharedWorkspace},
     ui::sidebar::workspace_display_name,
+};
+use native_agent_daemon::local::{
+    DesktopMessage, HostStatus, ServerMessage, connect_or_spawn, has_saved_link, send_line,
 };
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use relay_probe::{
     Failure,
-    app::{Update, View},
-    sessions::{self, Credentials},
+    app::{Problem, View},
 };
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::mpsc;
 
 #[derive(Clone, PartialEq)]
 enum Phase {
@@ -29,37 +34,26 @@ enum Phase {
     Failed(Failure),
 }
 
-enum ServeEnd {
-    Stopped,
-    WorkspaceGone,
-    Failed(Failure),
+enum BridgeCommand {
+    Begin {
+        address: String,
+        workspace: String,
+        workspace_name: String,
+    },
+    Confirm,
+    Forget,
 }
 
-fn is_permanent(failure: Failure) -> bool {
-    matches!(
-        failure,
-        Failure::Address
-            | Failure::Invitation
-            | Failure::Mismatch
-            | Failure::Protocol
-            | Failure::Cancelled
-    )
+struct Attached {
+    path: String,
+    shared: SharedWorkspace,
 }
 
-fn next_retry(current: Duration) -> Duration {
-    (current * 2).min(Duration::from_secs(4))
-}
-
-fn pending_approval(store: Store, workspace: WorkspaceId) -> Option<String> {
-    let workspace = store.workspace_by_id(workspace)?;
-    workspace.sessions.with_untracked(|entries| {
-        entries.iter().find_map(|entry| {
-            entry
-                .model
-                .permission
-                .with_untracked(|pending| pending.as_ref().map(|pending| pending.request_id.clone()))
-        })
-    })
+async fn send_desktop(
+    writer: &mut OwnedWriteHalf,
+    message: DesktopMessage,
+) -> std::io::Result<()> {
+    send_line(writer, &message).await
 }
 
 #[derive(Clone, Copy)]
@@ -69,39 +63,20 @@ pub(crate) struct Share {
     workspace: Signal<String>,
     pub(super) address: Signal<String>,
     ticket: Stored<String>,
-    approval: Stored<Option<oneshot::Sender<()>>>,
-    cancel: Stored<Option<oneshot::Sender<()>>>,
-    link: Stored<Option<Credentials>>,
-    auto_started: Stored<bool>,
+    bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
+    started: Stored<bool>,
 }
 
 impl Share {
-    pub(crate) fn new(store: Store) -> Self {
-        let saved = store.saved_mobile_link();
-        let address = saved
-            .as_ref()
-            .map(|saved| saved.credentials.url.clone())
-            .unwrap_or_else(|| relay_probe::DEFAULT_URL.to_owned());
-        let workspace = saved
-            .as_ref()
-            .and_then(|saved| store.workspace_by_path(&saved.workspace))
-            .map(|workspace| workspace_display_name(&workspace).to_string())
-            .unwrap_or_default();
-        let phase = if saved.is_some() {
-            Phase::Reconnecting
-        } else {
-            Phase::Off
-        };
+    pub(crate) fn new() -> Self {
         Self {
             owner: Owner::current(),
-            phase: signal(phase),
-            workspace: signal(workspace),
-            address: signal(address),
+            phase: signal(Phase::Off),
+            workspace: signal(String::new()),
+            address: signal(relay_probe::DEFAULT_URL.to_owned()),
             ticket: stored(String::new()),
-            approval: stored(None),
-            cancel: stored(None),
-            link: stored(saved.map(|saved| saved.credentials)),
-            auto_started: stored(false),
+            bridge: stored(None),
+            started: stored(false),
         }
     }
 
@@ -109,329 +84,270 @@ impl Share {
         !matches!(self.phase.get(), Phase::Off | Phase::Failed(_))
     }
 
-    fn stop(self) {
-        if let Some(tx) = self.cancel.replace(None) {
-            let _ = tx.send(());
-        }
-    }
-
-    pub(crate) fn auto_resume(self, store: Store) {
-        if self.auto_started.replace(true) {
+    fn ensure_bridge(self, store: Store) {
+        if self.started.replace(true) {
             return;
         }
-        let Some(saved) = store.saved_mobile_link() else {
-            return;
-        };
-        let Some(workspace) = store.workspace_by_path(&saved.workspace) else {
-            store.save_mobile_link(None);
-            self.link.replace(None);
-            self.workspace.set(String::new());
-            self.phase.set(Phase::Off);
-            return;
-        };
-        self.link.replace(Some(saved.credentials.clone()));
-        self.workspace
-            .set(workspace_display_name(&workspace).to_string());
-        self.address.set(saved.credentials.url.clone());
-        self.phase.set(Phase::Reconnecting);
-        let (tx, rx) = oneshot::channel();
-        self.cancel.replace(Some(tx));
-        let workspace_id = workspace.id;
-        let credentials = saved.credentials;
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.bridge.replace(Some(sender));
         self.owner.run(|| {
             spawn(async move {
-                let mut stop = rx;
-                self.drive(store, None, credentials, workspace_id, &mut stop)
-                    .await;
+                self.run_bridge(store, receiver).await;
             });
         });
     }
 
+    pub(crate) fn auto_resume(self, store: Store) {
+        if std::env::var_os("NSH_AGENT_IDE_NO_STATE").is_some() {
+            return;
+        }
+        if has_saved_link() {
+            self.ensure_bridge(store);
+        }
+    }
+
     fn start(self, store: Store) {
-        if self.busy() || self.link.with(|link| link.is_some()) {
+        if self.busy() {
             return;
         }
         let Some(workspace) = store.active_workspace() else {
             return;
         };
-        let workspace_id = workspace.id;
         let workspace_path = workspace.path.get_untracked().to_string();
         let workspace_name = workspace_display_name(&workspace).to_string();
-        self.workspace.set(workspace_name);
-        let address = self.address.get_untracked();
-        let (tx, rx) = oneshot::channel();
-        self.cancel.replace(Some(tx));
+        self.workspace.set(workspace_name.clone());
         self.ticket.replace(String::new());
-        self.approval.replace(None);
-        self.phase.set(Phase::Connecting);
-        self.owner.run(|| {
-            spawn(async move {
-                let mut stop = rx;
-                let paired = tokio::select! {
-                    biased;
-                    _ = &mut stop => None,
-                    pair = sessions::host_pair(
-                        &address,
-                        |ticket| {
-                            self.ticket.replace(ticket);
-                            self.phase.set(Phase::Invite);
-                        },
-                        |code, tx| {
-                            self.ticket.replace(String::new());
-                            self.approval.replace(Some(tx));
-                            self.phase.set(Phase::Verify(code));
-                        },
-                    ) => Some(pair),
-                };
-                let Some(paired) = paired else {
-                    self.stop_and_clear(store, None).await;
-                    return;
-                };
-                let (link, credentials) = match paired {
-                    Ok(pair) => pair,
-                    Err(Failure::Cancelled) => {
-                        self.stop_and_clear(store, None).await;
-                        return;
-                    }
-                    Err(err) => {
-                        self.expire(store, err);
-                        return;
-                    }
-                };
-                self.link.replace(Some(credentials.clone()));
-                self.ticket.replace(String::new());
-                self.approval.replace(None);
-                store.save_mobile_link(Some(PersistedMobileLink {
-                    workspace: workspace_path.clone(),
-                    credentials: credentials.clone(),
-                }));
-                self.phase.set(Phase::Online);
-                self.drive(store, Some(link), credentials, workspace_id, &mut stop)
-                    .await;
-            });
+        self.ensure_bridge(store);
+        let address = self.address.get_untracked();
+        let sent = self.bridge.with(|sender| {
+            sender.as_ref().is_some_and(|sender| {
+                sender
+                    .send(BridgeCommand::Begin {
+                        address,
+                        workspace: workspace_path,
+                        workspace_name,
+                    })
+                    .is_ok()
+            })
+        });
+        self.phase.set(if sent {
+            Phase::Connecting
+        } else {
+            Phase::Failed(Failure::Transport)
         });
     }
 
-    async fn drive(
-        self,
-        store: Store,
-        initial: Option<sessions::Host>,
-        credentials: Credentials,
-        workspace: WorkspaceId,
-        stop: &mut oneshot::Receiver<()>,
-    ) {
-        let mut pending = initial;
-        let mut shared = SharedWorkspace::new(workspace);
-        let mut retry = Duration::from_millis(500);
-        let mut last_pushed: Option<String> = None;
-        loop {
-            let mut link = match pending.take() {
-                Some(link) => link,
-                None => {
-                    let resumed = tokio::select! {
-                        biased;
-                        _ = &mut *stop => {
-                            self.stop_and_clear(store, Some(&credentials)).await;
-                            return;
-                        }
-                        resumed = sessions::host_resume(&credentials) => resumed,
-                    };
-                    match resumed {
-                        Ok(link) => link,
-                        Err(err) if is_permanent(err) => {
-                            self.expire(store, err);
-                            return;
-                        }
-                        Err(_) => {
-                            self.phase.set(Phase::Reconnecting);
-                            if !self
-                                .wait_retry(
-                                    store,
-                                    workspace,
-                                    &credentials,
-                                    retry,
-                                    &mut last_pushed,
-                                    stop,
-                                )
-                                .await
-                            {
-                                self.stop_and_clear(store, Some(&credentials)).await;
-                                return;
-                            }
-                            retry = next_retry(retry);
-                            continue;
-                        }
-                    }
-                }
-            };
-            self.phase.set(Phase::Online);
-            retry = Duration::from_millis(500);
-            match self
-                .serve(store, &mut link, &mut shared, workspace, stop)
-                .await
-            {
-                ServeEnd::Stopped | ServeEnd::WorkspaceGone => {
-                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
-                    self.stop_and_clear(store, None).await;
-                    return;
-                }
-                ServeEnd::Failed(err) if is_permanent(err) => {
-                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
-                    self.expire(store, err);
-                    return;
-                }
-                ServeEnd::Failed(_) => {
-                    self.phase.set(Phase::Reconnecting);
-                    self.ticket.replace(String::new());
-                    self.approval.replace(None);
-                    drop(link);
-                    if !self
-                        .wait_retry(
-                            store,
-                            workspace,
-                            &credentials,
-                            retry,
-                            &mut last_pushed,
-                            stop,
-                        )
-                        .await
-                    {
-                        self.stop_and_clear(store, Some(&credentials)).await;
-                        return;
-                    }
-                    retry = next_retry(retry);
-                }
+    fn confirm(self) {
+        if !matches!(self.phase.get(), Phase::Verify(_)) {
+            return;
+        }
+        let sent = self.bridge.with(|sender| {
+            sender
+                .as_ref()
+                .is_some_and(|sender| sender.send(BridgeCommand::Confirm).is_ok())
+        });
+        if sent {
+            self.phase.set(Phase::Confirmed);
+        }
+    }
+
+    fn stop(self) {
+        let sent = self.bridge.with(|sender| {
+            sender
+                .as_ref()
+                .is_some_and(|sender| sender.send(BridgeCommand::Forget).is_ok())
+        });
+        if !sent {
+            self.ticket.replace(String::new());
+            self.workspace.set(String::new());
+            self.phase.set(Phase::Off);
+        }
+    }
+
+    fn apply_status(self, status: HostStatus) {
+        match status {
+            HostStatus::Off => {
+                self.ticket.replace(String::new());
+                self.workspace.set(String::new());
+                self.phase.set(Phase::Off);
+            }
+            HostStatus::Connecting => self.phase.set(Phase::Connecting),
+            HostStatus::Invite => self.phase.set(Phase::Invite),
+            HostStatus::Confirmed => self.phase.set(Phase::Confirmed),
+            HostStatus::Online => self.phase.set(Phase::Online),
+            HostStatus::Reconnecting => self.phase.set(Phase::Reconnecting),
+            HostStatus::Failed { failure } => {
+                self.ticket.replace(String::new());
+                self.phase.set(Phase::Failed(failure.into()));
             }
         }
     }
 
-    async fn serve(
-        self,
-        store: Store,
-        link: &mut sessions::Host,
-        shared: &mut SharedWorkspace,
-        workspace: WorkspaceId,
-        stop: &mut oneshot::Receiver<()>,
-    ) -> ServeEnd {
-        let mut last_id = 0;
-        let mut last_view: Option<View> = None;
+    async fn run_bridge(self, store: Store, mut commands: mpsc::UnboundedReceiver<BridgeCommand>) {
+        let (stream, token) = match connect_or_spawn().await {
+            Ok(found) => found,
+            Err(_) => {
+                self.bridge.replace(None);
+                self.started.replace(false);
+                self.phase.set(Phase::Failed(Failure::Transport));
+                return;
+            }
+        };
+        let (reader, mut writer) = stream.into_split();
+        let mut lines = BufReader::new(reader).lines();
+        if send_desktop(&mut writer, DesktopMessage::Hello { token })
+            .await
+            .is_err()
+        {
+            self.bridge_failed();
+            return;
+        }
+        let welcome = match tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await {
+            Ok(Ok(Some(line))) => serde_json::from_str::<ServerMessage>(&line).ok(),
+            _ => None,
+        };
+        let Some(ServerMessage::Welcome {
+            saved_workspace,
+            saved_workspace_name,
+            saved_address,
+        }) = welcome
+        else {
+            self.bridge_failed();
+            return;
+        };
+        let mut attached = None;
+        if let (Some(path), Some(name)) = (saved_workspace, saved_workspace_name)
+            && let Some(workspace) = store.workspace_by_path(&path)
+        {
+            let name = if name.is_empty() {
+                workspace_display_name(&workspace).to_string()
+            } else {
+                name
+            };
+            self.workspace.set(name.clone());
+            if let Some(address) = saved_address {
+                self.address.set(address);
+            }
+            self.phase.set(Phase::Reconnecting);
+            attached = Some(Attached {
+                path: path.clone(),
+                shared: SharedWorkspace::new(workspace.id),
+            });
+            if send_desktop(
+                &mut writer,
+                DesktopMessage::Attach {
+                    workspace: path,
+                    workspace_name: name,
+                },
+            )
+            .await
+            .is_err()
+            {
+                self.bridge_failed();
+                return;
+            }
+        }
         let mut ticker = tokio::time::interval(Duration::from_millis(160));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            let request = tokio::select! {
-                biased;
-                _ = &mut *stop => return ServeEnd::Stopped,
-                q = link.recv() => Some(q),
-                _ = ticker.tick() => None,
-            };
-            if store.workspace_by_id(workspace).is_none() {
-                return ServeEnd::WorkspaceGone;
-            }
-            let update = match request {
-                Some(Err(err)) => return ServeEnd::Failed(err),
-                Some(Ok(q)) => {
-                    // One ordered stream, no retries across links. Never execute an id twice.
-                    if q.id <= last_id {
-                        return ServeEnd::Failed(Failure::Protocol);
-                    }
-                    last_id = q.id;
-                    Update {
-                        reply: q.id,
-                        view: shared.dispatch(store, q.command),
-                    }
-                }
-                None => {
-                    let view = shared.snapshot(store);
-                    if last_view.as_ref() == Some(&view) {
-                        continue;
-                    }
-                    Update { reply: 0, view }
-                }
-            };
-            if let Err(err) = link.send(&update).await {
-                return ServeEnd::Failed(err);
-            }
-            if update.reply == 0
-                || matches!(
-                    update.view,
-                    View::Sessions { .. } | View::Conversation { .. }
-                )
-            {
-                last_view = Some(update.view);
-            }
-        }
-    }
-
-    async fn wait_retry(
-        self,
-        store: Store,
-        workspace: WorkspaceId,
-        credentials: &Credentials,
-        delay: Duration,
-        last_pushed: &mut Option<String>,
-        stop: &mut oneshot::Receiver<()>,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + delay;
-        loop {
-            if let Some(request_id) = pending_approval(store, workspace)
-                && last_pushed.as_ref() != Some(&request_id)
-            {
-                let pushed = tokio::select! {
-                    biased;
-                    _ = &mut *stop => return false,
-                    result = tokio::time::timeout(
-                        Duration::from_secs(2),
-                        sessions::host_push(credentials),
-                    ) => result,
-                };
-                let _ = pushed;
-                *last_pushed = Some(request_id);
-            }
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
-                return true;
-            }
-            let step = (deadline - now).min(Duration::from_millis(250));
             tokio::select! {
                 biased;
-                _ = &mut *stop => return false,
-                _ = tokio::time::sleep(step) => {}
+                command = commands.recv() => match command {
+                    Some(BridgeCommand::Begin { address, workspace, workspace_name }) => {
+                        if let Some(found) = store.workspace_by_path(&workspace) {
+                            attached = Some(Attached {
+                                path: workspace.clone(),
+                                shared: SharedWorkspace::new(found.id),
+                            });
+                        }
+                        self.ticket.replace(String::new());
+                        self.phase.set(Phase::Connecting);
+                        if send_desktop(
+                            &mut writer,
+                            DesktopMessage::Begin { address, workspace, workspace_name },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Some(BridgeCommand::Confirm) => {
+                        if send_desktop(&mut writer, DesktopMessage::Confirm).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(BridgeCommand::Forget) => {
+                        if send_desktop(&mut writer, DesktopMessage::Forget).await.is_err() {
+                            break;
+                        }
+                        attached = None;
+                    }
+                    None => break,
+                },
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => match serde_json::from_str::<ServerMessage>(&line) {
+                        Ok(ServerMessage::Welcome { .. }) => {}
+                        Ok(ServerMessage::Status { status }) => {
+                            if matches!(status, HostStatus::Off | HostStatus::Failed { .. }) {
+                                attached = None;
+                            }
+                            self.apply_status(status);
+                        }
+                        Ok(ServerMessage::Invitation { ticket }) => {
+                            self.ticket.replace(ticket);
+                            self.phase.set(Phase::Invite);
+                        }
+                        Ok(ServerMessage::Verify { code }) => {
+                            self.ticket.replace(String::new());
+                            self.phase.set(Phase::Verify(code));
+                        }
+                        Ok(ServerMessage::Request { id, command }) => {
+                            let view = match &mut attached {
+                                Some(attached) => attached.shared.dispatch(store, command),
+                                None => View::Error { reason: Problem::Missing },
+                            };
+                            if send_desktop(&mut writer, DesktopMessage::Reply { id, view })
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    },
+                    _ => break,
+                },
+                _ = ticker.tick(), if attached.is_some() => {
+                    if let Some(attached) = &attached
+                        && store.workspace_by_path(&attached.path).is_some()
+                    {
+                        let view = attached.shared.snapshot(store);
+                        if send_desktop(&mut writer, DesktopMessage::Snapshot { view })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
             }
         }
+        self.bridge_failed();
     }
 
-    async fn stop_and_clear(self, store: Store, credentials: Option<&Credentials>) {
+    fn bridge_failed(self) {
+        self.bridge.replace(None);
+        self.started.replace(false);
         self.ticket.replace(String::new());
-        self.approval.replace(None);
-        self.cancel.replace(None);
-        self.link.replace(None);
-        self.workspace.set(String::new());
-        self.phase.set(Phase::Off);
-        store.save_mobile_link(None);
-        if let Some(credentials) = credentials {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                sessions::revoke_host_credentials(credentials),
-            )
-            .await;
-        }
-    }
-
-    fn expire(self, store: Store, err: Failure) {
-        self.ticket.replace(String::new());
-        self.approval.replace(None);
-        self.cancel.replace(None);
-        self.link.replace(None);
-        self.workspace.set(String::new());
-        self.phase.set(Phase::Failed(err));
-        store.save_mobile_link(None);
+        self.phase.set(Phase::Failed(Failure::Transport));
     }
 
     fn status(self) -> String {
         match self.phase.get() {
             Phase::Off => tr(
                 "Pair once with a private invitation. The phone reconnects automatically afterwards.",
-                "使用私密邀请配对一次，之后手机会自动重连。工具请求可在手机或桌面审批。",
+                "使用私密邀请配对一次，之后手机会自动重连。",
             ),
             Phase::Connecting => tr("Connecting to relay…", "正在连接中继…"),
             Phase::Invite => tr(
@@ -476,8 +392,8 @@ impl Share {
                 "中继已限流，请稍后重试。",
             ),
             Phase::Failed(_) => tr(
-                "Connection failed. Check the relay and create a new invitation.",
-                "连接失败，请检查中继后重新生成邀请。",
+                "Connection failed. Check the relay and local daemon, then retry.",
+                "连接失败，请检查中继和本地 daemon 后重试。",
             ),
         }
     }
@@ -566,7 +482,7 @@ impl Share {
                         .flex_row()
                         .gap(px(10.))
                         .child(when(
-                            move || !self.busy() && available() && self.link.with(|link| link.is_none()),
+                            move || !self.busy() && available(),
                             move || {
                                 panel_button(
                                     "Create invitation",
@@ -607,7 +523,7 @@ impl Share {
                                                         Phase::Copied
                                                     },
                                                 );
-                                            })
+                                            });
                                         });
                                     },
                                 )
@@ -621,12 +537,7 @@ impl Share {
                                     "验证码一致，允许访问",
                                     "share-allow",
                                     true,
-                                    move || {
-                                        if let Some(tx) = self.approval.replace(None) {
-                                            self.phase.set(Phase::Confirmed);
-                                            let _ = tx.send(());
-                                        }
-                                    },
+                                    move || self.confirm(),
                                 )
                             },
                         ))

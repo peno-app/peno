@@ -1,10 +1,12 @@
 # native-agent-ide Architecture
 
 > Status: target architecture, 2026-12-21 (revised after a review against the current repository).
-> The desktop still runs as a single NSH Rust app. The standalone [Go relay](../relay/README.md)
-> and [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
-> A foreground, one-workspace session link runs in the desktop process with a one-use Noise
-> pairing. The independent daemon, persistent pairing and background reconnect remain planned.
+> The desktop UI still runs as an NSH Rust app and owns workspace/agent state. A background
+> `daemond` process now owns the relay session host, saved pairing credentials, reconnect loop
+> and push wake requests; the desktop connects to it over loopback IPC and bridges session
+> commands/snapshots. The standalone [Go relay](../relay/README.md) and
+> [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
+> Full agent/session extraction into the daemon remains planned (Phase 1).
 
 ## Goals
 
@@ -442,10 +444,12 @@ shared workspace using [foreground sessions v1](../protocol/frames.md#foreground
 invitation pairing, both sides save their device credentials, pinned peer key and PSK in
 app-private storage and reconnect automatically with backoff when the link drops; the desktop
 also resumes a saved pairing when its app restarts and the workspace is still open. Explicit
-disconnect removes the pairing on both sides. The desktop window owns the opt-in link even
-when Settings closes; the UI engine task checks membership and Ask policy against `Store`,
-uses the existing provider-neutral history and send paths and sends only changed, bounded text
-snapshots (sampled every 160 ms). Selection and drafts are independent on the phone. The host
+disconnect removes the pairing on both sides. The background `daemond` process owns the relay
+host link, saved pairing credentials, reconnect loop and push wake requests; the desktop UI
+connects to it over local loopback IPC and acts as the workspace bridge for session commands
+and snapshots in this stage (agent processes and session state still live in the desktop
+process). The desktop bridge checks membership and Ask policy against `Store`, uses the existing
+provider-neutral history and send paths and sends bounded snapshots (sampled every 160 ms). Selection and drafts are independent on the phone. The host
 advertises stop, approval and allow-always capabilities; the phone can stop the active turn and
 answer the single pending approval request (allowing once or for the session, or denying).
 Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)

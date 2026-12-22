@@ -39,7 +39,9 @@ that is the default in both apps.
    click **Create invitation**, then **Copy session invitation**. Keep the invitation private.
 2. In **Connect desktop** on the phone, paste the invitation and tap **Connect** within five minutes.
    Check that the codes on both screens match before confirming on both devices. The pairing is
-   saved on both sides; network drops reconnect automatically without a new invitation.
+   saved on both sides (the desktop pairing lives in `daemond`); network drops reconnect
+   automatically without a new invitation, and reopening the desktop app resumes a saved
+   pairing when its workspace is still open.
 3. Open a session, or tap **New session** and send a prompt. The phone shows recent text and
    live replies. Only available Ask-enabled agents can receive prompts; approvals can be
    resolved on the phone or the Mac. Full access and agents without an approval gate are
@@ -56,9 +58,13 @@ processes started by the script. An already healthy relay on port 8080 is reused
 
 When more than one iPhone simulator is booted, choose one explicitly with
 `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test` (a simulator UDID also works).
-For manual startup, run `go run ./cmd/relayd` from `relay/`, then run `nsh run --target macos`
-from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The mobile app's local
-default is `127.0.0.1:8080` on iOS simulator and `10.0.2.2:8080` on Android emulator.
+For manual startup, run `go run ./cmd/relayd` from `relay/`, build the background daemon with
+`cargo build --manifest-path daemon/Cargo.toml --bin daemond`, then run `nsh run --target macos`
+from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The desktop spawns
+`daemon/target/debug/daemond` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
+the relay host, saved pairing and reconnect loop, while the desktop window connects to it over
+local loopback IPC. The mobile app's local default is `127.0.0.1:8080` on iOS simulator and
+`10.0.2.2:8080` on Android emulator.
 A physical phone needs a reachable `wss://host/v1/ws` address with a valid certificate; the
 loopback address is only for simulators on this Mac.
 

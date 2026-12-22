@@ -150,6 +150,13 @@ else
     done
 fi
 
+rm -rf "$STATE_DIR/daemon"
+mkdir -p "$STATE_DIR/daemon"
+printf 'Building the local daemon...\n'
+cargo build --manifest-path "$ROOT/daemon/Cargo.toml" --bin daemond
+export NSH_DAEMON_BIN="$ROOT/daemon/target/debug/daemond"
+export NSH_AGENT_DAEMON_DIR="$STATE_DIR/daemon"
+
 (
     cd "$ROOT/apps/desktop"
     exec nsh run --target macos

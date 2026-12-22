@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use relay_probe::sessions::Credentials;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::events::ModelInfo;
@@ -41,16 +40,6 @@ pub struct PersistedState {
     /// Sidebar width in points; absent uses the default width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
-    /// Persistent phone pairing hosted by this desktop, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mobile_link: Option<PersistedMobileLink>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PersistedMobileLink {
-    /// Canonical workspace path whose sessions are shared with the phone.
-    pub workspace: String,
-    pub credentials: Credentials,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -393,7 +382,6 @@ impl Store {
             );
             let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
             let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
-            let mobile_link = i.mobile_link.get_untracked();
             PersistedState {
                 workspaces,
                 active_workspace,
@@ -404,7 +392,6 @@ impl Store {
                 language,
                 auto_title_summary,
                 sidebar_width,
-                mobile_link,
             }
         });
         if let Err(error) = save_to(&dir, &state) {
@@ -468,7 +455,6 @@ mod tests {
             language: Some("zh".into()),
             auto_title_summary: Some(true),
             sidebar_width: Some(360.0),
-            mobile_link: None,
         };
         save_to(&dir, &state).unwrap();
         assert_eq!(load_from(&dir), state);
@@ -492,38 +478,6 @@ mod tests {
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
         assert_eq!(legacy.sidebar_width, None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn mobile_link_persists_and_legacy_files_default_to_none() {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-link-state-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let link = PersistedMobileLink {
-            workspace: "/example/project".into(),
-            credentials: Credentials {
-                url: "ws://127.0.0.1:8080/v1/ws".into(),
-                device_id: "host_01".into(),
-                token: "token".into(),
-                private_key: "private".into(),
-                public_key: "public".into(),
-                pairing_id: "pair_01".into(),
-                peer_id: "mobile_01".into(),
-                peer_key: "peer".into(),
-                secret: "secret".into(),
-            },
-        };
-        let state = PersistedState {
-            mobile_link: Some(link.clone()),
-            ..Default::default()
-        };
-        save_to(&dir, &state).unwrap();
-        assert_eq!(load_from(&dir).mobile_link, Some(link));
-        std::fs::write(state_file(&dir), r#"{"workspaces":[]}"#).unwrap();
-        assert_eq!(load_from(&dir).mobile_link, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
