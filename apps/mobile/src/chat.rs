@@ -5,12 +5,12 @@ use crate::i18n::{
     tool_status_label,
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
-use nsh_base::{AlertDialogInput, alert_dialog};
+use nsh_base::{AlertDialogInput, SelectEntry, SelectItem, alert_dialog, select};
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
     app::{
-        AgentOption, Capabilities, Command, Decision, EffortOption, Interaction, MAX_PROMPT_BYTES,
+        AgentOption, Capabilities, Command, Decision, Interaction, MAX_PROMPT_BYTES,
         Message, ModelOption, NoticeTone, Problem, Query, Session, SessionControls, Status,
         ToolStatus, Update, View,
     },
@@ -1517,49 +1517,54 @@ impl Chat {
                             view().gap(px(4.))
                                 .child(label(|| tr("New session agent", "新建会话智能体")))
                                 .child(
-                                    view().flex_row().flex_wrap().gap(px(6.)).child(each(
-                                        self.agents,
-                                        |agent: &AgentOption| agent.id.clone(),
-                                        move |row, _| {
-                                            let id = row.get_untracked().id;
-                                            let selected_id = id.clone();
-                                            let color_id = id.clone();
-                                            let press_id = id.clone();
-                                            button()
-                                                .test_id(&format!("chat-agent-{id}"))
-                                                .h(px(36.))
-                                                .px(px(12.))
-                                                .rounded(px(10.))
-                                                .items_center()
-                                                .justify_center()
-                                                .bg(move || {
-                                                    if self.new_agent.with(|selected| {
-                                                        selected.as_deref() == Some(selected_id.as_str())
-                                                    }) {
-                                                        BLUE.opacity(0.14)
-                                                    } else {
-                                                        MUTED.opacity(0.10)
-                                                    }
-                                                })
-                                                .active(|s| s.opacity(0.75))
-                                                .on_press(move || self.new_agent.set(Some(press_id.clone())))
-                                                .child(
-                                                    text(move || row.get().name)
-                                                        .text_size(px(13.))
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || {
-                                                            if self.new_agent.with(|selected| {
-                                                                selected.as_deref()
-                                                                    == Some(color_id.as_str())
-                                                            }) {
-                                                                BLUE
-                                                            } else {
-                                                                INK
-                                                            }
-                                                        }),
-                                                )
-                                        },
-                                    )),
+                                    select()
+                                        .items(move || {
+                                            self.agents.with(|agents| {
+                                                agents
+                                                    .iter()
+                                                    .map(|agent| {
+                                                        SelectItem::new(
+                                                            agent.id.clone(),
+                                                            agent.name.clone(),
+                                                        )
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                            })
+                                        })
+                                        .value(move || {
+                                            self.new_agent
+                                                .get()
+                                                .or_else(|| self.agent.get())
+                                                .map(SharedString::from)
+                                        })
+                                        .on_change(move |value: &Option<SharedString>| {
+                                            if let Some(id) = value {
+                                                self.new_agent.set(Some(id.to_string()));
+                                            }
+                                        })
+                                        .disabled(move || self.pending.get())
+                                        .accessibility_label(tr(
+                                            "New session agent",
+                                            "新建会话智能体",
+                                        ))
+                                        .item_class("rounded-[10px] focus:bg-accent")
+                                        .popup_style(|s| {
+                                            s.p(px(4.))
+                                                .rounded(px(14.))
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.18))
+                                                .bg(PANEL)
+                                        })
+                                        .render_item(|entry: &SelectEntry| {
+                                            picker_item(
+                                                format!("chat-agent-{}", entry.value),
+                                                entry.title.to_string(),
+                                            )
+                                        })
+                                        .trigger(picker_trigger(
+                                            "chat-agent-trigger",
+                                            move || selected_name(),
+                                        )),
                                 ),
                         )
                         .child(action(
@@ -1602,54 +1607,73 @@ impl Chat {
                                 .gap(px(6.))
                                 .child(label(|| tr("Model", "模型")))
                                 .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.))
-                                        .child(each(
-                                            move || self.controls.with(|c| c.models.clone()),
-                                            |model: &ModelOption| {
-                                                format!(
-                                                    "{}:{}",
-                                                    model.id,
-                                                    model.provider.clone().unwrap_or_default()
-                                                )
-                                            },
-                                            move |row, _| {
-                                                let current = move || {
-                                                    self.controls.with(|c| {
-                                                        c.model.as_ref().is_some_and(|model| {
-                                                            model.id == row.get().id
-                                                                && model.provider == row.get().provider
-                                                        })
+                                    select()
+                                        .items(move || {
+                                            self.controls.with(|c| {
+                                                c.models
+                                                    .iter()
+                                                    .map(|model| {
+                                                        SelectItem::new(
+                                                            model_value(model),
+                                                            model.name.clone(),
+                                                        )
                                                     })
-                                                };
-                                                let model_id = row.get_untracked().id;
-                                                button()
-                                                    .test_id(&format!("chat-model-{model_id}"))
-                                                    .h(px(36.))
-                                                    .px(px(10.))
-                                                    .rounded(px(10.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .disabled(move || self.pending.get())
-                                                    .bg(move || {
-                                                        if current() {
-                                                            BLUE.opacity(0.14)
-                                                        } else {
-                                                            MUTED.opacity(0.10)
-                                                        }
+                                                    .collect::<Vec<_>>()
+                                            })
+                                        })
+                                        .value(move || {
+                                            self.controls.with(|c| {
+                                                c.model.as_ref().map(|model| {
+                                                    SharedString::from(model_value(model))
+                                                })
+                                            })
+                                        })
+                                        .on_change(move |value: &Option<SharedString>| {
+                                            let Some(value) = value else {
+                                                return;
+                                            };
+                                            if let Some(model) = self.controls.with(|c| {
+                                                c.models
+                                                    .iter()
+                                                    .find(|model| {
+                                                        model_value(model) == value.as_str()
                                                     })
-                                                    .active(|s| s.opacity(0.75))
-                                                    .on_press(move || self.set_model(row.get_untracked()))
-                                                    .child(
-                                                        text(move || row.get().name)
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(move || {
-                                                                if current() { BLUE } else { INK }
-                                                            }),
-                                                    )
+                                                    .cloned()
+                                            }) {
+                                                self.set_model(model);
+                                            }
+                                        })
+                                        .disabled(move || self.pending.get())
+                                        .accessibility_label(tr("Model", "模型"))
+                                        .item_class("rounded-[10px] focus:bg-accent")
+                                        .popup_style(|s| {
+                                            s.p(px(4.))
+                                                .rounded(px(14.))
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.18))
+                                                .bg(PANEL)
+                                        })
+                                        .render_item(|entry: &SelectEntry| {
+                                            let id = entry
+                                                .value
+                                                .split(':')
+                                                .next()
+                                                .unwrap_or_default()
+                                                .to_owned();
+                                            picker_item(
+                                                format!("chat-model-{id}"),
+                                                entry.title.to_string(),
+                                            )
+                                        })
+                                        .trigger(picker_trigger(
+                                            "chat-model-trigger",
+                                            move || {
+                                                self.controls.with(|c| {
+                                                    c.model
+                                                        .as_ref()
+                                                        .map(|model| model.name.clone())
+                                                        .unwrap_or_default()
+                                                })
                                             },
                                         )),
                                 )
@@ -1666,81 +1690,74 @@ impl Chat {
                                 .gap(px(6.))
                                 .child(label(|| tr("Reasoning effort", "思考强度")))
                                 .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.))
-                                        .child(when(
-                                            move || self.controls.with(|c| c.allow_default_effort),
+                                    select()
+                                        .items(move || {
+                                            self.controls.with(|c| {
+                                                let mut items = Vec::new();
+                                                if c.allow_default_effort {
+                                                    items.push(SelectItem::new(
+                                                        DEFAULT_EFFORT,
+                                                        tr("Default", "默认"),
+                                                    ));
+                                                }
+                                                items.extend(c.effort_options.iter().map(
+                                                    |option| {
+                                                        SelectItem::new(
+                                                            option.id.clone(),
+                                                            option.name.clone(),
+                                                        )
+                                                    },
+                                                ));
+                                                items
+                                            })
+                                        })
+                                        .value(move || {
+                                            self.controls.with(|c| match &c.effort {
+                                                Some(id) => Some(SharedString::from(id.clone())),
+                                                None if c.allow_default_effort => {
+                                                    Some(SharedString::from(DEFAULT_EFFORT))
+                                                }
+                                                None => None,
+                                            })
+                                        })
+                                        .on_change(move |value: &Option<SharedString>| {
+                                            let next = match value.as_deref() {
+                                                Some(DEFAULT_EFFORT) | None => None,
+                                                Some(id) => Some(id.to_owned()),
+                                            };
+                                            self.set_effort(next);
+                                        })
+                                        .disabled(move || self.pending.get())
+                                        .accessibility_label(tr("Reasoning effort", "思考强度"))
+                                        .item_class("rounded-[10px] focus:bg-accent")
+                                        .popup_style(|s| {
+                                            s.p(px(4.))
+                                                .rounded(px(14.))
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.18))
+                                                .bg(PANEL)
+                                        })
+                                        .render_item(|entry: &SelectEntry| {
+                                            let test_id =
+                                                if entry.value.as_ref() == DEFAULT_EFFORT {
+                                                    "chat-effort-default".to_owned()
+                                                } else {
+                                                    format!("chat-effort-{}", entry.value)
+                                                };
+                                            picker_item(test_id, entry.title.to_string())
+                                        })
+                                        .trigger(picker_trigger(
+                                            "chat-effort-trigger",
                                             move || {
-                                                let current = move || {
-                                                    self.controls.with(|c| c.effort.is_none())
-                                                };
-                                                button()
-                                                    .test_id("chat-effort-default")
-                                                    .h(px(36.))
-                                                    .px(px(10.))
-                                                    .rounded(px(10.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .disabled(move || self.pending.get())
-                                                    .bg(move || {
-                                                        if current() {
-                                                            BLUE.opacity(0.14)
-                                                        } else {
-                                                            MUTED.opacity(0.10)
-                                                        }
-                                                    })
-                                                    .active(|s| s.opacity(0.75))
-                                                    .on_press(move || self.set_effort(None))
-                                                    .child(
-                                                        text(|| tr("Default", "默认"))
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(move || {
-                                                                if current() { BLUE } else { INK }
-                                                            }),
-                                                    )
-                                            },
-                                        ))
-                                        .child(each(
-                                            move || self.controls.with(|c| c.effort_options.clone()),
-                                            |effort: &EffortOption| effort.id.clone(),
-                                            move |row, _| {
-                                                let current = move || {
-                                                    self.controls.with(|c| {
-                                                        c.effort.as_deref()
-                                                            == Some(row.get().id.as_str())
-                                                    })
-                                                };
-                                                let effort_id = row.get_untracked().id;
-                                                button()
-                                                    .test_id(&format!("chat-effort-{effort_id}"))
-                                                    .h(px(36.))
-                                                    .px(px(10.))
-                                                    .rounded(px(10.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .disabled(move || self.pending.get())
-                                                    .bg(move || {
-                                                        if current() {
-                                                            BLUE.opacity(0.14)
-                                                        } else {
-                                                            MUTED.opacity(0.10)
-                                                        }
-                                                    })
-                                                    .active(|s| s.opacity(0.75))
-                                                    .on_press(move || {
-                                                        self.set_effort(Some(row.get_untracked().id))
-                                                    })
-                                                    .child(
-                                                        text(move || row.get().name)
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(move || {
-                                                                if current() { BLUE } else { INK }
-                                                            }),
-                                                    )
+                                                self.controls.with(|c| match &c.effort {
+                                                    Some(id) => c
+                                                        .effort_options
+                                                        .iter()
+                                                        .find(|option| option.id == *id)
+                                                        .map(|option| option.name.clone())
+                                                        .unwrap_or_else(|| id.clone()),
+                                                    None => tr("Default", "默认").to_owned(),
+                                                })
                                             },
                                         )),
                                 )
@@ -1753,47 +1770,56 @@ impl Chat {
                                 .gap(px(6.))
                                 .child(label(|| tr("Permissions", "权限模式")))
                                 .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.))
-                                        .child(each(
-                                            move || self.controls.with(|c| c.permission_modes.clone()),
-                                            |mode: &String| mode.clone(),
-                                            move |row, _| {
-                                                let current = move || {
-                                                    self.controls.with(|c| {
-                                                        c.permission_mode == row.get()
+                                    select()
+                                        .items(move || {
+                                            self.controls.with(|c| {
+                                                c.permission_modes
+                                                    .iter()
+                                                    .map(|mode| {
+                                                        SelectItem::new(
+                                                            mode.clone(),
+                                                            permission_label(mode),
+                                                        )
                                                     })
-                                                };
-                                                let mode = row.get_untracked();
-                                                button()
-                                                    .test_id(&format!("chat-permission-{mode}"))
-                                                    .h(px(36.))
-                                                    .px(px(10.))
-                                                    .rounded(px(10.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .disabled(move || self.pending.get())
-                                                    .bg(move || {
-                                                        if current() {
-                                                            BLUE.opacity(0.14)
-                                                        } else {
-                                                            MUTED.opacity(0.10)
-                                                        }
-                                                    })
-                                                    .active(|s| s.opacity(0.75))
-                                                    .on_press(move || {
-                                                        self.set_permission_mode(row.get_untracked())
-                                                    })
-                                                    .child(
-                                                        text(move || permission_label(&row.get()))
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(move || {
-                                                                if current() { BLUE } else { INK }
-                                                            }),
-                                                    )
+                                                    .collect::<Vec<_>>()
+                                            })
+                                        })
+                                        .value(move || {
+                                            self.controls.with(|c| {
+                                                (!c.permission_mode.is_empty()).then(|| {
+                                                    SharedString::from(c.permission_mode.clone())
+                                                })
+                                            })
+                                        })
+                                        .on_change(move |value: &Option<SharedString>| {
+                                            if let Some(mode) = value {
+                                                self.set_permission_mode(mode.to_string());
+                                            }
+                                        })
+                                        .disabled(move || self.pending.get())
+                                        .accessibility_label(tr("Permissions", "权限模式"))
+                                        .item_class("rounded-[10px] focus:bg-accent")
+                                        .popup_style(|s| {
+                                            s.p(px(4.))
+                                                .rounded(px(14.))
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.18))
+                                                .bg(PANEL)
+                                        })
+                                        .render_item(|entry: &SelectEntry| {
+                                            picker_item(
+                                                format!("chat-permission-{}", entry.value),
+                                                entry.title.to_string(),
+                                            )
+                                        })
+                                        .trigger(picker_trigger(
+                                            "chat-permission-trigger",
+                                            move || {
+                                                permission_label(
+                                                    &self.controls.with(|c| {
+                                                        c.permission_mode.clone()
+                                                    }),
+                                                )
                                             },
                                         )),
                                 )
@@ -2132,6 +2158,38 @@ impl Chat {
 
 const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
+const DEFAULT_EFFORT: &str = "__default__";
+
+fn model_value(model: &ModelOption) -> String {
+    format!("{}:{}", model.id, model.provider.clone().unwrap_or_default())
+}
+
+fn picker_trigger(id: &'static str, value: impl Fn() -> String + 'static) -> impl IntoElement {
+    view()
+        .test_id(id)
+        .h(px(44.))
+        .px(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(MUTED.opacity(0.20))
+        .bg(PANEL)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(text(value).truncate().text_size(px(14.)).text_color(INK))
+        .child(text("▾").text_size(px(13.)).text_color(MUTED))
+}
+
+fn picker_item(test_id: String, label: String) -> AnyElement {
+    view()
+        .test_id(&test_id)
+        .w_full()
+        .px(px(10.))
+        .py(px(9.))
+        .child(text(label).text_size(px(14.)).text_color(INK))
+        .into_element()
+}
 
 fn permission_label(mode: &str) -> String {
     match mode {
