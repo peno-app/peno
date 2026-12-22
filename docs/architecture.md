@@ -1,6 +1,6 @@
 # native-agent-ide Architecture
 
-> Status: target architecture, 2026-12-21 (revised after a review against the current repository).
+> Status: current implementation and target architecture, 2026-12-22.
 > The desktop UI still runs as an NSH Rust app and owns workspace/agent state. A background
 > `daemond` process now owns the relay session host, saved pairing credentials, reconnect loop
 > and push wake requests; the desktop connects to it over loopback IPC and bridges session
@@ -21,12 +21,13 @@
 
 ## System overview
 
-Three layers, three processes:
+The table describes the target split. For the current division of responsibilities, see
+[Mobile app](#mobile-app).
 
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
 | Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
-| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android MVP) | Foreground workspace sessions and relay diagnostics today; a daemon client later. |
+| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, outbound relay links, E2EE, pairing. |
 | Relay | `relay` | Go static binary + SQLite | Pairing, connection splicing, control plane, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
@@ -149,6 +150,10 @@ Rationale:
 
 ### Phase 1 — Rust daemon extraction and desktop cut-over (local only)
 
+**Status:** The daemon binary, authenticated loopback IPC, relay host and desktop bridge are
+implemented. Agent subprocesses and authoritative session state still belong to the desktop; the
+full extraction and desktop cut-over below remain planned.
+
 1. Create the daemon crate; move `src/agent/` in as the harness layer; extract session,
    approval, persistence and process supervision from `src/state/`.
 2. Add `api/` and `local/` (UDS on macOS/Linux with 0600 permissions and peer-uid checks; named
@@ -163,6 +168,11 @@ Rationale:
 
 ### Phase 2 — Relay, pairing and remote control
 
+**Status:** The Go relay, one-time mutually confirmed foreground pairing, reconnect, session
+commands, timeline snapshots, approval handling, foreground push registration and bounded
+attachment upload are implemented. Durable daemon-owned agent sessions, delivery while the
+desktop app is closed, and broader production operations remain planned.
+
 1. Build the Go relay: control envelope, pairing, splice/backpressure, store, push capability,
    config, deployment docs and self-host kit.
 2. Build daemon `link/`: device keys, E2EE, pairing QR + SAS, multiple relay connections,
@@ -170,17 +180,21 @@ Rationale:
 3. Add desktop pairing UI: show QR, show/confirm SAS, list paired phones, revoke.
 4. Tests: pairing expiry/rate limits, splice, backpressure/coalescing, reconnect/resync, E2EE
    fixtures, revocation, self-host smoke via Docker Compose.
-5. Exit criteria: a scripted or mobile client pairs through an official or self-hosted relay,
-   watches a session stream, sends a prompt and answers an approval while the desktop window is
-   closed.
+5. Current exit criterion met: the mobile client pairs through an official or self-hosted relay,
+   watches a session stream, sends text and attachments, and answers approvals while the desktop
+   app remains running. Still pending: daemon-owned agent sessions, delivery while the desktop
+   app is closed, and production operations.
 
 ### Phase 3 — Mobile app
 
-1. Validate mobile runtime capabilities first (QR scanning, APNs push, background reconnect,
-   attachments); if NSH mobile cannot cover them, use a native client — the protocol is unaffected.
-2. Implement pairing by QR, session list, streaming timeline, approvals, prompt entry,
-   attachments and push handling using `protocol/rust` in the NSH client.
-3. Exit criteria: daily-use remote control, including background push and reconnect/resync.
+- **Implemented:** system-camera pairing links, saved desktop switching, session management,
+  live conversations, approvals, queued text, photo and document uploads, foreground resync,
+  local notifications, iOS Keychain storage and APNs wake handling.
+- **Remaining:** Android Keystore and FCM integration, physical-device verification of
+  permissions, background delivery and native interactions, and the Phase 1 work needed
+  to run agents independently of the desktop app.
+- **Exit criteria:** daily-use remote control with reliable reconnect and resync, including
+  background notifications on supported builds. See [Mobile app](#mobile-app).
 
 ## Local daemon design
 
@@ -290,6 +304,9 @@ self-hosted relays may lag. Minimum-version mismatches produce an explicit error
 
 ### Two layers
 
+The current application contract also includes `attachment_start`, `attachment_chunk` and
+`send_attachments`; their size, order, integrity and temporary-storage rules are specified in
+[foreground sessions v1](../protocol/frames.md#attachment-uploads).
 1. **Envelope and control frames** — visible to the relay. Pairing code register/claim, splice
    binding, hello/version, heartbeat, push token registration, push request, unpair/revoke,
    capacity/quota errors and close codes. The outer envelope exposes only what the relay needs
@@ -440,7 +457,7 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 ## Mobile app
 
-The [NSH mobile client](../README.md#mobile-relay-test-nsh--rust) saves multiple desktops and connects to one explicitly
+The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
 shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
@@ -449,10 +466,27 @@ session or resets the probe). Invitations are shown as QR codes encoding `native
 mobile app claims that URL scheme and listens for links at launch and while running, so scanning
 with the system camera opens the app and fills both the relay address and invitation.
 `apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
-invitation pairing, both sides save their device credentials, pinned peer key and PSK in
-app-private storage and reconnect automatically with backoff when the link drops; the desktop
+invitation pairing, both sides save their device credentials, pinned peer key and PSK. The iOS
+client uses the device-only Keychain; the desktop daemon uses its private state directory. They
+reconnect automatically with backoff when the link drops; the desktop
 also resumes a saved pairing when its app restarts and the workspace is still open. Explicit
-unpairing removes the selected pairing locally and attempts remote revocation. Switching desktops drops the active transport without revoking the pairing. The phone migrates its original pairing and scopes drafts and notification IDs by desktop. iOS keeps the pairing registry in the device-only Keychain after first unlock; Android currently uses app-private storage. Returning from background requests the current conversation or list again, without replaying mutations. The desktop selector shows the relay identity, negotiated push capability, registration and OS notification permission. The background `daemond` process owns the relay
+unpairing removes the selected pairing locally and attempts remote revocation. Switching
+computers closes the active connection without revoking the pairing.
+
+### Device storage and recovery
+
+The phone migrates the original single pairing and scopes drafts and notification IDs by
+computer. On iOS the pairing registry lives in the device-only Keychain, accessible after
+first unlock. Android currently uses app-private storage. **My desktops** shows the relay
+identity, advertised push capability, registration and OS notification permission.
+
+On reconnect or return from the background, the phone requests `open` for the visible
+conversation or `list` for the workspace. If another request is pending, it defers the
+refresh or notification navigation until the reply arrives. It does not replay mutations.
+
+### Session ownership and synchronization
+
+The background `daemond` process owns the relay
 host link, saved pairing credentials, reconnect loop and push wake requests; the desktop UI
 connects to it over local loopback IPC and acts as the workspace bridge for session commands
 and snapshots in this stage (agent processes and session state still live in the desktop
@@ -464,12 +498,29 @@ Snapshots now carry structured timeline entries (user, assistant, thinking, tool
 with Markdown rendering on the phone and older-page history loading instead of a fixed
 96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
 session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
-archive, delete or search sessions, and its per-session drafts persist in app storage across
-restarts. Photo and document attachments use the system pickers and stay in memory per session until sent or removed. The phone stages encrypted chunks through the daemon; the desktop checks sizes, sequence and SHA-256 before passing temporary local files to the existing provider-neutral composer. Attachments require an idle, writable session; only names and sizes return in the timeline. Raw tool inputs stay on the desktop; the phone receives a
-one-line summary and a bounded output preview. Pending approvals raise local system notifications with a badge; tapping one opens its
-session. When the relay advertises push and the phone is not spliced, the desktop sends a
-content-free push wake; iOS builds register their APNs token through `nsh-extra`'s push module.
-This does not yet run outside the desktop process while the desktop app is closed.
+archive, delete or search sessions. Raw tool inputs stay on the desktop; the phone receives
+a one-line summary and a bounded output preview.
+
+### Drafts and attachments
+
+Text drafts persist across app launches. Unsent photos and documents stay in memory per
+session, including while switching desktops. The system pickers return only selected files.
+The phone prepares photo-library images at up to 2048 pixels on the longest side. Document
+picks retain the original bytes. The phone sends [encrypted upload frames](../protocol/frames.md#attachment-uploads)
+only for an idle, writable session. The daemon forwards the decrypted frames over local IPC.
+The desktop validates the batch and passes temporary files to its normal provider-neutral
+send path. Only names and sizes return in the conversation. The phone clears the draft on
+a successful command reply, not when the last chunk leaves the phone.
+
+### Notifications and diagnostics
+
+Pending approvals can raise a local notification with a badge. Tapping it opens the session
+for the active pairing. iOS uses `nsh-extra` to obtain an APNs token. The phone registers it
+only when the relay advertises push support. The daemon can request a content-free wake for
+an offline phone. A wake triggers synchronization, not approval or automatic prompt submission.
+Overlapping wakes share a refresh; the mobile bridge completes system wake handling after refresh
+or a 20-second fallback.
+Remote control still requires the desktop app to be running.
 
 Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
 phone. Both diagnostic endpoints register disposable identities,
@@ -477,14 +528,8 @@ pair and splice, then each verifies its own 32-byte test packet. The invitation 
 host marker and key; it is not authenticated pairing. No agent data is accepted. Test tokens are
 not saved; revocation is best effort. This is not a daemon connection.
 
-For remote control:
-
-- Validate NSH mobile capabilities: QR scanning, APNs/FCM push, background reconnect, attachment
-  picking and secure key storage. A native fallback does not change the protocol.
-- The mobile client consumes `protocol/rust`, stores pairings locally (each with its relay URL),
-  shows the relay identity (official vs self-hosted) and its push capability, registers push
-  tokens, reconnects/resyncs on foreground, uploads attachments in chunks, and renders approvals.
-- Remote-only features stay out of the daemon protocol design: no desktop-only assumptions.
+See the [integration tests](../tests/README.md) for local verification and the
+[Phase 3 checklist](#phase-3--mobile-app) for remaining platform work.
 
 ## NSH usage boundaries
 
@@ -526,8 +571,8 @@ protocol and relay are unaffected.
 - Push payload policy (content-free wake vs encrypted preview) and whether/when to add an official
   push gateway for self-hosted relays.
 - Mobile runtime: NSH mobile validation outcome vs native client.
-- Daemon store format/schema (SQLite recommended), event-log retention, attachment storage limits
-  and transfer chunk size.
+- Daemon store format/schema (SQLite recommended), event-log retention and long-term attachment
+  retention. Foreground upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
 - Keep-awake while turns are active (default off).

@@ -21,19 +21,15 @@ At least one supported CLI must be installed and signed in: `claude` (Claude Cod
 `apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`, `NSH_QODER_BIN`
 and `NSH_CODEBUDDY_BIN` override the executable paths.
 
-## Mobile relay test (NSH + Rust)
+## Mobile app
 
-For a one-command desktop + iOS simulator setup, run this from the repo root:
+Use your phone to work in a project shared from your computer. **Keep the desktop app
+running and the computer awake.** You can close Settings after pairing. The background
+service maintains the connection, but the desktop app still runs the agents.
 
-```sh
-scripts/mobile-test
-```
+### Pair a desktop
 
-If NSH 0.10.1 is missing, the script downloads the official macOS Apple silicon release and verifies it against the SHA-256 digest published in GitHub release metadata before installing it. It also selects the newest installed Rust toolchain that supports the desktop and mobile Rust 2024 manifests.
-
-It builds the desktop daemon and launches the desktop app and an iPhone simulator.
-Both apps default to `wss://agent-relay.isaced.com/v1/ws`. The script does not build,
-start or check a local relay.
+For a local development setup, see [Run on the iOS simulator](#run-on-the-ios-simulator).
 
 1. Open or select a project on the desktop. In **Settings → Mobile test**, check the workspace,
    click **Create invitation**, then **Copy session invitation**. Keep the invitation private.
@@ -43,20 +39,69 @@ start or check a local relay.
    The pairing is saved on both sides (the desktop pairing lives in `daemond`); network drops
    reconnect automatically without a new invitation, and reopening the desktop app resumes a
    saved pairing when its workspace is still open.
-3. Open a session, or tap **New session** and send a prompt. The phone shows recent text and
-   live replies. Only available Ask-enabled agents can receive prompts; approvals can be
-   resolved on the phone or the Mac. Full access and agents without an approval gate are
-   read-only. Settings can close, but the desktop must stay running.
-4. Tap the workspace at the top of Sessions to open **My desktops**. **Add desktop** keeps the
-   current pairing. Select a saved computer to reconnect without a new invitation. One desktop
-   is active at a time. Check relay support and notification permission here. **Unpair current
-   desktop** clears this phone's drafts for that pairing and attempts remote revocation. If the
-   relay is offline, also disconnect on the desktop. Pair again with a fresh invitation.
+3. Open a session or choose an agent and tap **New session**. To send messages, the agent
+   must be enabled and available on the desktop, support approvals and be in **Ask** mode.
+   Sessions in **Full access** mode cannot receive phone prompts.
+
+### Work from your phone
+
+- **Find a session.** Search by title or agent in the latest 96 non-archived sessions, with
+  pinned sessions first. Open **More** in a conversation to rename, pin, archive or delete it.
+- **Read live replies.** Scroll up to load earlier messages. Expand a thinking block or tool
+  call for details, or copy a code block. The phone shows bounded tool output, not raw inputs.
+- **Send and manage turns.** Queue up to eight text prompts during a turn. Use the sliders
+  beside the input to change model, reasoning effort or permissions where supported. With an
+  empty composer, tap **Stop** to interrupt the turn and deny any pending approval.
+- **Attach photos or files.** Tap **+**, then **Choose photos** or **Choose files**. Review
+  thumbnails, names and sizes, and remove individual items before sending. Send up to eight
+  nonempty files of up to 10 MiB each, with or without text. Unlike text, attachments require
+  an idle session. Progress changes to **Waiting for desktop confirmation** after upload.
+  The conversation shows file names and sizes, not downloadable copies.
+- **Handle approvals.** Allow once, allow for the session when offered, or deny. You can
+  respond from either device. An approval already resolved elsewhere cannot be answered twice.
+
+### Switch computers and recover a connection
+
+Tap the workspace above the session list to open **My desktops**. Choose **Add desktop**
+for another invitation or tap a saved computer to switch. Only one is active at a time.
+Switching keeps the other pairings. Text drafts survive restarts; unsent attachments stay
+in memory only. Both are separate for each computer and session.
+
+When the connection drops, use **Retry now** or check **Show recent activity**. Returning
+from the background refreshes the open conversation or session list. The app does not resend
+prompts automatically. If a send was interrupted, check the conversation before retrying.
+
+**Unpair current desktop** removes that pairing and its phone drafts after confirmation,
+not the desktop sessions. If the relay is offline, also disconnect on the desktop. A new
+invitation is required to pair again.
+
+### Approval notifications
+
+**My desktops** shows the relay address, whether it is official or self-hosted, system
+notification permission and background push registration. Use **Open system settings**
+where available to change permission.
 
 Approval requests show a system notification on the phone when notifications are allowed;
 tapping it opens that session. Background wakes use the relay's content-free APNs push, which
 requires a signed iOS build and a relay configured with APNs credentials; without them the
-phone still notifies while connected.
+phone can still notify while connected. Android FCM delivery is not implemented. Reopen the
+app to sync if a background notification does not arrive. APNs delivery and Keychain behavior
+still need a signed physical-iPhone run; simulator tests do not verify them.
+
+### Run on the iOS simulator
+
+From the repository root on macOS, run:
+
+```sh
+scripts/mobile-test
+```
+
+The script builds `daemond`, launches the desktop app and an iPhone simulator, and uses
+`wss://agent-relay.isaced.com/v1/ws` by default. It does not start a local relay. It selects
+an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for Apple silicon.
+
+**The script resets its test daemon directory on each run.** Use the manual startup below
+with a persistent daemon directory to test saved pairings across restarts.
 
 Keep the terminal open; press `Ctrl+C` to stop both app runners. Logs are written under `.nsh/mobile-test/`.
 
@@ -83,8 +128,17 @@ closes its sockets; it cannot grant access. Session links instead use [session v
 With the local relay running, exercise both headless UIs with fake providers:
 `scripts/desktop cargo test --test e2e mobile_sessions_share -- --ignored`.
 
-Run `cargo test` in `apps/relay-probe/` and `apps/mobile/`. With the local relay running, use
-`cargo test --test relay -- --include-ignored` in `apps/mobile/` for a live self-test. On macOS,
+Run the transport and mobile suites with a local relay on `127.0.0.1:8080`:
+
+```sh
+cargo test --manifest-path apps/relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
+cargo test --manifest-path apps/mobile/Cargo.toml -- --include-ignored
+```
+
+Mobile tests cover migration of a saved pairing, two-computer switching and draft isolation,
+local notifications, file picker cancellation and upload through an injected fake picker.
+The cross-client e2e test also stages and sends a multi-chunk fake file. The suites do not
+validate physical-device Keychain, background permissions or remote push delivery. On macOS,
 with the development app installed in a booted iPhone simulator, run the following from the
 repo root to exercise the desktop settings UI headlessly against the simulator app. It relaunches
 the app and supplies a one-use invitation without touching the system clipboard:
@@ -93,12 +147,14 @@ the app and supplies a one-use invitation without touching the system clipboard:
 NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e mobile_test_with_ios_simulator -- --ignored
 ```
 
-## Features
+## Desktop features
 
 - **Workspaces** — open local folders; search, rename, collapse; built-in, uploaded or GitHub
   avatar icons; running/attention badges; per-workspace settings.
 - **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy; agent selector for new sessions, model
   switching (including mid-session), thinking-effort levels where supported.
+- **Mobile remote control** — see [Mobile app](#mobile-app) for pairing, desktop switching,
+  conversation controls, attachments, notifications, tested limits and platform status.
 - **Chat** — streaming Markdown with highlighted code blocks and copy buttons, thinking blocks,
   tool-call cards, token/speed/context-usage indicators.
 - **Composer** — per-session drafts, attachments via paperclip/drag-drop/paste, `@` file
@@ -121,9 +177,9 @@ apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, 
 apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
-apps/mobile/               NSH Rust client for shared desktop sessions and relay diagnostics
+apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions, attachments and relay diagnostics
 apps/relay-probe/          Shared relay transport, diagnostics and encrypted foreground links
-daemon/                    Planned Rust local daemon (see docs/architecture.md)
+daemon/                    Rust relay host, saved pairing, reconnect, push requests and local IPC
 relay/                     Go WebSocket relay for integration (see relay/README.md)
 protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures
 tests/                     Cross-process tests, including the relay binary smoke test
@@ -143,7 +199,7 @@ docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
 
 ## Roadmap
 
-The planned split into a Rust local daemon, Go relay and mobile client (phone remote control) is
-described in `docs/architecture.md`. Not yet implemented: git worktree isolation, diff review
+The [architecture guide](docs/architecture.md#mobile-app) describes the current desktop bridge
+and the planned move of agent processes and session state into the daemon. Other planned work: git worktree isolation, diff review
 panel, embedded terminal, multi-agent orchestration, MCP management UI, Windows/Linux desktop
 support.

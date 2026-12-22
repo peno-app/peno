@@ -83,7 +83,9 @@ slow consumer or restart) reconnect with backoff, authenticate, list and re-spli
 
 The running desktop is the temporary host. Use **only** a dedicated session invitation
 `chat1:<host-id>:<host-public-key>:<relay-code>:<secret>` delivered privately, never logged.
-The invitation is one-use. Both endpoints register a device identity with the relay and
+The invitation is one-use. On iOS, phone credentials are stored in the device-only Keychain;
+the desktop stores its host credentials in the daemon's private state directory. Android currently
+uses app-private storage. Both endpoints register a device identity with the relay and
 generate an X25519 static key pair for the pairing; the final field is 32 random bytes
 (unpadded base64url), never sent to the relay. The phone checks the host ID and public key
 against the invitation. Both bind their peer's advertised key as the Noise remote static and
@@ -100,9 +102,11 @@ not proof of user confirmation. Noise transport uses ordered implicit counters, 
 per reliable `data` frame; reject unexpected routes, authentication failures and malformed data.
 
 After a successful first link, each endpoint saves its credentials (relay URL, device id and
-token, Noise static key pair, pairing id, peer id and key, invitation secret) in app-private
-storage. On reconnect both authenticate to the relay with `hello` reconnect, verify the saved
-pairing with `splice`, and run a fresh Noise handshake over `pair_handshake` on the active
+token, Noise static key pair, pairing id, peer id and key, invitation secret). The iOS phone uses
+the device-only Keychain; the daemon stores its host credentials in its private state directory.
+Android currently uses app-private storage. On reconnect both authenticate to the relay with
+`hello` reconnect, verify the saved pairing with `splice`, and run a fresh Noise handshake over
+`pair_handshake` on the active
 pairing using the pinned static keys and saved PSK; no new invitation or SAS prompt is needed.
 Each connection still uses fresh Noise ephemerals and transport keys: never resume or replay
 transport state on a different connection. Link drops do not revoke the device; clients retry
@@ -114,20 +118,13 @@ best-effort revoked as before.
 Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 [golden frames](fixtures/sessions-v1.jsonl) and [Rust types](rust/src/app.rs).
 
-- Phone sends `{id, command}`; positive increasing IDs per link, one outstanding request, and reliable `{attachment_start, attachment_chunk}` frames only while the phone is staging a `send_attachments` command. Attachment frames do not consume command IDs.
+- Phone sends `{id, command}` with positive increasing IDs per link and one outstanding
+  request. [Attachment uploads](#attachment-uploads) use additional reliable frames.
   Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
   `open` takes a numeric `session`, `new` creates one with an optional `agent` id from the
-  advertised agents (default when omitted), and `send` takes the open `session` and nonblank
-  `text` (up to 16 KiB). `send_attachments` takes the open `session`, optional `text` (up to 16 KiB)
-  and 1–8 `attachments` metadata entries (`id`, `name`, `mime`, `size`, hex `sha256`; 1 byte to 10 MiB each).
-  The phone only sends files to an idle, writable session with `capabilities.attachments` true (missing means false).
-  Each `attachment_start` carries `meta` and `total`; each chunk uses unpadded base64url. File IDs are positive and distinct within the batch.
-  Before the command, the phone sends a reliable `attachment_start` with metadata and chunk count, then each file in reliable `attachment_chunk` messages (`id`, zero-based
-  `index`, `total`, base64url `data`; 24 KiB of file bytes per chunk). Chunks are scoped to the open request, bounded by the declared
-  sizes, assembled in memory only on desktop, and rejected if missing, duplicated, out of order or oversized.
-  Staging clears on completion, session navigation or link loss. The host checks each digest and creates temporary files for the session runtime. User message text includes attachment names and sizes. File bytes travel only inside Noise-encrypted
-  app frames. When the session is not idle, text-only `send` queues the prompt for dispatch after the active
-  turn finishes (up to 8 queued prompts). `stop` takes the open `session` and
+  advertised agents (default when omitted), and `send` takes the open `session` and nonblank `text` (up to 16 KiB). When the session is
+  not idle, text-only `send` queues the prompt for dispatch after the active turn finishes
+  (up to 8 queued prompts). `stop` takes the open `session` and
   interrupts its active turn, denying any pending approval first. `respond` takes the open
   `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
   or `deny`); an unknown or already resolved request returns `error` with `stale` without
@@ -138,10 +135,11 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   `unavailable`. No arbitrary paths or tool controls. Only active Ask-capable providers in Ask
   mode are writable. Session IDs are scoped to the workspace shared at invitation creation.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
-  changed snapshots. Both session and conversation views carry `capabilities`
-  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`); the phone disables
+  changed snapshots. Session IDs are scoped to the shared workspace; the mobile client scopes multiple saved desktop pairings and drafts locally. Both session and conversation views carry `capabilities`
+  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`);
+  the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
-  non-archived rows (pinned first, then most recently active), and each row has `pinned`.
+  non-archived rows (pinned first, then most recently active), and each row has `pinned`. For older hosts, an absent `attachments` capability is false.
   `conversation` carries structured messages (`user`, `assistant` with `streaming`,
   `thinking` with `streaming`/`duration_ms`, `tool` with
   `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the single
@@ -156,6 +154,27 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   bytes and image payloads; tool summaries are one-line host-formatted text
   and outputs are bounded by the frame budget.
 
+#### Attachment uploads
+
+A phone may upload 1–8 files to the open, idle, writable session only when the host advertises
+`capabilities.attachments: true`. An absent flag means unsupported. All frames use the reliable
+Noise application channel. No new relay control messages are involved.
+
+1. For each file, send `{type: "attachment_start", meta, total}`. `meta` contains a positive
+   batch-unique `id`, a base `name` (not a path), `mime`, `size` (1 byte to 10 MiB) and
+   `sha256` (64 hexadecimal characters). `total` is the size divided by 24 KiB, rounded up.
+2. Send `{type: "attachment_chunk", id, index, total, data}` in zero-based order. `data` is
+   unpadded base64url of 24 KiB of file bytes, or the remaining bytes for the last chunk.
+   Start and chunk frames do not consume command IDs or receive individual replies.
+3. Submit one numbered `send_attachments` command with `session`, optional `text` (up to
+   16 KiB) and `attachments` containing the same metadata. The desktop verifies completeness,
+   order, sizes and hashes before dispatch. Missing or invalid data returns `invalid_prompt`;
+   a busy session returns `busy` rather than queuing files.
+
+The desktop discards staged data on completion, session navigation or link loss. Accepted
+files have host-generated paths and live with the session runtime. The returned user message
+includes names and sizes, not file contents. See the [wire examples](fixtures/sessions-v1.jsonl).
+
 ### Future daemon frames
 
 TBD:
@@ -165,7 +184,7 @@ TBD:
 - normalized agent events and timeline changes
 - approval requests/resolutions
 - session/workspace lifecycle and settings
-- attachment chunking, hashes and size limits
+- attachment downloads and durable storage beyond the session runtime
 
 ## Reliability and sequencing
 
