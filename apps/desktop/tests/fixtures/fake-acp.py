@@ -33,7 +33,7 @@ MODEL_TWO = "fake-qoder-two"
 FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
     "codebuddy" if "codebuddy" in os.path.basename(sys.argv[0]).lower() else "qoder"
 )
-CURRENT_MODEL = MODEL_TWO if FLAVOR == "qoder" else "fake-cb-model"
+CURRENT_MODEL = MODEL_TWO if FLAVOR == "qoder" else ("fake-agy-one" if FLAVOR == "antigravity" else "fake-cb-model")
 
 LOG_PATH = os.environ.get("NSH_FAKE_ACP_LOG")
 _stdout_lock = threading.Lock()
@@ -56,6 +56,13 @@ def notify_session_update(session_id, update):
 
 
 def models_payload():
+    if FLAVOR == "antigravity":
+        return {
+            "availableModels": [
+                {"modelId": "fake-agy-one", "name": "Fake Agy One"},
+                {"modelId": "fake-agy-two", "name": "Fake Agy Two"},
+            ]
+        }
     if FLAVOR == "codebuddy":
         models = [
             ("fake-cb-model", "Fake CB Model", "x0.29 credits"),
@@ -115,7 +122,35 @@ def session_payload(session_id):
             ],
         }
     ]
-    if FLAVOR == "codebuddy":
+    if FLAVOR == "antigravity":
+        config_options.append(
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": CURRENT_MODEL,
+                "options": [
+                    {"value": "fake-agy-one", "name": "Fake Agy One"},
+                    {"value": "fake-agy-two", "name": "Fake Agy Two"},
+                ],
+            }
+        )
+        config_options.append(
+            {
+                "type": "select",
+                "id": "thinking_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "currentValue": CURRENT_CONFIG.get("thinking_level", "medium"),
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            }
+        )
+    elif FLAVOR == "codebuddy":
         config_options.append(
             {
                 "type": "select",
@@ -209,6 +244,10 @@ def send_thought(session_id, text):
 
 
 def option_for(allow, always):
+    if FLAVOR == "antigravity":
+        if not allow:
+            return ("reject_once",)
+        return ("allow_once",) if not always else ("allow_always", "allow_once")
     if FLAVOR == "qoder":
         if not allow:
             return ("proceed_always", "proceed_once", "cancel")
@@ -220,6 +259,12 @@ def option_for(allow, always):
 
 
 def permission_options():
+    if FLAVOR == "antigravity":
+        return [
+            {"optionId": "allow_always", "name": "Always Allow", "kind": "allow_always"},
+            {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+        ]
     if FLAVOR == "qoder":
         return [
             {"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"},
@@ -244,7 +289,13 @@ class Agent:
 
     def start_permission_turn(self, prompt_id, text):
         tool_use_id = "call_fake_write_1"
-        meta = {"qoder": {"toolName": "Write"}} if FLAVOR == "qoder" else {"codebuddy.ai/toolName": "Write"}
+        meta = (
+            {"qoder": {"toolName": "Write"}}
+            if FLAVOR == "qoder"
+            else {}
+            if FLAVOR == "antigravity"
+            else {"codebuddy.ai/toolName": "Write"}
+        )
         notify_session_update(
             self.session_id,
             {
@@ -293,7 +344,7 @@ class Agent:
             return
         self.pending_permission = None
         log({"permission_option": option_id, "outcome": outcome})
-        allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_session")
+        allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_always", "allow_session")
         tool_use_id = state["tool_use_id"]
         if allow:
             notify_session_update(
@@ -341,13 +392,14 @@ class Agent:
 
             threading.Thread(target=worker, daemon=True).start()
             return
-        reply = (
-            "Hello, I'm fake qoder."
-            if FLAVOR == "qoder" and "hello" in lower
-            else "Hello, I'm fake codebuddy."
-            if "hello" in lower
-            else f"Received: {text}"
-        )
+        if "hello" in lower:
+            reply = {
+                "qoder": "Hello, I'm fake qoder.",
+                "codebuddy": "Hello, I'm fake codebuddy.",
+                "antigravity": "Hello, I'm fake antigravity.",
+            }.get(FLAVOR, "Hello, I'm fake codebuddy.")
+        else:
+            reply = f"Received: {text}"
         send_text(self.session_id, reply)
         send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
 
@@ -357,7 +409,13 @@ class Agent:
 
     def main(self):
         if "--version" in sys.argv[1:]:
-            print("fake-qoder 2.1.0" if FLAVOR == "qoder" else "codebuddy 3.4.5")
+            print(
+                "fake-qoder 2.1.0"
+                if FLAVOR == "qoder"
+                else "1.6.2"
+                if FLAVOR == "antigravity"
+                else "codebuddy 3.4.5"
+            )
             return
         log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
         if "--print" in sys.argv[1:] or "-p" in sys.argv[1:]:
@@ -367,6 +425,8 @@ class Agent:
             print(
                 "Refined fake qoder title"
                 if FLAVOR == "qoder"
+                else "Refined fake antigravity title"
+                if FLAVOR == "antigravity"
                 else "Refined fake codebuddy title"
             )
             return

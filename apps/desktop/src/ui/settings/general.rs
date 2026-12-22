@@ -682,6 +682,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> AnyElement {
             ProviderKind::Codex => "default-agent-codex",
             ProviderKind::Qoder => "default-agent-qoder",
             ProviderKind::CodeBuddy => "default-agent-codebuddy",
+            ProviderKind::Antigravity => "default-agent-antigravity",
         })
         .w_full()
         .flex_row()

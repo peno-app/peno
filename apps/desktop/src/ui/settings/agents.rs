@@ -77,6 +77,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
             ProviderKind::Codex => "agent-row-codex",
             ProviderKind::Qoder => "agent-row-qoder",
             ProviderKind::CodeBuddy => "agent-row-codebuddy",
+            ProviderKind::Antigravity => "agent-row-antigravity",
         })
         .w_full()
         .flex_row()
@@ -132,6 +133,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                         ProviderKind::Codex => "agent-version-codex",
                                         ProviderKind::Qoder => "agent-version-qoder",
                                         ProviderKind::CodeBuddy => "agent-version-codebuddy",
+                                        ProviderKind::Antigravity => "agent-version-antigravity",
                                     })
                                     .px(px(6.0))
                                     .py(px(1.0))
@@ -200,6 +202,7 @@ fn toggle_button(
             ProviderKind::Codex => "agent-toggle-codex",
             ProviderKind::Qoder => "agent-toggle-qoder",
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
+            ProviderKind::Antigravity => "agent-toggle-antigravity",
         })
         .checked(enabled)
         .on_change(move |next: &bool| {

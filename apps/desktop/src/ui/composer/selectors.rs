@@ -344,6 +344,7 @@ fn agent_test_id(kind: ProviderKind) -> &'static str {
         ProviderKind::Codex => "agent-option-codex",
         ProviderKind::Qoder => "agent-option-qoder",
         ProviderKind::CodeBuddy => "agent-option-codebuddy",
+        ProviderKind::Antigravity => "agent-option-antigravity",
     }
 }
 

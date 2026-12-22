@@ -16,6 +16,7 @@ use crate::agent::reducer::NoticeTone;
 pub enum AcpFlavor {
     Qoder,
     CodeBuddy,
+    Antigravity,
 }
 
 impl AcpFlavor {
@@ -23,6 +24,7 @@ impl AcpFlavor {
         match self {
             AcpFlavor::Qoder => "Qoder",
             AcpFlavor::CodeBuddy => "CodeBuddy",
+            AcpFlavor::Antigravity => "Antigravity",
         }
     }
 
@@ -30,6 +32,7 @@ impl AcpFlavor {
         match self {
             AcpFlavor::Qoder => "Run `qodercli login` in your terminal first",
             AcpFlavor::CodeBuddy => "Run `codebuddy` in your terminal and sign in first",
+            AcpFlavor::Antigravity => "Run `agy login` in your terminal first",
         }
     }
 }
@@ -72,6 +75,55 @@ impl AcpAdapter {
         adapter
     }
 
+    /// Provider-quirk tool extraction: Antigravity capitalizes raw command
+    /// fields and uses the full command line as the title.
+    fn tool_fields(&self, tool_call: &Value) -> (String, Value) {
+        let (mut name, input) = tool_name_and_input(tool_call);
+        if self.flavor != AcpFlavor::Antigravity {
+            return (name, input);
+        }
+        if tool_call.get("kind").and_then(Value::as_str) == Some("execute") {
+            name = "execute".to_owned();
+        }
+        (name, antigravity_command_input(input))
+    }
+
+    /// Antigravity wraps command output as `combinedOutput` / `exitCode`.
+    fn normalized_update<'a>(&self, update: &'a Value) -> std::borrow::Cow<'a, Value> {
+        use std::borrow::Cow;
+        if self.flavor != AcpFlavor::Antigravity {
+            return Cow::Borrowed(update);
+        }
+        let Some(raw) = update.get("rawOutput").and_then(Value::as_object) else {
+            return Cow::Borrowed(update);
+        };
+        let stdout = raw
+            .get("combinedOutput")
+            .or_else(|| raw.get("combined_output"))
+            .and_then(Value::as_str);
+        let exit_code = raw
+            .get("exitCode")
+            .or_else(|| raw.get("exit_code"))
+            .and_then(Value::as_i64);
+        if stdout.is_none() && exit_code.is_none() {
+            return Cow::Borrowed(update);
+        }
+        let mut text = stdout.unwrap_or_default().to_owned();
+        if let Some(code) = exit_code {
+            if code != 0 {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&format!("Exit Code: {code}"));
+            }
+        }
+        let mut clone = update.clone();
+        if let Some(object) = clone.as_object_mut() {
+            object.insert("rawOutput".to_owned(), Value::String(text));
+        }
+        Cow::Owned(clone)
+    }
+
     fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
         let Some(update) = params.get("update") else {
             return Vec::new();
@@ -105,7 +157,8 @@ impl AcpAdapter {
                     // real pending/completed call with populated input.
                     return Vec::new();
                 }
-                let (name, input) = tool_name_and_input(update);
+                let (name, input) = self.tool_fields(update);
+                let normalized = self.normalized_update(update);
                 self.block_epoch = self.block_epoch.wrapping_add(1);
                 let mut events = vec![AgentEvent::ToolCall {
                     tool_use_id: tool_use_id.to_owned(),
@@ -115,8 +168,8 @@ impl AcpAdapter {
                 if status == "completed" || status == "failed" {
                     events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
-                        content: content_text(update),
-                        images: content_images(update),
+                        content: content_text(&normalized),
+                        images: content_images(&normalized),
                         is_error: status == "failed",
                     });
                 }
@@ -132,11 +185,12 @@ impl AcpAdapter {
                 };
                 let status = update.get("status").and_then(Value::as_str).unwrap_or("");
                 if status == "completed" || status == "failed" {
+                    let normalized = self.normalized_update(update);
                     self.block_epoch = self.block_epoch.wrapping_add(1);
                     vec![AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
-                        content: content_text(update),
-                        images: content_images(update),
+                        content: content_text(&normalized),
+                        images: content_images(&normalized),
                         is_error: status == "failed",
                     }]
                 } else {
@@ -270,7 +324,7 @@ impl AcpAdapter {
             })
             .unwrap_or_default();
         let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
-        let (tool_name, input) = tool_name_and_input(&tool_call);
+        let (tool_name, input) = self.tool_fields(&tool_call);
         let description = tool_call
             .get("title")
             .and_then(Value::as_str)
@@ -464,6 +518,26 @@ impl SessionAdapter for AcpAdapter {
         }
         Vec::new()
     }
+}
+
+fn antigravity_command_input(input: Value) -> Value {
+    let Some(map) = input.as_object() else {
+        return input;
+    };
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| map.get(*key).and_then(Value::as_str))
+            .map(str::to_owned)
+    };
+    let Some(command) = text(&["CommandLine", "command_line", "commandLine"]) else {
+        return input;
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("command".to_owned(), Value::String(command));
+    if let Some(cwd) = text(&["Cwd", "WorkingDirectory", "working_dir", "workingDir", "cwd"]) {
+        out.insert("cwd".to_owned(), Value::String(cwd));
+    }
+    Value::Object(out)
 }
 
 #[cfg(test)]
@@ -744,6 +818,68 @@ mod tests {
             .expect("models listed");
         assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.29x"));
         assert_eq!(models[1].credit_multiplier.as_deref(), Some("0.00x"));
+    }
+
+    #[test]
+    fn antigravity_decodes_models_thinking_level_and_command_tools() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false);
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-agy","configOptions":[{"type":"select","id":"model","name":"Model","category":"model","currentValue":"fake-agy-one","options":[{"value":"fake-agy-one","name":"Fake Agy One"},{"value":"fake-agy-two","name":"Fake Agy Two"}]},{"type":"select","id":"thinking_level","name":"Thinking Level","category":"thought_level","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"echo hi","kind":"execute","rawInput":{"CommandLine":"echo hi","Cwd":"/tmp"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"combinedOutput":"hi\n","exitCode":0}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c2","status":"pending","title":"ls","kind":"execute","rawInput":{"command":"ls"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"failed","rawOutput":{"combinedOutput":"boom","exitCode":2}}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::ModelsListed { models } if models.len() == 2)), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+                if config_id.as_deref() == Some("thinking_level")
+                    && options.len() == 3
+                    && selected.as_deref() == Some("medium")
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SessionStarted { session_id: Some(id), model: Some(model), .. }
+                if id == "sid-agy" && model == "fake-agy-one"
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolCall { tool_use_id, name, input }
+                if tool_use_id == "c1"
+                    && name == "execute"
+                    && input == &serde_json::json!({"command":"echo hi","cwd":"/tmp"})
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolResult { tool_use_id, content, is_error, .. }
+                if tool_use_id == "c1" && content == "hi\n" && !is_error
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolResult { tool_use_id, content, is_error, .. }
+                if tool_use_id == "c2" && content.contains("boom") && content.contains("Exit Code: 2") && *is_error
+        )), "{events:#?}");
+    }
+
+    #[test]
+    fn antigravity_auth_error_adds_login_hint() {
+        let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false);
+        let events = parse_all(
+            &mut adapter,
+            &[r#"{"jsonrpc":"2.0","id":"acp-session-new","error":{"code":-32000,"message":"Authentication required"}}"#],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Notice { text, .. } if text.contains("Antigravity") && text.contains("agy login")
+        )), "{events:#?}");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::TurnFinished(finished) if finished.is_error
+        )), "{events:#?}");
     }
 
     #[test]

@@ -288,6 +288,8 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("codex-cli 0.174.0").unwrap();
     app.wait_for("fake-qoder 2.1.0").unwrap();
     app.wait_for("codebuddy 3.4.5").unwrap();
+    app.wait_for("Antigravity").unwrap();
+    app.wait_for("1.6.2").unwrap();
     assert!(
         app.screen()
             .texts()
@@ -338,6 +340,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -395,6 +398,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -464,6 +468,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
@@ -573,6 +578,7 @@ fn appearance_setting_switches_and_persists() {
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -624,6 +630,7 @@ fn language_switching_and_auto_persist() {
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");

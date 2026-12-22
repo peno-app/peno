@@ -23,6 +23,7 @@ pub enum ProviderKind {
     Codex,
     Qoder,
     CodeBuddy,
+    Antigravity,
 }
 
 /// Every provider the app knows about.
@@ -32,6 +33,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::Codex,
     ProviderKind::Qoder,
     ProviderKind::CodeBuddy,
+    ProviderKind::Antigravity,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -45,6 +47,7 @@ impl ProviderKind {
             ProviderKind::Codex => "codex",
             ProviderKind::Qoder => "qoder",
             ProviderKind::CodeBuddy => "codebuddy",
+            ProviderKind::Antigravity => "antigravity",
         }
     }
 
@@ -55,6 +58,7 @@ impl ProviderKind {
             ProviderKind::Codex => "Codex",
             ProviderKind::Qoder => "Qoder",
             ProviderKind::CodeBuddy => "CodeBuddy",
+            ProviderKind::Antigravity => "Antigravity",
         }
     }
 
@@ -66,6 +70,7 @@ impl ProviderKind {
             ProviderKind::Codex => "codex",
             ProviderKind::Qoder => "qodercli",
             ProviderKind::CodeBuddy => "codebuddy",
+            ProviderKind::Antigravity => "agy",
         }
     }
 
@@ -336,6 +341,7 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Codex => &super::codex::INSTANCE,
         ProviderKind::Qoder => &super::qoder::INSTANCE,
         ProviderKind::CodeBuddy => &super::codebuddy::INSTANCE,
+        ProviderKind::Antigravity => &super::antigravity::INSTANCE,
     }
 }
 

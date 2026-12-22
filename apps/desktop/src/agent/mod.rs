@@ -2,6 +2,7 @@
 //! provider (`claude` today; `codex`, `pi`, ... later).
 
 pub mod acp;
+pub mod antigravity;
 pub mod claude;
 pub mod codebuddy;
 pub mod codex;

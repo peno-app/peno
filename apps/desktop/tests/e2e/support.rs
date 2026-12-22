@@ -37,6 +37,10 @@ pub(super) fn fake_codebuddy() -> PathBuf {
     fixture("fake-codebuddy.py")
 }
 
+pub(super) fn fake_antigravity() -> PathBuf {
+    fixture("fake-antigravity.py")
+}
+
 pub(super) fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     start_app_with_os(tag, None)
 }
@@ -54,6 +58,7 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_CODEX_BIN", fake_codex());
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");

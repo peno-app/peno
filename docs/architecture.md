@@ -10,8 +10,9 @@
 
 ## Goals
 
-- Keep everything that works today: native desktop UI, five local agent CLIs (Claude Code, Pi,
-  Codex, Qoder, CodeBuddy), streaming timelines, approvals, session resume, workspaces.
+- Keep everything that works today: native desktop UI, six local agent CLIs (Claude Code, Pi,
+  Codex, Qoder, CodeBuddy, Antigravity), streaming timelines, approvals, session resume,
+  workspaces.
 - Let agents keep running when the desktop window is closed.
 - Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
 - Make the UI replaceable: desktop and mobile are both clients of the same daemon protocol.
@@ -51,7 +52,7 @@ Design principles:
 
 | Component | Choice | Why |
 |---|---|---|
-| Local daemon | **Rust** (not Go) | Reuse `src/agent/` (~9.2k LOC: 5 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
+| Local daemon | **Rust** (not Go) | Reuse `src/agent/` (~10k LOC: 6 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
 | Desktop UI | **Keep NSH Rust components** | `src/ui/` is already ~6.1k LOC of Rust nsh components (`App.test.tsx` is only a smoke test for the Rust root). No TSX rewrite. Rust can use Unix domain sockets / Windows named pipes directly; NSH's JS `net` module only supports TCP `connect({host, port})` with string writes, which would constrain a TSX local client. When TSX work is not required, batching is still used for remote/mobile streams. |
 | Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
 | Protocol types | **Shared Rust crate** + hand-synced TS | Daemon, desktop and the NSH mobile test use `protocol/rust` directly. `protocol/ts` mirrors the contract for TypeScript consumers. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
@@ -76,7 +77,7 @@ native-agent-ide/
     relay-probe/            # shared WebSocket plumbing, session links and isolated probes
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
-      agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, acp
+      agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, antigravity, acp
       session/              # session state, event normalization, persistence, resync snapshots
       approval/             # approval policy, permission-gate, pi extension
       api/                  # transport-agnostic command/event dispatcher
@@ -162,7 +163,7 @@ full extraction and desktop cut-over below remain planned.
    preferences stay in the UI; migrate existing `state.json` (workspaces, sessions, titles,
    agent settings) into daemon persistence.
 4. Adapt e2e tests to run through the daemon; keep provider/golden-JSONL tests as daemon tests.
-5. Exit criteria: all five providers pass e2e through the daemon; closing and reopening the
+5. Exit criteria: all six providers pass e2e through the daemon; closing and reopening the
    desktop window does not interrupt a running turn; approvals still work; NSH kill-criteria
    benchmarks still pass. Relay is not involved yet.
 
@@ -207,12 +208,13 @@ desktop app is closed, and broader production operations remain planned.
 | Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
 | Qoder | `qodercli --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.qoder/projects/...` |
 | CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options) | `~/.codebuddy/projects/...` |
+| Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
 
-Qoder and CodeBuddy share the ACP module. Any provider-specific behavior stays inside its adapter;
+Qoder, CodeBuddy and Antigravity share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file
 changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
-images, and Claude/Pi/Qoder/CodeBuddy send image attachments as native image content blocks.
+images, and Claude/Pi/Qoder/CodeBuddy/Antigravity send image attachments as native image content blocks.
 
 ### Session permission modes
 
@@ -225,8 +227,9 @@ native confirmation first.
   keeps a per-session tool allow-list.
 - **Full access:** Claude launches with `--permission-mode bypassPermissions`; Codex uses
   `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder/CodeBuddy keep their ACP
-  `default` mode and the app answers every `session/request_permission` automatically. Any
-  pending request is auto-resolved when switching to Full access.
+  `default` mode and Antigravity launches plain `agy acp`; the app answers every
+  `session/request_permission` automatically. Any pending request is auto-resolved when
+  switching to Full access.
 - Claude and Codex apply the mode when a process starts, so changing it respawns the process and
   resumes the session (same mechanism as launch-time effort); ACP enforces Full access
   client-side, so switching needs no restart. Pi has no approval protocol yet: its selector is

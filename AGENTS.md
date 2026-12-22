@@ -12,8 +12,8 @@
 ## Architecture
 
 - Provider quirks stay inside `apps/desktop/src/agent/<provider>/` (shared ACP in `acp/`); everything above
-  speaks the provider-neutral `AgentEvent` stream and `Provider` trait. Keep all five providers
-  (Claude, Pi, Codex, Qoder, CodeBuddy) working.
+  speaks the provider-neutral `AgentEvent` stream and `Provider` trait. Keep all six providers
+  (Claude, Pi, Codex, Qoder, CodeBuddy, Antigravity) working.
 - Planned: Rust daemon reuses the existing agent/state code; Go relay is a blind forwarder that never
   parses business frames; protocol splits envelope/control from E2EE application frames.
 - `state.json` (`src/state/persist.rs`) must stay backward compatible: new fields use `#[serde(default)]`.

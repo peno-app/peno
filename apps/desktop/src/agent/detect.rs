@@ -279,11 +279,11 @@ mod tests {
         // Pure filesystem checks: no process spawning.
         let dir = temp_dir("providers");
         #[cfg(unix)]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy"] {
+        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy"] {
             write_executable(&dir.join(name), true);
         }
         #[cfg(not(unix))]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy"] {
+        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy"] {
             std::fs::write(dir.join(name), "ok").unwrap();
         }
         let paths = vec![dir.clone()];

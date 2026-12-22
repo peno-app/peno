@@ -328,7 +328,10 @@ pub(super) fn effort_event_from_config(options: &[Value]) -> AgentEvent {
                 && option.get("type").and_then(Value::as_str) == Some("select"))
             || matches!(
                 option.get("id").and_then(Value::as_str),
-                Some("reasoning_effort") | Some("thought_level")
+                Some("reasoning_effort")
+                    | Some("thought_level")
+                    | Some("thinking_level")
+                    | Some("effortLevel")
             )
     });
     let config_id = option
