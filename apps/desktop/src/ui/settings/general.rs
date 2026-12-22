@@ -103,101 +103,35 @@ fn language_card(store: Store) -> impl IntoElement {
 }
 
 fn language_segmented(store: Store) -> impl IntoElement {
-    radio_group()
-        .axis(Axis::Horizontal)
-        .accessibility_label(move || Some(SharedString::from(tr("Language", "语言"))))
-        .w_full()
-        .flex_row()
-        .gap(px(3.0))
-        .p(px(4.0))
-        .rounded(px(13.0))
-        .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().muted.opacity(0.55))
-        .child(language_segment(
-            store,
-            LanguagePreference::Auto,
-            "language-auto",
-            "Auto",
-            "自动",
-        ))
-        .child(language_segment(
-            store,
-            LanguagePreference::English,
-            "language-en",
-            "English",
-            "English",
-        ))
-        .child(language_segment(
-            store,
-            LanguagePreference::Chinese,
-            "language-zh",
-            "简体中文",
-            "简体中文",
-        ))
-}
-
-fn language_segment(
-    store: Store,
-    preference: LanguagePreference,
-    test_id: &'static str,
-    label_en: &'static str,
-    label_zh: &'static str,
-) -> impl IntoElement {
-    let selected = move || store.language_signal().get() == preference;
-    radio()
-        .test_id(test_id)
-        .checked(move || store.language_signal().get() == preference)
-        .accessibility_label(move || {
-            Some(SharedString::from(format!(
-                "{}: {}",
-                tr("Language", "语言"),
-                tr(label_en, label_zh)
-            )))
-        })
-        .on_change(move |checked: &bool| {
-            if *checked {
-                store.set_language(preference);
-            }
-        })
-        .flex_1()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .py(px(8.0))
-        .px(px(10.0))
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(move || {
-            if selected() {
-                theme().border.opacity(0.7)
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .bg(move || {
-            if selected() {
-                theme().background.opacity(0.92)
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.opacity(0.85))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if selected() {
-                        theme().foreground
-                    } else {
-                        theme().muted_foreground
-                    }
-                }),
-        )
+    settings_segmented(
+        "Language",
+        "语言",
+        move || store.language_signal().get(),
+        move |preference| store.set_language(preference),
+        vec![
+            SegmentedOption {
+                value: LanguagePreference::Auto,
+                test_id: "language-auto",
+                label_en: "Auto",
+                label_zh: "自动",
+                icon: None,
+            },
+            SegmentedOption {
+                value: LanguagePreference::English,
+                test_id: "language-en",
+                label_en: "English",
+                label_zh: "English",
+                icon: None,
+            },
+            SegmentedOption {
+                value: LanguagePreference::Chinese,
+                test_id: "language-zh",
+                label_en: "简体中文",
+                label_zh: "简体中文",
+                icon: None,
+            },
+        ],
+    )
 }
 
 pub(super) fn default_agent_card(store: Store) -> impl IntoElement {

@@ -12,6 +12,8 @@ use agents::agents_tab;
 use appearance::appearance_tab;
 use general::general_tab;
 
+use std::rc::Rc;
+
 use nsh_base::theme;
 use nsh_base::button;
 use nsh_base::{
@@ -33,6 +35,162 @@ const SUN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" hei
 const MONITOR_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>"#;
 const MOON_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
+
+pub(super) struct SegmentedOption<T> {
+    pub value: T,
+    pub test_id: &'static str,
+    pub label_en: &'static str,
+    pub label_zh: &'static str,
+    pub icon: Option<&'static str>,
+}
+
+const SEGMENT_GAP: f32 = 3.0;
+const SEGMENT_PADDING: f32 = 4.0;
+
+pub(super) fn settings_segmented<T: Copy + PartialEq + 'static>(
+    group_en: &'static str,
+    group_zh: &'static str,
+    selected: impl Fn() -> T + Copy + 'static,
+    on_select: impl Fn(T) + 'static,
+    options: Vec<SegmentedOption<T>>,
+) -> impl IntoElement {
+    let inner_width = signal(Points::ZERO);
+    let values: Vec<T> = options.iter().map(|option| option.value).collect();
+    let count = values.len().max(1) as f32;
+    let segment_width = move || {
+        let width = inner_width.get().0;
+        if width <= 0.0 {
+            0.0
+        } else {
+            (width - SEGMENT_GAP * (count - 1.0)) / count
+        }
+    };
+    let offset = move || {
+        let selected = selected();
+        let index = values
+            .iter()
+            .position(|value| *value == selected)
+            .unwrap_or(0) as f32;
+        index * (segment_width() + SEGMENT_GAP)
+    };
+    let on_select: Rc<dyn Fn(T)> = Rc::new(on_select);
+    view()
+        .relative()
+        .w_full()
+        .p(px(SEGMENT_PADDING))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().muted.opacity(0.55))
+        .child(
+            view()
+                .absolute()
+                .left(px(SEGMENT_PADDING))
+                .top(px(SEGMENT_PADDING))
+                .bottom(px(SEGMENT_PADDING))
+                .w(move || px(segment_width()))
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(move || theme().border.opacity(0.7))
+                .bg(move || theme().background.opacity(0.92))
+                .opacity(move || if inner_width.get().0 > 0.0 { 1.0_f32 } else { 0.0_f32 })
+                .translate_x(move || px(offset()))
+                .transition()
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            radio_group()
+                .axis(Axis::Horizontal)
+                .accessibility_label(move || Some(SharedString::from(tr(group_en, group_zh))))
+                .w_full()
+                .flex_row()
+                .gap(px(SEGMENT_GAP))
+                .on_layout(move |frame: &Bounds<Points>| inner_width.set(frame.size.width))
+                .children(options.into_iter().map(|option| {
+                    let value = option.value;
+                    let selected = selected;
+                    let on_select = on_select.clone();
+                    segment_radio(
+                        option,
+                        group_en,
+                        group_zh,
+                        move || selected() == value,
+                        on_select,
+                    )
+                })),
+        )
+}
+
+fn segment_radio<T: Copy + PartialEq + 'static>(
+    option: SegmentedOption<T>,
+    group_en: &'static str,
+    group_zh: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    on_select: Rc<dyn Fn(T)>,
+) -> impl IntoElement {
+    let SegmentedOption {
+        value,
+        test_id,
+        label_en,
+        label_zh,
+        icon: icon_markup,
+    } = option;
+    let mut radio = radio()
+        .test_id(test_id)
+        .checked(move || selected())
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr(group_en, group_zh),
+                tr(label_en, label_zh)
+            )))
+        })
+        .on_change(move |checked: &bool| {
+            if *checked {
+                on_select(value);
+            }
+        })
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .py(px(8.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .hover(|s| s.opacity(0.85))
+        .active(|s| s.opacity(0.65))
+        .cursor_pointer();
+    if let Some(markup) = icon_markup {
+        radio = radio.child(
+            view()
+                .text_color(move || {
+                    if selected() {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                })
+                .transition_colors()
+                .child(icon(markup)),
+        );
+    }
+    radio.child(
+        text(move || tr(label_en, label_zh))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+                if selected() {
+                    theme().foreground
+                } else {
+                    theme().muted_foreground
+                }
+            })
+            .transition_colors(),
+    )
+}
 
 fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup)).flex_none().w(px(14.0)).h(px(14.0))
