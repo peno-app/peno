@@ -83,3 +83,33 @@ pub(super) fn start_app_with_os(
 pub(super) fn input_selector() -> &'static str {
     "id:composer-input"
 }
+
+pub(super) fn open_session_picker(app: &mut Headless) {
+    app.press("id:session-config-picker").unwrap();
+}
+
+pub(super) fn wait_for_picker(app: &mut Headless, needle: &str) {
+    let needle = needle.to_owned();
+    app.wait_until(
+        &format!("session config picker containing `{needle}`"),
+        std::time::Duration::from_secs(5),
+        move |screen| {
+            screen
+                .accessibility(Some("id:session-config-picker"))
+                .ok()
+                .flatten()
+                .is_some_and(|node| node.name.contains(&needle))
+        },
+    )
+    .unwrap();
+}
+
+pub(super) fn assert_agent_locked(app: &mut Headless) {
+    open_session_picker(app);
+    app.wait_for("id:session-config-panel").unwrap();
+    app.wait_for_gone("id:agent-section", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+}

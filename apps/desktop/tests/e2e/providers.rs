@@ -30,9 +30,9 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.wait_for("New Session").unwrap();
 
     // Pick Pi in the composer before the first message.
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-pi").unwrap();
-    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+    wait_for_picker(&mut app, "Agent: Pi");
     assert!(
         app.screen()
             .texts()
@@ -47,8 +47,7 @@ fn pi_provider_chats_runs_tools_and_stops() {
     app.wait_for("Hello, I'm fake pi.").unwrap();
     app.wait_for("Idle · $0.001").unwrap();
     // The agent is locked once the first message is sent.
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
-        .unwrap();
+    assert_agent_locked(&mut app);
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -59,10 +58,10 @@ fn pi_provider_chats_runs_tools_and_stops() {
     );
 
     // Models of the agent can be picked (and switched mid-session).
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Pi Two").unwrap();
     app.press("model-option-fake/fake-pi-two").unwrap();
-    app.wait_for("Model: Fake Pi Two").unwrap();
+    wait_for_picker(&mut app, "Model: Fake Pi Two");
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         logged.contains("\"set_model\"") && logged.contains("\"fake-pi-two\""),
@@ -132,7 +131,7 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-pi").unwrap();
     app.type_text(input_selector(), "commentary write note.txt")
         .unwrap();
@@ -194,17 +193,17 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:agent-select").unwrap();
+        open_session_picker(&mut app);
         app.press("id:agent-option-pi").unwrap();
-        app.press("id:model-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Fake Pi Two").unwrap();
         app.press("model-option-fake/fake-pi-two").unwrap();
-        app.wait_for("Model: Fake Pi Two").unwrap();
-        app.wait_for("Thinking: Medium ▾").unwrap();
-        app.press("id:effort-select").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Pi Two");
+        wait_for_picker(&mut app, "Thinking: Medium");
+        open_session_picker(&mut app);
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -222,8 +221,8 @@ fn pi_session_persists_and_resumes_with_session_flag() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
-        app.wait_for("Model: Fake Pi Two").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Pi Two");
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -255,31 +254,25 @@ fn model_selector_lists_and_switches_models_mid_session() {
     app.wait_for("New Session").unwrap();
 
     // The new session starts on Claude Code and offers no switch after the first message.
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Agent: Claude Code"))
-    );
+    wait_for_picker(&mut app, "Agent: Claude Code");
 
     // Open the model menu: loads the catalog from the CLI.
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Sonnet").unwrap();
     app.press("Sonnet").unwrap();
-    app.wait_for("Model: Sonnet").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
     app.wait_for("Idle · $0.001").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
-        .unwrap();
+    assert_agent_locked(&mut app);
 
     // Switch mid-session.
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Haiku").unwrap();
     app.press("Haiku").unwrap();
-    app.wait_for("Model: Haiku").unwrap();
+    wait_for_picker(&mut app, "Model: Haiku");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
@@ -318,28 +311,22 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     app.wait_for("New Session").unwrap();
 
     // Pick Codex in the composer before the first message.
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-codex").unwrap();
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Agent: Codex"))
-    );
+    wait_for_picker(&mut app, "Agent: Codex");
     app.wait_for("Permissions: Ask for approval ▾").unwrap();
 
     // Model catalog and switching before the first message.
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Codex Two").unwrap();
     app.press("model-option-fake-codex-two").unwrap();
-    app.wait_for("Model: Fake Codex Two").unwrap();
+    wait_for_picker(&mut app, "Model: Fake Codex Two");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake codex.").unwrap();
     app.wait_for("Idle").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
-        .unwrap();
+    assert_agent_locked(&mut app);
 
     // Approval flow: shell tool card + approval bar, then allow.
     app.type_text(input_selector(), "please write note")
@@ -459,17 +446,17 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:agent-select").unwrap();
+        open_session_picker(&mut app);
         app.press("id:agent-option-codex").unwrap();
-        app.press("id:model-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Fake Codex Two").unwrap();
         app.press("model-option-fake-codex-two").unwrap();
-        app.wait_for("Model: Fake Codex Two").unwrap();
-        app.wait_for("Thinking: Default ▾").unwrap();
-        app.press("id:effort-select").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Codex Two");
+        wait_for_picker(&mut app, "Thinking: Default");
+        open_session_picker(&mut app);
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codex.").unwrap();
@@ -486,8 +473,8 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
-        app.wait_for("Model: Fake Codex Two").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Codex Two");
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codex.").unwrap();
@@ -517,11 +504,11 @@ fn claude_effort_selection_launches_with_effort() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.wait_for("Thinking: Default ▾").unwrap();
-    app.press("id:effort-select").unwrap();
+    wait_for_picker(&mut app, "Thinking: Default");
+    open_session_picker(&mut app);
     app.wait_for("High").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -545,17 +532,17 @@ fn pi_thinking_level_switches_live() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-pi").unwrap();
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake pi.").unwrap();
-    app.wait_for("Thinking: Medium ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: Medium");
 
-    app.press("id:effort-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("High").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
@@ -573,17 +560,17 @@ fn codex_effort_is_sent_with_turn_start() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-codex").unwrap();
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Codex Two").unwrap();
     app.press("model-option-fake-codex-two").unwrap();
-    app.wait_for("Model: Fake Codex Two").unwrap();
-    app.wait_for("Thinking: Default ▾").unwrap();
-    app.press("id:effort-select").unwrap();
+    wait_for_picker(&mut app, "Model: Fake Codex Two");
+    wait_for_picker(&mut app, "Thinking: Default");
+    open_session_picker(&mut app);
     app.wait_for("High").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -607,17 +594,17 @@ fn qoder_effort_uses_set_config_option() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-qoder").unwrap();
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake qoder.").unwrap();
-    app.wait_for("Thinking: Medium ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: Medium");
 
-    app.press("id:effort-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("High").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
@@ -637,25 +624,31 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-qoder").unwrap();
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake qoder.").unwrap();
-    app.wait_for("Thinking: Medium ▾").unwrap();
-    app.press("id:effort-select").unwrap();
+    wait_for_picker(&mut app, "Thinking: Medium");
+    open_session_picker(&mut app);
     app.wait_for("High").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
 
     // Switching to a non-reasoning model removes reasoning_effort from configOptions:
     // Thinking disappears and no invalid config write is sent.
     let before_non_reasoning = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Qoder One").unwrap();
     app.press("model-option-fake-qoder-one").unwrap();
-    app.wait_for("Model: Fake Qoder One · 0.30x").unwrap();
-    app.wait_for_gone("id:effort-select", std::time::Duration::from_secs(2))
+    wait_for_picker(&mut app, "Model: Fake Qoder One · 0.30x");
+    open_session_picker(&mut app);
+    app.wait_for("id:session-config-panel").unwrap();
+    app.wait_for("id:model-option-fake-qoder-two").unwrap();
+    app.wait_for_gone("id:effort-section", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
     assert!(
         app.screen()
@@ -674,11 +667,11 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
 
     // Switching back restores the remembered preference on the reasoning model.
     let before_reasoning = after_non_reasoning.len();
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Qoder Two").unwrap();
     app.press("model-option-fake-qoder-two").unwrap();
-    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
-    app.wait_for("Thinking: High ▾").unwrap();
+    wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
+    wait_for_picker(&mut app, "Thinking: High");
     let final_log = std::fs::read_to_string(&log).unwrap_or_default();
     let reasoning_log = &final_log[before_reasoning..];
     assert!(
@@ -714,30 +707,24 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-qoder").unwrap();
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Agent: Qoder"))
-    );
+    wait_for_picker(&mut app, "Agent: Qoder");
 
     // Models come from ACP session/new; switching before the first message is
     // applied with session/set_model once the session id exists.
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake Qoder Two").unwrap();
     app.wait_for("id:model-multiplier-fake-qoder-two").unwrap();
     app.wait_for("1.50x").unwrap();
     app.press("model-option-fake-qoder-two").unwrap();
-    app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
+    wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake qoder.").unwrap();
     app.wait_for("Idle").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
-        .unwrap();
+    assert_agent_locked(&mut app);
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -853,17 +840,17 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:agent-select").unwrap();
+        open_session_picker(&mut app);
         app.press("id:agent-option-qoder").unwrap();
-        app.press("id:model-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Fake Qoder Two").unwrap();
         app.press("model-option-fake-qoder-two").unwrap();
-        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
-        app.wait_for("Thinking: Medium ▾").unwrap();
-        app.press("id:effort-select").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
+        wait_for_picker(&mut app, "Thinking: Medium");
+        open_session_picker(&mut app);
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -880,8 +867,8 @@ fn qoder_session_resumes_with_acp_session_load() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
-        app.wait_for("Model: Fake Qoder Two · 1.50x").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -916,30 +903,24 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-codebuddy").unwrap();
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Agent: CodeBuddy"))
-    );
+    wait_for_picker(&mut app, "Agent: CodeBuddy");
     app.wait_for("Permissions: Ask for approval ▾").unwrap();
 
     // Model catalog from ACP session/new (and out-of-order config_option_update).
-    app.press("id:model-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Fake CB Two").unwrap();
     app.wait_for("id:model-multiplier-fake-cb-two").unwrap();
     app.wait_for("1.20x").unwrap();
     app.press("model-option-fake-cb-two").unwrap();
-    app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
+    wait_for_picker(&mut app, "Model: Fake CB Two · 1.20x");
 
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake codebuddy.").unwrap();
     app.wait_for("Idle").unwrap();
-    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
-        .unwrap();
+    assert_agent_locked(&mut app);
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
@@ -990,7 +971,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     // Deny selects the reject option.
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-codebuddy").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
@@ -1078,17 +1059,17 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:agent-select").unwrap();
+        open_session_picker(&mut app);
         app.press("id:agent-option-codebuddy").unwrap();
-        app.press("id:model-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Fake CB Two").unwrap();
         app.press("model-option-fake-cb-two").unwrap();
-        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
-        app.wait_for("Thinking: Medium ▾").unwrap();
-        app.press("id:effort-select").unwrap();
+        wait_for_picker(&mut app, "Model: Fake CB Two · 1.20x");
+        wait_for_picker(&mut app, "Thinking: Medium");
+        open_session_picker(&mut app);
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
@@ -1105,8 +1086,8 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
-        app.wait_for("Model: Fake CB Two · 1.20x").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Model: Fake CB Two · 1.20x");
+        wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();

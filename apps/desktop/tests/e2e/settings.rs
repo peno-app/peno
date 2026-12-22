@@ -302,7 +302,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
 
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("Codex").unwrap();
     app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
         .unwrap();
@@ -316,9 +316,9 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-open").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
-    app.press("id:agent-select").unwrap();
+    open_session_picker(&mut app);
     app.press("id:agent-option-pi").unwrap();
-    assert!(app.screen().texts().iter().any(|t| t.contains("Agent: Pi")));
+    wait_for_picker(&mut app, "Agent: Pi");
 }
 
 #[test]
@@ -372,7 +372,7 @@ fn disabled_agent_persists_across_restarts() {
     {
         let mut app = start();
         app.wait_for("New Session").unwrap();
-        app.press("id:agent-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Codex").unwrap();
         app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
             .unwrap();
@@ -427,14 +427,9 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
             .unwrap();
 
         // The existing session keeps its agent; only new sessions use the default.
-        assert!(
-            app.screen()
-                .texts()
-                .iter()
-                .any(|t| t.contains("Agent: Claude Code"))
-        );
+        wait_for_picker(&mut app, "Agent: Claude Code");
         app.press("id:workspace-new-session-0").unwrap();
-        app.wait_for("Agent: Pi ▾").unwrap();
+        wait_for_picker(&mut app, "Agent: Pi");
     }
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
@@ -442,7 +437,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
     {
         let mut app = start();
         // A fresh session in the restored workspace starts on the saved default agent.
-        app.wait_for("Agent: Pi ▾").unwrap();
+        wait_for_picker(&mut app, "Agent: Pi");
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -505,16 +500,9 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
             .unwrap();
 
         // Existing sessions keep their model; new sessions use the default.
-        assert!(
-            app.screen()
-                .texts()
-                .iter()
-                .any(|t| t.contains("Model: Default")),
-            "existing session should keep the provider default model: {:?}",
-            app.screen().texts()
-        );
+        wait_for_picker(&mut app, "Model: Default");
         app.press("id:workspace-new-session-0").unwrap();
-        app.wait_for("Model: Sonnet").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
 
         // The model options follow the selected default agent.
         app.press("id:settings-open").unwrap();
@@ -537,8 +525,8 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
             .unwrap();
 
         app.press("id:workspace-new-session-0").unwrap();
-        app.wait_for("Agent: Pi ▾").unwrap();
-        app.wait_for("Model: Fake Pi Two").unwrap();
+        wait_for_picker(&mut app, "Agent: Pi");
+        wait_for_picker(&mut app, "Model: Fake Pi Two");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake pi.").unwrap();
@@ -563,8 +551,8 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         let mut app = start();
         app.wait_for("Hello").unwrap();
         app.press("id:workspace-new-session-0").unwrap();
-        app.wait_for("Agent: Pi ▾").unwrap();
-        app.wait_for("Model: Fake Pi Two").unwrap();
+        wait_for_picker(&mut app, "Agent: Pi");
+        wait_for_picker(&mut app, "Model: Fake Pi Two");
     }
     let _ = std::fs::remove_dir_all(&data_dir);
     let _ = std::fs::remove_file(&pi_log);

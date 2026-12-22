@@ -191,14 +191,14 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
-        app.press("id:model-select").unwrap();
+        open_session_picker(&mut app);
         app.wait_for("Sonnet").unwrap();
         app.press("Sonnet").unwrap();
-        app.wait_for("Model: Sonnet").unwrap();
-        app.press("id:effort-select").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
+        open_session_picker(&mut app);
         app.wait_for("High").unwrap();
         app.press("id:effort-option-high").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
         app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
         app.press("id:permission-select").unwrap();
         app.wait_for("Full access").unwrap();
@@ -232,8 +232,8 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
-        app.wait_for("Model: Sonnet").unwrap();
-        app.wait_for("Thinking: High ▾").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
+        wait_for_picker(&mut app, "Thinking: High");
         app.wait_for("Permissions: Full access ▾").unwrap();
         assert!(
             !app.screen()

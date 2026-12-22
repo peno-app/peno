@@ -7,7 +7,7 @@ mod selectors;
 mod status;
 
 use attachments::{attach_button, attachment_strip, trigger_menu};
-use selectors::{agent_select, effort_select, model_select, permission_select};
+use selectors::{permission_select, session_config_picker};
 use status::status_strip;
 
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, button, select};
+use nsh_base::{PopoverEvent, SelectEntry, SelectEvent, SelectItem, button, popover, select};
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::ClipInset;
 use nsh_core::file_dialog::OpenDialog;
@@ -272,7 +272,7 @@ fn handle_submit(
     store: Store,
     session: SessionModel,
     draft_sig: Signal<ComposerDraft>,
-    model_open: Signal<bool>,
+    config_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
@@ -299,7 +299,7 @@ fn handle_submit(
                             draft.caret = 0;
                         });
                         store.ensure_models_loaded(session.id);
-                        model_open.set(true);
+                        config_open.set(true);
                         input_ref.focus();
                         return;
                     }
@@ -321,7 +321,7 @@ fn handle_submit(
                     draft.caret = 0;
                 });
                 store.ensure_models_loaded(session.id);
-                model_open.set(true);
+                config_open.set(true);
                 input_ref.focus();
                 return;
             }
@@ -337,17 +337,13 @@ fn input_card(
 ) -> impl IntoElement {
     let draft_sig = session.draft;
     let height = signal(px(0.0));
-    let agent_open = signal(false);
-    let model_open = signal(false);
-    let effort_open = signal(false);
+    let config_open = signal(false);
     let permission_open = signal(false);
     // Opening the standalone Settings window closes any composer menu left open
     // in the main window.
     effect(move || {
         if store.settings_open_signal().get() {
-            agent_open.set(false);
-            model_open.set(false);
-            effort_open.set(false);
+            config_open.set(false);
             permission_open.set(false);
         }
     });
@@ -614,7 +610,7 @@ fn input_card(
                                         store,
                                         session,
                                         draft_sig,
-                                        model_open,
+                                        config_open,
                                         highlight,
                                         dismissed,
                                         input_ref,
@@ -623,8 +619,8 @@ fn input_card(
                         ),
                 ),
         )
-        // Controls row: attach and permissions on the left; agent/model/effort
-        // and send/stop right-aligned together.
+        // Controls row: attach and permissions on the left; the combined
+        // agent/model/thinking picker and send/stop right-aligned together.
         .child(
             view()
                 .w_full()
@@ -650,18 +646,7 @@ fn input_card(
                         .items_center()
                         .justify_end()
                         .gap(px(6.0))
-                        .child(when(
-                            move || !session.meta.with(|meta| meta.started),
-                            move || agent_select(store, session, agent_open),
-                        ))
-                        .child(model_select(store, session, model_open))
-                        .child(when(
-                            move || {
-                                session.effort.with(|state| !state.options.is_empty())
-                                    || !session.models_loaded.get()
-                            },
-                            move || effort_select(store, session, effort_open),
-                        ))
+                        .child(session_config_picker(store, session, config_open))
                         .child(
                             when(
                                 move || status() == SessionStatus::Idle,
@@ -674,8 +659,6 @@ fn input_card(
         // Status strip: Git branch bottom-left, context usage bottom-right.
         .child(status_strip(session, git))
 }
-
-const DEFAULT_EFFORT_VALUE: &str = "__default__";
 
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);

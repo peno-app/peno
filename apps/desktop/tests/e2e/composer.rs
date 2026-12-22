@@ -235,9 +235,7 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
     let card = bounds(&app, "id:composer-card");
     let input = bounds(&app, "id:composer-input");
     let attach = bounds(&app, "id:composer-attach");
-    let agent = bounds(&app, "id:agent-select");
-    let model = bounds(&app, "id:model-select");
-    let effort = bounds(&app, "id:effort-select");
+    let picker = bounds(&app, "id:session-config-picker");
     let send = bounds(&app, "id:composer-send");
 
     // The input area owns the card's top and side padding so clicks above or
@@ -269,14 +267,16 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
         "composer input area should include its vertical padding: {area:?} {input:?}"
     );
 
-    // Agent/model/effort are right-aligned in order, immediately left of Send.
-    assert!(attach.origin.x.0 < agent.origin.x.0, "{attach:?} {agent:?}");
-    assert!(right(&agent) <= model.origin.x.0, "{agent:?} {model:?}");
-    assert!(right(&model) <= effort.origin.x.0, "{model:?} {effort:?}");
-    assert!(right(&effort) <= send.origin.x.0, "{effort:?} {send:?}");
+    // The combined configuration pill sits immediately left of Send.
+    assert!(attach.origin.x.0 < picker.origin.x.0, "{attach:?} {picker:?}");
+    assert!(right(&picker) <= send.origin.x.0, "{picker:?} {send:?}");
     assert!(
-        send.origin.x.0 - right(&effort) <= 10.0,
-        "selectors should hug the send button: {effort:?} {send:?}"
+        send.origin.x.0 - right(&picker) <= 10.0,
+        "configuration picker should hug the send button: {picker:?} {send:?}"
+    );
+    assert!(
+        (picker.size.height.0 - 30.0).abs() <= 2.0,
+        "configuration picker should be a compact pill: {picker:?}"
     );
     assert!(
         (right(&send) - (card.origin.x.0 + card.size.width.0 - 15.0)).abs() <= 2.0,
@@ -468,4 +468,73 @@ fn composer_provider_slash_commands_come_from_claude_init() {
     app.wait_for("/review").ok();
     app.submit(input_selector()).unwrap();
     app.wait_for("Received: /review").unwrap();
+}
+
+#[test]
+fn composer_combines_agent_model_and_thinking_into_one_picker() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("combined-config");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.wait_for("id:session-config-picker").unwrap();
+    app.wait_for_gone("id:agent-select", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("id:model-select", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("id:effort-select", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // One popover holds agent, model and thinking sections together.
+    app.press("id:session-config-picker").unwrap();
+    app.wait_for("id:session-config-panel").unwrap();
+    app.wait_for("id:agent-section").unwrap();
+    app.wait_for("id:agent-option-pi").unwrap();
+    app.wait_for("id:model-option-sonnet").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+
+    app.press("id:agent-option-pi").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:session-config-picker").unwrap();
+    app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
+    app.press("id:model-option-fake/fake-pi-two").unwrap();
+    app.wait_for("Fake Pi Two · Medium ▾").unwrap();
+
+    app.press("id:session-config-picker").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Fake Pi Two · High ▾").unwrap();
+    let node = app
+        .screen()
+        .accessibility(Some("id:session-config-picker"))
+        .unwrap()
+        .expect("combined picker trigger in accessibility tree");
+    assert!(
+        node.name.contains("Pi")
+            && node.name.contains("Fake Pi Two")
+            && node.name.contains("High"),
+        "trigger accessible name should summarize the configuration: {}",
+        node.name
+    );
+
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    // Once the session starts the agent section is hidden while model and
+    // thinking remain available in the same picker.
+    app.press("id:session-config-picker").unwrap();
+    app.wait_for("id:session-config-panel").unwrap();
+    app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.wait_for_gone("id:agent-section", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
 }
