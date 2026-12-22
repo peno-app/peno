@@ -5,7 +5,9 @@ use crate::i18n::{
     tool_status_label,
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
-use nsh_base::{AlertDialogInput, SelectEntry, SelectItem, alert_dialog, select};
+use nsh_base::{
+    AlertDialogInput, SelectEntry, SelectItem, alert_dialog, collapsible, select,
+};
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
@@ -1999,9 +2001,10 @@ impl Chat {
                         .child(when(
                             move || self.capabilities.with(|c| c.controls),
                             move || {
-                                link(
+                                toggle_link(
                                     "chat-controls",
                                     || tr("Controls", "控制"),
+                                    move || self.controls_open.get(),
                                     move || self.toggle_controls(),
                                 )
                             },
@@ -2009,23 +2012,28 @@ impl Chat {
                         .child(when(
                             move || self.capabilities.with(|c| c.manage),
                             move || {
-                                link(
+                                toggle_link(
                                     "chat-manage",
                                     || tr("Manage", "管理"),
+                                    move || self.actions_open.get(),
                                     move || self.toggle_actions(),
                                 )
                             },
                         ))
                 },
             ))
-            .child(when(
-                move || self.controls_open.get(),
-                move || self.controls_panel(),
-            ))
-            .child(when(
-                move || self.actions_open.get(),
-                move || self.actions_panel(),
-            ))
+            .child(
+                collapsible()
+                    .open(self.controls_open)
+                    .reveal(true)
+                    .content(self.controls_panel()),
+            )
+            .child(
+                collapsible()
+                    .open(self.actions_open)
+                    .reveal(true)
+                    .content(self.actions_panel()),
+            )
             .child(when(
                 move || self.truncated.get(),
                 move || {
@@ -2438,6 +2446,28 @@ fn link(
         .h(px(44.))
         .items_center()
         .justify_center()
+        .active(|s| s.opacity(0.65))
+        .on_press(press)
+        .child(
+            text(name)
+                .text_size(px(15.))
+                .text_color(BLUE)
+                .font_weight(FontWeight::MEDIUM),
+        )
+}
+
+fn toggle_link(
+    id: &'static str,
+    name: impl Fn() -> &'static str + 'static,
+    expanded: impl Fn() -> bool + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .h(px(44.))
+        .items_center()
+        .justify_center()
+        .expanded(move || Some(expanded()))
         .active(|s| s.opacity(0.65))
         .on_press(press)
         .child(
