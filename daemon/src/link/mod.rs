@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use native_agent_protocol::app::{Interaction, Status as LinkStatus, Update, View};
-use relay_probe::{Failure, sessions::{self, Credentials, Host}};
+use relay_probe::{
+    Failure,
+    sessions::{self, Credentials, Host},
+};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 
@@ -19,6 +22,10 @@ pub enum Control {
         workspace_name: String,
     },
     Attach {
+        workspace: String,
+        workspace_name: String,
+    },
+    Switch {
         workspace: String,
         workspace_name: String,
     },
@@ -87,7 +94,26 @@ fn send_status(out: &mpsc::UnboundedSender<ServerMessage>, status: HostStatus) {
     let _ = out.send(ServerMessage::Status { status });
 }
 
-async fn forget(dir: &Path, saved: &mut Option<SavedLink>, credentials: &Credentials, out: &mpsc::UnboundedSender<ServerMessage>) {
+fn switch_saved_workspace(
+    dir: &Path,
+    saved: &mut Option<SavedLink>,
+    workspace: String,
+    workspace_name: String,
+) -> bool {
+    let Some(info) = saved.as_mut() else {
+        return false;
+    };
+    info.workspace = workspace;
+    info.workspace_name = workspace_name;
+    state::save_saved_link(dir, Some(info)).is_ok()
+}
+
+async fn forget(
+    dir: &Path,
+    saved: &mut Option<SavedLink>,
+    credentials: &Credentials,
+    out: &mpsc::UnboundedSender<ServerMessage>,
+) {
     let _ = state::save_saved_link(dir, None);
     *saved = None;
     let _ = timeout(
@@ -133,6 +159,21 @@ pub async fn run_host(
             } => {
                 let Some(info) = saved.clone().filter(|saved| saved.workspace == workspace) else {
                     send_status(&channels.out, HostStatus::Off);
+                    continue;
+                };
+                if connect_and_serve(&dir, &mut saved, None, &info, &mut channels)
+                    .await
+                    .is_detached()
+                {
+                    return;
+                }
+            }
+            Control::Switch {
+                workspace,
+                workspace_name,
+            } => {
+                let _ = switch_saved_workspace(&dir, &mut saved, workspace, workspace_name);
+                let Some(info) = saved.clone() else {
                     continue;
                 };
                 if connect_and_serve(&dir, &mut saved, None, &info, &mut channels)
@@ -206,7 +247,7 @@ async fn begin(
                     send_status(&out, HostStatus::Off);
                     return Flow::Idle;
                 }
-                Some(Control::Begin { .. }) | Some(Control::Attach { .. }) => {}
+                Some(Control::Begin { .. }) | Some(Control::Attach { .. }) | Some(Control::Switch { .. }) => {}
                 None => return Flow::Detached,
             },
         }
@@ -272,7 +313,12 @@ async fn connect_and_serve(
                     Attempt::Resumed(Err(err)) if is_permanent(err) => {
                         let _ = state::save_saved_link(dir, None);
                         *saved = None;
-                        send_status(&out, HostStatus::Failed { failure: err.into() });
+                        send_status(
+                            &out,
+                            HostStatus::Failed {
+                                failure: err.into(),
+                            },
+                        );
                         return Flow::Idle;
                     }
                     Attempt::Resumed(Err(_)) => {
@@ -311,6 +357,9 @@ async fn connect_and_serve(
                         *saved = None;
                         send_status(&out, HostStatus::Off);
                         return Flow::Idle;
+                    }
+                    Some(Control::Switch { workspace, workspace_name }) => {
+                        let _ = switch_saved_workspace(dir, saved, workspace, workspace_name);
                     }
                     Some(_) => continue,
                     None => return Flow::Detached,
@@ -381,7 +430,12 @@ async fn connect_and_serve(
                 let _ = state::save_saved_link(dir, None);
                 *saved = None;
                 let _ = timeout(Duration::from_secs(1), link.revoke()).await;
-                send_status(&out, HostStatus::Failed { failure: err.into() });
+                send_status(
+                    &out,
+                    HostStatus::Failed {
+                        failure: err.into(),
+                    },
+                );
                 return Flow::Idle;
             }
             LinkEnd::Failed(_) => {
@@ -440,6 +494,12 @@ async fn wait_disconnected(
                 Some(Control::Forget) => {
                     forget(dir, saved, credentials, out).await;
                     return WaitEnd::Forget;
+                }
+                Some(Control::Switch { workspace, workspace_name }) => {
+                    if switch_saved_workspace(dir, saved, workspace, workspace_name) {
+                        *retry = Duration::from_millis(500);
+                        return WaitEnd::Retry;
+                    }
                 }
                 Some(_) => {}
                 None => return WaitEnd::Detached,

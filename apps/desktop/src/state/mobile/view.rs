@@ -4,14 +4,15 @@ use std::path::Path;
 
 use super::command::{access, eligible_agents, member, new_agent};
 use super::conversation::conversation;
-use super::{SharedWorkspace, CAPABILITIES, MISSING};
+use super::{CAPABILITIES, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
 use relay_probe::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, View,
+    Workspace,
 };
 
-use crate::state::{SessionModel, Store, WorkspaceModel};
+use crate::state::{SessionModel, Store, WorkspaceId, WorkspaceModel};
 
 // Compact JSON, including a u64::MAX reply: reserve 1 KiB for the Update and
 // workspace or conversation header, 128 bytes per session excluding its title,
@@ -38,7 +39,34 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
     })
 }
 
-fn sessions(store: Store, workspace: WorkspaceModel) -> View {
+pub(super) fn workspace_list(store: Store, active: WorkspaceId) -> View {
+    let workspaces = store.workspaces_signal().with_untracked(|entries| {
+        entries
+            .iter()
+            .map(|workspace| {
+                let name = workspace
+                    .name
+                    .get_untracked()
+                    .filter(|name| !name.is_empty())
+                    .map(|name| name.to_string())
+                    .unwrap_or_else(|| {
+                        Path::new(workspace.path.get_untracked().as_ref())
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("/")
+                            .to_owned()
+                    });
+                Workspace {
+                    id: workspace.id,
+                    name,
+                }
+            })
+            .collect()
+    });
+    View::Workspaces { active, workspaces }
+}
+
+pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
     let mut truncated = false;
     let name = workspace.name.get_untracked();
     let path = workspace.path.get_untracked();
@@ -81,6 +109,7 @@ fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         .collect();
     View::Sessions {
         workspace: label(name, &mut truncated),
+        workspace_count: store.workspaces_signal().with_untracked(Vec::len),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         agents,
         sessions,

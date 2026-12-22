@@ -341,6 +341,20 @@ impl Chat {
     pub(super) fn devices_button(self) -> impl IntoElement {
         button()
             .test_id("chat-devices")
+            .accessibility_label(move || {
+                Some(SharedString::from(if self.workspace_count.get() > 1 {
+                    format!(
+                        "{} · {}{}",
+                        self.workspace.get(),
+                        self.workspace_count.get(),
+                        tr(" workspaces", " 个工作区")
+                    )
+                } else if self.workspace.get().is_empty() {
+                    tr("Workspaces", "工作区").to_owned()
+                } else {
+                    self.workspace.get()
+                }))
+            })
             .w_full()
             .min_h_12()
             .flex_row()
@@ -354,12 +368,7 @@ impl Chat {
             .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
             .on_press(move || {
                 dismiss_keyboard();
-                self.check_permission(false);
-                self.routes.update(|routes| {
-                    if !routes.contains(&Route::Devices) {
-                        routes.push(Route::Devices);
-                    }
-                });
+                self.open_workspaces();
             })
             .child(
                 view()
@@ -370,7 +379,7 @@ impl Chat {
                         text(move || {
                             let name = self.workspace.get();
                             if name.is_empty() {
-                                tr("My desktops", "我的电脑").into()
+                                tr("Workspaces", "工作区").to_owned()
                             } else {
                                 name
                             }
@@ -383,7 +392,7 @@ impl Chat {
                     .child(
                         text(move || {
                             if self.phase.get() == Phase::Online {
-                                tr("Connected · Manage desktops", "已连接 · 管理电脑")
+                                tr("Connected · View workspaces", "已连接 · 查看工作区")
                             } else {
                                 tr("Switch or add a desktop", "切换或添加电脑")
                             }
@@ -392,6 +401,15 @@ impl Chat {
                         .text_color(MUTED),
                     ),
             )
+            .child(when(
+                move || self.workspace_count.get() > 1,
+                move || {
+                    text(move || format!("({})", self.workspace_count.get()))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(MUTED)
+                },
+            ))
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
     }
 

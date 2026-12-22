@@ -12,8 +12,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::link::{Channels, Control, Reply};
 use crate::local::{
-    DesktopMessage, Endpoint, ServerMessage, endpoint_path, random_token, send_line,
-    write_endpoint,
+    DesktopMessage, Endpoint, ServerMessage, endpoint_path, random_token, send_line, write_endpoint,
 };
 use crate::state;
 
@@ -30,10 +29,7 @@ pub async fn serve(dir: PathBuf) -> std::io::Result<()> {
     .await
 }
 
-pub async fn serve_until<S: Future<Output = ()>>(
-    dir: PathBuf,
-    shutdown: S,
-) -> std::io::Result<()> {
+pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
@@ -96,9 +92,7 @@ async fn handle_connection(stream: TcpStream, shared: Arc<Shared>) -> Result<(),
     let welcome = ServerMessage::Welcome {
         saved_workspace: saved.as_ref().map(|saved| saved.workspace.clone()),
         saved_workspace_name: saved.as_ref().map(|saved| saved.workspace_name.clone()),
-        saved_address: saved
-            .as_ref()
-            .map(|saved| saved.credentials.url.clone()),
+        saved_address: saved.as_ref().map(|saved| saved.credentials.url.clone()),
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
     let _ = out_tx.send(welcome);
@@ -132,6 +126,9 @@ async fn handle_connection(stream: TcpStream, shared: Arc<Shared>) -> Result<(),
                     }
                     Ok(DesktopMessage::Attach { workspace, workspace_name }) => {
                         let _ = control_tx.send(Control::Attach { workspace, workspace_name });
+                    }
+                    Ok(DesktopMessage::Switch { workspace, workspace_name }) => {
+                        let _ = control_tx.send(Control::Switch { workspace, workspace_name });
                     }
                     Ok(DesktopMessage::Confirm) => { let _ = control_tx.send(Control::Confirm); }
                     Ok(DesktopMessage::Forget) => { let _ = control_tx.send(Control::Forget); }

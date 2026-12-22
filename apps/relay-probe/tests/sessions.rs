@@ -105,6 +105,7 @@ fn sample_update() -> Update {
         reply: 1,
         view: View::Sessions {
             workspace: "demo".into(),
+            workspace_count: 1,
             agent: None,
             agents: vec![],
             sessions: vec![],

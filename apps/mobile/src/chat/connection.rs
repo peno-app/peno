@@ -71,13 +71,22 @@ impl Chat {
             })
         });
         if session.is_some() {
-            self.routes
-                .update(|r| r.retain(|v| !matches!(v, Route::Devices | Route::Diagnostics)));
+            self.routes.update(|r| {
+                r.retain(|v| !matches!(v, Route::Devices | Route::Workspaces | Route::Diagnostics))
+            });
         }
-        self.request(match target {
-            Some(session) => Command::Open { session },
-            None => Command::List {},
-        });
+        let command = if self
+            .routes
+            .with_untracked(|routes| routes.contains(&Route::Workspaces))
+        {
+            Command::Workspaces {}
+        } else {
+            match target {
+                Some(session) => Command::Open { session },
+                None => Command::List {},
+            }
+        };
+        self.request(command);
     }
 
     pub(super) fn start_push(self) {

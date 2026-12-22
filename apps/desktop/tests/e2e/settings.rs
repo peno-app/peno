@@ -154,6 +154,13 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.press("id:chat-confirm").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
     phone.press("id:chat-devices").unwrap();
+    phone.wait_for("workspace-1").unwrap();
+    phone.wait_for("(2)").unwrap();
+    phone.press("id:workspace-1").unwrap();
+    phone.wait_for("id:chat-open-1").unwrap();
+    phone.press("id:chat-devices").unwrap();
+    phone.wait_for("id:workspace-1").unwrap();
+    phone.press("id:chat-devices").unwrap();
     phone.wait_for("text:/This relay does not support background notifications/").unwrap();
     phone.press("id:desktop-add").unwrap();
     phone.wait_for("id:chat-invite").unwrap();

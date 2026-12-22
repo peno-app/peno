@@ -84,7 +84,7 @@ impl Chat {
                                                             .test_id("chat-invite")
                                                             .label(move || tr("Session invitation", "会话邀请"))
                                                             .placeholder(move || tr("Paste chat1:… from your desktop", "粘贴以 chat1: 开头的邀请"))
-                                                            .masked(true)
+                                                            .auto_fill(AutoFill::Off)
                                                             .auto_correct(false)
                                                             .auto_capitalize(AutoCapitalize::None)
                                                             .max_length(256)

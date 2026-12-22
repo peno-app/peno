@@ -17,6 +17,9 @@ impl Chat {
         self.relay_push.set(None);
         self.registered.set(false);
         self.query.set(String::new());
+        self.workspace_count.set(0);
+        self.workspaces.set(Vec::new());
+        self.active_workspace.set(0);
         self.new_agent.set(None);
         self.set_conversation_route(None);
         self.current.set(None);
@@ -86,8 +89,16 @@ impl Chat {
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
         self.loading_older.set(false);
         match view {
+            View::Workspaces { active, workspaces } => {
+                self.active_workspace.set(active);
+                self.workspace_count.set(workspaces.len());
+                self.workspaces.set(workspaces);
+                self.phase.set(Phase::Online);
+                self.error.set(String::new());
+            }
             View::Sessions {
                 workspace,
+                workspace_count,
                 agent,
                 agents,
                 sessions,
@@ -107,6 +118,7 @@ impl Chat {
                 }
                 self.name_desktop(&workspace);
                 self.workspace.set(workspace);
+                self.workspace_count.set(workspace_count);
                 self.agent.set(agent);
                 self.agents.set(agents);
                 self.sessions.set(sessions);
@@ -126,6 +138,8 @@ impl Chat {
                     self.draft.set(String::new());
                 }
                 self.current.set(None);
+                self.query.set(String::new());
+                self.new_agent.set(None);
                 self.attachments.set(Vec::new());
                 self.attach_sheet_open.set(false);
                 self.pending_pick.replace(None);
@@ -136,6 +150,8 @@ impl Chat {
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
                 self.set_conversation_route(None);
+                self.routes
+                    .update(|routes| routes.retain(|route| *route != Route::Workspaces));
             }
             View::Conversation {
                 session,
@@ -205,9 +221,9 @@ impl Chat {
                 // The reply can already extend past the uploaded bubble. Resolve its
                 // index after merging history and align its bottom with the viewport.
                 if let Some(id) = sent_message
-                    && let Some(index) = self.messages.with_untracked(|rows| {
-                        rows.iter().rposition(|row| message_id(row) == id)
-                    })
+                    && let Some(index) = self
+                        .messages
+                        .with_untracked(|rows| rows.iter().rposition(|row| message_id(row) == id))
                 {
                     self.timeline.scroll_to_index(
                         index as u32,
@@ -234,6 +250,15 @@ impl Chat {
             }
             View::Error { reason } => {
                 self.error.set(request_error(reason).to_owned());
+                if self
+                    .routes
+                    .with_untracked(|routes| routes.contains(&Route::Workspaces))
+                {
+                    self.routes
+                        .update(|routes| routes.retain(|route| *route != Route::Workspaces));
+                    self.refresh.replace(true);
+                    self.flush_navigation();
+                }
                 if reason == Problem::Missing && self.current.with_untracked(Option::is_some) {
                     self.current.set(None);
                     self.messages.set(vec![]);
@@ -253,7 +278,10 @@ impl Chat {
         if self.pending.get_untracked() {
             return;
         }
-        let sending = matches!(command, Command::Send { .. } | Command::SendAttachments { .. });
+        let sending = matches!(
+            command,
+            Command::Send { .. } | Command::SendAttachments { .. }
+        );
         self.error.set(String::new());
         if self
             .commands

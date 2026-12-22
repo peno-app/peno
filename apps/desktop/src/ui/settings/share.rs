@@ -40,6 +40,10 @@ enum BridgeCommand {
         workspace: String,
         workspace_name: String,
     },
+    SwitchWorkspace {
+        workspace: String,
+        workspace_name: String,
+    },
     Confirm,
     Forget,
 }
@@ -49,10 +53,7 @@ struct Attached {
     shared: SharedWorkspace,
 }
 
-async fn send_desktop(
-    writer: &mut OwnedWriteHalf,
-    message: DesktopMessage,
-) -> std::io::Result<()> {
+async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> std::io::Result<()> {
     send_line(writer, &message).await
 }
 
@@ -272,6 +273,33 @@ impl Share {
                             break;
                         }
                     }
+                    Some(BridgeCommand::SwitchWorkspace { workspace, workspace_name }) => {
+                        if store.workspace_by_path(&workspace).is_some() {
+                            if let Some(attached) = &attached {
+                                attached.shared.clear_incoming_attachments();
+                            }
+                            if let Some(found) = store.workspace_by_path(&workspace) {
+                                attached = Some(Attached {
+                                    path: workspace.clone(),
+                                    shared: SharedWorkspace::new(found.id),
+                                });
+                            }
+                            self.workspace.set(workspace_name.clone());
+                            self.phase.set(Phase::Online);
+                            if send_desktop(
+                                &mut writer,
+                                DesktopMessage::Switch {
+                                    workspace,
+                                    workspace_name,
+                                },
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
                     Some(BridgeCommand::Confirm) => {
                         if send_desktop(&mut writer, DesktopMessage::Confirm).await.is_err() {
                             break;
@@ -322,6 +350,49 @@ impl Share {
                             }
                         }
                         Ok(ServerMessage::Request { id, command }) => {
+                            if let relay_probe::app::Command::SelectWorkspace { workspace } = &command {
+                                let view = match store.workspace_by_id(*workspace) {
+                                    Some(target) => {
+                                        let workspace_path = target.path.get_untracked().to_string();
+                                        let workspace_name = workspace_display_name(&target).to_string();
+                                        if let Some(attached) = &attached {
+                                            attached.shared.clear_incoming_attachments();
+                                        }
+                                        let sent = self.bridge.with(|sender| {
+                                            sender.as_ref().is_some_and(|sender| {
+                                                sender
+                                                    .send(BridgeCommand::SwitchWorkspace {
+                                                        workspace: workspace_path.clone(),
+                                                        workspace_name: workspace_name.clone(),
+                                                    })
+                                                    .is_ok()
+                                            })
+                                        });
+                                        if !sent {
+                                            View::Error { reason: Problem::Unavailable }
+                                        } else {
+                                            attached = Some(Attached {
+                                                path: workspace_path,
+                                                shared: SharedWorkspace::new(target.id),
+                                            });
+                                            self.workspace.set(workspace_name);
+                                            self.phase.set(Phase::Online);
+                                            attached
+                                                .as_ref()
+                                                .map(|attached| attached.shared.snapshot(store))
+                                                .unwrap_or(View::Error { reason: Problem::Missing })
+                                        }
+                                    }
+                                    None => View::Error { reason: Problem::Missing },
+                                };
+                                if send_desktop(&mut writer, DesktopMessage::Reply { id, view })
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                continue;
+                            }
                             let view = match &mut attached {
                                 Some(attached) => attached.shared.dispatch(store, command),
                                 None => View::Error { reason: Problem::Missing },

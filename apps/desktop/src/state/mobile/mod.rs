@@ -20,6 +20,7 @@ use attachments::IncomingAttachments;
 pub(crate) struct SharedWorkspace {
     id: WorkspaceId,
     open: Option<SessionId>,
+    listing_workspaces: bool,
     incoming: RefCell<IncomingAttachments>,
 }
 
@@ -42,6 +43,7 @@ impl SharedWorkspace {
         Self {
             id,
             open: None,
+            listing_workspaces: false,
             incoming: RefCell::default(),
         }
     }

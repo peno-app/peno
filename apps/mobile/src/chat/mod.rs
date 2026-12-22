@@ -186,6 +186,9 @@ pub(super) struct Chat {
     approval: Stored<Option<oneshot::Sender<()>>>,
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
+    workspace_count: Signal<usize>,
+    workspaces: Signal<Vec<probe::app::Workspace>>,
+    active_workspace: Signal<u64>,
     agent: Signal<Option<String>>,
     sessions: Signal<Vec<Session>>,
     current: Signal<Option<Session>>,
@@ -274,6 +277,9 @@ impl Chat {
             approval: stored(None),
             commands: stored(None),
             workspace: signal(String::new()),
+            workspace_count: signal(0),
+            workspaces: signal(Vec::new()),
+            active_workspace: signal(0),
             agent: signal(None),
             sessions: signal(vec![]),
             current,
@@ -365,6 +371,124 @@ impl Chat {
                     .text_color(RED)
                     .py(px(8.))
             },
+        )
+    }
+
+    pub(super) fn open_workspaces(self) {
+        if self.phase.get_untracked() != Phase::Online {
+            self.routes.update(|routes| {
+                if !routes.contains(&Route::Devices) {
+                    routes.push(Route::Devices);
+                }
+            });
+            return;
+        }
+        self.routes.update(|routes| {
+            if !routes.contains(&Route::Workspaces) {
+                routes.push(Route::Workspaces);
+            }
+        });
+        self.workspace_count.set(0);
+        self.workspaces.set(Vec::new());
+        self.refresh.replace(true);
+        self.flush_navigation();
+    }
+
+    pub(super) fn select_workspace(self, workspace: u64) {
+        if self.pending.get_untracked() {
+            return;
+        }
+        if self.active_workspace.get_untracked() == workspace {
+            self.routes
+                .update(|routes| routes.retain(|route| *route != Route::Workspaces));
+            self.refresh.replace(true);
+            self.flush_navigation();
+            return;
+        }
+        self.request(Command::SelectWorkspace { workspace });
+    }
+
+    pub(super) fn workspaces_page(self) -> NavPage {
+        header_style(
+            nav_page()
+                .title(|| tr("Workspaces", "工作区"))
+                .on_dismiss(move || {
+                    self.routes
+                        .update(|routes| routes.retain(|route| *route != Route::Workspaces));
+                    if self.phase.get_untracked() == Phase::Online {
+                        self.refresh.replace(true);
+                        self.flush_navigation();
+                    }
+                }),
+        )
+        .child(
+            scroll().flex_1().w_full().child(
+                view()
+                    .pl_safe_area_plus(px(16.))
+                    .pr_safe_area_plus(px(16.))
+                    .pt_4()
+                    .pb_safe_area_plus(px(16.))
+                    .gap_3()
+                    .child(each(
+                        move || self.workspaces.get(),
+                        |workspace: &probe::app::Workspace| workspace.id,
+                        move |workspace, _| {
+                            let id = workspace.get_untracked().id;
+                            let active = move || self.active_workspace.get() == id;
+                            button()
+                                .test_id(&format!("workspace-{id}"))
+                                .w_full()
+                                .min_h_12()
+                                .p_4()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .rounded_2xl()
+                                .bg(PANEL)
+                                .selected(active)
+                                .disabled(move || self.pending.get())
+                                .active(|s| s.opacity(0.7))
+                                .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+                                .on_press(move || self.select_workspace(id))
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            text(move || workspace.get().name)
+                                                .truncate()
+                                                .text_base()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(INK),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                if active() {
+                                                    tr("Current workspace", "当前工作区")
+                                                } else {
+                                                    tr("Switch to this workspace", "切换到此工作区")
+                                                }
+                                            })
+                                            .text_sm()
+                                            .text_color(MUTED),
+                                        ),
+                                )
+                                .child(when(active, move || icon(ICON_CHECK, 18.0, BLUE)))
+                        },
+                    ))
+                    .child(when(
+                        move || self.pending.get() && self.workspaces.with(Vec::is_empty),
+                        move || {
+                            text(|| tr("Loading workspaces…", "正在加载工作区…"))
+                                .px_4()
+                                .py_3()
+                                .text_sm()
+                                .text_color(MUTED)
+                        },
+                    ))
+                    .child(self.error_view()),
+            ),
         )
     }
 
@@ -567,6 +691,7 @@ const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 const ICON_CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
+const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>"#;
 const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
 const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;

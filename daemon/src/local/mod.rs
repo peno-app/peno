@@ -89,8 +89,14 @@ pub enum HostStatus {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopMessage {
-    Hello { token: String },
+    Hello {
+        token: String,
+    },
     Attach {
+        workspace: String,
+        workspace_name: String,
+    },
+    Switch {
         workspace: String,
         workspace_name: String,
     },
@@ -101,8 +107,13 @@ pub enum DesktopMessage {
     },
     Confirm,
     Forget,
-    Reply { id: u64, view: View },
-    Snapshot { view: View },
+    Reply {
+        id: u64,
+        view: View,
+    },
+    Snapshot {
+        view: View,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -116,9 +127,15 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_address: Option<String>,
     },
-    Status { status: HostStatus },
-    Invitation { ticket: String },
-    Verify { code: String },
+    Status {
+        status: HostStatus,
+    },
+    Invitation {
+        ticket: String,
+    },
+    Verify {
+        code: String,
+    },
     AttachmentStart {
         meta: native_agent_protocol::app::AttachmentMeta,
         total: u32,
@@ -129,7 +146,10 @@ pub enum ServerMessage {
         total: u32,
         data: String,
     },
-    Request { id: u64, command: SessionCommand },
+    Request {
+        id: u64,
+        command: SessionCommand,
+    },
 }
 
 pub fn state_dir() -> PathBuf {
@@ -140,8 +160,7 @@ pub fn state_dir() -> PathBuf {
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library/Application Support/native-agent-ide/daemon");
+        return PathBuf::from(home).join("Library/Application Support/native-agent-ide/daemon");
     }
     #[cfg(target_os = "windows")]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {

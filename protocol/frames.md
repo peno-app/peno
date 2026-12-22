@@ -120,9 +120,14 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 
 - Phone sends `{id, command}` with positive increasing IDs per link and one outstanding
   request. [Attachment uploads](#attachment-uploads) use additional reliable frames.
-  Repeated/out-of-order IDs close the link without dispatch. `list` returns to the workspace,
-  `open` takes a numeric `session`, `new` creates one with an optional `agent` id from the
-  advertised agents (default when omitted), and `send` takes the open `session` and nonblank `text` (up to 16 KiB). When the session is
+  Repeated/out-of-order IDs close the link without dispatch. `workspaces` returns every workspace
+  currently open on the desktop and the workspace selected for the current mobile link.
+  `select_workspace` takes one of those numeric workspace ids and returns its sessions; session IDs
+  stay scoped to the selected workspace. Changing the selected workspace updates the saved pairing
+  selection used on desktop daemon reconnect.
+  `list` returns to the selected workspace, `open` takes a numeric `session`, `new` creates one with
+  an optional `agent` id from the advertised agents (default when omitted), and `send` takes the open
+  `session` and nonblank `text` (up to 16 KiB). When the session is
   not idle, text-only `send` queues the prompt for dispatch after the active turn finishes
   (up to 8 queued prompts). `stop` takes the open `session` and
   interrupts its active turn, denying any pending approval first. `respond` takes the open
@@ -140,6 +145,8 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
   non-archived rows (pinned first, then most recently active), and each row has `pinned`. For older hosts, an absent `attachments` capability is false.
+  `sessions` also carries `workspace_count`, the number of currently open desktop workspaces.
+  The value reflects the live desktop list even after the selected pairing reconnects.
   `conversation` carries structured messages (`user`, `assistant` with `streaming`,
   `thinking` with `streaming`/`duration_ms`, `tool` with
   `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the single

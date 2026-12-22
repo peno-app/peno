@@ -80,6 +80,8 @@ export type Query = { id: number; command: Command };
 
 export type Command =
   | { type: "list" }
+  | { type: "workspaces" }
+  | { type: "select_workspace"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string }
@@ -100,9 +102,11 @@ export type HostFrame = Query | PhoneFrame;
 export type Update = { reply: number; view: View };
 
 export type View =
+  | { type: "workspaces"; active: number; workspaces: Workspace[] }
   | {
       type: "sessions";
       workspace: string;
+      workspace_count: number;
       agent: string | null;
       agents: AgentOption[];
       sessions: Session[];
@@ -138,6 +142,8 @@ export type Capabilities = {
   manage: boolean;
   attachments?: boolean;
 };
+
+export type Workspace = { id: number; name: string };
 
 export type AgentOption = { id: string; name: string };
 

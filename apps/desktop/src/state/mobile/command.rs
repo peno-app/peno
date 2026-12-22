@@ -2,9 +2,10 @@
 
 use super::attachments::stage_files;
 use super::conversation::history;
-use super::{SharedWorkspace, MISSING};
+use super::view::{sessions, workspace_list};
+use super::{MISSING, SharedWorkspace};
 
-use relay_probe::app::{Command, Decision, Problem, Status, View, MAX_PROMPT_BYTES};
+use relay_probe::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, View};
 
 use crate::state::{
     PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus,
@@ -13,13 +14,40 @@ use crate::state::{
 
 impl SharedWorkspace {
     pub(crate) fn dispatch(&mut self, store: Store, command: Command) -> View {
+        if matches!(&command, Command::Workspaces {}) {
+            self.open = None;
+            self.listing_workspaces = true;
+            self.incoming.borrow_mut().clear();
+            return workspace_list(store, self.id);
+        }
+        if let Command::SelectWorkspace { workspace: id } = &command {
+            if !self.listing_workspaces {
+                return View::Error {
+                    reason: Problem::Unavailable,
+                };
+            }
+            let Some(target) = store.workspace_by_id(*id) else {
+                return View::Error {
+                    reason: Problem::Missing,
+                };
+            };
+            self.id = target.id;
+            self.open = None;
+            self.listing_workspaces = false;
+            self.incoming.borrow_mut().clear();
+            return sessions(store, target);
+        }
         let Some(workspace) = store.workspace_by_id(self.id) else {
             return MISSING;
         };
         match command {
             Command::List {} => {
                 self.open = None;
+                self.listing_workspaces = false;
                 self.incoming.borrow_mut().clear();
+            }
+            Command::Workspaces {} | Command::SelectWorkspace { .. } => {
+                unreachable!("workspace commands are handled before session commands")
             }
             Command::New { agent } => {
                 self.incoming.borrow_mut().clear();

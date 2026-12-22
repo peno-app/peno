@@ -7,6 +7,10 @@ pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub const ATTACHMENT_CHUNK_BYTES: usize = 24 * 1024;
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
@@ -18,6 +22,10 @@ pub struct Query {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     List {},
+    Workspaces {},
+    SelectWorkspace {
+        workspace: u64,
+    },
     Open {
         session: u64,
     },
@@ -141,8 +149,14 @@ pub struct Update {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum View {
+    Workspaces {
+        active: u64,
+        workspaces: Vec<Workspace>,
+    },
     Sessions {
         workspace: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        workspace_count: usize,
         agent: Option<String>,
         agents: Vec<AgentOption>,
         sessions: Vec<Session>,
@@ -208,6 +222,13 @@ pub enum Decision {
 #[serde(deny_unknown_fields)]
 pub struct AgentOption {
     pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub id: u64,
     pub name: String,
 }
 
