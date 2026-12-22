@@ -97,7 +97,7 @@ impl Store {
                     session,
                     tr(
                         "Choose a model from the Model selector.",
-                        "请从模型选择器中选一个模型。",
+                        "请从模型选择器中选择一个模型。",
                     ),
                     NoticeTone::Info,
                 );
