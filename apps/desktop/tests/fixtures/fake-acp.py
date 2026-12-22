@@ -429,7 +429,11 @@ class Agent:
                     session_id,
                     {"sessionUpdate": "agent_message_chunk", "messageId": "old-agent", "content": {"type": "text", "text": "replayed old reply"}},
                 )
-                send({"jsonrpc": "2.0", "id": req_id, "result": session_payload(session_id)})
+                payload = session_payload(session_id)
+                if FLAVOR == "qoder":
+                    # Real Qoder omits sessionId from the session/load response.
+                    payload.pop("sessionId", None)
+                send({"jsonrpc": "2.0", "id": req_id, "result": payload})
             elif method == "session/prompt":
                 self.handle_prompt(msg)
             elif method == "session/set_model":

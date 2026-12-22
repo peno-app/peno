@@ -60,7 +60,7 @@ impl Provider for CodeBuddyProvider {
     }
 
     fn adapter(&self, resume: Option<&str>) -> Box<dyn SessionAdapter> {
-        Box::new(AcpAdapter::new(AcpFlavor::CodeBuddy, resume.is_some()))
+        Box::new(AcpAdapter::for_resume(AcpFlavor::CodeBuddy, resume))
     }
 
     fn initial_lines(

@@ -42,6 +42,9 @@ pub struct AcpAdapter {
     /// paints history from the transcript, so those updates are ignored until
     /// the load response arrives.
     loading_history: bool,
+    /// Session id requested through `session/load`; Qoder omits `sessionId`
+    /// from the load response, so remember it to finish the handshake.
+    resumed_session_id: Option<String>,
     started_text: HashSet<String>,
     started_thinking: HashSet<String>,
     /// Incremented whenever a tool call or a new turn separates assistant text
@@ -55,10 +58,18 @@ impl AcpAdapter {
         Self {
             flavor,
             loading_history: resume,
+            resumed_session_id: None,
             started_text: HashSet::new(),
             started_thinking: HashSet::new(),
             block_epoch: 0,
         }
+    }
+
+    /// Adapter for a process that resumes `resume` when present.
+    pub fn for_resume(flavor: AcpFlavor, resume: Option<&str>) -> Self {
+        let mut adapter = Self::new(flavor, resume.is_some());
+        adapter.resumed_session_id = resume.map(str::to_owned);
+        adapter
     }
 
     fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
@@ -365,7 +376,12 @@ impl AcpAdapter {
             let session_id = result
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .map(str::to_owned);
+                .map(str::to_owned)
+                .or_else(|| {
+                    (id == protocol::SESSION_LOAD_ID)
+                        .then(|| self.resumed_session_id.clone())
+                        .flatten()
+                });
             let model = result
                 .get("configOptions")
                 .and_then(Value::as_array)
@@ -728,5 +744,28 @@ mod tests {
             .expect("models listed");
         assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.29x"));
         assert_eq!(models[1].credit_multiplier.as_deref(), Some("0.00x"));
+    }
+
+    #[test]
+    fn resumed_session_load_without_session_id_still_starts_session() {
+        let mut adapter = AcpAdapter::for_resume(AcpFlavor::Qoder, Some("sid-resumed"));
+        let events = parse_all(
+            &mut adapter,
+            &[
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid-resumed","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old"}}}}"#,
+                r#"{"jsonrpc":"2.0","id":"acp-session-load","result":{"modes":{},"models":{"availableModels":[],"currentModelId":"efficient"},"configOptions":[{"type":"select","id":"model","category":"model","currentValue":"efficient","options":[{"value":"efficient","name":"Efficient"}]}]}}"#,
+            ],
+        );
+        assert!(
+            events.iter().all(|event| !matches!(event, AgentEvent::TextDelta { .. })),
+            "replayed text must stay ignored: {events:#?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                AgentEvent::SessionStarted { session_id: Some(id), .. } if id == "sid-resumed"
+            )),
+            "session must become ready with the resumed id: {events:#?}"
+        );
     }
 }
