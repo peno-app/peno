@@ -1,8 +1,8 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
 use crate::i18n::{
-    delete_session_message, link_error, request_error, status_label, thinking_label,
-    tool_status_label,
+    delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
+    resume_error, status_label, thinking_label, tool_status_label,
 };
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
@@ -28,6 +28,73 @@ use tokio::sync::{Notify, mpsc};
 const LINK_KEY: &str = "session_link_v1";
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
 const DRAFTS_KEY: &str = "drafts_v1";
+const DIAG_KEY: &str = "reconnect_diag_v1";
+const MAX_DIAG_ENTRIES: usize = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum DiagEvent {
+    ResumeStarted,
+    ConnectStarted,
+    AttemptFailed(Failure),
+    ConnectionLost(Failure),
+    Connected,
+    RetryNow,
+}
+
+impl DiagEvent {
+    fn describe(self) -> String {
+        match self {
+            Self::ResumeStarted => {
+                tr("Reconnecting with saved pairing", "使用已保存配对开始重连").to_owned()
+            }
+            Self::ConnectStarted => tr("Pairing with desktop", "开始与桌面端配对").to_owned(),
+            Self::AttemptFailed(error) => format!(
+                "{} · {}",
+                tr("Attempt failed", "重连失败"),
+                reconnect_reason(error, false)
+            ),
+            Self::ConnectionLost(error) => format!(
+                "{} · {}",
+                tr("Connection lost", "连接断开"),
+                reconnect_reason(error, true)
+            ),
+            Self::Connected => tr("Connected to desktop", "已连接桌面端").to_owned(),
+            Self::RetryNow => tr("Retry requested", "手动重试").to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct DiagEntry {
+    time: String,
+    event: DiagEvent,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReconnectState {
+    attempt: u32,
+    last_error: Option<Failure>,
+    dropped: bool,
+    retry_ms: u64,
+}
+
+impl ReconnectState {
+    fn initial() -> Self {
+        Self {
+            attempt: 0,
+            last_error: None,
+            dropped: false,
+            retry_ms: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetryWake {
+    Stop,
+    Wake,
+    Now,
+}
 
 fn load_link() -> Option<Credentials> {
     Storage::get_item(LINK_KEY).and_then(|text| serde_json::from_str(&text).ok())
@@ -60,6 +127,18 @@ fn load_drafts() -> HashMap<u64, String> {
 fn save_drafts(drafts: &HashMap<u64, String>) {
     if let Ok(text) = serde_json::to_string(drafts) {
         let _ = Storage::set_item(DRAFTS_KEY, text);
+    }
+}
+
+fn load_diag() -> Vec<DiagEntry> {
+    Storage::get_item(DIAG_KEY)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_diag(entries: &[DiagEntry]) {
+    if let Ok(text) = serde_json::to_string(entries) {
+        let _ = Storage::set_item(DIAG_KEY, text);
     }
 }
 
@@ -160,6 +239,10 @@ pub(super) struct Chat {
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
     thinking_open: Signal<HashSet<u64>>,
+    reconnect: Signal<Option<ReconnectState>>,
+    diag: Signal<Vec<DiagEntry>>,
+    diag_open: Signal<bool>,
+    diag_copied: Signal<bool>,
     interaction: Signal<Option<Interaction>>,
     capabilities: Signal<Capabilities>,
     has_more: Signal<bool>,
@@ -180,6 +263,7 @@ pub(super) struct Chat {
     push_token: Signal<String>,
     push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
     wake: Stored<Arc<Notify>>,
+    retry_wake: Stored<Arc<Notify>>,
     notice: Stored<Option<u64>>,
     pending_open: Stored<Option<u64>>,
     started: Stored<bool>,
@@ -196,6 +280,12 @@ impl Chat {
         } else {
             Phase::Offline
         };
+        let reconnect = saved.as_ref().map(|_| ReconnectState::initial());
+        let diag = if saved.is_some() {
+            load_diag()
+        } else {
+            Vec::new()
+        };
         Self {
             owner: Owner::current(),
             address,
@@ -211,6 +301,10 @@ impl Chat {
             current: signal(None),
             messages: signal(vec![]),
             thinking_open: signal(HashSet::new()),
+            reconnect: signal(reconnect),
+            diag: signal(diag),
+            diag_open: signal(false),
+            diag_copied: signal(false),
             interaction: signal(None),
             capabilities: signal(Capabilities::default()),
             has_more: signal(false),
@@ -231,6 +325,7 @@ impl Chat {
             push_token: signal(load_push_token()),
             push_tx: stored(None),
             wake: stored(Arc::new(Notify::new())),
+            retry_wake: stored(Arc::new(Notify::new())),
             notice: stored(None),
             pending_open: stored(None),
             started: stored(false),
@@ -369,15 +464,72 @@ impl Chat {
         }
     }
 
-    async fn wait_retry(self, delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
+    fn log_event(self, event: DiagEvent) {
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        let entry = DiagEntry { time, event };
+        self.diag.update(|entries| {
+            entries.push(entry);
+            if entries.len() > MAX_DIAG_ENTRIES {
+                let excess = entries.len() - MAX_DIAG_ENTRIES;
+                entries.drain(..excess);
+            }
+        });
+        let entries = self.diag.with_untracked(|entries| entries.clone());
+        save_diag(&entries);
+        self.diag_copied.set(false);
+    }
+
+    fn clear_diag(self) {
+        self.diag.set(Vec::new());
+        self.diag_open.set(false);
+        self.diag_copied.set(false);
+        Storage::remove_item(DIAG_KEY);
+    }
+
+    fn copy_diag(self) {
+        let relay = self.address.get_untracked();
+        let lines = self.diag.with_untracked(|entries| {
+            entries
+                .iter()
+                .map(|entry| format!("{}  {}", entry.time, entry.event.describe()))
+                .collect::<Vec<_>>()
+        });
+        if lines.is_empty() {
+            return;
+        }
+        let text = format!("Relay: {relay}\n{}", lines.join("\n"));
+        let _ = set_clipboard_text(text);
+        self.diag_copied.set(true);
+    }
+
+    fn retry_now(self) {
+        let waiting = self
+            .reconnect
+            .with_untracked(|state| state.is_some_and(|state| state.retry_ms > 0));
+        if !waiting {
+            return;
+        }
+        self.reconnect.update(|state| {
+            if let Some(state) = state {
+                state.retry_ms = 0;
+            }
+        });
+        self.log_event(DiagEvent::RetryNow);
+        self.retry_wake.with(|wake| wake.notify_one());
+    }
+
+    async fn wait_retry(self, delay: Duration, stop: &mut oneshot::Receiver<()>) -> RetryWake {
         let wake = self.wake.with(|wake| wake.clone());
+        let retry = self.retry_wake.with(|wake| wake.clone());
         let notified = wake.notified();
-        tokio::pin!(notified);
+        let urgent = retry.notified();
+        tokio::pin!(notified, urgent);
         tokio::select! {
             biased;
-            _ = &mut *stop => false,
-            _ = &mut notified => true,
-            _ = tokio::time::sleep(delay) => true,
+            _ = &mut *stop => RetryWake::Stop,
+            _ = &mut urgent => RetryWake::Now,
+            _ = &mut notified => RetryWake::Wake,
+            _ = tokio::time::sleep(delay) => RetryWake::Wake,
         }
     }
 
@@ -388,8 +540,11 @@ impl Chat {
         };
         let (cancel, rx) = oneshot::channel();
         self.cancel.replace(Some(cancel));
+        self.retry_wake.replace(Arc::new(Notify::new()));
+        self.reconnect.set(Some(ReconnectState::initial()));
         self.phase.set(Phase::Reconnecting);
         self.error.set(String::new());
+        self.log_event(DiagEvent::ResumeStarted);
         self.ensure_notification_permission();
         self.owner.run(|| {
             spawn(async move {
@@ -422,6 +577,8 @@ impl Chat {
         }
         self.invitation.set(String::new());
         self.error.set(String::new());
+        self.clear_diag();
+        self.log_event(DiagEvent::ConnectStarted);
         self.phase.set(Phase::Connecting);
         let (cancel, rx) = oneshot::channel();
         self.cancel.replace(Some(cancel));
@@ -525,6 +682,8 @@ impl Chat {
         self.commands.replace(None);
         self.saved.replace(None);
         forget_link();
+        self.reconnect.set(None);
+        self.clear_diag();
         self.reset_view();
         self.workspace.set(String::new());
         self.pending.set(false);
@@ -545,11 +704,13 @@ impl Chat {
         self.commands.replace(None);
         self.saved.replace(None);
         forget_link();
+        self.reconnect.set(None);
+        self.clear_diag();
         self.reset_view();
         self.workspace.set(String::new());
         self.pending.set(false);
         self.phase.set(Phase::Offline);
-        self.error.set(link_error(err).to_owned());
+        self.error.set(resume_error(err).to_owned());
     }
 
     async fn drive(
@@ -560,31 +721,49 @@ impl Chat {
     ) {
         let mut pending = initial;
         let mut retry = Duration::from_millis(500);
+        let mut attempt = 0u32;
         loop {
             let mut link = match pending.take() {
                 Some(link) => link,
                 None => {
-                    let attempt = tokio::select! {
+                    let result = tokio::select! {
                         biased;
                         _ = &mut *stop => {
                             self.finish_stopped(Some(&credentials)).await;
                             return;
                         }
-                        attempt = sessions::phone_resume(&credentials) => attempt,
+                        result = sessions::phone_resume(&credentials) => result,
                     };
-                    match attempt {
+                    match result {
                         Ok(link) => link,
                         Err(err) if is_permanent(err) => {
                             self.expire(err);
                             return;
                         }
-                        Err(_) => {
+                        Err(err) => {
+                            attempt += 1;
+                            let retry_ms = retry.as_millis() as u64;
                             self.phase.set(Phase::Reconnecting);
-                            if !self.wait_retry(retry, stop).await {
-                                self.finish_stopped(Some(&credentials)).await;
-                                return;
+                            self.reconnect.set(Some(ReconnectState {
+                                attempt,
+                                last_error: Some(err),
+                                dropped: false,
+                                retry_ms,
+                            }));
+                            self.log_event(DiagEvent::AttemptFailed(err));
+                            match self.wait_retry(retry, stop).await {
+                                RetryWake::Stop => {
+                                    self.finish_stopped(Some(&credentials)).await;
+                                    return;
+                                }
+                                RetryWake::Now => retry = Duration::from_millis(500),
+                                RetryWake::Wake => retry = next_retry(retry),
                             }
-                            retry = next_retry(retry);
+                            self.reconnect.update(|state| {
+                                if let Some(state) = state {
+                                    state.retry_ms = 0;
+                                }
+                            });
                             continue;
                         }
                     }
@@ -592,6 +771,9 @@ impl Chat {
             };
             self.phase.set(Phase::Online);
             retry = Duration::from_millis(500);
+            attempt = 0;
+            self.reconnect.set(None);
+            self.log_event(DiagEvent::Connected);
             let end = self.serve_link(&mut link, stop).await;
             self.push_tx.replace(None);
             match end {
@@ -605,16 +787,33 @@ impl Chat {
                     self.expire(err);
                     return;
                 }
-                ServeEnd::Failed(_) => {
+                ServeEnd::Failed(err) => {
+                    attempt += 1;
+                    let retry_ms = retry.as_millis() as u64;
                     self.phase.set(Phase::Reconnecting);
                     self.commands.replace(None);
                     self.pending.set(false);
+                    self.reconnect.set(Some(ReconnectState {
+                        attempt,
+                        last_error: Some(err),
+                        dropped: true,
+                        retry_ms,
+                    }));
+                    self.log_event(DiagEvent::ConnectionLost(err));
                     drop(link);
-                    if !self.wait_retry(retry, stop).await {
-                        self.finish_stopped(Some(&credentials)).await;
-                        return;
+                    match self.wait_retry(retry, stop).await {
+                        RetryWake::Stop => {
+                            self.finish_stopped(Some(&credentials)).await;
+                            return;
+                        }
+                        RetryWake::Now => retry = Duration::from_millis(500),
+                        RetryWake::Wake => retry = next_retry(retry),
                     }
-                    retry = next_retry(retry);
+                    self.reconnect.update(|state| {
+                        if let Some(state) = state {
+                            state.retry_ms = 0;
+                        }
+                    });
                 }
             }
         }
@@ -1469,6 +1668,11 @@ impl Chat {
                             )
                     }))
                     .child(when(move || !idle() && resuming(), move || {
+                        let state = computed(move || {
+                            self.reconnect
+                                .get()
+                                .unwrap_or_else(ReconnectState::initial)
+                        });
                         view()
                             .w_full()
                             .rounded(px(22.))
@@ -1486,10 +1690,203 @@ impl Chat {
                                 .text_size(px(17.))
                                 .text_color(INK),
                             )
+                            .child(
+                                text(move || {
+                                    let state = state.get();
+                                    match state.last_error {
+                                        Some(error) => reconnect_reason(error, state.dropped),
+                                        None => tr("Connecting to relay…", "正在连接中继…"),
+                                    }
+                                })
+                                .test_id("chat-reconnect-reason")
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .text_color(INK),
+                            )
+                            .child(
+                                text(move || {
+                                    let state = state.get();
+                                    reconnect_progress(state.attempt, state.retry_ms)
+                                })
+                                .test_id("chat-reconnect-detail")
+                                .text_size(px(12.))
+                                .text_color(MUTED),
+                            )
+                            .child(
+                                text(move || self.address.get())
+                                    .font_family("monospace")
+                                    .selectable(true)
+                                    .text_size(px(11.5))
+                                    .text_color(MUTED),
+                            )
+                            .child(
+                                view()
+                                    .w_full()
+                                    .flex_row()
+                                    .gap(px(8.))
+                                    .child(
+                                        button()
+                                            .test_id("chat-retry-now")
+                                            .flex_1()
+                                            .h(px(44.))
+                                            .rounded(px(12.))
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(BLUE.opacity(0.10))
+                                            .disabled(move || state.get().retry_ms == 0)
+                                            .active(|s| s.opacity(0.65))
+                                            .on_press(move || self.retry_now())
+                                            .child(
+                                                text(|| tr("Retry now", "立即重试"))
+                                                    .text_size(px(14.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(move || {
+                                                        if state.get().retry_ms == 0 {
+                                                            MUTED
+                                                        } else {
+                                                            BLUE
+                                                        }
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        button()
+                                            .test_id("chat-reconnect-diagnostics")
+                                            .flex_1()
+                                            .h(px(44.))
+                                            .rounded(px(12.))
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(MUTED.opacity(0.10))
+                                            .active(|s| s.opacity(0.65))
+                                            .on_press(move || open_diagnostics(routes))
+                                            .child(
+                                                text(|| tr("Connection diagnostics", "连接诊断"))
+                                                    .text_size(px(14.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(INK),
+                                            ),
+                                    ),
+                            )
                             .child(label(|| tr(
                                 "This pairing stays on this phone and reconnects automatically.",
                                 "此配对保存在手机上，网络恢复后会自动重连。",
                             )))
+                            .child(
+                                collapsible()
+                                    .open(self.diag_open)
+                                    .reveal(true)
+                                    .content(
+                                        view()
+                                            .w_full()
+                                            .rounded(px(14.))
+                                            .bg(PAPER)
+                                            .p(px(12.))
+                                            .gap(px(8.))
+                                            .child(
+                                                view()
+                                                    .w_full()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        text(|| tr("Recent activity", "最近日志"))
+                                                            .text_size(px(12.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(INK),
+                                                    )
+                                                    .child(
+                                                        button()
+                                                            .test_id("chat-reconnect-copy-log")
+                                                            .h(px(32.))
+                                                            .px(px(8.))
+                                                            .rounded(px(8.))
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .active(|s| s.opacity(0.6))
+                                                            .on_press(move || self.copy_diag())
+                                                            .child(
+                                                                text(move || {
+                                                                    if self.diag_copied.get() {
+                                                                        tr("Copied", "已复制")
+                                                                    } else {
+                                                                        tr("Copy", "复制")
+                                                                    }
+                                                                })
+                                                                .text_size(px(12.))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(BLUE),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(dynamic(move || {
+                                                let entries = self.diag.get();
+                                                if entries.is_empty() {
+                                                    return view()
+                                                        .child(
+                                                            text(|| tr("No activity yet.", "暂无记录。"))
+                                                                .text_size(px(11.5))
+                                                                .text_color(MUTED),
+                                                        )
+                                                        .into_element();
+                                                }
+                                                view()
+                                                    .w_full()
+                                                    .gap(px(4.))
+                                                    .children(entries.into_iter().map(|entry| {
+                                                        text(format!(
+                                                            "{}  {}",
+                                                            entry.time,
+                                                            entry.event.describe()
+                                                        ))
+                                                        .selectable(true)
+                                                        .font_family("monospace")
+                                                        .text_size(px(11.))
+                                                        .line_height(px(16.))
+                                                        .text_color(MUTED)
+                                                    }))
+                                                    .into_element()
+                                            })),
+                                    )
+                                    .child(
+                                        button()
+                                            .test_id("chat-reconnect-log-toggle")
+                                            .w_full()
+                                            .h(px(40.))
+                                            .rounded(px(10.))
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .expanded(move || Some(self.diag_open.get()))
+                                            .active(|s| s.opacity(0.6))
+                                            .on_press(move || {
+                                                self.diag_open.update(|open| *open = !*open)
+                                            })
+                                            .child(
+                                                text(move || {
+                                                    if self.diag_open.get() {
+                                                        tr("Hide recent activity", "收起最近日志")
+                                                    } else {
+                                                        tr("Show recent activity", "查看最近日志")
+                                                    }
+                                                })
+                                                .text_size(px(13.))
+                                                .text_color(BLUE),
+                                            )
+                                            .child(dynamic(move || {
+                                                icon(
+                                                    if self.diag_open.get() {
+                                                        ICON_CHEVRON_DOWN
+                                                    } else {
+                                                        ICON_CHEVRON_RIGHT
+                                                    },
+                                                    14.0,
+                                                    BLUE,
+                                                )
+                                                .into_element()
+                                            })),
+                                    ),
+                            )
                             .child(
                                 view().w_full().items_center().child(link(
                                     "chat-forget",

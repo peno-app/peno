@@ -43,13 +43,14 @@ pub fn default_url() -> String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Failure {
     Address,
     Invitation,
     Transport,
     Tls,
     Timeout,
+    PeerOffline,
     RateLimited,
     Rejected,
     Protocol,
@@ -220,7 +221,7 @@ async fn read(socket: &mut Socket) -> Result<Response> {
             Response::Error {
                 error: ErrorCode::PeerOffline,
                 ..
-            } => Err(Failure::Transport),
+            } => Err(Failure::PeerOffline),
             Response::Error { .. } => Err(Failure::Rejected),
             other => Ok(other),
         };
@@ -384,7 +385,7 @@ async fn splice(socket: &mut Socket, id: String) -> Result<String> {
             _ => return Err(Failure::Protocol),
         }
     }
-    Err(Failure::Transport)
+    Err(Failure::PeerOffline)
 }
 
 // Each peer checks its own fresh challenge, not just a successful send().

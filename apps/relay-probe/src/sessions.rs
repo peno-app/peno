@@ -193,7 +193,7 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
                     if online {
                         continue;
                     }
-                    return Err(Failure::Transport);
+                    return Err(Failure::PeerOffline);
                 }
                 Response::Unpaired { .. } => return Err(Failure::Invitation),
                 _ => return Err(Failure::Protocol),
@@ -232,7 +232,7 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
                     if online {
                         continue;
                     }
-                    return Err(Failure::Transport);
+                    return Err(Failure::PeerOffline);
                 }
                 Response::Unpaired { .. } => return Err(Failure::Invitation),
                 other => return Ok(other),
@@ -562,7 +562,7 @@ async fn establish_resume<Out: Serialize, In: DeserializeOwned>(
         finish_transport(ws, credentials.pairing_id.clone(), noise).await
     })
     .await
-    .map_err(|_| Failure::Timeout)?
+    .map_err(|_| Failure::PeerOffline)?
 }
 
 async fn finish_transport<Out: Serialize, In: DeserializeOwned>(

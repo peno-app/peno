@@ -391,6 +391,10 @@ impl Share {
                 "Rate limited. Retry in one minute.",
                 "中继已限流，请稍后重试。",
             ),
+            Phase::Failed(Failure::PeerOffline) => tr(
+                "The phone is offline. Open the app on your phone and retry.",
+                "手机端不在线，请打开手机 App 后重试。",
+            ),
             Phase::Failed(_) => tr(
                 "Connection failed. Check the relay and local daemon, then retry.",
                 "连接失败，请检查中继和本地 daemon 后重试。",

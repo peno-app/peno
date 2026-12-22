@@ -52,6 +52,76 @@ pub fn delete_session_message(title: &str) -> String {
     }
 }
 
+pub fn reconnect_reason(error: Failure, dropped: bool) -> &'static str {
+    if dropped {
+        return match error {
+            Failure::PeerOffline => tr("Desktop app went offline", "桌面端已离线"),
+            Failure::Transport => tr("Connection to the relay was lost", "与中继的连接已断开"),
+            Failure::Tls => tr("Relay TLS verification failed", "中继证书校验失败"),
+            Failure::Address => tr("Invalid relay address", "中继地址无效"),
+            Failure::Timeout => tr("Connection timed out", "连接超时"),
+            Failure::RateLimited => tr("Relay rate limit reached", "中继已限流"),
+            Failure::Rejected => tr("Relay rejected the connection", "中继拒绝了连接"),
+            Failure::Invitation | Failure::Mismatch | Failure::Protocol | Failure::Cancelled => {
+                tr("Connection lost", "连接已断开")
+            }
+        };
+    }
+    match error {
+        Failure::PeerOffline => tr(
+            "Relay connected, waiting for the desktop app to come online",
+            "已连接中继，等待桌面端上线",
+        ),
+        Failure::Transport => tr("Cannot reach the relay", "无法连接中继"),
+        Failure::Tls => tr("Relay TLS verification failed", "中继证书校验失败"),
+        Failure::Address => tr("Invalid relay address", "中继地址无效"),
+        Failure::Timeout => tr("Relay connection timed out", "连接中继超时"),
+        Failure::RateLimited => tr("Relay rate limit reached", "中继已限流，请稍后重试"),
+        Failure::Rejected => tr("Relay rejected this device", "中继拒绝了此设备"),
+        Failure::Invitation => tr(
+            "Pairing expired or was removed on the desktop",
+            "配对已过期，或已在桌面端移除",
+        ),
+        Failure::Mismatch | Failure::Protocol => {
+            tr("Could not verify this desktop", "无法验证桌面端")
+        }
+        Failure::Cancelled => tr("Cancelled", "已取消"),
+    }
+}
+
+pub fn reconnect_progress(attempt: u32, retry_ms: u64) -> String {
+    if attempt == 0 {
+        return String::new();
+    }
+    if retry_ms == 0 {
+        return if chinese() {
+            format!("第 {attempt} 次尝试 · 正在重试…")
+        } else {
+            format!("Attempt {attempt} · retrying…")
+        };
+    }
+    let seconds = retry_ms.div_ceil(1000).max(1);
+    if chinese() {
+        format!("第 {attempt} 次尝试 · 约 {seconds} 秒后重试")
+    } else {
+        format!("Attempt {attempt} · retrying in {seconds}s")
+    }
+}
+
+pub fn resume_error(error: Failure) -> &'static str {
+    match error {
+        Failure::Invitation => tr(
+            "This pairing was removed or expired. Create a new session invitation on the desktop and pair again.",
+            "此配对已失效，桌面端可能已断开或移除了配对。请在桌面端重新生成会话邀请并重新配对。",
+        ),
+        Failure::Mismatch | Failure::Protocol => tr(
+            "Could not verify this desktop. Pair again with a new invitation.",
+            "无法验证桌面端，请使用新的会话邀请重新配对。",
+        ),
+        other => link_error(other),
+    }
+}
+
 pub fn status_label(status: Status) -> &'static str {
     match status {
         Status::Idle => tr("Ready", "就绪"),
@@ -155,6 +225,10 @@ pub fn problem(failure: Failure) -> &'static str {
         Failure::Timeout => tr(
             "No result within 15 seconds. Check your network and retry.",
             "15 秒内未完成测试，请检查网络后重试。",
+        ),
+        Failure::PeerOffline => tr(
+            "The desktop app is not online. Open the desktop app and keep this pairing.",
+            "桌面端不在线。请打开桌面端应用并保持配对。",
         ),
         Failure::RateLimited => tr(
             "Relay rate limit reached. Try again in a minute.",

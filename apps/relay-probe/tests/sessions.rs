@@ -177,6 +177,78 @@ async fn push_registration_error_does_not_break_the_session_link() {
 }
 
 #[tokio::test]
+async fn phone_resume_reports_peer_offline_when_desktop_never_splices() {
+    use base64::Engine as _;
+    use futures_util::{SinkExt, StreamExt};
+    use native_agent_protocol::envelope::{
+        Hello, RelayRequest, RelayResponse, Request, Response, Role,
+    };
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let Message::Text(text) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected hello text frame");
+        };
+        let request: RelayRequest = serde_json::from_str(text.as_str()).unwrap();
+        assert!(matches!(
+            request.frame,
+            Request::Hello(Hello::Reconnect { .. })
+        ));
+        let welcome = RelayResponse::new(Response::Welcome {
+            device_id: "mobile_01".into(),
+            role: Role::Mobile,
+            push: false,
+            token: None,
+        });
+        ws.send(Message::Text(
+            serde_json::to_string(&welcome).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let Message::Text(text) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected splice text frame");
+        };
+        let request: RelayRequest = serde_json::from_str(text.as_str()).unwrap();
+        let Request::Splice { pairing_id } = request.frame else {
+            panic!("expected splice request");
+        };
+        let status = RelayResponse::new(Response::SpliceStatus {
+            pairing_id,
+            online: false,
+        });
+        ws.send(Message::Text(
+            serde_json::to_string(&status).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let _ = ws.next().await;
+    });
+    let encode = |byte: u8| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([byte; 32]);
+    let credentials = Credentials {
+        url: format!("ws://{address}/v1/ws"),
+        device_id: "mobile_01".into(),
+        token: "token".into(),
+        private_key: encode(1),
+        public_key: encode(2),
+        pairing_id: "pair_01".into(),
+        peer_id: "host_01".into(),
+        peer_key: encode(3),
+        secret: encode(4),
+    };
+    let error = match sessions::phone_resume(&credentials).await {
+        Ok(_) => panic!("resume unexpectedly connected"),
+        Err(error) => error,
+    };
+    assert_eq!(error, Failure::PeerOffline);
+    server.abort();
+}
+
+#[tokio::test]
 #[ignore = "requires relayd on 127.0.0.1:8080 without APNs credentials"]
 async fn host_push_reports_unavailable_without_apns() {
     let (_desktop, host_credentials, _mobile, _) = pair_once().await;

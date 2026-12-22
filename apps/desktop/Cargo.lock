@@ -2603,10 +2603,12 @@ dependencies = [
 name = "nsh-app-native-agent-mobile"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "nsh-base",
  "nsh-core",
  "nsh-extra",
  "relay-probe",
+ "serde",
  "serde_json",
  "tokio",
 ]
