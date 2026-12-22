@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 nsh-base = "=0.10.1"
 nsh-core = { version = "=0.10.1", features = ["svg"] }
+nsh-extra = { version = "=0.10.1", features = ["push"] }
 relay-probe = { path = "../relay-probe" }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time"] }

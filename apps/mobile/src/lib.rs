@@ -1,6 +1,7 @@
 //! Desktop sessions over a confirmed link, plus separate one-shot diagnostics.
 mod chat;
 mod i18n;
+mod push;
 use relay_probe as probe;
 
 use std::time::Duration;
@@ -14,6 +15,7 @@ use tokio::sync::oneshot;
 
 #[native_module("native-agent-mobile/native")]
 fn native(registry: &mut Registry) {
+    push::install();
     registry.register::<App>();
 }
 

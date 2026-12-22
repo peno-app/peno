@@ -66,6 +66,9 @@ from authenticated membership; clients never supply a destination device id for 
    `pairing_id` → `push_result` with `pairing_id`, `sent` (true means APNs accepted the wake,
    not that it was delivered). Only content-free background wakes are allowed. Active splices,
    missing registrations and repeat attempts within 30 s of the last wake return `sent: false`.
+   On a foreground session link the phone registers its token through the same control frame;
+   the desktop requests a wake when an approval is pending and the phone is offline, and the
+   phone reconnects to fetch the pending interaction.
 
 `error` has `error` and optionally `pairing_id`. Codes: `unsupported_version` (server `v` is
 required), `bad_frame`, `unauthorized`, `forbidden`, `invalid_code`, `invalid_pairing`,

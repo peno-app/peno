@@ -449,7 +449,10 @@ snapshots (sampled every 160 ms). Selection and drafts are independent on the ph
 advertises stop, approval and allow-always capabilities; the phone can stop the active turn and
 answer the single pending approval request (allowing once or for the session, or denying). Raw
 tool inputs and results stay on the desktop; only the tool name and one-line summary reach the
-phone. This does not yet run outside the desktop process while the desktop app is closed.
+phone. Pending approvals raise local system notifications with a badge; tapping one opens its
+session. When the relay advertises push and the phone is not spliced, the desktop sends a
+content-free push wake; iOS builds register their APNs token through `nsh-extra`'s push module.
+This does not yet run outside the desktop process while the desktop app is closed.
 
 Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
 phone. Both diagnostic endpoints register disposable identities,

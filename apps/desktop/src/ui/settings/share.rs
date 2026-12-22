@@ -47,7 +47,19 @@ fn is_permanent(failure: Failure) -> bool {
 }
 
 fn next_retry(current: Duration) -> Duration {
-    (current * 2).min(Duration::from_secs(15))
+    (current * 2).min(Duration::from_secs(4))
+}
+
+fn pending_approval(store: Store, workspace: WorkspaceId) -> Option<String> {
+    let workspace = store.workspace_by_id(workspace)?;
+    workspace.sessions.with_untracked(|entries| {
+        entries.iter().find_map(|entry| {
+            entry
+                .model
+                .permission
+                .with_untracked(|pending| pending.as_ref().map(|pending| pending.request_id.clone()))
+        })
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -211,6 +223,7 @@ impl Share {
         let mut pending = initial;
         let mut shared = SharedWorkspace::new(workspace);
         let mut retry = Duration::from_millis(500);
+        let mut last_pushed: Option<String> = None;
         loop {
             let mut link = match pending.take() {
                 Some(link) => link,
@@ -231,7 +244,17 @@ impl Share {
                         }
                         Err(_) => {
                             self.phase.set(Phase::Reconnecting);
-                            if !self.wait_retry(retry, stop).await {
+                            if !self
+                                .wait_retry(
+                                    store,
+                                    workspace,
+                                    &credentials,
+                                    retry,
+                                    &mut last_pushed,
+                                    stop,
+                                )
+                                .await
+                            {
                                 self.stop_and_clear(store, Some(&credentials)).await;
                                 return;
                             }
@@ -262,7 +285,17 @@ impl Share {
                     self.ticket.replace(String::new());
                     self.approval.replace(None);
                     drop(link);
-                    if !self.wait_retry(retry, stop).await {
+                    if !self
+                        .wait_retry(
+                            store,
+                            workspace,
+                            &credentials,
+                            retry,
+                            &mut last_pushed,
+                            stop,
+                        )
+                        .await
+                    {
                         self.stop_and_clear(store, Some(&credentials)).await;
                         return;
                     }
@@ -324,11 +357,41 @@ impl Share {
         }
     }
 
-    async fn wait_retry(self, delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
-        tokio::select! {
-            biased;
-            _ = &mut *stop => false,
-            _ = tokio::time::sleep(delay) => true,
+    async fn wait_retry(
+        self,
+        store: Store,
+        workspace: WorkspaceId,
+        credentials: &Credentials,
+        delay: Duration,
+        last_pushed: &mut Option<String>,
+        stop: &mut oneshot::Receiver<()>,
+    ) -> bool {
+        let deadline = tokio::time::Instant::now() + delay;
+        loop {
+            if let Some(request_id) = pending_approval(store, workspace)
+                && last_pushed.as_ref() != Some(&request_id)
+            {
+                let pushed = tokio::select! {
+                    biased;
+                    _ = &mut *stop => return false,
+                    result = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        sessions::host_push(credentials),
+                    ) => result,
+                };
+                let _ = pushed;
+                *last_pushed = Some(request_id);
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            let step = (deadline - now).min(Duration::from_millis(250));
+            tokio::select! {
+                biased;
+                _ = &mut *stop => return false,
+                _ = tokio::time::sleep(step) => {}
+            }
         }
     }
 

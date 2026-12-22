@@ -10,6 +10,7 @@ use native_agent_protocol::envelope::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use snow::{Builder, HandshakeState, TransportState};
 use std::{
+    collections::VecDeque,
     marker::PhantomData,
     ops::{Deref, DerefMut},
     time::Duration,
@@ -18,7 +19,7 @@ use tokio::{sync::oneshot, time::timeout};
 
 const SETUP: Duration = Duration::from_secs(15);
 const PAIR: Duration = Duration::from_secs(300);
-const RESUME: Duration = Duration::from_secs(20);
+const RESUME: Duration = Duration::from_secs(6);
 const READY: &[u8] = b"sessions-v1:confirmed";
 
 pub type Host = Channel<app::Update, app::Query>;
@@ -115,6 +116,7 @@ pub struct Channel<Out, In> {
     id: String,
     cipher: TransportState,
     direction: PhantomData<(Out, In)>,
+    pending: VecDeque<In>,
 }
 
 impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
@@ -124,7 +126,36 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
     }
 
     pub async fn recv(&mut self) -> Result<In> {
+        if let Some(value) = self.pending.pop_front() {
+            return Ok(value);
+        }
         serde_json::from_slice(&self.receive().await?).map_err(|_| Failure::Protocol)
+    }
+
+    /// Register this phone's push token with the relay, if supported.
+    pub async fn register_push(&mut self, token: &str) -> Result<()> {
+        match self
+            .control(Request::PushRegister {
+                push_token: token.into(),
+            })
+            .await?
+        {
+            Response::PushRegistered {} => Ok(()),
+            _ => Err(Failure::Protocol),
+        }
+    }
+
+    /// Ask the relay to wake the paired phone; returns whether a wake was accepted.
+    pub async fn push_request(&mut self) -> Result<bool> {
+        match self
+            .control(Request::PushRequest {
+                pairing_id: self.id.clone(),
+            })
+            .await?
+        {
+            Response::PushResult { pairing_id, sent } if pairing_id == self.id => Ok(sent),
+            _ => Err(Failure::Protocol),
+        }
     }
 
     /// Best-effort revoke of this device; the pairing is removed by the relay.
@@ -168,7 +199,11 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
                 _ => return Err(Failure::Protocol),
             }
         };
-        let sealed = B64.decode(data.payload).map_err(|_| Failure::Protocol)?;
+        self.decrypt(&data)
+    }
+
+    fn decrypt(&mut self, data: &Data) -> Result<Vec<u8>> {
+        let sealed = B64.decode(&data.payload).map_err(|_| Failure::Protocol)?;
         if !(16..=app::MAX_FRAME_BYTES + 16).contains(&sealed.len()) {
             return Err(Failure::Protocol);
         }
@@ -179,6 +214,30 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
             .map_err(|_| Failure::Mismatch)?;
         bytes.truncate(len);
         Ok(bytes)
+    }
+
+    // Sends a control request while preserving any interleaved application frames.
+    async fn control(&mut self, frame: Request) -> Result<Response> {
+        timeout(SETUP, send(&mut self.ws, frame))
+            .await
+            .map_err(|_| Failure::Timeout)??;
+        loop {
+            match read(&mut self.ws).await? {
+                Response::Data(data) if data.pairing_id == self.id && data.droppable.is_none() => {
+                    let bytes = self.decrypt(&data)?;
+                    let value = serde_json::from_slice(&bytes).map_err(|_| Failure::Protocol)?;
+                    self.pending.push_back(value);
+                }
+                Response::SpliceStatus { pairing_id, online } if pairing_id == self.id => {
+                    if online {
+                        continue;
+                    }
+                    return Err(Failure::Transport);
+                }
+                Response::Unpaired { .. } => return Err(Failure::Invitation),
+                other => return Ok(other),
+            }
+        }
     }
 }
 
@@ -292,6 +351,32 @@ pub async fn phone_pair(
 /// the peer without another invitation or SAS prompt.
 pub async fn host_resume(credentials: &Credentials) -> Result<Host> {
     establish_resume(credentials, Role::Host).await
+}
+
+/// Send one push wake request using the host device credentials. Call only
+/// while the host has no other live connection to this relay; a new
+/// authenticated connection replaces the previous one for the same device.
+pub async fn host_push(credentials: &Credentials) -> Result<bool> {
+    let url = endpoint(&credentials.url)?;
+    timeout(SETUP, async {
+        let mut ws = Disposable::persistent(connect(&url).await?);
+        reconnect_key(&mut ws, Role::Host, &credentials.device_id, &credentials.token).await?;
+        send(
+            &mut ws,
+            Request::PushRequest {
+                pairing_id: credentials.pairing_id.clone(),
+            },
+        )
+        .await?;
+        match read(&mut ws).await? {
+            Response::PushResult { pairing_id, sent } if pairing_id == credentials.pairing_id => {
+                Ok(sent)
+            }
+            _ => Err(Failure::Protocol),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Timeout)?
 }
 
 /// Reconnect with saved credentials. Both pinned keys and the PSK authenticate
@@ -491,6 +576,7 @@ async fn finish_transport<Out: Serialize, In: DeserializeOwned>(
         id: pairing_id,
         cipher,
         direction: PhantomData,
+        pending: VecDeque::new(),
     };
     // Relay status alone cannot attest to the other user's confirmation.
     link.write(READY).await?;

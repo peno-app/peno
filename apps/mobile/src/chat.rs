@@ -1,6 +1,7 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
 use crate::i18n::{link_error, request_error, status_label};
+use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
     app::{
@@ -9,9 +10,11 @@ use probe::{
     },
     sessions::{self, Credentials},
 };
-use tokio::sync::mpsc;
+use std::sync::Arc;
+use tokio::sync::{Notify, mpsc};
 
 const LINK_KEY: &str = "session_link_v1";
+const PUSH_TOKEN_KEY: &str = "push_token_v1";
 
 fn load_link() -> Option<Credentials> {
     Storage::get_item(LINK_KEY).and_then(|text| serde_json::from_str(&text).ok())
@@ -27,6 +30,14 @@ fn forget_link() {
     Storage::remove_item(LINK_KEY);
 }
 
+fn load_push_token() -> String {
+    Storage::get_item(PUSH_TOKEN_KEY).unwrap_or_default()
+}
+
+fn save_push_token(token: &str) {
+    let _ = Storage::set_item(PUSH_TOKEN_KEY, token);
+}
+
 fn is_permanent(failure: Failure) -> bool {
     matches!(
         failure,
@@ -39,15 +50,7 @@ fn is_permanent(failure: Failure) -> bool {
 }
 
 fn next_retry(current: Duration) -> Duration {
-    (current * 2).min(Duration::from_secs(15))
-}
-
-async fn wait_retry(delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
-    tokio::select! {
-        biased;
-        _ = &mut *stop => false,
-        _ = tokio::time::sleep(delay) => true,
-    }
+    (current * 2).min(Duration::from_secs(4))
 }
 
 enum ServeEnd {
@@ -87,6 +90,12 @@ pub(super) struct Chat {
     draft: Signal<String>,
     drafts: Stored<std::collections::HashMap<u64, String>>,
     saved: Stored<Option<Credentials>>,
+    push_token: Signal<String>,
+    push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
+    wake: Stored<Arc<Notify>>,
+    notice: Stored<Option<u64>>,
+    pending_open: Stored<Option<u64>>,
+    started: Stored<bool>,
 }
 
 impl Chat {
@@ -121,14 +130,156 @@ impl Chat {
             draft: signal(String::new()),
             drafts: stored(Default::default()),
             saved: stored(saved),
+            push_token: signal(load_push_token()),
+            push_tx: stored(None),
+            wake: stored(Arc::new(Notify::new())),
+            notice: stored(None),
+            pending_open: stored(None),
+            started: stored(false),
         }
     }
 
     pub(super) fn start(self) {
+        if !self.started.replace(true) {
+            self.start_push();
+            if self.saved.with(|saved| saved.is_some()) {
+                self.ensure_notification_permission();
+            }
+        }
         if self.saved.with(|saved| saved.is_some())
             && self.cancel.with(|cancel| cancel.is_none())
         {
             self.resume();
+        }
+    }
+
+    fn start_push(self) {
+        let owner = self.owner;
+        let mut signals = crate::push::subscribe();
+        owner.run(|| {
+            spawn(async move {
+                while let Some(signal) = signals.recv().await {
+                    self.handle_push(signal);
+                }
+            })
+        });
+        owner.run(|| {
+            spawn(async move {
+                if nsh_extra::push::available().await {
+                    if let Ok(token) = nsh_extra::push::register().await {
+                        crate::push::publish_token(token.as_str().to_owned());
+                    }
+                } else if let Some(token) = nsh_extra::push::token() {
+                    crate::push::publish_token(token.as_str().to_owned());
+                }
+            })
+        });
+        owner.run(|| {
+            spawn(async move {
+                loop {
+                    let id = next_notification_press().await;
+                    if let Some(session) = id
+                        .strip_prefix("approval:")
+                        .and_then(|session| session.parse::<u64>().ok())
+                    {
+                        self.open_from_notice(session);
+                    }
+                }
+            })
+        });
+    }
+
+    fn handle_push(self, signal: crate::push::Signal) {
+        match signal {
+            crate::push::Signal::Token(token) => {
+                save_push_token(&token);
+                self.push_token.set(token.clone());
+                self.push_tx.with(|sender| {
+                    if let Some(sender) = sender {
+                        let _ = sender.send(token);
+                    }
+                });
+            }
+            crate::push::Signal::Wake => {
+                if self.saved.with(|saved| saved.is_some()) {
+                    self.wake.with(|wake| wake.notify_waiters());
+                    if self.phase.get_untracked() == Phase::Online {
+                        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
+                    }
+                } else {
+                    crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
+                }
+            }
+        }
+    }
+
+    fn open_from_notice(self, session: u64) {
+        if self.phase.get_untracked() == Phase::Online {
+            if self.pending.get_untracked() {
+                self.pending_open.replace(Some(session));
+                return;
+            }
+            if self.current.get_untracked().map(|current| current.id) != Some(session) {
+                self.request(Command::Open { session });
+            }
+        } else if self.saved.with(|saved| saved.is_some()) {
+            self.pending_open.replace(Some(session));
+            self.wake.with(|wake| wake.notify_waiters());
+        }
+    }
+
+    fn ensure_notification_permission(self) {
+        self.owner.run(|| {
+            spawn(async move {
+                let permission = notification_permission().await;
+                if permission == NotificationPermission::Default {
+                    let _ = request_notification_permission().await;
+                }
+            })
+        });
+    }
+
+    fn show_approval_notice(self, session: u64, title: &str, body: &str) {
+        if self.notice.with(|notice| *notice == Some(session)) {
+            return;
+        }
+        self.close_approval_notice();
+        self.notice.replace(Some(session));
+        let id = format!("approval:{session}");
+        let title = title.to_owned();
+        let body = body.to_owned();
+        self.owner.run(|| {
+            spawn(async move {
+                let permission = notification_permission().await;
+                let permission = if permission == NotificationPermission::Default {
+                    request_notification_permission().await
+                } else {
+                    permission
+                };
+                if permission == NotificationPermission::Granted {
+                    let _ = show_notification(Notification::new(id, title, body)).await;
+                    set_badge(1);
+                }
+            })
+        });
+    }
+
+    fn close_approval_notice(self) {
+        if let Some(session) = self.notice.replace(None) {
+            close_notification(format!("approval:{session}"));
+            set_badge(0);
+        }
+    }
+
+    async fn wait_retry(self, delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
+        let wake = self.wake.with(|wake| wake.clone());
+        let notified = wake.notified();
+        tokio::pin!(notified);
+        tokio::select! {
+            biased;
+            _ = &mut *stop => false,
+            _ = &mut notified => true,
+            _ = tokio::time::sleep(delay) => true,
         }
     }
 
@@ -141,6 +292,7 @@ impl Chat {
         self.cancel.replace(Some(cancel));
         self.phase.set(Phase::Reconnecting);
         self.error.set(String::new());
+        self.ensure_notification_permission();
         self.owner.run(|| {
             spawn(async move {
                 let mut stop = rx;
@@ -188,6 +340,7 @@ impl Chat {
                         self.address.set(credentials.url.clone());
                         self.approval.replace(None);
                         self.phase.set(Phase::Online);
+                        self.ensure_notification_permission();
                         self.drive(Some(link), credentials, &mut stop).await;
                     }
                     Err(err) => {
@@ -208,6 +361,9 @@ impl Chat {
     }
 
     fn reset_view(self) {
+        self.close_approval_notice();
+        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
+        self.pending_open.replace(None);
         self.current.set(None);
         self.sessions.set(Vec::new());
         self.messages.set(Vec::new());
@@ -279,7 +435,7 @@ impl Chat {
                         }
                         Err(_) => {
                             self.phase.set(Phase::Reconnecting);
-                            if !wait_retry(retry, stop).await {
+                            if !self.wait_retry(retry, stop).await {
                                 self.finish_stopped(Some(&credentials)).await;
                                 return;
                             }
@@ -291,7 +447,9 @@ impl Chat {
             };
             self.phase.set(Phase::Online);
             retry = Duration::from_millis(500);
-            match self.serve_link(&mut link, stop).await {
+            let end = self.serve_link(&mut link, stop).await;
+            self.push_tx.replace(None);
+            match end {
                 ServeEnd::Stopped => {
                     let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
                     self.finish_stopped(None).await;
@@ -307,7 +465,7 @@ impl Chat {
                     self.commands.replace(None);
                     self.pending.set(false);
                     drop(link);
-                    if !wait_retry(retry, stop).await {
+                    if !self.wait_retry(retry, stop).await {
                         self.finish_stopped(Some(&credentials)).await;
                         return;
                     }
@@ -325,6 +483,24 @@ impl Chat {
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
         self.pending.set(false);
+        if let Some(session) = self.pending_open.replace(None)
+            && self
+                .commands
+                .with(|commands| commands.as_ref().is_some_and(|commands| commands.try_send(Command::Open { session }).is_ok()))
+        {
+            self.pending.set(true);
+        }
+        let (push_tx, mut push_rx) = mpsc::unbounded_channel::<String>();
+        self.push_tx.replace(Some(push_tx));
+        let mut registered_token = String::new();
+        let initial_token = self.push_token.get_untracked();
+        if !initial_token.is_empty() {
+            match link.register_push(&initial_token).await {
+                Ok(()) => registered_token = initial_token,
+                Err(Failure::Rejected | Failure::RateLimited) => {}
+                Err(err) => return ServeEnd::Failed(err),
+            }
+        }
         let mut id = 0;
         let mut pending = None;
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -335,6 +511,15 @@ impl Chat {
                     self.commands.replace(None);
                     self.pending.set(false);
                     return ServeEnd::Stopped;
+                }
+                Some(token) = push_rx.recv() => {
+                    if !token.is_empty() && token != registered_token {
+                        match link.register_push(&token).await {
+                            Ok(()) => registered_token = token,
+                            Err(Failure::Rejected | Failure::RateLimited) => {}
+                            Err(err) => return ServeEnd::Failed(err),
+                        }
+                    }
                 }
                 Some(command) = rx.recv(), if pending.is_none() => {
                     id += 1;
@@ -380,6 +565,7 @@ impl Chat {
     }
 
     fn apply(self, view: View) {
+        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
         match view {
             View::Sessions {
                 workspace,
@@ -388,6 +574,17 @@ impl Chat {
                 truncated,
                 capabilities,
             } => {
+                if capabilities.approvals
+                    && let Some((id, title)) = sessions
+                        .iter()
+                        .find(|session| session.status == Status::Approval)
+                        .map(|session| (session.id, session.title.clone()))
+                {
+                    let heading = tr("Approval required", "需要审批");
+                    self.show_approval_notice(id, heading, &title);
+                } else {
+                    self.close_approval_notice();
+                }
                 self.workspace.set(workspace);
                 self.agent.set(agent);
                 self.sessions.set(sessions);
@@ -414,6 +611,15 @@ impl Chat {
                 truncated,
                 capabilities,
             } => {
+                if capabilities.approvals
+                    && let Some(Interaction::Approval { tool, summary, .. }) = &interaction
+                {
+                    let heading = tr("Approval required", "需要审批");
+                    let body = format!("{tool} · {summary}");
+                    self.show_approval_notice(session.id, heading, &body);
+                } else {
+                    self.close_approval_notice();
+                }
                 self.capabilities.set(capabilities);
                 self.interaction.set(interaction);
                 self.truncated.set(truncated);

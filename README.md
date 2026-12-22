@@ -46,6 +46,11 @@ that is the default in both apps.
    read-only. Settings can close, but the desktop must stay running. **Disconnect** removes the
    pairing on both sides; reconnect with a fresh invitation.
 
+Approval requests show a system notification on the phone when notifications are allowed;
+tapping it opens that session. Background wakes use the relay's content-free APNs push, which
+requires a signed iOS build and a relay configured with APNs credentials; without them the
+phone still notifies while connected.
+
 Keep the terminal open; press `Ctrl+C` to stop the
 processes started by the script. An already healthy relay on port 8080 is reused and left running when the script exits. Logs are written under `.nsh/mobile-test/`.
 

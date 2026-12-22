@@ -154,3 +154,30 @@ async fn persisted_credentials_resume_without_an_invitation() {
     desktop.send(&update).await.unwrap();
     assert_eq!(mobile.recv().await.unwrap(), update);
 }
+
+#[tokio::test]
+#[ignore = "requires relayd on 127.0.0.1:8080 without APNs credentials"]
+async fn push_registration_error_does_not_break_the_session_link() {
+    let (mut desktop, _, mut mobile, _) = pair_once().await;
+    let token = "ab".repeat(32);
+    assert!(matches!(
+        mobile.register_push(&token).await,
+        Err(Failure::Rejected)
+    ));
+    let query = sample_query();
+    mobile.send(&query).await.unwrap();
+    assert_eq!(desktop.recv().await.unwrap(), query);
+    let update = sample_update();
+    desktop.send(&update).await.unwrap();
+    assert_eq!(mobile.recv().await.unwrap(), update);
+}
+
+#[tokio::test]
+#[ignore = "requires relayd on 127.0.0.1:8080 without APNs credentials"]
+async fn host_push_reports_unavailable_without_apns() {
+    let (_desktop, host_credentials, _mobile, _) = pair_once().await;
+    assert!(matches!(
+        sessions::host_push(&host_credentials).await,
+        Err(Failure::Rejected)
+    ));
+}
