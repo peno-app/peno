@@ -54,7 +54,7 @@ impl Store {
             prov.default_permission_mode(),
         );
         let adapter = prov.adapter_for(None, &launch);
-        let (handle, mut events) = spawn_process(
+        let (handle, events) = spawn_process(
             resolved.program,
             resolved.args,
             resolved.env,
@@ -78,97 +78,106 @@ impl Store {
         let store = *self;
         self.owner.run(|| {
             spawn(async move {
-                let task = background(async move {
-                    let deadline =
-                        tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-                    let mut models = Vec::new();
-                    let mut efforts: Option<LiveEfforts> = None;
-                    let mut observed_model: Option<String> = None;
-                    let mut saw_models = false;
-                    loop {
-                        let remaining =
-                            deadline.saturating_duration_since(tokio::time::Instant::now());
-                        if remaining.is_zero() {
-                            break;
-                        }
-                        match tokio::time::timeout(remaining, events.recv()).await {
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ProviderReady))) => {
-                                if let Some(line) = prov.session_open_line(&cwd, None) {
-                                    handle.send_line(line);
-                                }
-                            }
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::ModelsListed {
-                                models: listed,
-                            }))) => {
-                                models = listed;
-                                if prov.reports_effort_with_models() {
-                                    saw_models = true;
-                                } else {
-                                    break;
-                                }
-                            }
-                            Ok(Some(RuntimeEvent::Agent(
-                                AgentEvent::ReasoningEffortsListed {
-                                    config_id,
-                                    options,
-                                    selected,
-                                    allow_default,
-                                },
-                            ))) => {
-                                efforts = Some(LiveEfforts {
-                                    options,
-                                    config_id,
-                                    selected,
-                                    allow_default,
-                                });
-                                if saw_models {
-                                    break;
-                                }
-                            }
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
-                                model,
-                                ..
-                            }))) => {
-                                if let Some(model) = model {
-                                    observed_model = Some(model);
-                                }
-                                if saw_models {
-                                    break;
-                                }
-                            }
-                            Ok(Some(RuntimeEvent::Agent(AgentEvent::TurnFinished(_)))) => {
-                                if saw_models {
-                                    break;
-                                }
-                            }
-                            Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
-                                log::warn!(
-                                    "Failed to load models for {}: {error}",
-                                    kind.display_name()
-                                );
-                                break;
-                            }
-                            Ok(Some(RuntimeEvent::Exited(_))) | Ok(None) => break,
-                            Ok(Some(_)) => {}
-                            Err(_) => break,
-                        }
-                    }
-                    drop(handle);
-                    if !models.is_empty() && !models.iter().any(|model| model.is_default) {
-                        if let Some(observed) = observed_model.as_deref() {
-                            if let Some(target) = models.iter_mut().find(|model| {
-                                model.id == observed
-                                    || model.resolved.as_deref() == Some(observed)
-                            }) {
-                                target.is_default = true;
-                            }
-                        }
-                    }
-                    (models, efforts)
-                });
-                let (models, efforts) = task.await.unwrap_or_default();
+                let (models, efforts) =
+                    background(probe_catalog(kind, prov, handle, events, cwd))
+                        .await
+                        .unwrap_or_default();
                 store.apply_catalog_probe(kind, models, efforts);
             });
         });
     }
+}
+
+/// Collect the catalog listing and effort choices from a probe process,
+/// waiting at most 15 seconds for the handshake and replies.
+async fn probe_catalog(
+    kind: ProviderKind,
+    prov: &'static dyn Provider,
+    handle: crate::agent::runtime::ChildHandle,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<RuntimeEvent>,
+    cwd: PathBuf,
+) -> (Vec<ModelInfo>, Option<LiveEfforts>) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut models = Vec::new();
+    let mut efforts: Option<LiveEfforts> = None;
+    let mut observed_model: Option<String> = None;
+    let mut saw_models = false;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, events.recv()).await {
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ProviderReady))) => {
+                if let Some(line) = prov.session_open_line(&cwd, None) {
+                    handle.send_line(line);
+                }
+            }
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ModelsListed {
+                models: listed,
+            }))) => {
+                models = listed;
+                if prov.reports_effort_with_models() {
+                    saw_models = true;
+                } else {
+                    break;
+                }
+            }
+            Ok(Some(RuntimeEvent::Agent(
+                AgentEvent::ReasoningEffortsListed {
+                    config_id,
+                    options,
+                    selected,
+                    allow_default,
+                },
+            ))) => {
+                efforts = Some(LiveEfforts {
+                    options,
+                    config_id,
+                    selected,
+                    allow_default,
+                });
+                if saw_models {
+                    break;
+                }
+            }
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
+                model,
+                ..
+            }))) => {
+                if let Some(model) = model {
+                    observed_model = Some(model);
+                }
+                if saw_models {
+                    break;
+                }
+            }
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::TurnFinished(_)))) => {
+                if saw_models {
+                    break;
+                }
+            }
+            Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
+                log::warn!(
+                    "Failed to load models for {}: {error}",
+                    kind.display_name()
+                );
+                break;
+            }
+            Ok(Some(RuntimeEvent::Exited(_))) | Ok(None) => break,
+            Ok(Some(_)) => {}
+            Err(_) => break,
+        }
+    }
+    drop(handle);
+    if !models.is_empty() && !models.iter().any(|model| model.is_default) {
+        if let Some(observed) = observed_model.as_deref() {
+            if let Some(target) = models.iter_mut().find(|model| {
+                model.id == observed || model.resolved.as_deref() == Some(observed)
+            }) {
+                target.is_default = true;
+            }
+        }
+    }
+    (models, efforts)
 }
