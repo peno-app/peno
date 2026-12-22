@@ -23,74 +23,7 @@ impl Store {
         let text = draft.text.trim().to_owned();
         if draft.attachments.is_empty() {
             if let Some((name, _args)) = composer::parse_leading_slash(&text) {
-                if let Some(command) = composer::local_command(name) {
-                    match command.name {
-                        "help" => {
-                            let mut lines = vec![tr("Available commands:", "可用命令：")];
-                            for command in composer::LOCAL_COMMANDS {
-                                lines.push(format!("/{} — {}", command.name, command.description()));
-                            }
-                            for command in session.slash_commands.get_untracked() {
-                                let description = if command.description.is_empty() {
-                                    tr("Agent command", "智能体命令")
-                                } else {
-                                    command.description.clone()
-                                };
-                                lines.push(format!("/{} — {description}", command.name));
-                            }
-                            lines.push(tr(
-                                "Type @ to mention a workspace file.",
-                                "输入 @ 可引用工作区文件。",
-                            ));
-                            self.push_notice(
-                                session.id,
-                                session,
-                                lines.join("\n"),
-                                NoticeTone::Info,
-                            );
-                        }
-                        "context" => {
-                            let meta = session.meta.get_untracked();
-                            let message = match (meta.context_tokens, meta.context_window) {
-                                (Some(tokens), Some(window)) if window > 0 => {
-                                    let pct =
-                                        ((tokens as f64 / window as f64) * 100.0).round() as u64;
-                                    format!(
-                                        "{}: {tokens} / {window} tokens ({pct}%)",
-                                        tr("Context", "上下文")
-                                    )
-                                }
-                                (Some(tokens), _) => {
-                                    format!("{}: {tokens} tokens", tr("Context", "上下文"))
-                                }
-                                _ => tr(
-                                    "No context data yet — send a message first.",
-                                    "暂无上下文数据——请先发送一条消息。",
-                                ),
-                            };
-                            self.push_notice(
-                                session.id,
-                                session,
-                                message,
-                                NoticeTone::Info,
-                            );
-                        }
-                        "clear" => {
-                            self.new_session();
-                        }
-                        "model" => {
-                            self.push_notice(
-                                session.id,
-                                session,
-                                tr(
-                                    "Choose a model from the Model selector.",
-                                    "请从模型选择器中选择一个模型。",
-                                ),
-                                NoticeTone::Info,
-                            );
-                        }
-                        _ => {}
-                    }
+                if self.handle_local_command(session, name) {
                     session.draft.update(ComposerDraft::clear);
                     return;
                 }
@@ -101,6 +34,77 @@ impl Store {
         if self.send_message_with_attachments(session.id, &text, attachments) {
             session.draft.update(ComposerDraft::clear);
         }
+    }
+
+
+    /// Handle a local slash command typed in the composer. Returns whether the
+    /// text was consumed as a local command.
+    fn handle_local_command(&self, session: SessionModel, name: &str) -> bool {
+        let Some(command) = composer::local_command(name) else {
+            return false;
+        };
+        match command.name {
+            "help" => {
+                let mut lines = vec![tr("Available commands:", "可用命令：")];
+                for command in composer::LOCAL_COMMANDS {
+                    lines.push(format!("/{} — {}", command.name, command.description()));
+                }
+                for command in session.slash_commands.get_untracked() {
+                    let description = if command.description.is_empty() {
+                        tr("Agent command", "智能体命令")
+                    } else {
+                        command.description.clone()
+                    };
+                    lines.push(format!("/{} — {description}", command.name));
+                }
+                lines.push(tr(
+                    "Type @ to mention a workspace file.",
+                    "输入 @ 可引用工作区文件。",
+                ));
+                self.push_notice(
+                    session.id,
+                    session,
+                    lines.join("\n"),
+                    NoticeTone::Info,
+                );
+            }
+            "context" => {
+                let meta = session.meta.get_untracked();
+                let message = match (meta.context_tokens, meta.context_window) {
+                    (Some(tokens), Some(window)) if window > 0 => {
+                        let pct = ((tokens as f64 / window as f64) * 100.0).round() as u64;
+                        format!(
+                            "{}: {tokens} / {window} tokens ({pct}%)",
+                            tr("Context", "上下文")
+                        )
+                    }
+                    (Some(tokens), _) => {
+                        format!("{}: {tokens} tokens", tr("Context", "上下文"))
+                    }
+                    _ => tr(
+                        "No context data yet — send a message first.",
+                        "暂无上下文数据——请先发送一条消息。",
+                    ),
+                };
+                self.push_notice(session.id, session, message, NoticeTone::Info);
+            }
+            "clear" => {
+                self.new_session();
+            }
+            "model" => {
+                self.push_notice(
+                    session.id,
+                    session,
+                    tr(
+                        "Choose a model from the Model selector.",
+                        "请从模型选择器中选一个模型。",
+                    ),
+                    NoticeTone::Info,
+                );
+            }
+            _ => {}
+        }
+        true
     }
 
     /// Send a user message to a session. Returns whether it was sent.

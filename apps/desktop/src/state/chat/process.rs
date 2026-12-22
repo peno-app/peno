@@ -55,86 +55,26 @@ impl Store {
 
     /// Make sure the session has a live process; otherwise spawn one with the cwd and Claude session id.
     pub(super) fn ensure_process(&self, session_id: SessionId) -> bool {
-        enum Action {
-            Ready,
-            Spawn {
-                cwd: PathBuf,
-                resume: Option<String>,
-                generation: u64,
-                provider: &'static dyn Provider,
-                launch_effort: Option<String>,
-                launch_permission_mode: PermissionMode,
-            },
-            Missing,
-        }
-        let action = self.inner.with(|i| {
-            let Some(rt) = i.runtime.get_mut(&session_id) else {
-                return Action::Missing;
+        let (cwd, resume, generation, prov, launch_effort, launch_permission_mode) =
+            match self.plan_process_spawn(session_id) {
+                ProcessAction::Ready => return true,
+                ProcessAction::Missing => return false,
+                ProcessAction::Spawn {
+                    cwd,
+                    resume,
+                    generation,
+                    provider,
+                    launch_effort,
+                    launch_permission_mode,
+                } => (
+                    cwd,
+                    resume,
+                    generation,
+                    provider,
+                    launch_effort,
+                    launch_permission_mode,
+                ),
             };
-            let desired_effort = if rt.provider.effort_in_launch_args() {
-                rt.model.effort.get_untracked().selected.clone()
-            } else {
-                None
-            };
-            let desired_permission_mode = rt
-                .model
-                .meta
-                .get_untracked()
-                .permission_mode;
-            if rt.process.is_some() {
-                let effort_changed = rt.provider.effort_in_launch_args()
-                    && rt.spawned_effort != desired_effort;
-                let permission_mode_changed = rt.provider.permission_mode_at_start()
-                    && rt.spawned_permission_mode != Some(desired_permission_mode);
-                if effort_changed || permission_mode_changed {
-                    // The launch-arg/handshake provider (Claude, Codex) needs a
-                    // fresh process to carry the new effort or permission mode;
-                    // the next spawn resumes its session.
-                    rt.process = None;
-                    rt.session_ready = false;
-                    rt.spawned_effort = None;
-                    rt.spawned_permission_mode = None;
-                } else {
-                    return Action::Ready;
-                }
-            }
-            let generation = i.next_generation;
-            i.next_generation += 1;
-            rt.generation = generation;
-            let resume = rt
-                .model
-                .meta
-                .get_untracked()
-                .session_id
-                .or_else(|| rt.reducer.session_id().map(str::to_owned));
-            Action::Spawn {
-                cwd: rt.cwd.clone(),
-                resume,
-                generation,
-                provider: rt.provider,
-                launch_effort: desired_effort,
-                launch_permission_mode: desired_permission_mode,
-            }
-        });
-        let (cwd, resume, generation, prov, launch_effort, launch_permission_mode) = match action {
-            Action::Ready => return true,
-            Action::Missing => return false,
-            Action::Spawn {
-                cwd,
-                resume,
-                generation,
-                provider,
-                launch_effort,
-                launch_permission_mode,
-            } => (
-                cwd,
-                resume,
-                generation,
-                provider,
-                launch_effort,
-                launch_permission_mode,
-            ),
-        };
         let model_choice = self
             .session_model(session_id)
             .and_then(|session| session.meta.get_untracked().model);
@@ -156,53 +96,16 @@ impl Store {
             cwd.clone(),
             adapter,
         );
-        for line in prov.initial_lines_for(
+        self.send_startup_lines(
+            session_id,
+            prov,
+            &handle,
             &cwd,
             resume.as_deref(),
             model_choice.as_ref(),
             launch_permission_mode,
             &launch,
-        ) {
-            handle.send_line(line);
-        }
-        if let Some(line) = prov.commands_request_line() {
-            handle.send_line(line);
-        }
-        // A model picked before the process existed takes effect right away for
-        // protocols that can switch before the session id is known. ACP waits
-        // for `SessionStarted` so `session/set_model` has a session id.
-        if !prov.defers_model_until_session() {
-            let pending = self.inner.with(|i| {
-                i.runtime
-                    .get_mut(&session_id)
-                    .and_then(|rt| rt.pending_model.take())
-            });
-            if let Some(model) = pending {
-                if let Some(line) = prov.set_model_line(resume.as_deref(), &model) {
-                    handle.send_line(line);
-                }
-            }
-        }
-        // A live effort command that does not need a session id (Pi) can be
-        // sent right after startup; ACP waits for SessionStarted.
-        if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
-            let selected = self.inner.with(|i| {
-                let state = i
-                    .runtime
-                    .get(&session_id)?
-                    .model
-                    .effort
-                    .get_untracked();
-                state.selected.map(|effort| (effort, state.config_id))
-            });
-            if let Some((effort, config_id)) = selected {
-                if let Some(line) =
-                    prov.set_reasoning_effort_line(resume.as_deref(), config_id.as_deref(), &effort)
-                {
-                    handle.send_line(line);
-                }
-            }
-        }
+        );
         let stored = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return false;
@@ -228,6 +131,123 @@ impl Store {
             });
         });
         true
+    }
+
+    /// Decide whether the session reuses its live process or needs a new spawn.
+    fn plan_process_spawn(&self, session_id: SessionId) -> ProcessAction {
+        self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return ProcessAction::Missing;
+            };
+            let desired_effort = if rt.provider.effort_in_launch_args() {
+                rt.model.effort.get_untracked().selected.clone()
+            } else {
+                None
+            };
+            let desired_permission_mode = rt
+                .model
+                .meta
+                .get_untracked()
+                .permission_mode;
+            if rt.process.is_some() {
+                let effort_changed = rt.provider.effort_in_launch_args()
+                    && rt.spawned_effort != desired_effort;
+                let permission_mode_changed = rt.provider.permission_mode_at_start()
+                    && rt.spawned_permission_mode != Some(desired_permission_mode);
+                if effort_changed || permission_mode_changed {
+                    // The launch-arg/handshake provider (Claude, Codex) needs a
+                    // fresh process to carry the new effort or permission mode;
+                    // the next spawn resumes its session.
+                    rt.process = None;
+                    rt.session_ready = false;
+                    rt.spawned_effort = None;
+                    rt.spawned_permission_mode = None;
+                } else {
+                    return ProcessAction::Ready;
+                }
+            }
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            rt.generation = generation;
+            let resume = rt
+                .model
+                .meta
+                .get_untracked()
+                .session_id
+                .or_else(|| rt.reducer.session_id().map(str::to_owned));
+            ProcessAction::Spawn {
+                cwd: rt.cwd.clone(),
+                resume,
+                generation,
+                provider: rt.provider,
+                launch_effort: desired_effort,
+                launch_permission_mode: desired_permission_mode,
+            }
+        })
+    }
+
+    /// Send the startup frames of a freshly spawned process: provider initial
+    /// lines, command request, and pending model/effort switches that do not
+    /// need a session id yet.
+    #[allow(clippy::too_many_arguments)]
+    fn send_startup_lines(
+        &self,
+        session_id: SessionId,
+        prov: &'static dyn Provider,
+        handle: &crate::agent::runtime::ChildHandle,
+        cwd: &Path,
+        resume: Option<&str>,
+        model_choice: Option<&ModelInfo>,
+        launch_permission_mode: PermissionMode,
+        launch: &LaunchConfig,
+    ) {
+        for line in prov.initial_lines_for(
+            cwd,
+            resume,
+            model_choice,
+            launch_permission_mode,
+            launch,
+        ) {
+            handle.send_line(line);
+        }
+        if let Some(line) = prov.commands_request_line() {
+            handle.send_line(line);
+        }
+        // A model picked before the process existed takes effect right away for
+        // protocols that can switch before the session id is known. ACP waits
+        // for `SessionStarted` so `session/set_model` has a session id.
+        if !prov.defers_model_until_session() {
+            let pending = self.inner.with(|i| {
+                i.runtime
+                    .get_mut(&session_id)
+                    .and_then(|rt| rt.pending_model.take())
+            });
+            if let Some(model) = pending {
+                if let Some(line) = prov.set_model_line(resume, &model) {
+                    handle.send_line(line);
+                }
+            }
+        }
+        // A live effort command that does not need a session id (Pi) can be
+        // sent right after startup; ACP waits for SessionStarted.
+        if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
+            let selected = self.inner.with(|i| {
+                let state = i
+                    .runtime
+                    .get(&session_id)?
+                    .model
+                    .effort
+                    .get_untracked();
+                state.selected.map(|effort| (effort, state.config_id))
+            });
+            if let Some((effort, config_id)) = selected {
+                if let Some(line) =
+                    prov.set_reasoning_effort_line(resume, config_id.as_deref(), &effort)
+                {
+                    handle.send_line(line);
+                }
+            }
+        }
     }
 
     /// Stop the current turn of the active session (sends interrupt to the CLI).
@@ -282,4 +302,18 @@ impl Store {
         model.permission.set(None);
         self.clear_live_speed(session_id, model);
     }
+}
+
+/// Outcome of deciding whether a session needs a process spawn.
+enum ProcessAction {
+    Ready,
+    Spawn {
+        cwd: PathBuf,
+        resume: Option<String>,
+        generation: u64,
+        provider: &'static dyn Provider,
+        launch_effort: Option<String>,
+        launch_permission_mode: PermissionMode,
+    },
+    Missing,
 }
