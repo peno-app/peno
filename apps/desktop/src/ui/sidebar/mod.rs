@@ -6,7 +6,8 @@ mod rename;
 
 pub(crate) use icons::{builtin_icon_info, icon_sized};
 use icons::{
-    COLLAPSE_ALL_ICON, FOLDER_ICON, MORE_ICON, SEARCH_ICON, SETTINGS_ICON, icon, icon_tooltip,
+    COLLAPSE_ALL_ICON, COPY_ICON, FOLDER_ICON, FOLDER_OPEN_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON,
+    REFRESH_ICON, SEARCH_ICON, SETTINGS_ICON, TRASH_ICON, icon, icon_tooltip,
 };
 use menus::{session_actions_menu, session_menu_items, workspace_menu_items, workspace_more_menu};
 use rename::{session_rename_editor, workspace_inline_rename_editor};

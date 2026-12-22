@@ -103,7 +103,7 @@ pub(super) fn workspace_menu_items(
                         menu_open.set(false);
                         store.new_session_in_workspace(workspace);
                     })
-                    .child(menu_item_label("New session", "新建会话", false)),
+                    .child(menu_item_label(PLUS_ICON, "New session", "新建会话", false)),
             ),
         )
         .child(menu_divider())
@@ -116,7 +116,7 @@ pub(super) fn workspace_menu_items(
                         rename_draft.set(workspace_display_name(&workspace));
                         renaming.set(true);
                     })
-                    .child(menu_item_label("Rename", "重命名", false)),
+                    .child(menu_item_label(PENCIL_ICON, "Rename", "重命名", false)),
             ),
         )
         .child(
@@ -127,7 +127,7 @@ pub(super) fn workspace_menu_items(
                         menu_open.set(false);
                         store.open_workspace_settings(workspace.id);
                     })
-                    .child(menu_item_label("Workspace settings", "工作区设置", false)),
+                    .child(menu_item_label(SETTINGS_ICON, "Workspace settings", "工作区设置", false)),
             ),
         )
         .child(menu_divider())
@@ -142,7 +142,7 @@ pub(super) fn workspace_menu_items(
                             let _ = reveal_path(path).await;
                         });
                     })
-                    .child(menu_item_label(reveal_en, reveal_zh, false)),
+                    .child(menu_item_label(FOLDER_OPEN_ICON, reveal_en, reveal_zh, false)),
             ),
         )
 }
@@ -168,17 +168,52 @@ fn style_menu_item(item: MenuItemElement) -> MenuItemElement {
         .cursor_pointer()
 }
 
-fn menu_item_label(label_en: &'static str, label_zh: &'static str, destructive: bool) -> impl IntoElement {
-    text(move || tr(label_en, label_zh))
-        .text_size(px(13.0))
+fn menu_item_label(
+    markup: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
+    destructive: bool,
+) -> impl IntoElement {
+    menu_item_content(markup, move || tr(label_en, label_zh), destructive, None)
+}
+
+fn menu_item_content(
+    markup: &'static str,
+    label: impl Fn() -> String + 'static,
+    destructive: bool,
+    spin: Option<Motion>,
+) -> impl IntoElement {
+    let icon = view()
+        .flex_none()
         .text_color(move || {
             if destructive {
                 theme().destructive
             } else {
-                theme().foreground
+                theme().muted_foreground
             }
         })
-        .truncate()
+        .child(icon_sized(markup, 14.0));
+    let icon = match spin {
+        Some(spin) => icon.bind_motion(&spin),
+        None => icon,
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(icon)
+        .child(
+            text(label)
+                .text_size(px(13.0))
+                .text_color(move || {
+                    if destructive {
+                        theme().destructive
+                    } else {
+                        theme().foreground
+                    }
+                })
+                .truncate(),
+        )
 }
 
 pub(super) fn session_actions_menu(
@@ -267,6 +302,21 @@ pub(super) fn session_menu_items(
     rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let model = entry.model;
+    let spin = motion();
+    effect(move || {
+        if model.title_pending.get() && !reduce_motion() {
+            spin.play(MotionPreset::Spin);
+        } else {
+            spin.reset();
+        }
+    });
+    let was_pending = stored(false);
+    effect(move || {
+        let pending = model.title_pending.get();
+        if was_pending.replace(pending) && !pending && menu_open.get_untracked() {
+            menu_open.set(false);
+        }
+    });
     view()
         .w_full()
         .flex_col()
@@ -280,34 +330,36 @@ pub(super) fn session_menu_items(
                         rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
                         renaming.set(true);
                     })
-                    .child(menu_item_label("Rename session", "重命名会话", false)),
+                    .child(menu_item_label(PENCIL_ICON, "Rename session", "重命名会话", false)),
             ),
         )
         .child(
             style_menu_item(
                 menu_item()
                     .test_id(&format!("session-menu-regenerate-{}", entry.id))
+                    .close_on_select(false)
                     .disabled(move || model.title_pending.get())
                     .opacity(move || if model.title_pending.get() { 0.55_f32 } else { 1.0_f32 })
                     .on_select(move || {
                         if model.title_pending.get_untracked() {
                             return;
                         }
-                        menu_open.set(false);
-                        store.regenerate_session_title(workspace, entry.id);
+                        if !store.regenerate_session_title(workspace, entry.id) {
+                            menu_open.set(false);
+                        }
                     })
-                    .child(
-                        text(move || {
+                    .child(menu_item_content(
+                        REFRESH_ICON,
+                        move || {
                             if model.title_pending.get() {
                                 tr("Generating title…", "正在生成标题…")
                             } else {
                                 tr("Regenerate title", "重新生成标题")
                             }
-                        })
-                        .text_size(px(13.0))
-                        .text_color(move || theme().sidebar_foreground)
-                        .truncate(),
-                    ),
+                        },
+                        false,
+                        Some(spin),
+                    )),
             ),
         )
         .child(when(
@@ -324,7 +376,7 @@ pub(super) fn session_menu_items(
                                 let _ = set_clipboard_text(id);
                             }
                         })
-                        .child(menu_item_label("Copy session ID", "复制会话 ID", false)),
+                        .child(menu_item_label(COPY_ICON, "Copy session ID", "复制会话 ID", false)),
                 )
             },
         ))
@@ -337,7 +389,7 @@ pub(super) fn session_menu_items(
                         menu_open.set(false);
                         store.delete_session_in(workspace, entry.id);
                     })
-                    .child(menu_item_label("Delete session", "删除会话", true)),
+                    .child(menu_item_label(TRASH_ICON, "Delete session", "删除会话", true)),
             ),
         )
 }
