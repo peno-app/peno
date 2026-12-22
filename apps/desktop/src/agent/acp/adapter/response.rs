@@ -1,0 +1,208 @@
+//! ACP JSON-RPC response and error handling.
+
+use super::antigravity::{antigravity_models_from_result, is_antigravity_placeholder};
+use super::super::parse::*;
+use super::*;
+use crate::agent::events::{AgentEvent, TurnFinished, Usage};
+use crate::agent::reducer::NoticeTone;
+use serde_json::Value;
+
+impl AcpAdapter {
+        pub(super) fn handle_response(&mut self, value: &Value) -> Vec<AgentEvent> {
+            let id = value
+                .get("id")
+                .map(|id| match id {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            if let Some(error) = value.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ACP request failed")
+                    .to_owned();
+                let formatted = if is_auth_error(&message) {
+                    format!("{message}（{}）", self.flavor.login_hint())
+                } else {
+                    message.clone()
+                };
+                if id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX) {
+                    return vec![AgentEvent::PermissionModeRequestFailed {
+                        request_id: id,
+                        message: format!("{}: {formatted}", self.flavor.label()),
+                        busy: protocol::is_permission_mode_busy(&message),
+                    }];
+                }
+                if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
+                    || id.starts_with(protocol::SET_CONFIG_ID_PREFIX)
+                {
+                    return vec![AgentEvent::Notice {
+                        text: format!("{}: {formatted}", self.flavor.label()),
+                        tone: NoticeTone::Warning,
+                    }];
+                }
+                if id.starts_with(protocol::SESSION_NEW_ID)
+                    || id.starts_with(protocol::SESSION_LOAD_ID)
+                {
+                    self.loading_history = false;
+                    let text = format!("{}: {formatted}", self.flavor.label());
+                    return vec![
+                        AgentEvent::ModelsListed { models: Vec::new() },
+                        AgentEvent::Notice {
+                            text,
+                            tone: NoticeTone::Error,
+                        },
+                        AgentEvent::TurnFinished(TurnFinished {
+                            subtype: "error".to_owned(),
+                            is_error: true,
+                            result_text: String::new(),
+                            session_id: None,
+                            total_cost_usd: None,
+                            num_turns: None,
+                            duration_ms: None,
+                            usage: Usage::default(),
+                            context_window: None,
+                        }),
+                    ];
+                }
+                if id.starts_with(protocol::PROMPT_ID_PREFIX) {
+                    self.started_text.clear();
+                    self.started_thinking.clear();
+                    self.block_epoch = self.block_epoch.wrapping_add(1);
+                    return vec![AgentEvent::TurnFinished(TurnFinished {
+                        subtype: "error".to_owned(),
+                        is_error: true,
+                        result_text: formatted,
+                        session_id: None,
+                        total_cost_usd: None,
+                        num_turns: None,
+                        duration_ms: None,
+                        usage: Usage::default(),
+                        context_window: None,
+                    })];
+                }
+                if id == protocol::AUTH_ID {
+                    return vec![
+                        AgentEvent::Notice {
+                            text: format!("{}: {formatted}", self.flavor.label()),
+                            tone: NoticeTone::Warning,
+                        },
+                        AgentEvent::ProviderReady,
+                    ];
+                }
+                if id == protocol::INIT_ID {
+                    return vec![AgentEvent::Notice {
+                        text: format!("{}: {formatted}", self.flavor.label()),
+                        tone: NoticeTone::Error,
+                    }];
+                }
+                return Vec::new();
+            }
+            let result = value.get("result").cloned().unwrap_or(Value::Null);
+            if id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX) {
+                let mut events = Vec::new();
+                if let Some(info) = permission_modes_from_result(&result) {
+                    events.extend(self.permission_mode_events(info));
+                }
+                if let Some(mode) = result
+                    .get("modeId")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| self.from_agent_mode.and_then(|from_agent| from_agent(raw)))
+                {
+                    events.push(AgentEvent::PermissionModeChanged { mode: Some(mode) });
+                }
+                events.push(AgentEvent::PermissionModeRequestSucceeded { request_id: id });
+                return events;
+            }
+            if id == protocol::AUTH_ID {
+                return vec![AgentEvent::ProviderReady];
+            }
+            if id == protocol::INIT_ID {
+                if self.auth_method.is_some() {
+                    return Vec::new();
+                }
+                return vec![AgentEvent::ProviderReady];
+            }
+            if id == protocol::SESSION_NEW_ID || id == protocol::SESSION_LOAD_ID {
+                self.loading_history = false;
+                let mut events = Vec::new();
+                let session_id = result
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        (id == protocol::SESSION_LOAD_ID)
+                            .then(|| self.resumed_session_id.clone())
+                            .flatten()
+                    });
+                let model = result
+                    .get("configOptions")
+                    .and_then(Value::as_array)
+                    .and_then(|options| current_model_from_config(options))
+                    .or_else(|| {
+                        result
+                            .get("currentModelId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .filter(|model| {
+                        self.flavor != AcpFlavor::Antigravity
+                            || !is_antigravity_placeholder(model)
+                    });
+                let models = if self.flavor == AcpFlavor::Antigravity {
+                    antigravity_models_from_result(&result)
+                } else {
+                    models_from_result(&result)
+                };
+                if !models.is_empty() {
+                    events.push(AgentEvent::ModelsListed { models });
+                }
+                if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
+                    events.push(effort_event_from_config(options));
+                }
+                if let Some(info) = permission_modes_from_result(&result) {
+                    events.extend(self.permission_mode_events(info));
+                }
+                if session_id.is_some() || model.is_some() {
+                    events.push(AgentEvent::SessionStarted {
+                        session_id,
+                        model,
+                        cwd: None,
+                    });
+                }
+                return events;
+            }
+            if id.starts_with(protocol::PROMPT_ID_PREFIX) {
+                self.started_text.clear();
+                self.started_thinking.clear();
+                self.block_epoch = self.block_epoch.wrapping_add(1);
+                let stop_reason = result
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("end_turn");
+                let cancelled = stop_reason == "cancelled";
+                let usage = parse_usage(result.get("usage"));
+                return vec![AgentEvent::TurnFinished(TurnFinished {
+                    subtype: if cancelled {
+                        "error_during_execution".to_owned()
+                    } else {
+                        stop_reason.to_owned()
+                    },
+                    is_error: cancelled,
+                    result_text: if cancelled {
+                        "Stopped".to_owned()
+                    } else {
+                        String::new()
+                    },
+                    session_id: None,
+                    total_cost_usd: None,
+                    num_turns: None,
+                    duration_ms: None,
+                    usage,
+                    context_window: None,
+                })];
+            }
+            Vec::new()
+        }
+}

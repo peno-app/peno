@@ -1,0 +1,444 @@
+//! ACP adapter decoder tests.
+
+use super::super::parse::*;
+use super::*;
+
+fn parse_all(adapter: &mut AcpAdapter, lines: &[&str]) -> Vec<AgentEvent> {
+    lines
+        .iter()
+        .flat_map(|line| adapter.parse_line(line))
+        .collect()
+}
+
+#[test]
+fn tool_call_content_extracts_inline_images() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"in_progress","title":"Read","kind":"read","rawInput":{"file_path":"shot.png"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Image"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":"AAAA"}}]}}}"#,
+        ],
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolResult { tool_use_id, content, images, .. }
+                if tool_use_id == "c1"
+                    && content == "Image"
+                    && images.len() == 1
+                    && images[0].data == "AAAA"
+        )),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn decodes_session_new_models_and_streams_text_and_tool() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"fast","options":[{"value":"auto","name":"Auto"},{"value":"fast","name":"Fast"}]}]}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"availableModels":[{"modelId":"auto","name":"Auto"},{"modelId":"fast","name":"Fast"}]},"configOptions":[{"id":"model","category":"model","currentValue":"fast","options":[{"value":"fast","name":"Fast"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Hel"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"lo"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"echo hi","kind":"execute","rawInput":{"command":"echo hi"},"_meta":{"qoder":{"toolName":"Bash"}}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":5,"outputTokens":3}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::SessionStarted { session_id: Some(id), .. } if id == "sid-1")), "{events:#?}");
+    assert!(events.iter().any(
+        |event| matches!(event, AgentEvent::ModelsListed { models } if models.len() == 2)
+    ));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ModelsListed { models }
+            if models.iter().any(|model| model.id == "fast" && model.is_default)
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "Hel"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ToolCall { name, .. } if name == "Bash"))
+    );
+    assert!(events.iter().any(
+        |event| matches!(event, AgentEvent::ToolResult { content, .. } if content == "hi")
+    ));
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnFinished(finished) if !finished.is_error && finished.usage.input_tokens == 5)));
+}
+
+#[test]
+fn thought_level_config_option_becomes_effort_state() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"reasoning_effort","name":"Reasoning Effort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}}"#,
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, allow_default }
+            if config_id.as_deref() == Some("reasoning_effort")
+                && options.len() == 3
+                && selected.as_deref() == Some("high")
+                && !allow_default
+    )));
+}
+
+#[test]
+fn effort_config_id_follows_the_advertised_option() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"effortLevel","name":"Effort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}}"#,
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+            if config_id.as_deref() == Some("effortLevel")
+                && options.len() == 2
+                && selected.as_deref() == Some("high")
+    )));
+}
+
+#[test]
+fn missing_thought_level_option_clears_effort_choices() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"mode","name":"Mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"}]}]}}}"#,
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, allow_default }
+            if config_id.is_none()
+                && options.is_empty()
+                && selected.is_none()
+                && !allow_default
+    )));
+}
+
+#[test]
+fn maps_qoder_permission_modes_from_session_and_current_mode_updates() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false)
+        .with_permission_modes(crate::agent::qoder::permission_mode_from_agent);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","modes":{"availableModes":[{"id":"default","name":"Default"},{"id":"acceptEdits","name":"Accept Edits"},{"id":"auto","name":"Auto"},{"id":"dontAsk","name":"Don't Ask"},{"id":"yolo","name":"Bypass Permissions"}],"currentModeId":"default"},"configOptions":[{"type":"select","id":"mode","name":"Mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"acceptEdits","name":"Accept Edits"},{"value":"auto","name":"Auto"},{"value":"dontAsk","name":"Don't Ask"},{"value":"yolo","name":"Bypass Permissions"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModesListed { config_id, modes, current }
+            if config_id.as_deref() == Some("mode")
+                && modes == &vec![
+                    PermissionMode::Ask,
+                    PermissionMode::AcceptEdits,
+                    PermissionMode::Auto,
+                    PermissionMode::FullAccess,
+                ]
+                && *current == Some(PermissionMode::Ask)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModeChanged { mode: Some(PermissionMode::FullAccess) }
+    )), "{events:#?}");
+}
+
+#[test]
+fn maps_codebuddy_permission_modes_and_mode_request_outcomes() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false)
+        .with_permission_modes(crate::agent::codebuddy::permission_mode_from_agent);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"mode","name":"Permission Mode","category":"mode","currentValue":"auto","options":[{"value":"default","name":"Always Ask"},{"value":"acceptEdits","name":"Accept Edits"},{"value":"auto","name":"Auto"},{"value":"dontAsk","name":"Don't Ask"},{"value":"bypassPermissions","name":"Bypass Permissions"},{"value":"fullAccess","name":"Full Access"}]}]}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-set-permission-mode-1","result":{"configOptions":[{"type":"select","id":"mode","category":"mode","currentValue":"fullAccess","options":[{"value":"fullAccess","name":"Full Access"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-set-permission-mode-2","error":{"code":-32000,"message":"Session is busy while a turn is running"}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModesListed { config_id, modes, current }
+            if config_id.as_deref() == Some("mode")
+                && modes == &vec![
+                    PermissionMode::Ask,
+                    PermissionMode::AcceptEdits,
+                    PermissionMode::Auto,
+                    PermissionMode::FullAccess,
+                ]
+                && *current == Some(PermissionMode::Auto)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModeRequestSucceeded { request_id }
+            if request_id == "acp-set-permission-mode-1"
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModeRequestFailed { request_id, busy: true, .. }
+            if request_id == "acp-set-permission-mode-2"
+    )), "{events:#?}");
+}
+
+#[test]
+fn decodes_permission_request_options_and_legacy_kinds() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"sid","options":[{"optionId":"proceed_once","name":"Allow","kind":"allow_once"},{"optionId":"cancel","name":"Reject","kind":"reject_once"}],"toolCall":{"toolCallId":"c1","title":"Write note.txt","kind":"edit","rawInput":{"file_path":"/tmp/note.txt","content":"x"},"_meta":{"qoder":{"toolName":"Write"}}}}}"#,
+        ],
+    );
+    let Some(AgentEvent::PermissionRequest {
+        raw_id,
+        tool_name,
+        options,
+        tool_use_id,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected permission request: {events:#?}");
+    };
+    assert_eq!(raw_id.as_ref(), Some(&serde_json::json!(7)));
+    assert_eq!(tool_name, "Write");
+    assert_eq!(tool_use_id.as_deref(), Some("c1"));
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[0].option_id, "proceed_once");
+}
+
+#[test]
+fn ignores_qoder_cleanup_lines_and_replay_until_load_response() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, true);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            "Received interrupt signal. Cleaning up resources...",
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-session-load","result":{"sessionId":"sid","models":{"availableModels":[{"modelId":"auto","name":"Auto"}]}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"new"}}}}"#,
+        ],
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "old"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "new"))
+    );
+}
+
+#[test]
+fn initialize_response_requests_session_open() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1}}"#],
+    );
+    assert!(matches!(events.as_slice(), [AgentEvent::ProviderReady]), "{events:#?}");
+}
+
+#[test]
+fn auth_waits_for_authenticate_response_before_session_open() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false).with_auth("gemini-api-key");
+    let init = adapter.parse_line(r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1}}"#);
+    assert!(init.is_empty(), "{init:#?}");
+    let ready = adapter.parse_line(r#"{"jsonrpc":"2.0","id":"acp-authenticate","result":{}}"#);
+    assert!(matches!(ready.as_slice(), [AgentEvent::ProviderReady]), "{ready:#?}");
+}
+
+#[test]
+fn decodes_codebuddy_tool_names_and_raw_output() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"in_progress","title":"Bash","kind":"other","input":{},"rawInput":{},"_meta":{"codebuddy.ai/toolName":"Bash"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"`echo hi`","kind":"execute","rawInput":{"command":"echo hi","description":"Echo hi"},"_meta":{"codebuddy.ai/toolName":"Bash"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"type":"text","text":"Stdout: hi\r\n\nExit Code: 0"}}}}"#,
+        ],
+    );
+    let calls: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCall { name, input, .. } => Some((name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 1, "{events:#?}");
+    assert_eq!(calls[0].0, "Bash");
+    assert_eq!(calls[0].1, serde_json::json!({"command":"echo hi","description":"Echo hi"}));
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolResult { content, .. } if content.contains("Stdout: hi"))), "{events:#?}");
+}
+
+#[test]
+fn splits_assistant_text_around_tool_calls() {
+    use crate::agent::reducer::{Item, replay};
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"before"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"Bash","kind":"execute","rawInput":{"command":"ls"},"_meta":{"qoder":{"toolName":"Bash"}}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"after"}}}}"#,
+        ],
+    );
+    let starts: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::TextStart { key } => Some(key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 2, "{events:#?}");
+    assert_ne!(starts[0], starts[1], "text blocks must not share a key");
+    let (_, items) = replay(events);
+    assert!(matches!(&items[0], Item::Assistant { text, .. } if text == "before"), "{items:#?}");
+    assert!(matches!(&items[1], Item::Tool { .. }), "{items:#?}");
+    assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "after"), "{items:#?}");
+}
+
+#[test]
+fn restores_mcp_wrapped_tool_names() {
+    let (name, input) = tool_name_and_input(&serde_json::json!({
+        "rawInput": { "toolName": "mcp__docs__search", "arguments": { "q": "acp" } },
+        "_meta": { "qoder": { "toolName": "mcp_call" } }
+    }));
+    assert_eq!(name, "search");
+    assert_eq!(input, serde_json::json!({ "q": "acp" }));
+}
+
+#[test]
+fn extracts_credit_multipliers_from_model_descriptions_and_metadata() {
+    assert_eq!(
+        parse_credit_multiplier("Vision · 0.30x Credit").as_deref(),
+        Some("0.30x")
+    );
+    assert_eq!(
+        parse_credit_multiplier("x0.29 credits").as_deref(),
+        Some("0.29x")
+    );
+    assert_eq!(parse_credit_multiplier("fake model"), None);
+    assert_eq!(parse_credit_multiplier("x credits"), None);
+
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"availableModels":[{"modelId":"auto","name":"Auto","description":"Vision · 0.30x Credit"},{"modelId":"smodel","name":"Sonus","description":"Reasoning · Vision · 8.00x Credit"}]}}}"#,
+    );
+    let models: Vec<_> = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ModelsListed { models } => Some(models.clone()),
+            _ => None,
+        })
+        .expect("models listed");
+    assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.30x"));
+    assert_eq!(models[1].credit_multiplier.as_deref(), Some("8.00x"));
+
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"hy4std","options":[{"value":"hy4std","name":"Hy4","description":"x0.29 credits","_meta":{"credits":"x0.29 credits"}},{"value":"hy4flash-free","name":"Hy4 flash","description":"x0.00 credits","_meta":{"credits":"x0.00 credits"}}]}]}}}"#,
+    );
+    let models: Vec<_> = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ModelsListed { models } => Some(models.clone()),
+            _ => None,
+        })
+        .expect("models listed");
+    assert_eq!(models[0].credit_multiplier.as_deref(), Some("0.29x"));
+    assert_eq!(models[1].credit_multiplier.as_deref(), Some("0.00x"));
+}
+
+#[test]
+fn antigravity_decodes_models_thinking_level_and_command_tools() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-agy","configOptions":[{"type":"select","id":"model","name":"Model","category":"model","currentValue":"fake-agy-one","options":[{"value":"fake-agy-one","name":"Fake Agy One"},{"value":"fake-agy-two","name":"Fake Agy Two"}]},{"type":"select","id":"thinking_level","name":"Thinking Level","category":"thought_level","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"echo hi","kind":"execute","rawInput":{"CommandLine":"echo hi","Cwd":"/tmp"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"combinedOutput":"hi\n","exitCode":0}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c2","status":"pending","title":"ls","kind":"execute","rawInput":{"command":"ls"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"failed","rawOutput":{"combinedOutput":"boom","exitCode":2}}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::ModelsListed { models } if models.len() == 2)), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+            if config_id.as_deref() == Some("thinking_level")
+                && options.len() == 3
+                && selected.as_deref() == Some("medium")
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::SessionStarted { session_id: Some(id), model: Some(model), .. }
+            if id == "sid-agy" && model == "fake-agy-one"
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCall { tool_use_id, name, input }
+            if tool_use_id == "c1"
+                && name == "execute"
+                && input == &serde_json::json!({"command":"echo hi","cwd":"/tmp"})
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolResult { tool_use_id, content, is_error, .. }
+            if tool_use_id == "c1" && content == "hi\n" && !is_error
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolResult { tool_use_id, content, is_error, .. }
+            if tool_use_id == "c2" && content.contains("boom") && content.contains("Exit Code: 2") && *is_error
+    )), "{events:#?}");
+}
+
+#[test]
+fn antigravity_auth_error_adds_login_hint() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-session-new","error":{"code":-32000,"message":"Authentication required"}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Notice { text, .. } if text.contains("Antigravity") && text.contains("agy login")
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished(finished) if finished.is_error
+    )), "{events:#?}");
+}
+
+#[test]
+fn resumed_session_load_without_session_id_still_starts_session() {
+    let mut adapter = AcpAdapter::for_resume(AcpFlavor::Qoder, Some("sid-resumed"));
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid-resumed","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-session-load","result":{"modes":{},"models":{"availableModels":[],"currentModelId":"efficient"},"configOptions":[{"type":"select","id":"model","category":"model","currentValue":"efficient","options":[{"value":"efficient","name":"Efficient"}]}]}}"#,
+        ],
+    );
+    assert!(
+        events.iter().all(|event| !matches!(event, AgentEvent::TextDelta { .. })),
+        "replayed text must stay ignored: {events:#?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SessionStarted { session_id: Some(id), .. } if id == "sid-resumed"
+        )),
+        "session must become ready with the resumed id: {events:#?}"
+    );
+}

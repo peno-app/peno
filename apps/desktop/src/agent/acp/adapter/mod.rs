@@ -1,0 +1,130 @@
+//! ACP stdout frames -> provider-neutral [`AgentEvent`]s.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use super::protocol;
+use crate::agent::events::{AgentEvent, PermissionMode};
+use crate::agent::provider::SessionAdapter;
+
+mod antigravity;
+mod permission;
+mod response;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpFlavor {
+    Qoder,
+    CodeBuddy,
+    Antigravity,
+}
+
+impl AcpFlavor {
+    pub fn label(self) -> &'static str {
+        match self {
+            AcpFlavor::Qoder => "Qoder",
+            AcpFlavor::CodeBuddy => "CodeBuddy",
+            AcpFlavor::Antigravity => "Antigravity",
+        }
+    }
+
+    fn login_hint(self) -> &'static str {
+        match self {
+            AcpFlavor::Qoder => "Run `qodercli login` in your terminal first",
+            AcpFlavor::CodeBuddy => "Run `codebuddy` in your terminal and sign in first",
+            AcpFlavor::Antigravity => "Run `agy login` in your terminal first",
+        }
+    }
+}
+
+/// Stateful decoder for one ACP session process.
+#[derive(Debug)]
+pub struct AcpAdapter {
+    flavor: AcpFlavor,
+    /// `session/load` replays old history as session updates; the app already
+    /// paints history from the transcript, so those updates are ignored until
+    /// the load response arrives.
+    loading_history: bool,
+    /// Session id requested through `session/load`; Qoder omits `sessionId`
+    /// from the load response, so remember it to finish the handshake.
+    resumed_session_id: Option<String>,
+    started_text: HashSet<String>,
+    started_thinking: HashSet<String>,
+    /// Incremented whenever a tool call or a new turn separates assistant text
+    /// blocks, so a provider reusing (or omitting) `messageId` cannot merge a
+    /// final reply into the preamble that appeared before the tools.
+    block_epoch: u64,
+    /// Method id sent right after `initialize`; session open waits for its
+    /// response instead of firing on `initialize`.
+    auth_method: Option<String>,
+    /// Provider dialect mapping raw ACP mode ids to neutral permission modes.
+    from_agent_mode: Option<fn(&str) -> Option<PermissionMode>>,
+}
+
+impl AcpAdapter {
+    pub fn new(flavor: AcpFlavor, resume: bool) -> Self {
+        Self {
+            flavor,
+            loading_history: resume,
+            resumed_session_id: None,
+            started_text: HashSet::new(),
+            started_thinking: HashSet::new(),
+            block_epoch: 0,
+            auth_method: None,
+            from_agent_mode: None,
+        }
+    }
+
+    /// Adapter for a process that resumes `resume` when present.
+    pub fn for_resume(flavor: AcpFlavor, resume: Option<&str>) -> Self {
+        let mut adapter = Self::new(flavor, resume.is_some());
+        adapter.resumed_session_id = resume.map(str::to_owned);
+        adapter
+    }
+
+    /// Provider sends `authenticate` after `initialize` and waits for it before
+    /// opening the session (ACP servers that require credentials first).
+    pub fn with_auth(mut self, method: &str) -> Self {
+        self.auth_method = Some(method.to_owned());
+        self
+    }
+
+    /// Map raw ACP permission-mode ids from the provider dialect into neutral
+    /// modes. Without a mapping, mode metadata is ignored (Antigravity keeps
+    /// its host-enforced Full access behavior).
+    pub fn with_permission_modes(
+        mut self,
+        from_agent: fn(&str) -> Option<PermissionMode>,
+    ) -> Self {
+        self.from_agent_mode = Some(from_agent);
+        self
+    }
+}
+
+impl SessionAdapter for AcpAdapter {
+    fn parse_line(&mut self, line: &str) -> Vec<AgentEvent> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            // Qoder prints plain-text cleanup lines when shutting down.
+            return Vec::new();
+        };
+        if let Some(method) = value.get("method").and_then(Value::as_str) {
+            return match method {
+                "session/update" => self.handle_update(value.get("params").unwrap_or(&Value::Null)),
+                "session/request_permission" => self.handle_permission_request(&value),
+                _ => Vec::new(),
+            };
+        }
+        if value.get("id").is_some() {
+            return self.handle_response(&value);
+        }
+        Vec::new()
+    }
+}
