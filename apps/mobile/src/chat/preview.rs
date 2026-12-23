@@ -136,6 +136,7 @@ mod tests {
             agent: "Fake".into(),
             status: Status::Idle,
             pinned: false,
+            updated_at_ms: None,
             writable: true,
         })));
         previews.restore(Some("desktop-1".into()));

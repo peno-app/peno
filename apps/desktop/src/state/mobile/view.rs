@@ -15,14 +15,20 @@ use relay_probe::app::{
 use crate::state::{SessionModel, Store, WorkspaceId, WorkspaceModel};
 
 // Compact JSON, including a u64::MAX reply: reserve 1 KiB for the Update and
-// workspace or conversation header, 128 bytes per session excluding its title,
-// and 64 per message excluding text. A label scalar costs at most six bytes.
+// workspace header. Allow 152 bytes per row including the timestamp and
+// separator, and up to six bytes per escaped title scalar.
 const MAX_LABEL_CHARS: usize = 80;
 const MAX_SESSIONS: usize = 96;
 const HEADER_BYTES: usize = 1024;
-const _: () = assert!(HEADER_BYTES + MAX_SESSIONS * (128 + 6 * MAX_LABEL_CHARS) <= MAX_FRAME_BYTES);
+const MAX_ROW_BYTES: usize = 152;
+const MAX_TITLE_CHARS: usize = ((MAX_FRAME_BYTES - HEADER_BYTES) / MAX_SESSIONS - MAX_ROW_BYTES) / 6;
+
 pub(super) fn label(text: &str, truncated: &mut bool) -> String {
-    let out: String = text.chars().take(MAX_LABEL_CHARS).collect();
+    limited_label(text, MAX_LABEL_CHARS, truncated)
+}
+
+fn limited_label(text: &str, limit: usize, truncated: &mut bool) -> String {
+    let out: String = text.chars().take(limit).collect();
     *truncated |= out.len() < text.len();
     out
 }
@@ -31,11 +37,12 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
     let (status, writable) = access(store, model);
     model.meta.with_untracked(|meta| Session {
         id: model.id,
-        title: label(&meta.title, truncated),
+        title: limited_label(&meta.title, MAX_TITLE_CHARS, truncated),
         agent: meta.provider.display_name().to_owned(),
         status,
         writable,
         pinned: meta.pinned,
+        updated_at_ms: (meta.updated_at != 0).then_some(meta.updated_at),
     })
 }
 

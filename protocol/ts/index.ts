@@ -177,6 +177,7 @@ export type Session = {
   status: Status;
   writable: boolean;
   pinned: boolean;
+  updated_at_ms?: number;
 };
 
 export type Status = "loading" | "idle" | "running" | "approval";

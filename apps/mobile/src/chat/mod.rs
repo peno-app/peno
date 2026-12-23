@@ -507,22 +507,25 @@ impl Chat {
                 .items_center()
                 .pl_safe_area()
                 .pr_safe_area()
-                .pb_keyboard()
-                .child(
+                .child(when(
+                    move || self.phase.get() != Phase::Online,
+                    move || {
+                        view()
+                            .w_full()
+                            .flex_1()
+                            .max_w(px(620.))
+                            .pb_keyboard()
+                            .pb_safe_area_plus(px(10.))
+                            .child(self.pairing(routes))
+                    },
+                ).otherwise(move || {
                     view()
                         .w_full()
                         .flex_1()
                         .max_w(px(620.))
                         .pb_safe_area_plus(px(10.))
-                        .child(when(
-                            move || self.phase.get() != Phase::Online,
-                            move || self.pairing(routes),
-                        ))
-                        .child(when(
-                            move || self.phase.get() == Phase::Online,
-                            move || self.index(),
-                        )),
-                ),
+                        .child(self.index())
+                })),
         )
     }
 

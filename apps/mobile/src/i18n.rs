@@ -201,6 +201,44 @@ pub fn resume_error(error: Failure) -> &'static str {
     }
 }
 
+pub fn session_age(updated_at_ms: Option<u64>, now_ms: u64) -> String {
+    format_age(updated_at_ms, now_ms, chinese())
+}
+
+fn format_age(updated_at_ms: Option<u64>, now_ms: u64, zh: bool) -> String {
+    let Some(updated) = updated_at_ms.filter(|&ms| ms != 0) else {
+        return String::new();
+    };
+    let minutes = now_ms.saturating_sub(updated) / 60_000;
+    let (count, en, cn) = match minutes {
+        0 => return if zh { "刚刚" } else { "just now" }.to_owned(),
+        1..=59 => (minutes, "min", "分钟"),
+        60..=1439 => (minutes / 60, "hour", "小时"),
+        _ => (minutes / 1440, "day", "天"),
+    };
+    if zh {
+        format!("{count} {cn}前")
+    } else {
+        let plural = if count == 1 { "" } else { "s" };
+        format!("{count} {en}{plural} ago")
+    }
+}
+
+#[test]
+fn session_age_matches_sidebar_boundaries() {
+    let age = |minutes, zh| format_age(Some(1), 1 + minutes * 60_000_u64, zh);
+    assert_eq!(format_age(None, 100, true), "");
+    assert_eq!(format_age(Some(0), 100, false), "");
+    assert_eq!(format_age(Some(101), 100, true), "刚刚");
+    assert_eq!(age(1, false), "1 min ago");
+    assert_eq!(age(59, true), "59 分钟前");
+    assert_eq!(age(60, false), "1 hour ago");
+    assert_eq!(age(19 * 60, true), "19 小时前");
+    assert_eq!(age(1439, false), "23 hours ago");
+    assert_eq!(age(1440, true), "1 天前");
+    assert_eq!(age(2880, false), "2 days ago");
+}
+
 pub fn status_label(status: Status) -> &'static str {
     match status {
         Status::Idle => tr("Ready", "就绪"),

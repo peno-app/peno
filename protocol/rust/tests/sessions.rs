@@ -21,6 +21,17 @@ fn sessions_v1_round_trips() {
 }
 
 #[test]
+fn session_activity_is_optional_and_unsigned() {
+    use native_agent_protocol::app::Session;
+    let row = serde_json::json!({"id":7,"title":"t","agent":"claude","status":"idle","writable":true,"pinned":false});
+    let legacy: Session = serde_json::from_value(row.clone()).unwrap();
+    assert_eq!(legacy.updated_at_ms, None);
+    let mut invalid = row;
+    invalid["updated_at_ms"] = Value::from(-1);
+    assert!(serde_json::from_value::<Session>(invalid).is_err());
+}
+
+#[test]
 fn queries_reject_unexpected_fields_and_bad_commands() {
     for line in [
         r#"{"id":1,"command":{"type":"list"},"extra":true}"#,

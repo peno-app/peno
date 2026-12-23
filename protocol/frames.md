@@ -144,7 +144,9 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`);
   the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
-  non-archived rows (pinned first, then most recently active), and each row has `pinned`. For older hosts, an absent `attachments` capability is false.
+  non-archived rows (pinned first, then most recently active), and each row has `pinned`.
+  The optional `updated_at_ms` on a session is its last activity in Unix milliseconds;
+  missing or zero means unknown. For older hosts, an absent `attachments` capability is false.
   `sessions` also carries `workspace_count`, the number of currently open desktop workspaces.
   The value reflects the live desktop list even after the selected pairing reconnects.
   `conversation` carries structured messages (`user`, `assistant` with `streaming`,

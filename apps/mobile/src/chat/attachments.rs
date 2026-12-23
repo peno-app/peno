@@ -225,6 +225,7 @@ mod tests {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            updated_at_ms: None,
         }));
         chat.messages.set(
             (1..=60)

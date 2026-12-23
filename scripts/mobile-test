@@ -204,13 +204,10 @@ print("iOS simulator: {} (iOS {}.{}) {}".format(chosen["name"], major, minor, ch
 print(chosen["udid"])
 ' "${NSH_TEST_DEVICE:-}")
 xcrun simctl bootstatus "$device" -b
-developer=$(xcode-select -p)
-hub="$developer/../Applications/DeviceHub.app"
-if [ -d "$hub" ]; then
-    open -a "$hub" "devices://device/open?id=$device"
-else
-    open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
-fi
+
+mobile_app_pid() {
+    xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$1 ~ /^[1-9][0-9]*$/ && $3 ~ /UIKitApplication:com[.]isaced[.]nativeagentmobile/ { print $1; exit }'
+}
 
 # Restart the previous test daemon in place: retain its pairing state but run
 # the just-built protocol before the desktop connects to the iOS bridge.
@@ -267,6 +264,7 @@ printf 'Desktop app is running. Building and starting the iOS app; details: %s/m
 : >"$STATE_DIR/mobile.log"
 follow_log "$STATE_DIR/mobile.log"
 MOBILE_LOG_PID=$FOLLOW_PID
+previous_mobile_pid=$(mobile_app_pid || true)
 (
     cd "$ROOT/apps/mobile"
     exec nsh run -v --target ios --device "$device"
@@ -275,8 +273,8 @@ MOBILE_PID=$!
 attempt=0
 timeout=${NSH_STARTUP_TIMEOUT:-1800}
 while :; do
-    mobile_process=$(xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$3 ~ /UIKitApplication:com[.]isaced[.]nativeagentmobile/ { print $1; exit }')
-    if [ -n "$mobile_process" ]; then
+    mobile_process=$(mobile_app_pid || true)
+    if [ -n "$mobile_process" ] && [ "$mobile_process" != "$previous_mobile_pid" ]; then
         printf 'iOS simulator app started (PID %s).\n' "$mobile_process"
         break
     fi
@@ -298,7 +296,16 @@ while :; do
     sleep 1
 done
 
-printf '\nDesktop app and iOS simulator are running.\n'
+# Show the device after the build so the desktop launch cannot cover it.
+developer=$(xcode-select -p)
+hub="$developer/../Applications/DeviceHub.app"
+if [ -d "$hub" ]; then
+    open -a "$hub" "devices://device/open?id=$device"
+else
+    open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
+fi
+xcrun simctl launch "$device" com.isaced.nativeagentmobile
+printf '\nDesktop and iOS app processes are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
 printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'

@@ -519,7 +519,8 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
 shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
 While connected, the workspace chooser lists workspaces open in the desktop app and can switch the
-active shared workspace without pairing again.
+active shared workspace without pairing again. The desktop supplies `updated_at_ms` from the
+same metadata used to order sessions; the phone formats relative times locally without polling.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
