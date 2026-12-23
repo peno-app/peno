@@ -59,28 +59,144 @@ impl Store {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
-    /// Effort options a provider/model exposes for settings. Providers with
-    /// fixed options (Claude, Pi) report them directly; model-specific
-    /// providers use the loaded catalog (Codex models, ACP effort config).
-    pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<crate::agent::events::EffortOption> {
+    /// Effort options a provider model exposes. Model-specific providers use
+    /// the selected model's reported efforts; ACP providers fall back to the
+    /// catalog effort config, and fixed providers (Claude, Pi) use their
+    /// default options when the model does not narrow them.
+    pub fn agent_model_effort_options(
+        &self,
+        kind: ProviderKind,
+        model: Option<&ModelInfo>,
+    ) -> Vec<crate::agent::events::EffortOption> {
+        if let Some(model) = model
+            && !model.reasoning_efforts.is_empty()
+        {
+            return model.reasoning_efforts.clone();
+        }
+        if kind == ProviderKind::Codex {
+            if let Some(model) = model {
+                return model.reasoning_efforts.clone();
+            }
+            let catalog = self.agent_model_catalog(kind);
+            let default_model = self
+                .default_model_for(kind)
+                .map(|configured| {
+                    catalog
+                        .models
+                        .iter()
+                        .find(|option| configured.same_model(option))
+                        .cloned()
+                        .unwrap_or(configured)
+                })
+                .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+            return default_model
+                .map(|model| model.reasoning_efforts)
+                .or_else(|| {
+                    catalog
+                        .models
+                        .into_iter()
+                        .find(|model| !model.reasoning_efforts.is_empty())
+                        .map(|model| model.reasoning_efforts)
+                })
+                .unwrap_or_default();
+        }
         let provider_options = provider::provider(kind).default_effort_state().options;
+        let catalog = self.agent_model_catalog(kind);
+        if provider::provider(kind).effort_tracks_model_config() {
+            if let Some(model) = model {
+                if let Some(options) = catalog
+                    .model_efforts
+                    .get(&model.key())
+                    .and_then(|entry| entry.as_ref())
+                {
+                    return options.clone();
+                }
+                if catalog
+                    .models
+                    .iter()
+                    .any(|option| option.is_default && model.same_model(option))
+                {
+                    return catalog.efforts;
+                }
+                return Vec::new();
+            }
+            return catalog.efforts;
+        }
+        if !catalog.efforts.is_empty() && kind != ProviderKind::Claude {
+            return catalog.efforts;
+        }
         if !provider_options.is_empty() {
             return provider_options;
         }
-        let catalog = self.agent_model_catalog(kind);
         if !catalog.efforts.is_empty() {
             return catalog.efforts;
         }
-        if let Some(model) = self.default_model_for(kind)
-            && !model.reasoning_efforts.is_empty() {
-                return model.reasoning_efforts;
-            }
+        let default_model = self
+            .default_model_for(kind)
+            .map(|configured| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|option| configured.same_model(option))
+                    .cloned()
+                    .unwrap_or(configured)
+            })
+            .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+        if let Some(model) = default_model
+            && !model.reasoning_efforts.is_empty()
+        {
+            return model.reasoning_efforts;
+        }
         catalog
             .models
             .into_iter()
             .find(|model| !model.reasoning_efforts.is_empty())
             .map(|model| model.reasoning_efforts)
             .unwrap_or_default()
+    }
+
+    /// Whether effort options for `kind`/`model` are known yet.
+    pub fn agent_model_effort_options_known(
+        &self,
+        kind: ProviderKind,
+        model: Option<&ModelInfo>,
+    ) -> bool {
+        if model.is_some_and(|model| !model.reasoning_efforts.is_empty()) {
+            return true;
+        }
+        if kind == ProviderKind::Codex {
+            return model.is_some()
+                || self.default_model_for(kind).is_some()
+                || self.agent_model_catalog(kind).loaded;
+        }
+        if matches!(kind, ProviderKind::Claude | ProviderKind::Pi) {
+            return true;
+        }
+        let catalog = self.agent_model_catalog(kind);
+        if provider::provider(kind).effort_tracks_model_config() {
+            return match model {
+                Some(model) => {
+                    catalog
+                        .model_efforts
+                        .get(&model.key())
+                        .is_some_and(|entry| entry.is_some())
+                        || catalog
+                            .models
+                            .iter()
+                            .any(|option| option.is_default && model.same_model(option))
+                }
+                None => catalog.loaded,
+            };
+        }
+        if model.is_none() && self.default_model_for(kind).is_some() {
+            return true;
+        }
+        catalog.loaded || !catalog.efforts.is_empty()
+    }
+
+    /// Effort options a provider exposes for its default launch.
+    pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<crate::agent::events::EffortOption> {
+        self.agent_model_effort_options(kind, None)
     }
 
     fn update_agent_launch(&self, kind: ProviderKind, update: impl FnOnce(&mut LaunchConfig)) {

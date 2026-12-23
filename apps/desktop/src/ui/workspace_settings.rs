@@ -8,6 +8,9 @@ use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
+use super::controls::{
+    CompactButtonTone, PillButtonSize, PillButtonTone, compact_button, pill_button,
+};
 use super::sidebar::{builtin_icon_info, icon_sized, workspace_display_name};
 use crate::i18n::tr;
 use crate::state::{BUILTIN_WORKSPACE_ICONS, Store, WorkspaceIcon, WorkspaceModel};
@@ -154,10 +157,10 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                             .flex_wrap()
                                             .items_center()
                                             .gap(px(8.0))
-                                            .child(action_button(
-                                                "Upload",
-                                                "上传",
+                                            .child(compact_button(
                                                 "workspace-icon-upload",
+                                                tr("Upload", "上传"),
+                                                CompactButtonTone::Outline,
                                                 move || {
                                                     spawn(async move {
                                                         let dialog = OpenDialog::files()
@@ -280,10 +283,10 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                     ),
                                             )
                                             .child(when(has_icon, move || {
-                                                action_button(
-                                                    "Clear",
-                                                    "清除",
+                                                compact_button(
                                                     "workspace-icon-reset",
+                                                    tr("Clear", "清除"),
+                                                    CompactButtonTone::Outline,
                                                     move || {
                                                         store.clear_workspace_icon(workspace.id);
                                                         notice.set(None);
@@ -307,37 +310,14 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                             ),
                     )
                     .child(
-                        view()
-                            .w_full()
-                            .flex_row()
-                            .justify_end()
-                            .child(
-                                button()
-                                    .test_id("workspace-settings-close")
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(tr("Done", "完成")))
-                                    })
-                                    .px(px(20.0))
-                                    .h(px(36.0))
-                                    .rounded_full()
-                                    .border_curve(BorderCurve::Circular)
-                                    .backdrop_blur(px(20.0))
-                                    .backdrop_saturate(1.4)
-                                    .glass_effect(nsh_core::GlassEffect::Regular.interactive())
-                                    .glass_tint_color(move || Some(theme().primary.opacity(0.78)))
-                                    .bg(AdaptiveColor::TRANSPARENT)
-                                    .items_center()
-                                    .justify_center()
-                                    .active(|s| s.opacity(0.8))
-                                    .cursor_pointer()
-                                    .on_press(move || store.close_workspace_settings())
-                                    .child(
-                                        text(move || tr("Done", "完成"))
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().primary_foreground),
-                                    ),
-                            ),
+                        view().w_full().flex_row().justify_end().child(pill_button(
+                            Some("workspace-settings-close"),
+                            move || tr("Done", "完成"),
+                            move || tr("Done", "完成"),
+                            PillButtonTone::Primary,
+                            PillButtonSize::Regular,
+                            move || store.close_workspace_settings(),
+                        )),
                     ),
             ),
         )
@@ -404,33 +384,5 @@ fn builtin_icon_option(
                     }
                 })
                 .child(svg(ImageSrc::svg_markup(markup)).w(px(20.0)).h(px(20.0))),
-        )
-}
-
-fn action_button(
-    label_en: &'static str,
-    label_zh: &'static str,
-    test_id: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .test_id(test_id)
-        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
-        .px(px(14.0))
-        .py(px(7.0))
-        .rounded(px(10.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.6))
-        .bg(move || theme().background)
-        .hover(|s| s.bg(move || theme().muted.opacity(0.7)))
-        .transition_colors()
-        .active(|s| s.opacity(0.65))
-        .cursor_pointer()
-        .on_press(on_press)
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(12.5))
-                .text_color(move || theme().foreground),
         )
 }

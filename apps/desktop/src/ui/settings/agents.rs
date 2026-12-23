@@ -91,26 +91,13 @@ fn reset_button(
     accessibility_label: SharedString,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button()
-        .test_id(&test_id)
-        .accessibility_label(move || Some(accessibility_label.clone()))
-        .h(px(32.0))
-        .px(px(9.0))
-        .rounded(px(7.0))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .transition_colors()
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .active(|s| s.opacity(0.7))
-        .on_press(on_press)
-        .child(
-            text(move || tr("Reset", "重置"))
-                .text_size(px(11.5))
-                .text_color(move || theme().muted_foreground),
-        )
+    compact_button_with_label(
+        &test_id,
+        tr("Reset", "重置"),
+        accessibility_label.to_string(),
+        CompactButtonTone::Ghost,
+        on_press,
+    )
 }
 
 fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) -> impl IntoElement {
@@ -605,9 +592,11 @@ fn effort_field(
         }
     };
     let overridden = move || !current().trim().is_empty();
-    let picker = select()
-        .w_full()
-        .items(move || {
+    let trigger_test_id = format!("agent-launch-effort-{}", agent_key(kind));
+    let picker = app_select(
+        open,
+        true,
+        move || {
             let mut items = vec![SelectItem::new(
                 LAUNCH_EFFORT_DEFAULT,
                 tr("Default", "默认"),
@@ -616,110 +605,55 @@ fn effort_field(
                 SelectItem::new(option.id.clone(), effort_label(&option.id, None))
             }));
             items
-        })
-        .value(move || Some(SharedString::from(selected())))
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move || Some(SharedString::from(selected())),
+        move |value: &Option<SharedString>| {
             let next = match value.as_deref() {
                 Some(LAUNCH_EFFORT_DEFAULT) | None => String::new(),
                 Some(id) => id.to_owned(),
             };
             store.set_agent_launch_effort(kind, next);
-        })
-        .accessibility_label(move || {
+        },
+        |_| {},
+        move || {
             Some(SharedString::from(format!(
                 "{} {}: {}",
                 tr("Thinking level", "思考程度"),
                 kind.display_name(),
                 current_label()
             )))
-        })
-        .item_class("rounded-[6px] focus:bg-accent")
-        .popup_style(|s| {
-            s.p(px(4.0))
-                .rounded(px(10.0))
-                .min_w(px(180.0))
-                .border_1()
-                .border_color(theme().border.opacity(0.45))
-                .bg(theme().card.opacity(0.96))
-        })
-        .render_item(move |entry: &SelectEntry| {
+        },
+        move || tr("No thinking levels available.", "暂无可选思考程度。").to_owned(),
+        move |entry: &SelectEntry| {
             let value = entry.value.as_ref().to_string();
-            let title = entry.title.clone();
+            let title = entry.title.to_string();
             let option_id = if value == LAUNCH_EFFORT_DEFAULT || value.is_empty() {
                 "default".to_owned()
             } else {
                 value.clone()
             };
-            let is_selected = selected() == value;
-            view()
-                .test_id(&format!(
+            let selected_value = value.clone();
+            OptionRow::new(
+                format!(
                     "agent-launch-effort-option-{}-{}",
                     agent_key(kind),
                     option_id
-                ))
-                .w_full()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(9.0))
-                .py(px(7.0))
-                .rounded(px(6.0))
-                .bg(move || {
-                    if is_selected {
-                        theme().secondary
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .child(
-                    text(move || title.clone())
-                        .text_size(px(12.5))
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(move || if is_selected { "✓" } else { "" })
-                        .text_size(px(11.5))
-                        .text_color(move || theme().primary),
-                )
-                .into_element()
-        })
-        .trigger(
-            view()
-                .test_id(&format!("agent-launch-effort-{}", agent_key(kind)))
-                .w_full()
-                .h(px(32.0))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(9.0))
-                .rounded(px(7.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().background)
-                .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-                .transition_colors()
-                .active(|s| s.opacity(0.75))
-                .cursor_pointer()
-                .child(
-                    text(current_label)
-                        .text_size(px(12.0))
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(move || if open.get() { "▴" } else { "▾" })
-                        .text_size(px(11.0))
-                        .text_color(move || theme().muted_foreground),
                 ),
-        );
+                title,
+            )
+            .selected(move || selected() == selected_value)
+            .into_element()
+        },
+        select_trigger(
+            &trigger_test_id,
+            SelectSize::Compact,
+            true,
+            move || open.get(),
+            current_label,
+            None,
+            move || theme().foreground,
+        ),
+    );
     view()
         .w_full()
         .flex_col()
@@ -752,7 +686,7 @@ fn toggle_button(
     status: ReadSignal<AgentStatus>,
 ) -> impl IntoElement {
     let enabled = move || status.get().enabled;
-    settings_switch(
+    switch_control(
         match kind {
             ProviderKind::Claude => "agent-toggle-claude",
             ProviderKind::Pi => "agent-toggle-pi",

@@ -1,17 +1,21 @@
 //! Automations window: list, editor and run history.
 
-use nsh_base::button;
 use nsh_base::theme;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, SwitchElement, select, switch};
+use nsh_base::{SelectEntry, SelectItem};
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 
-use super::labels::effort_label;
-use super::settings::{
-    SegmentedOption, panel_button, settings_segmented, settings_switch,
+use super::controls::{
+    CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
+    SHIELD_ICON, SegmentedOption, SelectSize, agent_icon_tile, app_select, compact_button,
+    control_icon, icon_button, panel_button, provider_icon_view, segmented_control,
+    select_trigger, switch_control,
 };
-use crate::agent::events::{ModelInfo, PermissionMode};
+use super::labels::{
+    effort_label, permission_label, permission_mode_description, permission_mode_label,
+};
+use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
 use crate::i18n::tr;
 use crate::state::{
@@ -245,39 +249,17 @@ pub(crate) fn automations_window(store: Store) -> impl IntoElement {
                 )
                 .child(view().flex_1())
                 .child(when(move || !editing.get(), move || {
-                    button()
-                        .test_id("automation-new")
-                        .accessibility_label(move || {
-                            Some(SharedString::from(tr(
-                                "New Automation",
-                                "新建定时任务",
-                            )))
-                        })
-                        .w(px(30.0))
-                        .h(px(30.0))
-                        .rounded(px(9.0))
-                        .border_curve(BorderCurve::Continuous)
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
-                        .transition_colors()
-                        .active(|s| s.opacity(0.6))
-                        .cursor_pointer()
-                        .on_press(move || {
+                    icon_button(
+                        "automation-new",
+                        move || tr("New Automation", "新建定时任务").to_owned(),
+                        30.0,
+                        move || {
                             form.set(AutomationForm::new(store));
                             notice.set(None);
                             editing.set(true);
-                        })
-                        .child(
-                            view()
-                                .text_color(move || theme().muted_foreground)
-                                .child(
-                                    svg(ImageSrc::svg_markup(PLUS_ICON))
-                                        .flex_none()
-                                        .w(px(16.0))
-                                        .h(px(16.0)),
-                                ),
-                        )
+                        },
+                        control_icon(PLUS_ICON, 16.0),
+                    )
                 })),
         )
         .child(
@@ -325,24 +307,13 @@ fn notice_banner(notice: Signal<Option<String>>) -> impl IntoElement {
                     .text_size(px(12.5))
                     .text_color(move || theme().destructive),
             )
-            .child(
-                button()
-                    .test_id("automations-notice-dismiss")
-                    .accessibility_label(move || Some(SharedString::from(tr("Dismiss", "关闭"))))
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded(px(6.0))
-                    .items_center()
-                    .justify_center()
-                    .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
-                    .cursor_pointer()
-                    .on_press(move || notice.set(None))
-                    .child(
-                        text("×")
-                            .text_size(px(14.0))
-                            .text_color(move || theme().muted_foreground),
-                    ),
-            )
+            .child(icon_button(
+                "automations-notice-dismiss",
+                move || tr("Dismiss", "关闭").to_owned(),
+                24.0,
+                move || notice.set(None),
+                text("×").text_size(px(14.0)),
+            ))
             .into_element()
     })
 }
@@ -528,8 +499,8 @@ fn automation_card(
                             ),
                     )
                     .child(
-                        automation_switch(
-                            format!("automation-enabled-{id}"),
+                        switch_control(
+                            &format!("automation-enabled-{id}"),
                             move || {
                                 store
                                     .automations_signal()
@@ -587,22 +558,24 @@ fn automation_card(
                             .text_color(move || theme().muted_foreground),
                     )
                     .child(view().flex_1())
-                    .child(small_button(
-                        format!("automation-run-{id}"),
+                    .child(compact_button(
+                        &format!("automation-run-{id}"),
                         if running {
                             tr("Running…", "运行中…")
                         } else {
                             tr("Run now", "立即运行")
                         },
+                        CompactButtonTone::Outline,
                         move || {
                             if let Err(error) = store.run_automation_now(id) {
                                 notice.set(Some(error));
                             }
                         },
                     ))
-                    .child(small_button(
-                        format!("automation-edit-{id}"),
+                    .child(compact_button(
+                        &format!("automation-edit-{id}"),
                         tr("Edit", "编辑"),
+                        CompactButtonTone::Outline,
                         move || {
                             if let Some(current) = store
                                 .automations_signal()
@@ -616,9 +589,10 @@ fn automation_card(
                             }
                         },
                     ))
-                    .child(small_button(
-                        format!("automation-delete-{id}"),
+                    .child(compact_button(
+                        &format!("automation-delete-{id}"),
                         tr("Delete", "删除"),
+                        CompactButtonTone::Outline,
                         move || confirm_delete_automation(store, id),
                     )),
             )
@@ -698,11 +672,16 @@ fn run_row(store: Store, run: AutomationRun) -> impl IntoElement {
         )
         .child(when(move || session_id.is_some(), move || {
             let test_id = open_test_id.clone();
-            small_button(test_id, tr("Open session", "打开会话"), move || {
-                if let Some(session_id) = session_id {
-                    let _ = store.focus_session(session_id);
-                }
-            })
+            compact_button(
+                &test_id,
+                tr("Open session", "打开会话"),
+                CompactButtonTone::Outline,
+                move || {
+                    if let Some(session_id) = session_id {
+                        let _ = store.focus_session(session_id);
+                    }
+                },
+            )
         }))
 }
 
@@ -718,6 +697,19 @@ fn editor_view(
     let effort_open = signal(false);
     let permission_open = signal(false);
     let weekday_open = signal(false);
+    let effort_model = computed(move || {
+        let kind = form_provider(form);
+        let model = form.with(|form| form.model.clone());
+        (kind, model)
+    });
+    effect(move || {
+        let (kind, model) = effort_model.get();
+        if let Some(model) = model.as_ref() {
+            store.ensure_agent_model_efforts_loaded(kind, model);
+        }
+    });
+    effect(move || reconcile_effort(store, form));
+    let show_effort = computed(move || !selected_effort_options(store, form).is_empty());
     let header = view()
         .w_full()
         .h(px(52.0))
@@ -742,28 +734,16 @@ fn editor_view(
             .text_color(move || theme().foreground)
             .truncate(),
         )
-        .child(
-            button()
-                .test_id("automation-editor-close")
-                .accessibility_label(move || Some(SharedString::from(tr("Close", "关闭"))))
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(8.0))
-                .items_center()
-                .justify_center()
-                .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
-                .transition_colors()
-                .cursor_pointer()
-                .on_press(move || {
-                    editing.set(false);
-                    notice.set(None);
-                })
-                .child(
-                    text("×")
-                        .text_size(px(16.0))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        );
+        .child(icon_button(
+            "automation-editor-close",
+            move || tr("Close", "关闭").to_owned(),
+            28.0,
+            move || {
+                editing.set(false);
+                notice.set(None);
+            },
+            text("×").text_size(px(16.0)),
+        ));
 
     let sections = view()
         .w_full()
@@ -793,13 +773,13 @@ fn editor_view(
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(AdaptiveColor::TRANSPARENT)
+                        .bg(move || theme().background.opacity(0.75))
                         .w_full()
-                        .h(px(34.0))
-                        .px(px(10.0))
-                        .rounded(px(9.0))
+                        .h(px(FIELD_HEIGHT))
+                        .px(px(12.0))
+                        .rounded(px(FIELD_RADIUS))
                         .border_1()
-                        .border_color(move || theme().border.opacity(0.45))
+                        .border_color(move || theme().border.opacity(FIELD_BORDER_OPACITY))
                         .on_change(move |text: &str| {
                             let text = text.to_owned();
                             form.update(|form| form.name = text);
@@ -825,14 +805,14 @@ fn editor_view(
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(AdaptiveColor::TRANSPARENT)
+                        .bg(move || theme().background.opacity(0.75))
                         .w_full()
                         .h(px(104.0))
-                        .px(px(10.0))
+                        .px(px(12.0))
                         .py(px(8.0))
-                        .rounded(px(9.0))
+                        .rounded(px(FIELD_RADIUS))
                         .border_1()
-                        .border_color(move || theme().border.opacity(0.45))
+                        .border_color(move || theme().border.opacity(FIELD_BORDER_OPACITY))
                         .on_change(move |text: &str| {
                             let text = text.to_owned();
                             form.update(|form| form.prompt = text);
@@ -885,15 +865,18 @@ fn editor_view(
                                 .child(field_label(tr("Model", "模型")))
                                 .child(model_select(store, form, model_open)),
                         )
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex_col()
-                                .gap(px(5.0))
-                                .child(field_label(tr("Thinking level", "思考程度")))
-                                .child(effort_select(store, form, effort_open)),
-                        ),
+                        .child(when(
+                            move || show_effort.get(),
+                            move || {
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex_col()
+                                    .gap(px(5.0))
+                                    .child(field_label(tr("Thinking level", "思考程度")))
+                                    .child(effort_select(store, form, effort_open))
+                            },
+                        )),
                 )
                 .child(
                     view()
@@ -934,7 +917,7 @@ fn editor_view(
         .border_t_1()
         .border_t_color(move || theme().border.opacity(0.35))
         .child(
-            settings_switch(
+            switch_control(
                 "automation-enabled",
                 move || form.with(|form| form.enabled),
                 move |next: &bool| form.update(|form| form.enabled = *next),
@@ -1015,7 +998,7 @@ fn editor_view(
 }
 
 fn schedule_preset_segmented(form: Signal<AutomationForm>) -> impl IntoElement {
-    settings_segmented(
+    segmented_control(
         "Schedule",
         "调度",
         move || form.with(|form| form.preset),
@@ -1151,13 +1134,13 @@ fn schedule_controls(
                             .auto_correct(false)
                             .text_size(px(13.0))
                             .text_color(move || theme().foreground)
-                            .bg(AdaptiveColor::TRANSPARENT)
+                            .bg(move || theme().background.opacity(0.75))
                             .w_full()
-                            .h(px(34.0))
-                            .px(px(10.0))
-                            .rounded(px(9.0))
+                            .h(px(FIELD_HEIGHT))
+                            .px(px(12.0))
+                            .rounded(px(FIELD_RADIUS))
                             .border_1()
-                            .border_color(move || theme().border.opacity(0.45))
+                            .border_color(move || theme().border.opacity(FIELD_BORDER_OPACITY))
                             .on_change(move |text: &str| {
                                 let text = text.to_owned();
                                 form.update(|form| form.cron = text);
@@ -1206,75 +1189,6 @@ fn section_card(title: String, content: impl IntoElement) -> impl IntoElement {
         .child(content)
 }
 
-fn small_button(
-    test_id: String,
-    label: String,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    let label_text = label.clone();
-    let label_access = label;
-    button()
-        .test_id(&test_id)
-        .accessibility_label(move || Some(SharedString::from(label_access.clone())))
-        .px(px(9.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().background.opacity(0.55))
-        .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-        .transition_colors()
-        .active(|s| s.opacity(0.7))
-        .cursor_pointer()
-        .on_press(on_press)
-        .child(
-            text(move || label_text.clone())
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
-        )
-}
-
-fn automation_switch(
-    test_id: String,
-    checked: impl Fn() -> bool + 'static,
-    on_change: impl Fn(&bool) + 'static,
-    accessibility_label: impl Fn() -> Option<SharedString> + 'static,
-) -> SwitchElement {
-    switch()
-        .test_id(&test_id)
-        .checked(checked)
-        .on_change(on_change)
-        .accessibility_label(accessibility_label)
-        .cursor_pointer()
-        .active(|s| s.opacity(0.75))
-        .transition_opacity()
-        .track_style(|s| {
-            s.w(px(40.0))
-                .h(px(22.0))
-                .rounded(px(11.0))
-                .p(px(2.0))
-                .flex_row()
-                .items_center()
-                .bg(move || theme().muted)
-                .transition_colors()
-                .checked(|s| s.bg(move || theme().primary))
-        })
-        .thumb_style(|s| {
-            s.w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(9.0))
-                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                .translate_x(px(0.0))
-                .transition()
-                .checked(|s| {
-                    s.bg(move || theme().primary_foreground)
-                        .translate_x(px(18.0))
-                })
-        })
-}
-
 fn number_input(
     test_id: &'static str,
     form: Signal<AutomationForm>,
@@ -1291,71 +1205,63 @@ fn number_input(
         .auto_correct(false)
         .text_size(px(13.0))
         .text_color(move || theme().foreground)
-        .bg(AdaptiveColor::TRANSPARENT)
+        .bg(move || theme().background.opacity(0.75))
         .w(px(64.0))
-        .h(px(34.0))
-        .px(px(10.0))
-        .rounded(px(9.0))
+        .h(px(FIELD_HEIGHT))
+        .px(px(12.0))
+        .rounded(px(FIELD_RADIUS))
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
+        .border_color(move || theme().border.opacity(FIELD_BORDER_OPACITY))
         .on_change(move |text: &str| {
             let text = text.to_owned();
             form.update(|form| set(form, text));
         })
 }
 
-fn select_trigger(
-    test_id: &str,
-    label: impl Fn() -> String + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(test_id)
-        .w_full()
-        .h(px(34.0))
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .rounded(px(9.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().background.opacity(0.65))
-        .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-        .transition_colors()
-        .cursor_pointer()
-        .child(
-            text(label)
-                .text_size(px(12.5))
-                .text_color(move || theme().foreground)
-                .truncate(),
-        )
-        .child(
-            text("▾")
-                .text_size(px(11.0))
-                .text_color(move || theme().muted_foreground),
-        )
+fn selected_effort_options(store: Store, form: Signal<AutomationForm>) -> Vec<EffortOption> {
+    let kind = form_provider(form);
+    let model = form.with(|form| form.model.clone());
+    store.agent_model_effort_options(kind, model.as_ref())
 }
 
-macro_rules! select_popup_style {
-    () => {
-        |s| {
-            s.p(px(4.0))
-                .rounded(px(10.0))
-                .min_w(px(220.0))
-                .border_1()
-                .border_color(theme().border.opacity(0.45))
-                .bg(theme().card.opacity(0.96))
+fn effort_options_known(store: Store, kind: ProviderKind, model: Option<&ModelInfo>) -> bool {
+    store.agent_model_effort_options_known(kind, model)
+}
+
+fn reconcile_effort(store: Store, form: Signal<AutomationForm>) {
+    let current = form.with(|form| form.effort.clone());
+    if current.is_empty() {
+        return;
+    }
+    let kind = form_provider(form);
+    let model = form.with(|form| form.model.clone());
+    if !effort_options_known(store, kind, model.as_ref()) {
+        return;
+    }
+    let options = store.agent_model_effort_options(kind, model.as_ref());
+    if options.iter().any(|option| option.id == current) {
+        return;
+    }
+    form.update(|form| {
+        if form.effort == current {
+            form.effort.clear();
         }
-    };
+    });
 }
 
-fn simple_select_item(entry: &SelectEntry) -> AnyElement {
-    text(entry.title.clone())
-        .text_size(px(12.5))
-        .text_color(move || theme().foreground)
-        .into_element()
+fn selected_model_key(store: Store, form: Signal<AutomationForm>) -> String {
+    let kind = form_provider(form);
+    let selected = form.with(|form| form.model.clone());
+    selected
+        .and_then(|current| {
+            store
+                .agent_model_catalog(kind)
+                .models
+                .into_iter()
+                .find(|option| current.same_model(option))
+                .map(|option| option.key())
+        })
+        .unwrap_or_else(|| DEFAULT_MODEL_VALUE.to_owned())
 }
 
 fn workspace_select(
@@ -1363,9 +1269,32 @@ fn workspace_select(
     form: Signal<AutomationForm>,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
+    let trigger = select_trigger(
+        "automation-workspace",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || {
+            let path = form.with(|form| form.workspace_path.clone());
+            if path.is_empty() {
+                tr("Select a workspace", "选择工作区")
+            } else {
+                workspace_short_name(&path)
+            }
+        },
+        Some(
+            view()
+                .flex_none()
+                .text_color(move || theme().muted_foreground)
+                .child(control_icon(FOLDER_ICON, 15.0))
+                .into_element(),
+        ),
+        move || theme().foreground,
+    );
+    app_select(
+        open,
+        true,
+        move || {
             store
                 .workspaces_signal()
                 .get()
@@ -1375,34 +1304,39 @@ fn workspace_select(
                     SelectItem::new(path.clone(), workspace_short_name(&path))
                 })
                 .collect::<Vec<_>>()
-        })
-        .value(move || {
+        },
+        move || {
             let path = form.with(|form| form.workspace_path.clone());
             (!path.is_empty()).then(|| SharedString::from(path))
-        })
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move |value: &Option<SharedString>| {
             if let Some(path) = value.as_deref() {
                 let path = path.to_owned();
                 form.update(|form| form.workspace_path = path);
             }
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Workspace", "工作区"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-workspace", move || {
-            let path = form.with(|form| form.workspace_path.clone());
-            if path.is_empty() {
-                tr("Select a workspace", "选择工作区")
-            } else {
-                workspace_short_name(&path)
-            }
-        }))
+        },
+        |_| {},
+        move || Some(SharedString::from(tr("Workspace", "工作区"))),
+        move || tr("No workspaces available.", "暂无可选工作区。").to_owned(),
+        move |entry: &SelectEntry| {
+            let path = entry.value.as_ref().to_string();
+            let selected_path = path.clone();
+            OptionRow::new(
+                format!("automation-workspace-option-{}", entry.index),
+                entry.title.to_string(),
+            )
+            .leading(
+                view()
+                    .flex_none()
+                    .text_color(move || theme().muted_foreground)
+                    .child(control_icon(FOLDER_ICON, 16.0)),
+            )
+            .description(path)
+            .selected(move || form.with(|form| form.workspace_path == selected_path))
+            .into_element()
+        },
+        trigger,
+    )
 }
 
 fn agent_select(
@@ -1410,23 +1344,42 @@ fn agent_select(
     form: Signal<AutomationForm>,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
+    let trigger = select_trigger(
+        "automation-agent",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || {
+            form.with(|form| {
+                ProviderKind::from_name(&form.provider)
+                    .map(ProviderKind::display_name)
+                    .unwrap_or("—")
+                    .to_owned()
+            })
+        },
+        Some(
+            view()
+                .flex_none()
+                .text_color(move || theme().foreground)
+                .child(dynamic(move || {
+                    provider_icon_view(form_provider(form), 16.0).into_element()
+                }))
+                .into_element(),
+        ),
+        move || theme().foreground,
+    );
+    app_select(
+        open,
+        true,
+        move || {
             store
                 .selectable_agents()
                 .into_iter()
                 .map(|kind| SelectItem::new(kind.as_str(), kind.display_name()))
                 .collect::<Vec<_>>()
-        })
-        .value(move || Some(SharedString::from(form.with(|form| form.provider.clone()))))
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move || Some(SharedString::from(form.with(|form| form.provider.clone()))),
+        move |value: &Option<SharedString>| {
             let Some(kind) = value.as_deref().and_then(ProviderKind::from_name) else {
                 return;
             };
@@ -1443,18 +1396,29 @@ fn agent_select(
                     form.permission_mode = "ask".to_owned();
                 }
             });
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Agent", "智能体"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-agent", move || {
-            form.with(|form| {
-                ProviderKind::from_name(&form.provider)
-                    .map(ProviderKind::display_name)
-                    .unwrap_or("—")
-                    .to_owned()
-            })
-        }))
+        },
+        |_| {},
+        move || Some(SharedString::from(tr("Agent", "智能体"))),
+        move || tr("No agents available.", "暂无可选智能体。").to_owned(),
+        move |entry: &SelectEntry| {
+            let kind = ProviderKind::from_name(&entry.value);
+            let mut row = OptionRow::new(
+                format!("automation-agent-option-{}", entry.value),
+                entry.title.to_string(),
+            )
+            .selected({
+                let value = entry.value.as_ref().to_string();
+                move || form.with(|form| form.provider == value)
+            });
+            if let Some(kind) = kind {
+                row = row
+                    .leading(agent_icon_tile(kind, 24.0))
+                    .description(kind.command());
+            }
+            row.into_element()
+        },
+        trigger,
+    )
 }
 
 fn model_select(
@@ -1462,9 +1426,26 @@ fn model_select(
     form: Signal<AutomationForm>,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
+    let trigger = select_trigger(
+        "automation-model",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || {
+            form.with(|form| {
+                form.model
+                    .as_ref()
+                    .map(model_option_title)
+                    .unwrap_or_else(|| tr("Default", "默认"))
+            })
+        },
+        None,
+        move || theme().foreground,
+    );
+    app_select(
+        open,
+        true,
+        move || {
             let kind = form_provider(form);
             let catalog = store.agent_model_catalog(kind);
             let mut items = vec![SelectItem::new(
@@ -1482,32 +1463,9 @@ fn model_select(
                 );
             }
             items
-        })
-        .value(move || {
-            let kind = form_provider(form);
-            let selected = form.with(|form| form.model.clone());
-            let key = selected
-                .and_then(|current| {
-                    store
-                        .agent_model_catalog(kind)
-                        .models
-                        .into_iter()
-                        .find(|option| current.same_model(option))
-                        .map(|option| option.key())
-                })
-                .unwrap_or_else(|| DEFAULT_MODEL_VALUE.to_owned());
-            Some(SharedString::from(key))
-        })
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-                if *next {
-                    store.ensure_agent_models_loaded(form_provider(form));
-                }
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move || Some(SharedString::from(selected_model_key(store, form))),
+        move |value: &Option<SharedString>| {
             let kind = form_provider(form);
             match value.as_deref() {
                 Some(DEFAULT_MODEL_VALUE) | None => {
@@ -1524,18 +1482,61 @@ fn model_select(
                     }
                 }
             }
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Model", "模型"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-model", move || {
-            form.with(|form| {
-                form.model
-                    .as_ref()
-                    .map(model_option_title)
-                    .unwrap_or_else(|| tr("Default", "默认"))
-            })
-        }))
+            reconcile_effort(store, form);
+        },
+        move |opened: bool| {
+            if opened {
+                let kind = form_provider(form);
+                store.ensure_agent_models_loaded(kind);
+                if let Some(model) = form.with_untracked(|form| form.model.clone()) {
+                    store.ensure_agent_model_efforts_loaded(kind, &model);
+                }
+            }
+        },
+        move || Some(SharedString::from(tr("Model", "模型"))),
+        move || tr("No models available.", "暂无可选模型。").to_owned(),
+        move |entry: &SelectEntry| {
+            let key = entry.value.as_ref().to_string();
+            if key == DEFAULT_MODEL_VALUE {
+                return OptionRow::new("automation-model-option-default", entry.title.to_string())
+                    .selected(move || selected_model_key(store, form) == DEFAULT_MODEL_VALUE)
+                    .into_element();
+            }
+            if key == LOADING_MODEL_VALUE {
+                return OptionRow::new("automation-model-option-loading", entry.title.to_string())
+                    .into_element();
+            }
+            let kind = form_provider(form);
+            let model = store
+                .agent_model_catalog(kind)
+                .models
+                .into_iter()
+                .find(|model| model.key() == key);
+            match model {
+                Some(model) => {
+                    let selected_key = key.clone();
+                    let mut row = OptionRow::new(
+                        format!("automation-model-option-{key}"),
+                        entry.title.to_string(),
+                    )
+                    .selected(move || selected_model_key(store, form) == selected_key);
+                    if let Some(multiplier) = model.credit_multiplier.clone() {
+                        row = row.badge_with_test_id(
+                            format!("automation-model-multiplier-{key}"),
+                            multiplier,
+                        );
+                    }
+                    row.into_element()
+                }
+                None => OptionRow::new(
+                    format!("automation-model-option-{key}"),
+                    entry.title.to_string(),
+                )
+                .into_element(),
+            }
+        },
+        trigger,
+    )
 }
 
 fn effort_select(
@@ -1543,17 +1544,32 @@ fn effort_select(
     form: Signal<AutomationForm>,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
-            let kind = form_provider(form);
+    let trigger = select_trigger(
+        "automation-effort",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || {
+            let current = form.with(|form| form.effort.clone());
+            if current.is_empty() {
+                tr("Default", "默认")
+            } else {
+                effort_label(&current, None)
+            }
+        },
+        None,
+        move || theme().foreground,
+    );
+    app_select(
+        open,
+        true,
+        move || {
             let mut items = vec![SelectItem::new(
                 DEFAULT_MODEL_VALUE,
                 tr("Default", "默认"),
             )];
             items.extend(
-                store
-                    .agent_launch_effort_options(kind)
+                selected_effort_options(store, form)
                     .into_iter()
                     .map(|option| {
                         SelectItem::new(
@@ -1563,101 +1579,190 @@ fn effort_select(
                     }),
             );
             items
-        })
-        .value(move || {
+        },
+        move || {
             let current = form.with(|form| form.effort.clone());
             Some(SharedString::from(if current.is_empty() {
                 DEFAULT_MODEL_VALUE.to_owned()
             } else {
                 current
             }))
-        })
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move |value: &Option<SharedString>| {
             let next = match value.as_deref() {
                 Some(DEFAULT_MODEL_VALUE) | None => String::new(),
                 Some(id) => id.to_owned(),
             };
             form.update(|form| form.effort = next);
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Thinking level", "思考程度"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-effort", move || {
-            let current = form.with(|form| form.effort.clone());
-            if current.is_empty() {
-                tr("Default", "默认")
-            } else {
-                effort_label(&current, None)
+        },
+        move |opened: bool| {
+            if opened {
+                let kind = form_provider(form);
+                store.ensure_agent_models_loaded(kind);
+                if let Some(model) = form.with_untracked(|form| form.model.clone()) {
+                    store.ensure_agent_model_efforts_loaded(kind, &model);
+                }
             }
-        }))
+        },
+        move || Some(SharedString::from(tr("Thinking level", "思考程度"))),
+        move || tr("No thinking levels available.", "暂无可选思考程度。").to_owned(),
+        move |entry: &SelectEntry| {
+            let value = entry.value.as_ref().to_string();
+            let selected_value = value.clone();
+            let option_id = if value == DEFAULT_MODEL_VALUE {
+                "default".to_owned()
+            } else {
+                value
+            };
+            OptionRow::new(
+                format!("automation-effort-option-{option_id}"),
+                entry.title.to_string(),
+            )
+            .selected(move || {
+                let current = form.with(|form| form.effort.clone());
+                let current = if current.is_empty() {
+                    DEFAULT_MODEL_VALUE.to_owned()
+                } else {
+                    current
+                };
+                current == selected_value
+            })
+            .into_element()
+        },
+        trigger,
+    )
 }
 
 fn permission_select(
     form: Signal<AutomationForm>,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
+    let trigger = select_trigger(
+        "automation-permission",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || permission_label(&form.with(|form| form.permission_mode.clone())),
+        Some(
+            view()
+                .flex_none()
+                .text_color(move || theme().muted_foreground)
+                .child(control_icon(SHIELD_ICON, 15.0))
+                .into_element(),
+        ),
+        move || {
+            if form.with(|form| form.permission_mode.as_str() == "full-access") {
+                theme().destructive
+            } else {
+                theme().foreground
+            }
+        },
+    );
+    app_select(
+        open,
+        true,
+        move || {
             let kind = form_provider(form);
             provider::provider(kind)
                 .permission_modes()
                 .iter()
-                .map(|mode| SelectItem::new(mode.as_str(), permission_label(mode.as_str())))
+                .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(*mode)))
                 .collect::<Vec<_>>()
-        })
-        .value(move || Some(SharedString::from(form.with(|form| form.permission_mode.clone()))))
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move || {
+            Some(SharedString::from(
+                form.with(|form| form.permission_mode.clone()),
+            ))
+        },
+        move |value: &Option<SharedString>| {
             if let Some(mode) = value.as_deref().and_then(PermissionMode::from_name) {
                 form.update(|form| form.permission_mode = mode.as_str().to_owned());
             }
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Permissions", "权限"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-permission", move || {
-            permission_label(&form.with(|form| form.permission_mode.clone()))
-        }))
+        },
+        |_| {},
+        move || Some(SharedString::from(tr("Permissions", "权限"))),
+        move || tr("No permission modes available.", "暂无可选权限模式。").to_owned(),
+        move |entry: &SelectEntry| {
+            let value = entry.value.as_ref().to_string();
+            let Some(mode) = PermissionMode::from_name(&value) else {
+                return OptionRow::new(
+                    format!("automation-permission-option-{value}"),
+                    entry.title.to_string(),
+                )
+                .into_element();
+            };
+            let selected_value = value.clone();
+            let row = OptionRow::new(
+                format!("automation-permission-option-{}", mode.as_str()),
+                permission_mode_label(mode),
+            )
+            .description(permission_mode_description(mode))
+            .title_color(move || {
+                if mode == PermissionMode::FullAccess {
+                    theme().destructive
+                } else {
+                    theme().foreground
+                }
+            })
+            .leading(
+                view()
+                    .flex_none()
+                    .text_color(move || {
+                        if mode == PermissionMode::FullAccess {
+                            theme().destructive
+                        } else {
+                            theme().muted_foreground
+                        }
+                    })
+                    .child(control_icon(SHIELD_ICON, 16.0)),
+            )
+            .selected(move || form.with(|form| form.permission_mode == selected_value));
+            row.into_element()
+        },
+        trigger,
+    )
 }
 
 fn weekday_select(form: Signal<AutomationForm>, open: Signal<bool>) -> impl IntoElement {
-    select()
-        .w_full()
-        .items(move || {
+    let trigger = select_trigger(
+        "automation-weekday",
+        SelectSize::Regular,
+        true,
+        move || open.get(),
+        move || weekday_label(form.with(|form| form.weekday)),
+        None,
+        move || theme().foreground,
+    );
+    app_select(
+        open,
+        true,
+        move || {
             (0..=6)
                 .map(|day| SelectItem::new(day.to_string(), weekday_label(day)))
                 .collect::<Vec<_>>()
-        })
-        .value(move || Some(SharedString::from(form.with(|form| form.weekday).to_string())))
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move || {
+            Some(SharedString::from(
+                form.with(|form| form.weekday).to_string(),
+            ))
+        },
+        move |value: &Option<SharedString>| {
             if let Some(day) = value.as_deref().and_then(|value| value.parse::<u8>().ok()) {
                 form.update(|form| form.weekday = day.min(6));
             }
-        })
-        .accessibility_label(move || Some(SharedString::from(tr("Weekday", "星期"))))
-        .popup_style(select_popup_style!())
-        .render_item(simple_select_item)
-        .trigger(select_trigger("automation-weekday", move || {
-            weekday_label(form.with(|form| form.weekday))
-        }))
+        },
+        |_| {},
+        move || Some(SharedString::from(tr("Weekday", "星期"))),
+        move || tr("No weekdays available.", "暂无可选星期。").to_owned(),
+        move |entry: &SelectEntry| {
+            let value = entry.value.as_ref().to_string();
+            let selected_value = value.clone();
+            OptionRow::new(format!("automation-weekday-option-{value}"), entry.title.to_string())
+                .selected(move || form.with(|form| form.weekday.to_string() == selected_value))
+                .into_element()
+        },
+        trigger,
+    )
 }
 
 fn form_provider(form: Signal<AutomationForm>) -> ProviderKind {
@@ -1854,16 +1959,6 @@ fn weekday_label(day: u8) -> String {
         4 => tr("Thursday", "周四").to_owned(),
         5 => tr("Friday", "周五").to_owned(),
         _ => tr("Saturday", "周六").to_owned(),
-    }
-}
-
-fn permission_label(mode: &str) -> String {
-    match PermissionMode::from_name(mode) {
-        Some(PermissionMode::Ask) => tr("Default permissions", "默认权限"),
-        Some(PermissionMode::AcceptEdits) => tr("Auto accept edits", "允许编辑"),
-        Some(PermissionMode::Auto) => tr("Auto-review", "自动审批"),
-        Some(PermissionMode::FullAccess) => tr("Full access", "完全访问"),
-        None => mode.to_owned(),
     }
 }
 

@@ -316,6 +316,18 @@ session. The page header exposes creation as an icon-only button, an empty list 
 empty-state icon with its own create entry, and the create/edit form opens as a modal overlay above
 the list instead of replacing it.
 
+### Desktop interactive controls
+
+Shared interactive controls live in `apps/desktop/src/ui/controls.rs`: `app_select` with
+`select_trigger` and `OptionRow` for selects and custom option lists, plus `pill_button`,
+`primary_button`, `ghost_button`, `panel_button`, `compact_button`, `icon_button`, `switch_control`,
+`segmented_control`, provider icon tiles and field size tokens. Pill buttons use solid theme
+primary/secondary fills instead of translucent glass so light and dark modes stay high-contrast.
+Selects share popup, trigger, focus and row styling in Regular and Compact densities;
+rich rows compose icons, descriptions, badges and a selection check. Pages use these
+wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
+reuse `OptionRow` so option rows stay visually consistent with native selects.
+
 ### Process supervision and lifecycle
 
 - The daemon spawns and owns every harness subprocess: stdin writes, line reading, stderr capture,

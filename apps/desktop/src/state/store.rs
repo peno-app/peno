@@ -226,6 +226,7 @@ impl Store {
                         effort_config_id: saved.effort_config_id,
                         effort_selected: saved.effort_selected,
                         effort_allow_default: saved.effort_allow_default,
+                        model_efforts: HashMap::new(),
                         loaded: true,
                         loading: false,
                         fetched_at: (saved.fetched_at > 0).then_some(saved.fetched_at),

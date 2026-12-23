@@ -205,11 +205,11 @@ fn permission_allow_runs_tool_and_deny_cancels() {
 
     // 1) Allow once. The default permission mode is Ask for approval;
     //    canceling the Full access confirmation keeps it.
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -294,8 +294,8 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.wait_for("Sonnet").unwrap();
-        app.press("Sonnet").unwrap();
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press("id:model-option-sonnet").unwrap();
         wait_for_picker(&mut app, "Model: Sonnet");
         open_session_picker(&mut app);
         app.wait_for("High").unwrap();
@@ -305,7 +305,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.press("id:permission-select").unwrap();
         app.wait_for("Full access").unwrap();
         app.press("id:permission-option-full-access").unwrap();
-        app.wait_for("Permissions: Full access ▾").unwrap();
+        app.wait_for("Permissions: Full access").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
@@ -336,7 +336,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Sonnet");
         wait_for_picker(&mut app, "Thinking: High");
-        app.wait_for("Permissions: Full access ▾").unwrap();
+        app.wait_for("Permissions: Full access").unwrap();
         assert!(
             !app.screen()
                 .texts().contains(&"Session 11111111"),

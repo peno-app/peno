@@ -1,6 +1,47 @@
 //! Shared display labels for agent option ids.
 
+use crate::agent::events::PermissionMode;
 use crate::i18n::tr;
+
+
+/// Human-readable label for a permission mode string; unknown values fall
+/// back to the raw name.
+pub(super) fn permission_label(mode: &str) -> String {
+    match PermissionMode::from_name(mode) {
+        Some(mode) => permission_mode_label(mode),
+        None => mode.to_owned(),
+    }
+}
+
+pub(super) fn permission_mode_label(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Ask => tr("Default permissions", "默认权限"),
+        PermissionMode::AcceptEdits => tr("Auto accept edits", "允许编辑"),
+        PermissionMode::Auto => tr("Auto-review", "自动审批"),
+        PermissionMode::FullAccess => tr("Full access", "完全访问"),
+    }
+}
+
+pub(super) fn permission_mode_description(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Ask => tr(
+            "You approve actions when needed",
+            "操作按需由你审批",
+        ),
+        PermissionMode::AcceptEdits => tr(
+            "File edits are allowed directly; you approve other actions when needed",
+            "文件编辑直接允许，其他操作按需由你审批",
+        ),
+        PermissionMode::Auto => tr(
+            "The agent approves actions automatically; you confirm when needed",
+            "由智能体自动审批操作，必要时由你确认",
+        ),
+        PermissionMode::FullAccess => tr(
+            "Routine actions are allowed directly, including files outside the workspace and network commands",
+            "常规操作直接允许，可访问工作区外文件和联网执行命令",
+        ),
+    }
+}
 
 /// Human-readable label for a provider reasoning-effort id. Unknown ids use
 /// `fallback` (when non-empty) or the raw id.

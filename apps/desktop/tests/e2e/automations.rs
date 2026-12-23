@@ -197,3 +197,129 @@ fn scheduled_catch_up_runs_after_restart() {
     assert_eq!(saved["runs"][0]["trigger"], "scheduled");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn automation_thinking_levels_follow_selected_model() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, _log) = start_automation_app("effort-model");
+    open_folder(&mut app, &project);
+    app.press("id:automations-open").unwrap();
+    app.wait_for("id:automations-window").unwrap();
+    app.press("id:automation-new").unwrap();
+    app.wait_for("id:automation-editor-overlay").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+
+    app.press("id:automation-agent").unwrap();
+    app.wait_for("id:automation-agent-option-codex").unwrap();
+    app.press("id:automation-agent-option-codex").unwrap();
+    app.wait_for("id:automation-effort").unwrap();
+
+    app.press("id:automation-effort").unwrap();
+    app.wait_for("id:automation-effort-option-low").unwrap();
+    app.wait_for("id:automation-effort-option-high").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| text.contains("Extra high")),
+        "default model has no xhigh option: {texts:?}"
+    );
+    app.press("id:automation-effort-option-high").unwrap();
+    app.wait_for("High").unwrap();
+
+    // Switching to a wider model keeps the supported effort and adds its level.
+    app.press("id:automation-model").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
+    app.press("id:automation-model-option-fake-codex-two").unwrap();
+    app.wait_for("Fake Codex Two").unwrap();
+    app.wait_for("High").unwrap();
+    app.press("id:automation-effort").unwrap();
+    app.wait_for("id:automation-effort-option-xhigh").unwrap();
+    app.press("id:automation-effort-option-xhigh").unwrap();
+    app.wait_for("Extra high").unwrap();
+
+    // A model without thinking levels hides the selector and drops the effort.
+    app.press("id:automation-model").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-three").unwrap();
+    app.press("id:automation-model-option-fake-codex-three").unwrap();
+    app.wait_for_gone("id:automation-effort", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("Extra high", Duration::from_secs(2))
+        .unwrap();
+
+    // Switching to a model with levels again returns to Default, not xhigh.
+    app.press("id:automation-model").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
+    app.press("id:automation-model-option-fake-codex-two").unwrap();
+    app.wait_for("id:automation-effort").unwrap();
+    app.type_text("id:automation-name", "Model effort reset")
+        .unwrap();
+    app.type_text("id:automation-prompt", "check effort")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
+
+    let saved = std::fs::read_to_string(data_dir.join("automations.json"))
+        .expect("automations.json saved");
+    let raw: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert!(
+        raw["automations"][0].get("effort").is_none(),
+        "unsupported effort resets to model default: {saved}"
+    );
+    assert_eq!(raw["automations"][0]["model"]["id"], "fake-codex-two");
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn automation_thinking_levels_follow_qoder_models() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, _log) = start_automation_app("qoder-effort-model");
+    open_folder(&mut app, &project);
+    app.press("id:automations-open").unwrap();
+    app.wait_for("id:automations-window").unwrap();
+    app.press("id:automation-new").unwrap();
+    app.wait_for("id:automation-editor-overlay").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+
+    app.press("id:automation-agent").unwrap();
+    app.wait_for("id:automation-agent-option-qoder").unwrap();
+    app.press("id:automation-agent-option-qoder").unwrap();
+    app.wait_for("id:automation-effort").unwrap();
+    app.press("id:automation-effort").unwrap();
+    app.wait_for("id:automation-effort-option-high").unwrap();
+    app.press("id:automation-effort-option-high").unwrap();
+    app.wait_for("High").unwrap();
+
+    // Qoder's non-reasoning model does not advertise thinking levels.
+    app.press("id:automation-model").unwrap();
+    app.wait_for("id:automation-model-option-fake-qoder-one")
+        .unwrap();
+    app.press("id:automation-model-option-fake-qoder-one")
+        .unwrap();
+    app.wait_for_gone("id:automation-effort", Duration::from_secs(5))
+        .unwrap();
+
+    // Switching back to the reasoning model restores Default, not High.
+    app.press("id:automation-model").unwrap();
+    app.wait_for("id:automation-model-option-fake-qoder-two")
+        .unwrap();
+    app.press("id:automation-model-option-fake-qoder-two")
+        .unwrap();
+    app.wait_for("id:automation-effort").unwrap();
+    app.type_text("id:automation-name", "Qoder effort reset")
+        .unwrap();
+    app.type_text("id:automation-prompt", "check qoder effort")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
+
+    let saved = std::fs::read_to_string(data_dir.join("automations.json"))
+        .expect("automations.json saved");
+    let raw: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert!(
+        raw["automations"][0].get("effort").is_none(),
+        "qoder effort resets when returning to the reasoning model: {saved}"
+    );
+    assert_eq!(raw["automations"][0]["model"]["id"], "fake-qoder-two");
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

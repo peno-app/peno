@@ -213,9 +213,13 @@ def main():
                 {"reasoningEffort": "medium", "description": "Balanced reasoning"},
                 {"reasoningEffort": "high", "description": "Deeper reasoning"},
             ]
+            efforts_two = efforts + [
+                {"reasoningEffort": "xhigh", "description": "Maximum reasoning depth"},
+            ]
             respond(msg, result={"data": [
                 {"id": "fake-codex-one", "model": "fake-codex-one", "displayName": "Fake Codex One", "hidden": False, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": efforts},
-                {"id": "fake-codex-two", "model": "fake-codex-two", "displayName": "Fake Codex Two", "hidden": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": efforts},
+                {"id": "fake-codex-two", "model": "fake-codex-two", "displayName": "Fake Codex Two", "hidden": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": efforts_two},
+                {"id": "fake-codex-three", "model": "fake-codex-three", "displayName": "Fake Codex Three", "hidden": False, "supportedReasoningEfforts": []},
             ]})
         elif method == "turn/start":
             if params.get("model"):

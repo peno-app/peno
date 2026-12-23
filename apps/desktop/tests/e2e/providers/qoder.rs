@@ -177,7 +177,7 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
-    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.wait_for("Permissions: Full access").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -222,7 +222,7 @@ fn qoder_permission_modes_switch_natively() {
     open_session_picker(&mut app);
     app.press("id:agent-option-qoder").unwrap();
     wait_for_picker(&mut app, "Agent: Qoder");
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
 
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-accept-edits").unwrap();
@@ -237,7 +237,7 @@ fn qoder_permission_modes_switch_natively() {
         app.screen().texts()
     );
     app.press("id:permission-option-accept-edits").unwrap();
-    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+    app.wait_for("Permissions: Auto accept edits").unwrap();
 
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
@@ -252,7 +252,7 @@ fn qoder_permission_modes_switch_natively() {
 
     app.press("id:permission-select").unwrap();
     app.press("id:permission-option-auto").unwrap();
-    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -267,7 +267,7 @@ fn qoder_permission_modes_switch_natively() {
     app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
     app.press("id:permission-select").unwrap();
     app.press("id:permission-option-full-access").unwrap();
-    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.wait_for("Permissions: Full access").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -323,7 +323,7 @@ fn qoder_permission_mode_rejection_rolls_back() {
     // reported mode instead of keeping the optimistic Auto choice.
     app.press("id:permission-select").unwrap();
     app.press("id:permission-option-auto").unwrap();
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.wait_until(
         "permission mode rejection notice",
         std::time::Duration::from_secs(5),
@@ -398,7 +398,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.press("id:permission-select").unwrap();
         app.wait_for("id:permission-option-accept-edits").unwrap();
         app.press("id:permission-option-accept-edits").unwrap();
-        app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+        app.wait_for("Permissions: Auto accept edits").unwrap();
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -418,7 +418,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
         wait_for_picker(&mut app, "Thinking: High");
-        app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+        app.wait_for("Permissions: Auto accept edits").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake qoder.").unwrap();

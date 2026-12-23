@@ -16,8 +16,8 @@ fn model_selector_lists_and_switches_models_mid_session() {
 
     // Open the model menu: loads the catalog from the CLI.
     open_session_picker(&mut app);
-    app.wait_for("Sonnet").unwrap();
-    app.press("Sonnet").unwrap();
+    app.wait_for("id:model-option-sonnet").unwrap();
+    app.press("id:model-option-sonnet").unwrap();
     wait_for_picker(&mut app, "Model: Sonnet");
 
     app.type_text(input_selector(), "hello").unwrap();
@@ -28,8 +28,8 @@ fn model_selector_lists_and_switches_models_mid_session() {
 
     // Switch mid-session.
     open_session_picker(&mut app);
-    app.wait_for("Haiku").unwrap();
-    app.press("Haiku").unwrap();
+    app.wait_for("id:model-option-haiku").unwrap();
+    app.press("id:model-option-haiku").unwrap();
     wait_for_picker(&mut app, "Model: Haiku");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();

@@ -29,7 +29,7 @@ pub(super) fn appearance_tab(store: Store) -> impl IntoElement {
 }
 
 fn theme_segmented(store: Store) -> impl IntoElement {
-    settings_segmented(
+    segmented_control(
         "Appearance",
         "外观",
         move || store.theme_signal().get(),

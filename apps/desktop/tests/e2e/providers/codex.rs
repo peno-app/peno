@@ -30,7 +30,7 @@ fn codex_permission_modes_switch_and_auto_approve() {
     open_session_picker(&mut app);
     app.press("id:agent-option-codex").unwrap();
     wait_for_picker(&mut app, "Agent: Codex");
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
 
     // Codex offers three modes: default, auto-review and full access.
     app.press("id:permission-select").unwrap();
@@ -45,7 +45,7 @@ fn codex_permission_modes_switch_and_auto_approve() {
         app.screen().texts()
     );
     app.press("id:permission-option-auto").unwrap();
-    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
 
     // Auto-review routes approvals to Codex's native auto reviewer, so the
     // write completes without a host approval bar.
@@ -76,7 +76,7 @@ fn codex_permission_modes_switch_and_auto_approve() {
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-ask").unwrap();
     app.press("id:permission-option-ask").unwrap();
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note again")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -108,7 +108,7 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     open_session_picker(&mut app);
     app.press("id:agent-option-codex").unwrap();
     wait_for_picker(&mut app, "Agent: Codex");
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
 
     // Model catalog and switching before the first message.
     open_session_picker(&mut app);
@@ -138,7 +138,7 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
-    app.wait_for("Permissions: Full access ▾").unwrap();
+    app.wait_for("Permissions: Full access").unwrap();
     app.type_text(input_selector(), "please write note again")
         .unwrap();
     app.submit(input_selector()).unwrap();

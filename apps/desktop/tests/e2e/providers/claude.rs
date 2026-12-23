@@ -10,7 +10,7 @@ fn claude_permission_modes_launch_with_selected_mode() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.wait_for("Permissions: Default permissions ▾").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
 
     // All four modes are offered.
     app.press("id:permission-select").unwrap();
@@ -18,7 +18,7 @@ fn claude_permission_modes_launch_with_selected_mode() {
     app.wait_for("id:permission-option-auto").unwrap();
     app.wait_for("id:permission-option-full-access").unwrap();
     app.press("id:permission-option-accept-edits").unwrap();
-    app.wait_for("Permissions: Auto accept edits ▾").unwrap();
+    app.wait_for("Permissions: Auto accept edits").unwrap();
 
     // Accept edits launches with acceptEdits and the fixture allows the write.
     app.type_text(input_selector(), "please write note.txt")
@@ -46,7 +46,7 @@ fn claude_permission_modes_launch_with_selected_mode() {
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-auto").unwrap();
     app.press("id:permission-option-auto").unwrap();
-    app.wait_for("Permissions: Auto-review ▾").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();

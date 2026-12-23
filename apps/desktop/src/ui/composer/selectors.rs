@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::agent::events::PermissionMode;
+use crate::ui::controls::{
+    CHEVRON_DOWN_ICON, OptionRow, SelectSize, agent_icon_tile, app_select, control_icon,
+    select_trigger,
+};
+use crate::ui::labels::{permission_mode_description, permission_mode_label};
 
 fn picker_heading(label_en: &'static str, label_zh: &'static str) -> impl IntoElement {
     text(move || tr(label_en, label_zh))
@@ -107,12 +112,18 @@ fn session_config_trigger(session: SessionModel) -> impl IntoElement {
                 .into_element()
         }))
         .child(
-            text(move || format!("{} ▾", session_config_label(session)))
+            text(move || session_config_label(session))
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(12.0))
                 .text_color(move || theme().foreground)
                 .truncate(),
+        )
+        .child(
+            view()
+                .flex_none()
+                .text_color(move || theme().muted_foreground)
+                .child(control_icon(CHEVRON_DOWN_ICON, 14.0)),
         )
 }
 
@@ -374,94 +385,25 @@ fn agent_option(
     open: Signal<bool>,
 ) -> AnyElement {
     let initial = kind.get_untracked();
-    view()
-        .test_id(agent_test_id(initial))
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if session.meta.with(|meta| meta.provider == kind.get()) {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .cursor_pointer()
+    OptionRow::new(agent_test_id(initial), initial.display_name())
+        .leading(agent_icon_tile(initial, 22.0))
+        .selected(move || session.meta.with(|meta| meta.provider == kind.get()))
         .on_press(move || {
             store.set_session_provider(session.id, kind.get_untracked());
             open.set(false);
         })
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(dynamic(move || {
-                    let kind = kind.get();
-                    svg(ImageSrc::svg_markup(provider_icon(kind)))
-                        .flex_none()
-                        .w(px(15.0))
-                        .h(px(15.0))
-                        .into_element()
-                }))
-                .child(
-                    text(move || kind.get().display_name())
-                        .text_size(px(13.0))
-                        .text_color(move || theme().foreground),
-                ),
-        )
-        .child(
-            text(move || {
-                if session.meta.with(|meta| meta.provider == kind.get()) {
-                    "✓"
-                } else {
-                    ""
-                }
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().primary),
-        )
         .into_element()
 }
 
-fn permission_mode_label(mode: PermissionMode) -> String {
-    match mode {
-        PermissionMode::Ask => tr("Default permissions", "默认权限"),
-        PermissionMode::AcceptEdits => tr("Auto accept edits", "允许编辑"),
-        PermissionMode::Auto => tr("Auto-review", "自动审批"),
-        PermissionMode::FullAccess => tr("Full access", "完全访问"),
-    }
-}
-
-fn permission_mode_description(mode: PermissionMode) -> String {
-    match mode {
-        PermissionMode::Ask => tr(
-            "You approve actions when needed",
-            "操作按需由你审批",
-        ),
-        PermissionMode::AcceptEdits => tr(
-            "File edits are allowed directly; you approve other actions when needed",
-            "文件编辑直接允许，其他操作按需由你审批",
-        ),
-        PermissionMode::Auto => tr(
-            "The agent approves actions automatically; you confirm when needed",
-            "由智能体自动审批操作，必要时由你确认",
-        ),
-        PermissionMode::FullAccess => tr(
-            "Routine actions are allowed directly, including files outside the workspace and network commands",
-            "常规操作直接允许，可访问工作区外文件和联网执行命令",
-        ),
-    }
-}
-
-pub(super) fn permission_select(store: Store, session: SessionModel, open: Signal<bool>) -> impl IntoElement {
-    select()
-        .items(move || {
+pub(super) fn permission_select(
+    store: Store,
+    session: SessionModel,
+    open: Signal<bool>,
+) -> impl IntoElement {
+    app_select(
+        open,
+        false,
+        move || {
             session
                 .permission_modes
                 .with(|modes| {
@@ -471,133 +413,71 @@ pub(super) fn permission_select(store: Store, session: SessionModel, open: Signa
                         .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
                         .collect::<Vec<_>>()
                 })
-        })
-        .value(move || {
+        },
+        move || {
             Some(SharedString::from(
                 session.meta.with(|meta| meta.permission_mode.as_str()),
             ))
-        })
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .on_change(move |value: &Option<SharedString>| {
+        },
+        move |value: &Option<SharedString>| {
             if let Some(mode) = value.as_deref().and_then(PermissionMode::from_name) {
                 store.request_session_permission_mode(session.id, mode);
             }
-        })
-        .accessibility_label(move || {
+        },
+        |_| {},
+        move || {
             Some(SharedString::from(format!(
                 "{}: {}",
                 tr("Permissions", "权限"),
                 permission_mode_label(session.meta.with(|meta| meta.permission_mode))
             )))
-        })
-        .item_class("rounded-[6px] focus:bg-accent")
-        .popup_style(|s| {
-            s.p(px(4.0))
-                .rounded(px(12.0))
-                .min_w(px(240.0))
-                .border_1()
-                .border_color(theme().border.opacity(0.45))
-                .bg(theme().card.opacity(0.96))
-        })
-        .render_item(move |entry: &SelectEntry| {
-            match PermissionMode::from_name(&entry.value) {
-                Some(mode) => permission_option(session, mode),
-                None => text(entry.title.clone()).into_element(),
-            }
-        })
-        .trigger(
-            view()
-                .test_id("permission-select")
-                .min_w(px(0.0))
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(10.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || theme().border.opacity(0.30))
-                .bg(move || theme().foreground.opacity(0.05))
-                .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
-                .transition_colors()
-                .active(|s| s.opacity(0.7))
-                .cursor_pointer()
-                .child(
-                    text(move || {
-                        format!(
-                            "{}: {} ▾",
-                            tr("Permissions", "权限"),
-                            permission_mode_label(session.meta.with(|meta| meta.permission_mode))
-                        )
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || match session.meta.with(|meta| meta.permission_mode) {
-                        PermissionMode::FullAccess => theme().destructive,
-                        PermissionMode::Ask
-                        | PermissionMode::AcceptEdits
-                        | PermissionMode::Auto => theme().foreground,
-                    })
-                    .truncate(),
-                ),
-        )
+        },
+        move || tr("No permission modes available.", "暂无可选权限模式。").to_owned(),
+        move |entry: &SelectEntry| match PermissionMode::from_name(&entry.value) {
+            Some(mode) => permission_option(session, mode),
+            None => OptionRow::new(
+                format!("permission-option-{}", entry.value),
+                entry.title.to_string(),
+            )
+            .into_element(),
+        },
+        select_trigger(
+            "permission-select",
+            SelectSize::Compact,
+            false,
+            move || open.get(),
+            move || {
+                format!(
+                    "{}: {}",
+                    tr("Permissions", "权限"),
+                    permission_mode_label(session.meta.with(|meta| meta.permission_mode))
+                )
+            },
+            None,
+            move || match session.meta.with(|meta| meta.permission_mode) {
+                PermissionMode::FullAccess => theme().destructive,
+                PermissionMode::Ask | PermissionMode::AcceptEdits | PermissionMode::Auto => {
+                    theme().foreground
+                }
+            },
+        ),
+    )
 }
 
 fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement {
-    let test_id = format!("permission-option-{}", mode.as_str());
-    view()
-        .test_id(&test_id)
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if session.meta.with(|meta| meta.permission_mode == mode) {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .cursor_pointer()
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
-                .child(
-                    text(permission_mode_label(mode))
-                        .text_size(px(13.0))
-                        .text_color(move || match mode {
-                            PermissionMode::FullAccess => theme().destructive,
-                            PermissionMode::Ask
-                            | PermissionMode::AcceptEdits
-                            | PermissionMode::Auto => theme().foreground,
-                        }),
-                )
-                .child(
-                    text(permission_mode_description(mode))
-                        .text_size(px(11.0))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(
-            text(move || {
-                if session.meta.with(|meta| meta.permission_mode == mode) {
-                    "✓"
-                } else {
-                    ""
-                }
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().primary),
-        )
-        .into_element()
+    OptionRow::new(
+        format!("permission-option-{}", mode.as_str()),
+        permission_mode_label(mode),
+    )
+    .description(permission_mode_description(mode))
+    .title_color(move || match mode {
+        PermissionMode::FullAccess => theme().destructive,
+        PermissionMode::Ask | PermissionMode::AcceptEdits | PermissionMode::Auto => {
+            theme().foreground
+        }
+    })
+    .selected(move || session.meta.with(|meta| meta.permission_mode == mode))
+    .into_element()
 }
 
 fn selected_effort_label(state: &EffortState) -> String {
@@ -629,44 +509,12 @@ fn effort_option(
         Some(id) => format!("effort-option-{id}"),
         None => "effort-option-default".to_owned(),
     };
-    view()
-        .test_id(&test_id)
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if session.effort.with(|state| state.selected == choice.get().value) {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .cursor_pointer()
+    OptionRow::new(test_id, initial.label)
+        .selected(move || session.effort.with(|state| state.selected == choice.get().value))
         .on_press(move || {
             store.set_session_effort(session.id, choice.get_untracked().value);
             open.set(false);
         })
-        .child(
-            text(move || choice.get().label)
-                .text_size(px(13.0))
-                .text_color(move || theme().foreground),
-        )
-        .child(
-            text(move || {
-                if session.effort.with(|state| state.selected == choice.get().value) {
-                    "✓"
-                } else {
-                    ""
-                }
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().primary),
-        )
         .into_element()
 }
 
@@ -677,72 +525,17 @@ fn model_option(
     open: Signal<bool>,
 ) -> AnyElement {
     let initial = model.get_untracked();
-    let test_id = format!("model-option-{}", initial.key());
-    let multiplier_id = format!("model-multiplier-{}", initial.key());
-    let multiplier = initial.credit_multiplier.clone();
-    let provider = initial.provider.clone().unwrap_or_default();
-    let mut row = view()
-        .test_id(&test_id)
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if option_is_current(session, &model.get()) {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .cursor_pointer()
+    let key = initial.key();
+    let mut row = OptionRow::new(format!("model-option-{key}"), initial.name.clone())
+        .selected(move || option_is_current(session, &model.get()))
         .on_press(move || {
             store.set_session_model(session.id, model.get_untracked());
             open.set(false);
-        })
-        .child(
-            text(move || model.get().name)
-                .flex_1()
-                .text_size(px(13.0))
-                .text_color(move || theme().foreground)
-                .truncate(),
-        );
-    if let Some(multiplier) = multiplier {
-        row = row.child(
-            view()
-                .test_id(&multiplier_id)
-                .flex_none()
-                .px(px(5.0))
-                .py(px(1.0))
-                .rounded(px(4.0))
-                .bg(move || theme().foreground.opacity(0.06))
-                .child(
-                    text(move || multiplier.clone())
-                        .text_size(px(10.5))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        );
+        });
+    if let Some(multiplier) = initial.credit_multiplier.clone() {
+        row = row.badge_with_test_id(format!("model-multiplier-{key}"), multiplier);
     }
-    row.child(
-        text(provider)
-            .text_size(px(11.0))
-            .text_color(move || theme().muted_foreground),
-    )
-    .child(
-        text(move || {
-            if option_is_current(session, &model.get()) {
-                "✓"
-            } else {
-                ""
-            }
-        })
-        .text_size(px(12.0))
-        .text_color(move || theme().primary),
-    )
-    .into_element()
+    row.into_element()
 }
 
 fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {

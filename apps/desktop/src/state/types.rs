@@ -1,5 +1,6 @@
 //! Shared state data types: sessions, items, workspaces and preferences.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -112,6 +113,9 @@ pub struct AgentModelCatalog {
     pub effort_selected: Option<String>,
     /// Whether the provider offers a Default (provider/model default) choice.
     pub effort_allow_default: bool,
+    /// Per-model effort choices for providers whose effort config follows the
+    /// active model, keyed by `ModelInfo::key`; `None` while probing.
+    pub model_efforts: HashMap<String, Option<Vec<EffortOption>>>,
     /// Whether `models` holds a known listing (probe, live session or disk).
     pub loaded: bool,
     /// A catalog probe is in flight.

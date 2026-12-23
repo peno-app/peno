@@ -308,6 +308,15 @@ impl Store {
                 entry.effort_selected = efforts.selected;
                 entry.effort_allow_default = efforts.allow_default;
             }
+            entry.model_efforts.clear();
+            if let Some(key) = entry
+                .models
+                .iter()
+                .find(|model| model.is_default)
+                .map(ModelInfo::key)
+            {
+                entry.model_efforts.insert(key, Some(entry.efforts.clone()));
+            }
             entry.loaded = true;
             entry.fetched_at = Some(now);
             entry.input_stamp = Some(base);

@@ -251,7 +251,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     desktop.press("id:permission-select").unwrap();
     desktop.wait_for("Full access").unwrap();
     desktop.press("id:permission-option-full-access").unwrap();
-    desktop.wait_for("Permissions: Full access ▾").unwrap();
+    desktop.wait_for("Permissions: Full access").unwrap();
     phone
         .wait_for_gone("id:chat-input", Duration::from_secs(3))
         .unwrap();

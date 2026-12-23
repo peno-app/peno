@@ -1,6 +1,7 @@
 //! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
 
 mod automations;
+mod controls;
 mod chat;
 mod composer;
 mod labels;
@@ -16,7 +17,7 @@ use nsh_core::desktop::{
 };
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
-use nsh_core::{GlassEffect, LiveRegion};
+use nsh_core::LiveRegion;
 
 use crate::i18n::tr;
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
@@ -537,72 +538,4 @@ pub(crate) fn format_speed(tps: f64) -> String {
     }
 }
 
-/// Primary-accent button with press feedback.
-pub(crate) fn primary_button(
-    label_en: &'static str,
-    label_zh: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    primary_button_with_label(label_en, label_zh, label_en, label_zh, on_press)
-}
-
-pub(crate) fn primary_button_with_label(
-    label_en: &'static str,
-    label_zh: &'static str,
-    accessibility_en: &'static str,
-    accessibility_zh: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .px(px(18.0))
-        .h(px(36.0))
-        .rounded_full()
-        .border_curve(BorderCurve::Circular)
-        .backdrop_blur(px(20.0))
-        .backdrop_saturate(1.4)
-        .glass_effect(GlassEffect::Regular.interactive())
-        .glass_tint_color(move || Some(theme().primary.opacity(0.78)))
-        .bg(AdaptiveColor::TRANSPARENT)
-        .items_center()
-        .justify_center()
-        .active(|s| s.opacity(0.8))
-        .cursor_pointer()
-        .accessibility_label(move || Some(SharedString::from(tr(accessibility_en, accessibility_zh))))
-        .on_press(on_press)
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().primary_foreground),
-        )
-}
-
-/// Secondary button (outlined, no fill).
-pub(crate) fn ghost_button(
-    label_en: &'static str,
-    label_zh: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .px(px(18.0))
-        .h(px(36.0))
-        .rounded_full()
-        .border_curve(BorderCurve::Circular)
-        .backdrop_blur(px(20.0))
-        .backdrop_saturate(1.4)
-        .glass_effect(GlassEffect::Regular.interactive())
-        .glass_tint_color(move || Some(theme().foreground.opacity(0.06)))
-        .bg(AdaptiveColor::TRANSPARENT)
-        .items_center()
-        .justify_center()
-        .active(|s| s.opacity(0.75))
-        .cursor_pointer()
-        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
-        .on_press(on_press)
-        .child(
-            text(move || tr(label_en, label_zh))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
-        )
-}
+pub(crate) use controls::{ghost_button, primary_button, primary_button_with_label};

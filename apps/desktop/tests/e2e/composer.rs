@@ -604,12 +604,12 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
     app.press("id:session-config-picker").unwrap();
     app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
     app.press("id:model-option-fake/fake-pi-two").unwrap();
-    app.wait_for("Fake Pi Two · Medium ▾").unwrap();
+    app.wait_for("Fake Pi Two · Medium").unwrap();
 
     app.press("id:session-config-picker").unwrap();
     app.wait_for("id:effort-option-high").unwrap();
     app.press("id:effort-option-high").unwrap();
-    app.wait_for("Fake Pi Two · High ▾").unwrap();
+    app.wait_for("Fake Pi Two · High").unwrap();
     let node = app
         .screen()
         .accessibility(Some("id:session-config-picker"))

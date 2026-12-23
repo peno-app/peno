@@ -37,13 +37,7 @@ impl Store {
         self.agent_models_signal().update(|catalogs| {
             catalogs.entry(kind).or_default().loading = true;
         });
-        let cwd = self
-            .active_workspace()
-            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
-            .filter(|path| path.is_dir())
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = self.probe_cwd();
         let prov = provider::provider(kind);
         let resolved = provider::resolve_launch(
             prov,
@@ -86,6 +80,160 @@ impl Store {
             });
         });
     }
+
+    /// Probe the effort choices for one model of a provider whose effort
+    /// config follows the active model (Qoder). Cached per-model choices are
+    /// reused; failures leave the entry unknown so a later open can retry.
+    pub fn ensure_agent_model_efforts_loaded(&self, kind: ProviderKind, model: &ModelInfo) {
+        let prov = provider::provider(kind);
+        if !prov.effort_tracks_model_config() || model.id.is_empty() {
+            return;
+        }
+        let key = model.key();
+        let catalogs = self.agent_models_signal();
+        let already_known = catalogs.with_untracked(|catalogs| {
+            let Some(catalog) = catalogs.get(&kind) else {
+                return false;
+            };
+            catalog.model_efforts.contains_key(&key)
+                || catalog
+                    .models
+                    .iter()
+                    .any(|option| option.is_default && model.same_model(option))
+        });
+        if already_known {
+            return;
+        }
+        let launch = self.agent_launch_config(kind);
+        let installed = self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .any(|status| status.kind == kind && status.installed)
+        });
+        if !installed && !launch.has_command() {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            catalogs
+                .entry(kind)
+                .or_default()
+                .model_efforts
+                .insert(key.clone(), None);
+        });
+        let cwd = self.probe_cwd();
+        let resolved = provider::resolve_launch(
+            prov,
+            &launch,
+            detect::detected_path(kind).map(|path| path.to_string_lossy().into_owned()),
+            None,
+            None,
+            prov.default_permission_mode(),
+        );
+        let adapter = prov.adapter_for(None, &launch);
+        let (handle, events) = spawn_process(
+            resolved.program,
+            resolved.args,
+            resolved.env,
+            cwd.clone(),
+            adapter,
+        );
+        for line in prov.catalog_initial_lines(&cwd, prov.default_permission_mode(), &launch) {
+            handle.send_line(line);
+        }
+        let store = *self;
+        let target = model.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                let options =
+                    background(probe_model_efforts(kind, prov, handle, events, cwd, target))
+                        .await
+                        .unwrap_or(None);
+                store.apply_model_effort_probe(kind, key, options);
+            });
+        });
+    }
+
+    fn probe_cwd(&self) -> PathBuf {
+        self.active_workspace()
+            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            .filter(|path| path.is_dir())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
+    fn apply_model_effort_probe(
+        &self,
+        kind: ProviderKind,
+        key: String,
+        options: Option<Vec<EffortOption>>,
+    ) {
+        self.agent_models_signal().update(|catalogs| {
+            let entry = catalogs.entry(kind).or_default();
+            match options {
+                Some(options) => {
+                    entry.model_efforts.insert(key, Some(options));
+                }
+                None => {
+                    entry.model_efforts.remove(&key);
+                }
+            }
+        });
+        self.save_state();
+    }
+}
+
+async fn probe_model_efforts(
+    kind: ProviderKind,
+    prov: &'static dyn Provider,
+    handle: crate::agent::runtime::ChildHandle,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<RuntimeEvent>,
+    cwd: PathBuf,
+    model: ModelInfo,
+) -> Option<Vec<EffortOption>> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut switched = false;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, events.recv()).await {
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ProviderReady))) => {
+                if let Some(line) = prov.session_open_line(&cwd, None) {
+                    handle.send_line(line);
+                }
+            }
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
+                session_id,
+                ..
+            }))) if !switched => {
+                let Some(line) = prov.set_model_line(session_id.as_deref(), &model) else {
+                    break;
+                };
+                handle.send_line(line);
+                switched = true;
+            }
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ReasoningEffortsListed {
+                options,
+                ..
+            }))) if switched => {
+                drop(handle);
+                return Some(options);
+            }
+            Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
+                log::warn!(
+                    "Failed to load thinking levels for {}: {error}",
+                    kind.display_name()
+                );
+                break;
+            }
+            Ok(Some(RuntimeEvent::Exited(_))) | Ok(None) => break,
+            Err(_) => break,
+            Ok(Some(_)) => {}
+        }
+    }
+    drop(handle);
+    None
 }
 
 /// Collect the catalog listing and effort choices from a probe process,

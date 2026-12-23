@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
-use nsh_base::{PopoverEvent, SelectEntry, SelectEvent, SelectItem, button, popover, select};
+use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
 use nsh_core::AccessibilityValue;
 use nsh_core::ClipInset;
 use nsh_core::LiveRegion;
@@ -936,7 +936,7 @@ fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
         .justify_center()
         .bg(move || {
             if enabled() {
-                theme().primary.opacity(0.90)
+                theme().primary
             } else {
                 theme().foreground.opacity(0.07)
             }
