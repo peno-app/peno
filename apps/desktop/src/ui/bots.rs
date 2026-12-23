@@ -19,7 +19,8 @@ use crate::agent::provider::{self, ProviderKind};
 use super::bot_avatars::avatar_view;
 use crate::i18n::tr;
 use crate::state::{
-    Bot, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory, default_bot_soul,
+    BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory,
+    default_bot_soul,
 };
 
 const DEFAULT_MODEL_VALUE: &str = "__default__";
@@ -399,6 +400,9 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                     .text_size(px(11.5))
                     .text_color(move || theme().muted_foreground),
                 )
+                .child(doc_counter(form, "bot-soul-count", |form| {
+                    form.soul.chars().count()
+                }))
                 .child(field_label("MEMORY.md".to_owned()))
                 .child(
                     input()
@@ -441,7 +445,10 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                     })
                     .text_size(px(11.5))
                     .text_color(move || theme().muted_foreground),
-                ),
+                )
+                .child(doc_counter(form, "bot-memory-count", |form| {
+                    form.memory.chars().count()
+                })),
         ));
 
     let editing_id = form.with_untracked(|form| form.id);
@@ -604,6 +611,36 @@ fn avatar_option(
         .justify_center()
         .on_press(move || form.update(|form| form.avatar = id.to_owned()))
         .child(avatar_view(id, 38.0))
+}
+
+fn doc_counter(
+    form: Signal<BotForm>,
+    test_id: &'static str,
+    count: fn(&BotForm) -> usize,
+) -> impl IntoElement {
+    text(move || {
+        let count = form.with(|form| count(form));
+        if count > BOT_DOC_MAX_CHARS {
+            format!(
+                "{count} / {BOT_DOC_MAX_CHARS} — {}",
+                tr(
+                    "Only the first 16,000 characters are sent.",
+                    "仅发送前 16,000 个字符。",
+                )
+            )
+        } else {
+            format!("{count} / {BOT_DOC_MAX_CHARS}")
+        }
+    })
+    .test_id(test_id)
+    .text_size(px(11.5))
+    .text_color(move || {
+        if form.with(|form| count(form)) > BOT_DOC_MAX_CHARS {
+            theme().destructive
+        } else {
+            theme().muted_foreground
+        }
+    })
 }
 
 fn field_label(label: String) -> impl IntoElement {

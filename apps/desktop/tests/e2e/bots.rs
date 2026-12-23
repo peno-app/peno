@@ -787,6 +787,71 @@ fn bootstrap_keeps_orphan_bot_sessions_in_regular_workspaces() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn bot_name_and_summary_validation_rejects_bad_input() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, _project, _log) = start_bot_app("validation");
+    app.wait_for("Open Folder").unwrap();
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", &"x".repeat(65)).unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for("Bot names must be 64 characters or fewer.")
+        .unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+
+    app.clear("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Good").unwrap();
+    let long_summary = "x".repeat(281);
+    app.type_text("id:bot-summary", &long_summary).unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for("Bot summaries must be 280 characters or fewer.")
+        .unwrap();
+
+    app.clear("id:bot-summary").unwrap();
+    app.type_text("id:bot-summary", "Fits").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"name\": \"Good\""), "{bots_json}");
+    assert!(bots_json.contains("\"summary\": \"Fits\""), "{bots_json}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn bot_doc_counter_warns_when_over_prompt_limit() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, _log) = start_bot_app("doc-limit");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Scout").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+
+    std::fs::write(data_dir.join("bots/1/SOUL.md"), "x".repeat(16_005)).unwrap();
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-soul-count").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("16005 / 16000")
+                && text.contains("Only the first 16,000 characters are sent.")),
+        "over-limit doc shows a warning: {texts:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 struct HomeGuard(Option<std::ffi::OsString>);
 
 impl Drop for HomeGuard {

@@ -12,6 +12,8 @@ pub use model::{
 };
 pub use prompt::{BOT_DOC_MAX_CHARS, strip_bot_preamble};
 
+pub const BOT_SUMMARY_MAX_CHARS: usize = 280;
+
 use super::helpers::now_unix_millis;
 use super::*;
 
@@ -86,16 +88,8 @@ impl Store {
 
     fn validate_bot_input(&self, id: Option<BotId>, input: &BotInput) -> Result<String, String> {
         let existing = id.and_then(|id| self.bot(id));
-        let name = input.name.trim().to_owned();
-        if name.is_empty() {
-            return Err(tr("Enter a bot name.", "请输入 Bot 名称。"));
-        }
-        if name.chars().count() > 64 {
-            return Err(tr(
-                "Bot names must be 64 characters or fewer.",
-                "Bot 名称不能超过 64 个字符。",
-            ));
-        }
+        let name = validate_bot_name(&input.name)?;
+        validate_bot_summary(&input.summary)?;
         let workspace_path = input.workspace_path.trim();
         if !workspace_path.is_empty()
             && self.workspace_by_path(workspace_path).is_none()
@@ -342,17 +336,21 @@ impl Store {
             default_bot_avatar(bot_id).to_owned()
         };
         if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
-            let write = |doc: &str, content: &str| -> Result<(), String> {
-                file::write_doc(&dir, bot_id, doc, content).map_err(|error| {
-                    if crate::i18n::chinese() {
-                        format!("无法写入 {doc}：{error}")
-                    } else {
-                        format!("Couldn't write {doc}: {error}")
-                    }
-                })
-            };
-            write(file::SOUL_FILE, &input.soul)?;
-            write(file::MEMORY_FILE, &input.memory)?;
+            file::write_docs(
+                &dir,
+                bot_id,
+                &[
+                    (file::SOUL_FILE, input.soul.as_str()),
+                    (file::MEMORY_FILE, input.memory.as_str()),
+                ],
+            )
+            .map_err(|error| {
+                if crate::i18n::chinese() {
+                    format!("无法写入 Bot 文件：{error}")
+                } else {
+                    format!("Couldn't write bot files: {error}")
+                }
+            })?;
         }
         match id {
             Some(id) => {
@@ -660,5 +658,51 @@ impl Store {
         let _ = std::fs::create_dir_all(&home);
         let home = std::fs::canonicalize(&home).unwrap_or(home);
         prompt::build_turn_prompt(&bot, &home, &soul, &memory, text)
+    }
+}
+
+fn validate_bot_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim().to_owned();
+    if name.is_empty() {
+        return Err(tr("Enter a bot name.", "请输入 Bot 名称。"));
+    }
+    if name.chars().count() > 64 {
+        return Err(tr(
+            "Bot names must be 64 characters or fewer.",
+            "Bot 名称不能超过 64 个字符。",
+        ));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(tr(
+            "Bot names cannot contain line breaks or control characters.",
+            "Bot 名称不能包含换行或控制字符。",
+        ));
+    }
+    Ok(name)
+}
+
+fn validate_bot_summary(raw: &str) -> Result<(), String> {
+    if raw.trim().chars().count() > BOT_SUMMARY_MAX_CHARS {
+        return Err(tr(
+            "Bot summaries must be 280 characters or fewer.",
+            "Bot 简介不能超过 280 个字符。",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation_rejects_control_names_and_long_summaries() {
+        assert_eq!(validate_bot_name(" Scout ").unwrap(), "Scout");
+        assert!(validate_bot_name("Bad\nName").is_err());
+        assert!(validate_bot_name("Bad\tName").is_err());
+        assert!(validate_bot_name(&"x".repeat(65)).is_err());
+        assert!(validate_bot_summary("ok").is_ok());
+        assert!(validate_bot_summary(&"x".repeat(BOT_SUMMARY_MAX_CHARS)).is_ok());
+        assert!(validate_bot_summary(&"x".repeat(BOT_SUMMARY_MAX_CHARS + 1)).is_err());
     }
 }

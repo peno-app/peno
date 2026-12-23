@@ -73,13 +73,41 @@ pub fn read_doc(data_dir: &Path, id: BotId, name: &str) -> String {
     std::fs::read_to_string(home_dir(data_dir, id).join(name)).unwrap_or_default()
 }
 
-pub fn write_doc(data_dir: &Path, id: BotId, name: &str, content: &str) -> std::io::Result<()> {
+pub fn write_docs(data_dir: &Path, id: BotId, docs: &[(&str, &str)]) -> std::io::Result<()> {
     let dir = home_dir(data_dir, id);
     std::fs::create_dir_all(&dir)?;
-    let temp = dir.join(format!(".{name}.tmp"));
-    let target = dir.join(name);
-    std::fs::write(&temp, content)?;
-    std::fs::rename(&temp, &target)?;
+    let mut staged: Vec<(&str, PathBuf, PathBuf, Option<Vec<u8>>)> = Vec::new();
+    for (name, content) in docs {
+        let temp = dir.join(format!(".{name}.tmp"));
+        if let Err(error) = std::fs::write(&temp, content) {
+            for (_, temp, _, _) in &staged {
+                let _ = std::fs::remove_file(temp);
+            }
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+        let target = dir.join(name);
+        let old = std::fs::read(&target).ok();
+        staged.push((*name, temp, target, old));
+    }
+    for (index, (_, temp, target, _)) in staged.iter().enumerate() {
+        if let Err(error) = std::fs::rename(temp, target) {
+            for (_, _, done_target, old) in staged.iter().take(index).rev() {
+                match old {
+                    Some(bytes) => {
+                        let _ = std::fs::write(done_target, bytes);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(done_target);
+                    }
+                }
+            }
+            for (_, temp, _, _) in staged.iter().skip(index) {
+                let _ = std::fs::remove_file(temp);
+            }
+            return Err(error);
+        }
+    }
     Ok(())
 }
 
@@ -137,12 +165,44 @@ mod tests {
     }
 
     #[test]
+    fn docs_write_rolls_back_when_rename_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "nsh-agent-ide-bots-rollback-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_docs(
+            &dir,
+            3,
+            &[(SOUL_FILE, "old soul"), (MEMORY_FILE, "old memory")],
+        )
+        .unwrap();
+        let home = home_dir(&dir, 3);
+        std::fs::remove_file(home.join(MEMORY_FILE)).unwrap();
+        std::fs::create_dir(home.join(MEMORY_FILE)).unwrap();
+        let error = write_docs(
+            &dir,
+            3,
+            &[(SOUL_FILE, "new soul"), (MEMORY_FILE, "new memory")],
+        );
+        assert!(error.is_err());
+        assert_eq!(read_doc(&dir, 3, SOUL_FILE), "old soul");
+        assert!(!home.join(format!(".{SOUL_FILE}.tmp")).exists());
+        assert!(!home.join(format!(".{MEMORY_FILE}.tmp")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn docs_write_read_and_defaults() {
         let dir = std::env::temp_dir().join(format!("nsh-agent-ide-bots-docs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(read_doc(&dir, 7, SOUL_FILE).is_empty());
-        write_doc(&dir, 7, SOUL_FILE, "soul text").unwrap();
-        write_doc(&dir, 7, MEMORY_FILE, "memory text").unwrap();
+        write_docs(
+            &dir,
+            7,
+            &[(SOUL_FILE, "soul text"), (MEMORY_FILE, "memory text")],
+        )
+        .unwrap();
         assert_eq!(read_doc(&dir, 7, SOUL_FILE), "soul text");
         assert_eq!(read_doc(&dir, 7, MEMORY_FILE), "memory text");
         assert!(default_soul("Scout", "Watch CI").contains("Watch CI"));
