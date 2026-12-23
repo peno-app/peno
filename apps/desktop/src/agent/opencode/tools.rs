@@ -46,6 +46,25 @@ pub fn normalize_input(input: Value) -> Value {
     Value::Object(map)
 }
 
+/// Normalize an input once the canonical tool name is known: OpenCode 2.x file
+/// tools report the target as `path`, which the shared summaries read as
+/// `file_path`.
+pub fn normalize_tool_input(name: &str, input: Value) -> Value {
+    let input = normalize_input(input);
+    if !matches!(name, "Read" | "Write" | "Edit") {
+        return input;
+    }
+    let Value::Object(mut map) = input else {
+        return input;
+    };
+    if !map.contains_key("file_path")
+        && let Some(path) = map.get("path").cloned()
+    {
+        map.insert("file_path".to_owned(), path);
+    }
+    Value::Object(map)
+}
+
 fn raw_input_of(tool_call: &Value) -> Value {
     let raw = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
     if raw.is_object() {
@@ -61,16 +80,14 @@ pub fn is_empty_input(input: &Value) -> bool {
     input.is_null() || input.as_object().is_some_and(|map| map.is_empty())
 }
 
-/// Name and input for one OpenCode ACP tool call or permission request.
-pub fn tool_fields(tool_call: &Value) -> (String, Value) {
-    let input = raw_input_of(tool_call);
+fn resolved_tool_name(tool_call: &Value, input: &Value) -> String {
     let title = tool_call
         .get("title")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|title| !title.is_empty());
     if let Some(name) = title.and_then(canonical_tool_name) {
-        return (name.to_owned(), input);
+        return name.to_owned();
     }
     let kind = tool_call
         .get("kind")
@@ -90,11 +107,53 @@ pub fn tool_fields(tool_call: &Value) -> (String, Value) {
         _ => None,
     };
     if let Some(name) = by_kind {
-        return (name.to_owned(), input);
+        return name.to_owned();
     }
-    let name = title
+    title
         .or_else(|| tool_call.get("name").and_then(Value::as_str))
         .unwrap_or("tool")
-        .to_owned();
+        .to_owned()
+}
+
+/// Name and input for one OpenCode ACP tool call or permission request.
+pub fn tool_fields(tool_call: &Value) -> (String, Value) {
+    let input = raw_input_of(tool_call);
+    let name = resolved_tool_name(tool_call, &input);
+    let input = normalize_tool_input(&name, input);
     (name, input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizes_opencode_2_tool_names_and_paths() {
+        let (name, input) = tool_fields(&json!({
+            "title": "shell",
+            "kind": "execute",
+            "rawInput": {"command": "echo hi", "cwd": "/tmp/project"}
+        }));
+        assert_eq!(name, "Bash");
+        assert_eq!(input["command"], "echo hi");
+
+        let (name, input) = tool_fields(&json!({
+            "title": "write",
+            "kind": "edit",
+            "rawInput": {"path": "/tmp/project/note.txt", "content": "hi"}
+        }));
+        assert_eq!(name, "Write");
+        assert_eq!(input["file_path"], "/tmp/project/note.txt");
+        assert_eq!(input["path"], "/tmp/project/note.txt");
+
+        let (name, input) = tool_fields(&json!({
+            "title": "edit",
+            "kind": "edit",
+            "rawInput": {"filePath": "/tmp/a", "oldString": "a", "newString": "b"}
+        }));
+        assert_eq!(name, "Edit");
+        assert_eq!(input["file_path"], "/tmp/a");
+        assert_eq!(input["old_string"], "a");
+        assert_eq!(input["new_string"], "b");
+    }
 }

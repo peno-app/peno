@@ -102,15 +102,16 @@ impl AcpAdapter {
 
     pub(super) fn opencode_tool_call(&mut self, update: &Value, tool_use_id: &str) -> Vec<AgentEvent> {
         let status = status_of(update);
-        if !meaningful(&raw_input(update)) && !terminal(status) {
+        // OpenCode 2.x sends partial input (e.g. only `cwd`) on the initial
+        // `tool_call` and the real arguments in a later `tool_call_update`, so
+        // hold every non-terminal announcement until an update arrives.
+        if !terminal(status) {
             self.pending_tools
                 .insert(tool_use_id.to_owned(), update.clone());
             return Vec::new();
         }
         let mut events = vec![self.emit_opencode_tool_call(update, tool_use_id)];
-        if terminal(status) {
-            events.push(self.opencode_tool_result(update, tool_use_id));
-        }
+        events.push(self.opencode_tool_result(update, tool_use_id));
         events
     }
 
@@ -121,14 +122,15 @@ impl AcpAdapter {
     ) -> Vec<AgentEvent> {
         let status = status_of(update);
         let update_input = raw_input(update);
+        let has_input = meaningful(&update_input);
         let emitted = self.tool_inputs.contains_key(tool_use_id);
-        if meaningful(&update_input) {
+        if has_input {
             self.tool_inputs
                 .insert(tool_use_id.to_owned(), update_input);
         }
         if let Some(initial) = self.pending_tools.remove(tool_use_id) {
             let merged = merge_tool_update(&initial, update);
-            let ready = meaningful(&raw_input(&merged)) || terminal(status);
+            let ready = has_input || terminal(status);
             if !ready {
                 self.pending_tools
                     .insert(tool_use_id.to_owned(), merged);
@@ -140,7 +142,7 @@ impl AcpAdapter {
             }
             return events;
         }
-        if !emitted && (meaningful(&raw_input(update)) || terminal(status)) {
+        if !emitted && (has_input || terminal(status)) {
             let mut events = vec![self.emit_opencode_tool_call(update, tool_use_id)];
             if terminal(status) {
                 events.push(self.opencode_tool_result(update, tool_use_id));
@@ -162,11 +164,23 @@ impl AcpAdapter {
         tool_use_id: Option<&str>,
     ) -> (String, Value) {
         let (name, mut input) = self.tool_fields(tool_call);
-        if !meaningful(&input) {
-            if let Some(cached) = tool_use_id.and_then(|id| self.tool_inputs.get(id)) {
-                input = cached.clone();
+        if !meaningful(&input)
+            && let Some(cached) = tool_use_id.and_then(|id| self.tool_inputs.get(id))
+        {
+            input = cached.clone();
+        }
+        if !meaningful(&input)
+            && let Some(pending) = tool_use_id.and_then(|id| self.pending_tools.get(id))
+        {
+            let merged = merge_tool_update(pending, tool_call);
+            let (_, pending_input) = self.tool_fields(&merged);
+            if meaningful(&pending_input) {
+                input = pending_input;
             }
-        } else if let Some(id) = tool_use_id {
+        }
+        if meaningful(&input)
+            && let Some(id) = tool_use_id
+        {
             self.tool_inputs.insert(id.to_owned(), input.clone());
         }
         (name, input)

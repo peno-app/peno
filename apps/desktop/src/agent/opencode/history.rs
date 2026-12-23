@@ -447,11 +447,12 @@ fn append_parts(
                     .cloned()
                     .filter(|input| !input.is_null())
                     .unwrap_or_else(|| json!({}));
+                let input = tools::normalize_tool_input(&name, input);
                 events.push((
                     AgentEvent::ToolCall {
                         tool_use_id: call_id.clone(),
                         name,
-                        input: tools::normalize_input(input),
+                        input,
                     },
                     at_ms,
                 ));

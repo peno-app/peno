@@ -620,6 +620,41 @@ fn opencode_tool_call_waits_for_update_input_and_fills_permission_request() {
 }
 
 #[test]
+fn opencode_partial_initial_tool_input_waits_for_update_arguments() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c2","status":"pending","title":"shell","kind":"execute","rawInput":{"cwd":"/tmp/project"}}}}"#],
+    );
+    assert!(
+        events.is_empty(),
+        "partial cwd-only input must not emit a tool card yet: {events:#?}"
+    );
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"in_progress","rawInput":{"command":"echo real-tool-ok","cwd":"/tmp/project"}}}}"#],
+    );
+    let Some(AgentEvent::ToolCall {
+        name, input, ..
+    }) = events.first()
+    else {
+        panic!("expected merged shell tool call: {events:#?}");
+    };
+    assert_eq!(name, "Bash");
+    assert_eq!(input["command"], "echo real-tool-ok");
+    assert_eq!(input["cwd"], "/tmp/project");
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"completed","rawInput":null,"content":[{"type":"content","content":{"type":"text","text":"real-tool-ok\n"}}]}}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolResult { tool_use_id, content, is_error: false, .. }
+            if tool_use_id == "c2" && content.contains("real-tool-ok")
+    )), "{events:#?}");
+}
+
+#[test]
 fn opencode_child_session_updates_stay_out_of_parent_timeline() {
     let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
     let events = parse_all(

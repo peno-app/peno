@@ -599,7 +599,7 @@ class Agent:
                     "status": "pending",
                     "title": "write",
                     "kind": "edit",
-                    "rawInput": {},
+                    "rawInput": {"cwd": "/example/project"},
                 },
             )
             notify_session_update(
@@ -608,7 +608,11 @@ class Agent:
                     "sessionUpdate": "tool_call_update",
                     "toolCallId": tool_use_id,
                     "status": "in_progress",
-                    "rawInput": {"filePath": "/example/project/note.txt", "content": "banana"},
+                    "rawInput": {
+                        "cwd": "/example/project",
+                        "filePath": "/example/project/note.txt",
+                        "content": "banana",
+                    },
                 },
             )
             request_id = f"perm-{self.next_request_id}"
