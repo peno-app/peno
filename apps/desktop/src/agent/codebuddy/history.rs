@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
+use crate::agent::timestamps;
 
 /// CodeBuddy's workspace directory name: canonicalize the cwd, strip the
 /// leading separator and replace separators/colons with `-`
@@ -66,6 +67,14 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
 
 /// Decode CodeBuddy transcript JSONL into provider-neutral events.
 pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    transcript_timed_events(text)
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// Decode CodeBuddy transcript JSONL into events with their record timestamps.
+pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
     let mut events = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -75,18 +84,21 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        let at_ms = timestamps::record_timestamp_ms(&value);
+        let mut record_events = Vec::new();
         match value.get("type").and_then(Value::as_str).unwrap_or("") {
-            "message" => message_events(&value, &mut events),
+            "message" => message_events(&value, &mut record_events),
             "reasoning" => {
                 let text = reasoning_text(&value);
                 if !text.trim().is_empty() {
-                    events.push(AgentEvent::ThinkingComplete { key: None, text });
+                    record_events.push(AgentEvent::ThinkingComplete { key: None, text });
                 }
             }
-            "function_call" => function_call_event(&value, &mut events),
-            "function_call_result" => function_call_result_event(&value, &mut events),
+            "function_call" => function_call_event(&value, &mut record_events),
+            "function_call_result" => function_call_result_event(&value, &mut record_events),
             _ => {}
         }
+        events.extend(record_events.into_iter().map(|event| (event, at_ms)));
     }
     events
 }
@@ -340,7 +352,7 @@ fn output_text(output: Option<&Value>) -> String {
 }
 
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    reducer::replay(transcript_events(text))
+    reducer::replay_timed(transcript_timed_events(text))
 }
 
 /// Context usage reported by CodeBuddy: the latest `context-usage` row
@@ -542,6 +554,30 @@ mod tests {
         assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("ok")));
         assert!(matches!(&items[3], Item::Assistant { text, .. } if text == "Done."));
         assert!(matches!(&items[4], Item::Tool { tool, .. } if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.is_error));
+    }
+
+    #[test]
+    fn keeps_record_timestamps_on_messages() {
+        let lines = [
+            r#"{"type":"message","role":"user","content":"hi","timestamp":"2026-12-20T14:05:12Z"}"#,
+            r#"{"type":"message","role":"assistant","content":"hello","timestamp":"2026-12-20T14:05:13Z"}"#,
+        ]
+        .join("\n");
+        let items = replay_transcript(&lines).1;
+        assert!(matches!(
+            &items[0],
+            Item::User {
+                created_at_ms: Some(1797775512000),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &items[1],
+            Item::Assistant {
+                created_at_ms: Some(1797775513000),
+                ..
+            }
+        ));
     }
 
     #[test]

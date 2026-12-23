@@ -474,6 +474,7 @@ impl Store {
                         Item::Tool { tool, .. }
                             if !tool.images.is_empty() && tool.status != ToolStatus::Failed
                     );
+                    let created_at_ms = item.created_at_ms();
                     ItemSlot {
                         key,
                         id,
@@ -482,6 +483,7 @@ impl Store {
                         fold: signal(None),
                         started_at: None,
                         finished_at: signal(None),
+                        created_at_ms,
                     }
                 })
                 .collect()

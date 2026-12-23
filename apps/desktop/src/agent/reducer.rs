@@ -82,11 +82,13 @@ pub enum Item {
         id: ItemId,
         text: String,
         attachments: Vec<MessageAttachment>,
+        created_at_ms: Option<u64>,
     },
     Assistant {
         id: ItemId,
         text: String,
         streaming: bool,
+        created_at_ms: Option<u64>,
     },
     Thinking {
         id: ItemId,
@@ -117,6 +119,16 @@ impl Item {
             | Item::Tool { id, .. }
             | Item::Notice { id, .. }
             | Item::TurnResult { id, .. } => *id,
+        }
+    }
+
+    /// Wall-clock creation time in Unix milliseconds, when known.
+    pub fn created_at_ms(&self) -> Option<u64> {
+        match self {
+            Item::User { created_at_ms, .. } | Item::Assistant { created_at_ms, .. } => {
+                *created_at_ms
+            }
+            _ => None,
         }
     }
 }
@@ -217,10 +229,17 @@ impl Timeline {
 /// transcript can end mid-call; leftover tools and streams are closed so the
 /// restored timeline never keeps spinning.
 pub fn replay(events: impl IntoIterator<Item = AgentEvent>) -> (Reducer, Vec<Item>) {
+    replay_timed(events.into_iter().map(|event| (event, None)))
+}
+
+/// Replay events that carry optional wall-clock timestamps (transcripts).
+pub fn replay_timed(
+    events: impl IntoIterator<Item = (AgentEvent, Option<u64>)>,
+) -> (Reducer, Vec<Item>) {
     let mut reducer = Reducer::new();
     let mut timeline = Timeline::default();
-    for event in events {
-        timeline.apply(&reducer.apply(event));
+    for (event, at_ms) in events {
+        timeline.apply(&reducer.apply_at(event, at_ms));
     }
     timeline.apply(&reducer.interrupt_unfinished(HISTORY_INTERRUPTED));
     (reducer, timeline.items)
@@ -247,6 +266,8 @@ pub struct Reducer {
     blocks: HashMap<String, ItemId>,
     /// Text/thinking items still streaming.
     streaming: Vec<ItemId>,
+    /// Timestamp of the event currently being applied (history replay).
+    at_ms: Option<u64>,
 }
 
 impl Reducer {
@@ -294,6 +315,7 @@ impl Reducer {
             id,
             text: text.to_owned(),
             attachments,
+            created_at_ms: self.at_ms,
         }));
         changes
     }
@@ -382,6 +404,18 @@ impl Reducer {
     }
 
     pub fn apply(&mut self, event: AgentEvent) -> Vec<Change> {
+        self.apply_at(event, None)
+    }
+
+    /// Apply one event tagged with the transcript timestamp it came from.
+    pub fn apply_at(&mut self, event: AgentEvent, at_ms: Option<u64>) -> Vec<Change> {
+        self.at_ms = at_ms;
+        let changes = self.apply_event(event);
+        self.at_ms = None;
+        changes
+    }
+
+    fn apply_event(&mut self, event: AgentEvent) -> Vec<Change> {
         match event {
             AgentEvent::SessionStarted {
                 session_id,
@@ -452,6 +486,7 @@ impl Reducer {
                 id,
                 text: String::new(),
                 streaming: true,
+                created_at_ms: self.at_ms,
             })]
         } else {
             vec![Change::Append(Item::Thinking {
@@ -484,6 +519,7 @@ impl Reducer {
                 id,
                 text,
                 streaming: false,
+                created_at_ms: self.at_ms,
             })]
         } else {
             vec![Change::Append(Item::Thinking {

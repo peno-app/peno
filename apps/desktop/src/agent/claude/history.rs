@@ -10,6 +10,7 @@ use super::protocol::{self, Event};
 use crate::agent::events::{image_attachment, tool_image_of, AgentEvent, MessageAttachment};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
+use crate::agent::timestamps;
 
 /// Claude Code's cwd encoding: every non-alphanumeric char becomes `-` (`/a/b` -> `-a-b`).
 pub fn encode_project_dir(cwd: &Path) -> String {
@@ -66,6 +67,14 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
 
 /// Decode transcript JSONL into provider-neutral events.
 pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    transcript_timed_events(text)
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// Decode transcript JSONL into events with the timestamp of their source record.
+pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
     let mut adapter = ClaudeAdapter::new();
     let mut events = Vec::new();
     for line in text.lines() {
@@ -84,28 +93,31 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         {
             continue;
         }
+        let at_ms = timestamps::record_timestamp_ms(&value);
+        let mut record_events = Vec::new();
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
             "user" => {
                 if let Some((text, attachments)) = user_content_of(&value) {
                     if !text.trim().is_empty() || !attachments.is_empty() {
-                        events.push(AgentEvent::UserMessage { text, attachments });
+                        record_events.push(AgentEvent::UserMessage { text, attachments });
                     }
                 } else {
                     let event = protocol::parse_value(&value);
                     if matches!(event, Event::ToolResult { .. }) {
-                        events.extend(adapter.parse_event(event));
+                        record_events.extend(adapter.parse_event(event));
                     }
                 }
             }
             "assistant" => {
                 let event = protocol::parse_value(&value);
                 if matches!(event, Event::Assistant { .. }) {
-                    events.extend(adapter.parse_event(event));
+                    record_events.extend(adapter.parse_event(event));
                 }
             }
             _ => {}
         }
+        events.extend(record_events.into_iter().map(|event| (event, at_ms)));
     }
     events
 }
@@ -113,7 +125,7 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
 /// Fold a transcript (JSONL text) into a timeline and keep the reducer's tracking
 /// state (the next live event continues allocating ids after the history).
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    reducer::replay(transcript_events(text))
+    reducer::replay_timed(transcript_timed_events(text))
 }
 
 /// Fold a transcript (JSONL text) into a timeline.
@@ -293,6 +305,30 @@ mod tests {
         assert!(matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me"));
         assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == crate::agent::reducer::ToolStatus::Done && tool.result.as_deref() == Some("ok")));
         assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+    }
+
+    #[test]
+    fn keeps_record_timestamps_on_messages() {
+        let lines = [
+            r#"{"type":"user","timestamp":"2026-12-20T14:05:12.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-20T14:05:13.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}"#,
+        ]
+        .join("\n");
+        let items = parse_transcript(&lines);
+        assert!(matches!(
+            &items[0],
+            Item::User {
+                created_at_ms: Some(1797775512000),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &items[1],
+            Item::Assistant {
+                created_at_ms: Some(1797775513000),
+                ..
+            }
+        ));
     }
 
     #[test]

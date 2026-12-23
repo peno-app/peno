@@ -3,6 +3,7 @@
 mod markdown;
 mod process;
 mod thinking;
+mod time;
 mod tools;
 
 use markdown::{assistant_text, streaming_caret_spec};
@@ -333,10 +334,17 @@ fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
 
 fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
+    let hovered = signal(false);
+    let has_time = slot.created_at_ms.is_some_and(|ms| ms > 0);
+    let test_id = format!("message-{}", slot.key);
     view()
+        .test_id(&test_id)
+        .group()
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .w_full()
-        .flex_row()
-        .justify_end()
+        .flex_col()
+        .items_end()
         .child(
             view()
                 .max_w(px(620.0))
@@ -390,6 +398,23 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                     .select_text(),
                 ),
         )
+        .child(when(
+            move || has_time,
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .mt(px(4.0))
+                    .mr(px(2.0))
+                    .opacity(0.0)
+                    .pointer_events(PointerEvents::None)
+                    .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                    .group_focus_within(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                    .transition_opacity()
+                    .duration(150.0)
+                    .child(message_time_view(slot, store, hovered))
+            },
+        ))
 }
 
 fn user_attachment_view(
@@ -456,6 +481,8 @@ fn assistant_view(
     final_answer: bool,
 ) -> impl IntoElement {
     let data = slot.data;
+    let hovered = signal(false);
+    let has_time = slot.created_at_ms.is_some_and(|ms| ms > 0);
     let streaming = computed(move || {
         data.with(|item| {
             matches!(
@@ -467,15 +494,17 @@ fn assistant_view(
             )
         })
     });
+    let has_text = computed(move || {
+        data.with(|item| match item {
+            ItemData::Assistant { text, .. } => !text.trim().is_empty(),
+            _ => false,
+        })
+    });
     // Mirrors the competitors: only the turn's final reply gets Copy, never
     // commentary between tool calls, and never while it is still streaming.
-    let show_copy = computed(move || {
-        final_answer
-            && !streaming.get()
-            && data.with(|item| match item {
-                ItemData::Assistant { text, .. } => !text.trim().is_empty(),
-                _ => false,
-            })
+    let show_copy = computed(move || final_answer && !streaming.get() && has_text.get());
+    let show_footer = computed(move || {
+        !streaming.get() && has_text.get() && (final_answer || has_time)
     });
     let caret = motion();
     effect(move || {
@@ -487,8 +516,12 @@ fn assistant_view(
     });
     let workspace_streaming = workspace.clone();
     let workspace_idle = workspace;
+    let test_id = format!("message-{}", slot.key);
     view()
+        .test_id(&test_id)
         .group()
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .w_full()
         .py(px(2.0))
         .flex_col()
@@ -501,7 +534,7 @@ fn assistant_view(
             .otherwise(move || assistant_text(store, workspace_idle.clone(), data, false, caret)),
         )
         .child(when(
-            move || show_copy.get(),
+            move || show_footer.get(),
             move || {
                 view()
                     .flex_row()
@@ -510,18 +543,82 @@ fn assistant_view(
                     .mt(px(6.0))
                     .ml(px(-5.0))
                     .opacity(0.0)
-                    .group_hover(|s| s.opacity(1.0))
-                    .group_focus_within(|s| s.opacity(1.0))
+                    .pointer_events(PointerEvents::None)
+                    .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                    .group_focus_within(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
                     .transition_opacity()
                     .duration(150.0)
-                    .child(copy_icon_action("Copy reply", "复制回复", move || {
-                        data.with(|item| match item {
-                            ItemData::Assistant { text, .. } => text.clone(),
-                            _ => String::new(),
-                        })
-                    }))
+                    .child(when(
+                        move || show_copy.get(),
+                        move || {
+                            copy_icon_action("Copy reply", "复制回复", move || {
+                                data.with(|item| match item {
+                                    ItemData::Assistant { text, .. } => text.clone(),
+                                    _ => String::new(),
+                                })
+                            })
+                        },
+                    ))
+                    .child(when(
+                        move || has_time,
+                        move || message_time_view(slot, store, hovered),
+                    ))
             },
         ))
+}
+
+fn message_time_view(
+    slot: ItemSlot,
+    store: Store,
+    hovered: Signal<bool>,
+) -> impl IntoElement {
+    let Some(created_at_ms) = slot.created_at_ms.filter(|ms| *ms > 0) else {
+        return view().into_element();
+    };
+    let clock = store.clock_signal();
+    let relative = computed(move || {
+        if hovered.get() {
+            clock.get();
+        }
+        time::format_relative_message_time(created_at_ms, time::now_unix_millis())
+    });
+    let absolute = time::format_absolute_message_time(created_at_ms);
+    let test_id = format!("message-time-{}", slot.key);
+    let tooltip_id = format!("message-time-tooltip-{}", slot.key);
+    view()
+        .test_id(&test_id)
+        .flex_none()
+        .h(px(24.0))
+        .items_center()
+        .justify_center()
+        .px(px(4.0))
+        .tooltip(
+            tooltip()
+                .placement(Placement::Top)
+                .offset(Points(6.0))
+                .child(
+                    view()
+                        .test_id(&tooltip_id)
+                        .px(px(9.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .border_curve(BorderCurve::Continuous)
+                        .border_1()
+                        .border_color(move || theme().border.opacity(0.4))
+                        .bg(move || theme().card.opacity(0.96))
+                        .child(
+                            text(absolute)
+                                .text_size(px(11.5))
+                                .text_color(move || theme().foreground),
+                        ),
+                ),
+        )
+        .child(
+            text(move || relative.get())
+                .text_size(px(12.0))
+                .text_color(move || theme().muted_foreground),
+        )
+        .into_element()
 }
 
 /// A small hover/ghost button that copies `text` and confirms with

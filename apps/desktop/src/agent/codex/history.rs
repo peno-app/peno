@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::agent::events::{image_attachment, tool_image_from_data_uri, tool_image_of, AgentEvent};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
+use crate::agent::timestamps;
 
 /// Codex home: `$CODEX_HOME`, else `~/.codex`.
 pub fn codex_home() -> Option<PathBuf> {
@@ -134,6 +135,14 @@ fn tool_name(name: &str) -> String {
 /// their outputs); `event_msg` records duplicate the same information and are
 /// skipped.
 pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    transcript_timed_events(text)
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// Decode a Codex rollout into events with their record timestamps.
+pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
     let mut events = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -143,34 +152,36 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        let at_ms = timestamps::record_timestamp_ms(&value);
+        let mut record_events = Vec::new();
         match value.get("type").and_then(Value::as_str) {
             Some("session_meta") => {
-                let Some(payload) = value.get("payload") else {
-                    continue;
-                };
-                let session_id = payload
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let cwd = payload
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                if session_id.is_some() || cwd.is_some() {
-                    events.push(AgentEvent::SessionStarted {
-                        session_id,
-                        model: None,
-                        cwd,
-                    });
+                if let Some(payload) = value.get("payload") {
+                    let session_id = payload
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    let cwd = payload
+                        .get("cwd")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    if session_id.is_some() || cwd.is_some() {
+                        record_events.push(AgentEvent::SessionStarted {
+                            session_id,
+                            model: None,
+                            cwd,
+                        });
+                    }
                 }
             }
             Some("response_item") => {
                 if let Some(payload) = value.get("payload") {
-                    response_item_events(payload, &mut events);
+                    response_item_events(payload, &mut record_events);
                 }
             }
             _ => {}
         }
+        events.extend(record_events.into_iter().map(|event| (event, at_ms)));
     }
     events
 }
@@ -325,7 +336,7 @@ fn reasoning_text(item: &Value) -> String {
 
 /// Fold a rollout into a timeline and keep the reducer state.
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    reducer::replay(transcript_events(text))
+    reducer::replay_timed(transcript_timed_events(text))
 }
 
 /// Fold a rollout into a timeline.
@@ -427,7 +438,14 @@ mod tests {
         let text = std::fs::read_to_string(path).expect("fixture");
         let items = parse_transcript(&text);
         assert_eq!(items.len(), 4, "{items:#?}");
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "run echo"));
+        assert!(matches!(
+            &items[0],
+            Item::User {
+                text,
+                created_at_ms: Some(1797780047600),
+                ..
+            } if text == "run echo"
+        ));
         assert!(
             matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "thinking about it")
         );
@@ -438,7 +456,15 @@ mod tests {
                     && tool.status == ToolStatus::Done
                     && tool.result.as_deref() == Some("hi\n")
         ));
-        assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+        assert!(matches!(
+            &items[3],
+            Item::Assistant {
+                text,
+                streaming: false,
+                created_at_ms: Some(1797780048000),
+                ..
+            } if text == "Done."
+        ));
     }
 
     #[test]

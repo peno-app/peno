@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent, Usage};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
+use crate::agent::timestamps;
 
 /// Pi's session directory name for a workspace: leading separator removed,
 /// `/`, `\` and `:` replaced with `-`, wrapped in `--`.
@@ -98,6 +99,14 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
 
 /// Decode a Pi session transcript (JSONL) into provider-neutral events.
 pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    transcript_timed_events(text)
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// Decode a Pi transcript into events with their message timestamps.
+pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
     let mut events = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -107,10 +116,16 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        let at_ms = value
+            .get("message")
+            .and_then(|message| message.get("timestamp"))
+            .and_then(timestamps::parse_timestamp_ms)
+            .or_else(|| timestamps::record_timestamp_ms(&value));
+        let mut record_events = Vec::new();
         match value.get("type").and_then(Value::as_str) {
             Some("session") => {
                 if let Some(cwd) = value.get("cwd").and_then(Value::as_str) {
-                    events.push(AgentEvent::SessionStarted {
+                    record_events.push(AgentEvent::SessionStarted {
                         session_id: value
                             .get("id")
                             .and_then(Value::as_str)
@@ -121,13 +136,13 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
                 }
             }
             Some("message") => {
-                let Some(message) = value.get("message") else {
-                    continue;
-                };
-                message_events(message, &mut events);
+                if let Some(message) = value.get("message") {
+                    message_events(message, &mut record_events);
+                }
             }
             _ => {}
         }
+        events.extend(record_events.into_iter().map(|event| (event, at_ms)));
     }
     events
 }
@@ -258,7 +273,7 @@ fn message_events(message: &Value, events: &mut Vec<AgentEvent>) {
 
 /// Fold a transcript into a timeline and keep the reducer state.
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    reducer::replay(transcript_events(text))
+    reducer::replay_timed(transcript_timed_events(text))
 }
 
 /// Fold a transcript into a timeline.
@@ -355,11 +370,26 @@ mod tests {
         let text = std::fs::read_to_string(path).expect("fixture");
         let items = parse_transcript(&text);
         assert_eq!(items.len(), 5, "{items:#?}");
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "hello pi"));
+        assert!(matches!(
+            &items[0],
+            Item::User {
+                text,
+                created_at_ms: Some(1733234401000),
+                ..
+            } if text == "hello pi"
+        ));
         assert!(
             matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me think")
         );
-        assert!(matches!(&items[2], Item::Assistant { text, streaming: false, .. } if text == "hi"));
+        assert!(matches!(
+            &items[2],
+            Item::Assistant {
+                text,
+                streaming: false,
+                created_at_ms: Some(1733234402000),
+                ..
+            } if text == "hi"
+        ));
         assert!(matches!(
             &items[3],
             Item::Tool { tool, .. }
@@ -367,7 +397,15 @@ mod tests {
                     && tool.status == ToolStatus::Done
                     && tool.result.as_deref() == Some("File created: note.txt")
         ));
-        assert!(matches!(&items[4], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+        assert!(matches!(
+            &items[4],
+            Item::Assistant {
+                text,
+                streaming: false,
+                created_at_ms: Some(1733234405000),
+                ..
+            } if text == "Done."
+        ));
     }
 
     #[test]

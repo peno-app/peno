@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::agent::claude::history as claude_history;
 use crate::agent::events::AgentEvent;
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
-use crate::agent::reducer::{self, Item, Reducer};
+use crate::agent::reducer::{Item, Reducer};
 
 /// The `~/.qoder/projects/<encoded cwd>` directory.
 pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
@@ -58,7 +58,7 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
 }
 
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<Item>) {
-    reducer::replay(transcript_events(text))
+    claude_history::replay_transcript(text)
 }
 
 pub fn transcript_usage(text: &str) -> HistoryUsage {

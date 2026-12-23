@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::agent::events::AgentEvent;
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Reducer};
+use crate::agent::timestamps;
 
 const LEGACY_ROOTS: &[&str] = &["antigravity-cli", "antigravity", "antigravity-ide"];
 const TRANSCRIPT_NAMES: &[&str] = &["transcript_full.jsonl", "transcript.jsonl"];
@@ -324,6 +325,14 @@ fn record_type(value: &Value) -> String {
 
 /// Decode an Antigravity transcript JSONL into provider-neutral events.
 pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
+    transcript_timed_events(text)
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// Decode an Antigravity transcript into events with their record timestamps.
+pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
     let mut events = Vec::new();
     let mut pending_tools: Vec<String> = Vec::new();
     let mut tool_seq = 0usize;
@@ -335,11 +344,13 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        let at_ms = timestamps::record_timestamp_ms(&value);
+        let mut record_events = Vec::new();
         match record_type(&value).as_str() {
             "USER_INPUT" | "USER" => {
                 let cleaned = clean_user_text(&user_input_text(&value));
                 if !cleaned.is_empty() {
-                    events.push(AgentEvent::UserMessage {
+                    record_events.push(AgentEvent::UserMessage {
                         text: cleaned,
                         attachments: Vec::new(),
                     });
@@ -347,41 +358,40 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
             }
             "PLANNER_RESPONSE" | "ASSISTANT" => {
                 if let Some(thinking) = first_text(&value, &["thinking", "thought"]) {
-                    events.push(AgentEvent::ThinkingComplete {
+                    record_events.push(AgentEvent::ThinkingComplete {
                         key: None,
                         text: thinking.to_owned(),
                     });
                 }
                 if let Some(reply) = first_text(&value, &["content", "response"]) {
-                    events.push(AgentEvent::TextComplete {
+                    record_events.push(AgentEvent::TextComplete {
                         key: None,
                         text: reply.to_owned(),
                     });
                 }
-                let Some(calls) = value.get("tool_calls").and_then(Value::as_array) else {
-                    continue;
-                };
-                for call in calls {
-                    let tool_use_id = first_text(call, &["id", "tool_call_id"]).map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            tool_seq += 1;
-                            format!("agy-tool-{tool_seq}")
+                if let Some(calls) = value.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let tool_use_id = first_text(call, &["id", "tool_call_id"]).map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                tool_seq += 1;
+                                format!("agy-tool-{tool_seq}")
+                            });
+                        let name = first_text(call, &["name", "tool_name"])
+                            .unwrap_or("tool")
+                            .to_owned();
+                        let input = call
+                            .get("args")
+                            .or_else(|| call.get("arguments"))
+                            .or_else(|| call.get("input"))
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        pending_tools.push(tool_use_id.clone());
+                        record_events.push(AgentEvent::ToolCall {
+                            tool_use_id,
+                            name,
+                            input,
                         });
-                    let name = first_text(call, &["name", "tool_name"])
-                        .unwrap_or("tool")
-                        .to_owned();
-                    let input = call
-                        .get("args")
-                        .or_else(|| call.get("arguments"))
-                        .or_else(|| call.get("input"))
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!({}));
-                    pending_tools.push(tool_use_id.clone());
-                    events.push(AgentEvent::ToolCall {
-                        tool_use_id,
-                        name,
-                        input,
-                    });
+                    }
                 }
             }
             "GENERIC" | "TOOL_RESULT" | "TOOL_OUTPUT" => {
@@ -397,34 +407,33 @@ pub fn transcript_events(text: &str) -> Vec<AgentEvent> {
                     None if !pending_tools.is_empty() => Some(pending_tools.remove(0)),
                     None => None,
                 };
-                let Some(tool_use_id) = tool_use_id else {
-                    continue;
-                };
-                let output = output_text(
-                    value
-                        .get("content")
-                        .or_else(|| value.get("output"))
-                        .or_else(|| value.get("result"))
-                        .or_else(|| value.get("text")),
-                );
-                if output.trim().is_empty() {
-                    continue;
+                if let Some(tool_use_id) = tool_use_id {
+                    let output = output_text(
+                        value
+                            .get("content")
+                            .or_else(|| value.get("output"))
+                            .or_else(|| value.get("result"))
+                            .or_else(|| value.get("text")),
+                    );
+                    if !output.trim().is_empty() {
+                        record_events.push(AgentEvent::ToolResult {
+                            tool_use_id,
+                            content: output,
+                            images: Vec::new(),
+                            is_error: false,
+                        });
+                    }
                 }
-                events.push(AgentEvent::ToolResult {
-                    tool_use_id,
-                    content: output,
-                    images: Vec::new(),
-                    is_error: false,
-                });
             }
             _ => {}
         }
+        events.extend(record_events.into_iter().map(|event| (event, at_ms)));
     }
     events
 }
 
 pub fn replay_transcript(text: &str) -> (Reducer, Vec<reducer::Item>) {
-    reducer::replay(transcript_events(text))
+    reducer::replay_timed(transcript_timed_events(text))
 }
 
 /// Context usage from the latest model response: agy's `input_tokens`
@@ -515,6 +524,30 @@ mod tests {
         assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "Writing it now."), "{items:#?}");
         assert!(matches!(&items[3], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("File created successfully at: /tmp/note.txt")), "{items:#?}");
         assert!(matches!(&items[4], Item::Assistant { text, .. } if text == "Done."), "{items:#?}");
+    }
+
+    #[test]
+    fn keeps_record_timestamps_on_messages() {
+        let lines = [
+            r#"{"type":"USER_INPUT","content":"hi","timestamp":"2026-12-20T14:05:12Z"}"#,
+            r#"{"type":"PLANNER_RESPONSE","content":"hello","timestamp":"2026-12-20T14:05:13Z"}"#,
+        ]
+        .join("\n");
+        let (_, items) = replay_transcript(&lines);
+        assert!(matches!(
+            &items[0],
+            Item::User {
+                created_at_ms: Some(1797775512000),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &items[1],
+            Item::Assistant {
+                created_at_ms: Some(1797775513000),
+                ..
+            }
+        ));
     }
 
     #[test]

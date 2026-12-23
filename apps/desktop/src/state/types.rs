@@ -295,6 +295,8 @@ pub struct ItemSlot {
     pub started_at: Option<Instant>,
     /// When this step finished streaming/running; `None` while active or in history.
     pub finished_at: Signal<Option<Instant>>,
+    /// Wall-clock creation time (Unix milliseconds), when known.
+    pub created_at_ms: Option<u64>,
 }
 
 impl PartialEq for ItemSlot {

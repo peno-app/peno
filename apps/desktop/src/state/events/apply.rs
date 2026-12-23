@@ -1,5 +1,6 @@
 //! Applying reducer changes to timeline signals and reducer helpers.
 
+use super::super::helpers::now_unix_millis;
 use super::super::*;
 
 impl Store {
@@ -54,6 +55,10 @@ fn apply_changes(
                         if !tool.images.is_empty() && tool.status != ToolStatus::Failed
                 );
                 let started_at = Instant::now();
+                let created_at_ms = item.created_at_ms().or_else(|| {
+                    matches!(&item, Item::User { .. } | Item::Assistant { .. })
+                        .then(now_unix_millis)
+                });
                 let slot = owner.run(|| ItemSlot {
                     key,
                     id,
@@ -62,6 +67,7 @@ fn apply_changes(
                     fold: signal(None),
                     started_at: Some(started_at),
                     finished_at: signal(None),
+                    created_at_ms,
                 });
                 model.items.update(|list| list.push(slot));
             }

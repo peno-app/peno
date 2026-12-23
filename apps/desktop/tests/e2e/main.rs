@@ -57,6 +57,107 @@ fn opens_folder_and_streams_a_reply() {
 }
 
 #[test]
+fn message_times_reveal_on_hover() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("message-times", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().filter(|text| **text == "just now").count() >= 2,
+        "user and assistant messages both carry a relative timestamp: {texts:?}"
+    );
+
+    let effective_opacity = |app: &nsh_testing::Headless, selector: &str| {
+        app.screen()
+            .view_style(selector)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .effective_opacity as f64
+    };
+    assert!(
+        effective_opacity(&app, "id:message-time-1") <= 0.01,
+        "user message time stays hidden until hover"
+    );
+    assert!(
+        effective_opacity(&app, "id:message-time-2") <= 0.01,
+        "assistant message time stays hidden until hover"
+    );
+
+    app.hover("id:message-1").unwrap();
+    app.wait_until(
+        "user message time revealed on hover",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:message-time-1")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.effective_opacity >= 0.99)
+        },
+    )
+    .unwrap();
+    assert!(
+        effective_opacity(&app, "id:message-time-2") <= 0.01,
+        "only the hovered message reveals its footer"
+    );
+
+    app.hover("id:message-time-1").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:message-time-tooltip-1").unwrap();
+    let absolute = app
+        .screen()
+        .accessibility(Some("id:message-time-tooltip-1"))
+        .unwrap()
+        .expect("absolute time tooltip")
+        .name;
+    assert!(
+        absolute.len() == 19
+            && absolute.as_bytes().iter().enumerate().all(|(index, byte)| match index {
+                4 | 7 => *byte == b'-',
+                10 => *byte == b' ',
+                13 | 16 => *byte == b':',
+                _ => byte.is_ascii_digit(),
+            }),
+        "tooltip shows an absolute local timestamp: {absolute:?}"
+    );
+
+    app.hover("id:message-2").unwrap();
+    app.wait_until(
+        "assistant message time revealed on hover",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:message-time-2")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.effective_opacity >= 0.99)
+        },
+    )
+    .unwrap();
+    app.wait_until(
+        "user message time hidden after pointer leaves",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:message-time-1")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.effective_opacity <= 0.01)
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn pending_assistant_indicator_shows_before_first_streamed_output() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("pending");
