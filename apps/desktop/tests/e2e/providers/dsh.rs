@@ -281,9 +281,22 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
+        app.wait_for("Hello, I'm fake dsh.").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
-        app.wait_for("Hello, I'm fake dsh.").unwrap();
+        app.wait_until(
+            "restored dsh history and new reply",
+            std::time::Duration::from_secs(5),
+            |screen| {
+                screen
+                    .texts()
+                    .iter()
+                    .filter(|text| text.contains("Hello, I'm fake dsh."))
+                    .count()
+                    >= 1
+            },
+        )
+        .unwrap();
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(

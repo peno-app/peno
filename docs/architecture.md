@@ -212,7 +212,7 @@ desktop app is closed, and broader production operations remain planned.
 | Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
 | Command Code | `command-code acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.commandcode/projects/<slug>/<id>.jsonl` |
 | OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
-| DeepSeek Harness | `dsh --profile acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/resume` (no `session/load`) | ACP `session/request_permission` (no native modes; Ask + host-enforced Full access) | `$DSH_HOME/sessions/<encoded-cwd>/<id>/session.vN.jsonl(.zstd)` (history loader pending) |
+| DeepSeek Harness | `dsh --profile acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/resume` (no `session/load`) | ACP `session/request_permission` (no native modes; Ask + host-enforced Full access) | `$DSH_HOME/sessions/<encoded-cwd>/<id>/session.vN.jsonl(.zstd)` (v0–v4; subagent sessions skipped) |
 
 Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and DeepSeek Harness share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file

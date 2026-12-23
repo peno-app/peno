@@ -68,6 +68,43 @@ def log(entry):
             file.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def dsh_home_dir():
+    configured = os.environ.get("DSH_HOME")
+    if configured:
+        return configured
+    base = os.environ.get("NSH_AGENT_IDE_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    return os.path.join(base, ".dsh") if base else None
+
+
+def dsh_encoded_bucket(cwd):
+    data = cwd.encode("utf-16-be")
+    units = [int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)]
+    readable = ""
+    separator_run = False
+    for unit in units:
+        if unit in (0x2F, 0x5C, 0x3A):
+            if not separator_run:
+                readable += "-"
+            separator_run = True
+            continue
+        separator_run = False
+        ch = chr(unit)
+        if unit < 0x80 and ch != "~" and (ch.isalnum() or ch in "._-"):
+            readable += ch
+        else:
+            readable += f"~{unit:04X}"
+    slug = readable.lstrip("-") or "root"
+    return f"--{slug[:251]}--"
+
+
+def dsh_session_file(session_id):
+    home = dsh_home_dir()
+    if not home:
+        return None
+    bucket = dsh_encoded_bucket(os.getcwd())
+    return os.path.join(home, "sessions", bucket, session_id, "session.v4.jsonl")
+
+
 def send(obj):
     with _stdout_lock:
         sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -640,6 +677,68 @@ class Agent:
         self.cancel_event = None
         self.active_prompt_id = None
         self.initialized = False
+        self.dsh_seq = 0
+        self.dsh_persist = FLAVOR == "dsh" and "--patch" not in sys.argv
+        self.dsh_header_written = False
+
+    def dsh_write_line(self, record):
+        if not self.dsh_persist:
+            return
+        path = dsh_session_file(self.session_id)
+        if not path:
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as file:
+            file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def dsh_start_session(self):
+        if not self.dsh_persist or self.dsh_header_written:
+            return
+        self.dsh_header_written = True
+        self.dsh_write_line(
+            {
+                "type": "session",
+                "version": 4,
+                "id": self.session_id,
+                "createdAt": int(time.time() * 1000),
+                "cwd": os.getcwd(),
+                "delegationDepth": 0,
+            }
+        )
+
+    def dsh_append(self, record_type, data):
+        if not self.dsh_persist:
+            return
+        self.dsh_start_session()
+        self.dsh_seq += 1
+        self.dsh_write_line(
+            {
+                "type": record_type,
+                "seq": self.dsh_seq,
+                "time": int(time.time() * 1000),
+                "data": data,
+            }
+        )
+
+    def dsh_append_assistant(self, text):
+        if FLAVOR != "dsh":
+            return
+        self.dsh_append(
+            "assistant/message",
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": text}],
+                },
+                "usage": {
+                    "inputTokens": 10,
+                    "outputTokens": 2,
+                    "cacheReadTokens": 0,
+                    "cacheWriteTokens": 0,
+                    "totalTokens": 12,
+                },
+            },
+        )
 
     def start_permission_turn(self, prompt_id, text):
         tool_use_id = "call_fake_write_1"
@@ -759,6 +858,7 @@ class Agent:
             },
         )
         send_text(self.session_id, "Created note.txt.")
+        self.dsh_append_assistant("Created note.txt.")
         self.send_prompt_result(prompt_id)
 
     def start_question_turn(self, prompt_id):
@@ -860,6 +960,7 @@ class Agent:
             )
             text = "Okay, cancelled the write."
         send_text(self.session_id, text)
+        self.dsh_append_assistant(text)
         self.send_prompt_result(state["prompt_id"])
 
     def handle_prompt(self, msg):
@@ -867,6 +968,8 @@ class Agent:
         blocks = msg.get("params", {}).get("prompt", [])
         text = " ".join(block.get("text", "") for block in blocks if isinstance(block, dict))
         lower = text.lower()
+        if FLAVOR == "dsh":
+            self.dsh_append("user/message", {"content": [{"type": "text", "text": text}], "source": {"kind": "user"}})
         if FLAVOR == "opencode":
             notify_session_update(
                 self.session_id,
@@ -911,6 +1014,7 @@ class Agent:
         else:
             reply = f"Received: {text}"
         send_text(self.session_id, reply)
+        self.dsh_append_assistant(reply)
         self.send_prompt_result(prompt_id)
 
     def cancel(self):
@@ -1042,6 +1146,8 @@ class Agent:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/new'"}})
                     continue
                 session_id = SESSION_ID
+                if FLAVOR == "dsh":
+                    self.dsh_start_session()
                 # Out-of-order notifications before the response (like CodeBuddy).
                 payload = session_payload(session_id)
                 if FLAVOR != "dsh":

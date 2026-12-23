@@ -1,5 +1,7 @@
 //! DeepSeek Harness (dsh) provider: launches `dsh --profile acp` and speaks ACP over stdio.
 
+pub mod history;
+
 use std::fs;
 use std::path::Path;
 
@@ -169,12 +171,20 @@ impl Provider for DshProvider {
         ))
     }
 
-    fn list_sessions(&self, _cwd: &Path) -> Vec<String> {
-        Vec::new()
+    fn list_sessions(&self, cwd: &Path) -> Vec<String> {
+        history::list_sessions(cwd)
     }
 
-    fn load_history(&self, _cwd: &Path, _session_id: &str) -> Option<LoadedHistory> {
-        None
+    fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
+        history::load_session_history(cwd, session_id)
+    }
+
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
+        history::load_session_usage(cwd, session_id)
     }
 }
 
