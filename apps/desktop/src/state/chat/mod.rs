@@ -118,6 +118,15 @@ impl Store {
                 self.push_notice(session.id, session, message, NoticeTone::Info);
             }
             "clear" => {
+                if workspace.bot_owner.is_some() {
+                    self.push_notice(
+                        session.id,
+                        session,
+                        tr("Bots keep one Home chat.", "Bot 只有一个主会话。").to_owned(),
+                        NoticeTone::Info,
+                    );
+                    return true;
+                }
                 let kind = self.default_new_provider();
                 let entry = self.new_session_in(workspace, kind);
                 workspace.active.set(Some(entry.id));

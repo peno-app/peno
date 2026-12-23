@@ -119,7 +119,7 @@ fn capture(store: Store) -> MenuState {
         chinese: chinese(),
         os: try_os(),
         has_workspace: workspace.is_some(),
-        has_workspaces: !workspaces.is_empty(),
+        has_workspaces: workspaces.iter().any(|workspace| workspace.bot_owner.is_none()),
         has_session: meta.is_some(),
         session_running: meta.as_ref().is_some_and(|meta| {
             matches!(
@@ -133,6 +133,7 @@ fn capture(store: Store) -> MenuState {
             .is_some_and(|meta| meta.session_id.is_some()),
         any_workspace_expanded: workspaces
             .iter()
+            .filter(|workspace| workspace.bot_owner.is_none())
             .any(|workspace| !workspace.collapsed.get()),
         theme,
         language,

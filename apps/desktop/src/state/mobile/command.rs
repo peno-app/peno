@@ -26,7 +26,10 @@ impl SharedWorkspace {
                     reason: Problem::Unavailable,
                 };
             }
-            let Some(target) = store.workspace_by_id(*id) else {
+            let Some(target) = store
+                .workspace_by_id(*id)
+                .filter(|workspace| workspace.bot_owner.is_none())
+            else {
                 return View::Error {
                     reason: Problem::Missing,
                 };

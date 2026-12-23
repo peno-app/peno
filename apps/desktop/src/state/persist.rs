@@ -90,6 +90,9 @@ pub struct PersistedModelCatalog {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PersistedWorkspace {
     pub path: String,
+    /// Bot that owns this hidden home workspace, when it belongs to a bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_owner: Option<u64>,
     /// Saved sessions for this workspace, most recently opened first.
     #[serde(default)]
     pub sessions: Vec<PersistedSession>,
@@ -543,6 +546,7 @@ impl Store {
                         });
                         PersistedWorkspace {
                             path: workspace.path.with_untracked(|p| p.to_string()),
+                            bot_owner: workspace.bot_owner,
                             sessions,
                             icon: workspace.icon.with_untracked(|icon| icon.to_persisted()),
                             name: workspace
@@ -653,6 +657,7 @@ mod tests {
         let state = PersistedState {
             workspaces: vec![PersistedWorkspace {
                 path: "/example/project".into(),
+                bot_owner: None,
                 sessions: vec![
                     PersistedSession::new("claude", "s1")
                         .with_title(Some("Chat".into()))

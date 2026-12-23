@@ -55,6 +55,12 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             search_ref.focus();
         }
     });
+    let has_visible_workspaces = computed(move || {
+        workspaces
+            .get()
+            .iter()
+            .any(|workspace| workspace.bot_owner.is_none())
+    });
     let filtered = computed(move || {
         let q = query.get().trim().to_lowercase();
         workspaces
@@ -62,6 +68,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             .into_iter()
             .enumerate()
             .filter_map(|(index, workspace)| {
+                if workspace.bot_owner.is_some() {
+                    return None;
+                }
                 if q.is_empty()
                     || workspace_matches_query(&workspace, &q)
                     || workspace.sessions.get().iter().any(|entry| {
@@ -81,6 +90,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             .workspaces_signal()
             .get()
             .iter()
+            .filter(|workspace| workspace.bot_owner.is_none())
             .any(|workspace| !workspace.collapsed.get())
     });
     view()
@@ -109,7 +119,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .items_center()
                         .gap(px(4.0))
                         .child(when(
-                            move || !workspaces.get().is_empty(),
+                            move || has_visible_workspaces.get(),
                             move || {
                                 button()
                                     .test_id("collapse-all-workspaces")
@@ -350,7 +360,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                             ),
                         ))
                         .child(when(
-                            move || workspaces.get().is_empty(),
+                            move || !has_visible_workspaces.get(),
                             sidebar_hint,
                         ))
                         .child(each(
@@ -365,7 +375,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .child(when(
                     move || {
                         let q = query.get().trim().to_lowercase();
-                        !workspaces.get().is_empty()
+                        has_visible_workspaces.get()
                             && filtered.get().is_empty()
                             && !store
                                 .bots_signal()

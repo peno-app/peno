@@ -459,6 +459,8 @@ impl WorkspaceIcon {
 pub struct WorkspaceModel {
     pub id: WorkspaceId,
     pub path: Signal<SharedString>,
+    /// Bot that owns this hidden home workspace, when it belongs to a bot.
+    pub bot_owner: Option<u64>,
     pub sessions: Signal<Vec<SessionEntry>>,
     pub active: Signal<Option<SessionId>>,
     /// Current Git branch or detached commit (None outside a repo).

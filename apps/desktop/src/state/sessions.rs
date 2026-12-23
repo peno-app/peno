@@ -12,6 +12,9 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
+        if workspace.bot_owner.is_some() {
+            return;
+        }
         let kind = self.default_new_provider();
         let entry = self.new_session_in(workspace, kind);
         workspace.active.set(Some(entry.id));
@@ -22,6 +25,9 @@ impl Store {
     /// project active and selects its draft session.
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
         self.close_automations();
+        if workspace.bot_owner.is_some() {
+            return;
+        }
         let index = self
             .workspaces_signal()
             .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
@@ -737,10 +743,12 @@ impl Store {
             if let Some(next) = next {
                 workspace.active.set(Some(next));
                 self.ensure_history_loaded(next);
-            } else {
+            } else if workspace.bot_owner.is_none() {
                 let kind = self.default_new_provider();
                 let next = self.new_session_in(workspace, kind);
                 workspace.active.set(Some(next.id));
+            } else {
+                workspace.active.set(None);
             }
         }
         self.save_state();
@@ -755,9 +763,11 @@ impl Store {
                 .with_untracked(|l| l.first().map(|e| e.id));
             workspace.active.set(next);
             if next.is_none() {
-                let kind = self.default_new_provider();
-                let entry = self.new_session_in(workspace, kind);
-                workspace.active.set(Some(entry.id));
+                if workspace.bot_owner.is_none() {
+                    let kind = self.default_new_provider();
+                    let entry = self.new_session_in(workspace, kind);
+                    workspace.active.set(Some(entry.id));
+                }
             } else if let Some(next) = next {
                 self.ensure_history_loaded(next);
             }

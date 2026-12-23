@@ -24,6 +24,7 @@ use crate::state::{
 
 const DEFAULT_MODEL_VALUE: &str = "__default__";
 const LOADING_MODEL_VALUE: &str = "__loading__";
+const STANDALONE_WORKSPACE_VALUE: &str = "__standalone__";
 
 
 #[derive(Clone, PartialEq)]
@@ -45,12 +46,6 @@ struct BotForm {
 
 impl BotForm {
     fn new(store: Store) -> Self {
-        let workspace_path = store
-            .workspaces_signal()
-            .get_untracked()
-            .first()
-            .map(|workspace| workspace.path.get_untracked().to_string())
-            .unwrap_or_default();
         let provider = store.effective_default_agent();
         Self {
             id: None,
@@ -58,7 +53,7 @@ impl BotForm {
             name: String::new(),
             summary: String::new(),
             avatar: store.suggested_bot_avatar(),
-            workspace_path,
+            workspace_path: String::new(),
             provider: provider.as_str().to_owned(),
             model: None,
             effort: String::new(),
@@ -294,7 +289,7 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                                 .min_w(px(0.0))
                                 .flex_col()
                                 .gap(px(5.0))
-                                .child(field_label(tr("Workspace", "工作区")))
+                                .child(field_label(tr("Workspace (optional)", "工作区（可选）")))
                                 .child(workspace_select(store, form, workspace_open)),
                         )
                         .child(
@@ -699,8 +694,8 @@ fn workspace_select(
         move || open.get(),
         move || {
             let path = form.with(|form| form.workspace_path.clone());
-            if path.is_empty() {
-                tr("Select a workspace", "选择工作区")
+            if path.trim().is_empty() {
+                tr("None (standalone)", "无（独立运行）")
             } else {
                 workspace_short_name(&path)
             }
@@ -718,23 +713,39 @@ fn workspace_select(
         open,
         true,
         move || {
-            store
-                .workspaces_signal()
-                .get()
-                .into_iter()
-                .map(|workspace| {
-                    let path = workspace.path.get().to_string();
-                    SelectItem::new(path.clone(), workspace_short_name(&path))
-                })
-                .collect::<Vec<_>>()
+            let mut items = vec![SelectItem::new(
+                STANDALONE_WORKSPACE_VALUE,
+                tr("None (standalone)", "无（独立运行）").to_owned(),
+            )];
+            items.extend(
+                store
+                    .workspaces_signal()
+                    .get()
+                    .into_iter()
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                    .map(|workspace| {
+                        let path = workspace.path.get().to_string();
+                        SelectItem::new(path.clone(), workspace_short_name(&path))
+                    }),
+            );
+            items
         },
         move || {
             let path = form.with(|form| form.workspace_path.clone());
-            (!path.is_empty()).then(|| SharedString::from(path))
+            let value = if path.trim().is_empty() {
+                STANDALONE_WORKSPACE_VALUE.to_owned()
+            } else {
+                path
+            };
+            Some(SharedString::from(value))
         },
         move |value: &Option<SharedString>| {
-            if let Some(path) = value.as_deref() {
-                let path = path.to_owned();
+            if let Some(value) = value.as_deref() {
+                let path = if value == STANDALONE_WORKSPACE_VALUE {
+                    String::new()
+                } else {
+                    value.to_owned()
+                };
                 form.update(|form| form.workspace_path = path);
             }
         },
@@ -742,7 +753,26 @@ fn workspace_select(
         move || Some(SharedString::from(tr("Workspace", "工作区"))),
         move || tr("No workspaces available.", "暂无可选工作区。").to_owned(),
         move |entry: &SelectEntry| {
-            let path = entry.value.as_ref().to_string();
+            let value = entry.value.as_ref().to_string();
+            if value == STANDALONE_WORKSPACE_VALUE {
+                return OptionRow::new(
+                    format!("bot-workspace-option-{}", entry.index),
+                    entry.title.to_string(),
+                )
+                .leading(
+                    view()
+                        .flex_none()
+                        .text_color(move || theme().muted_foreground)
+                        .child(control_icon(FOLDER_ICON, 16.0)),
+                )
+                .description(tr(
+                    "Runs in the bot's own home folder.",
+                    "在 Bot 自己的主目录中运行。",
+                ))
+                .selected(move || form.with(|form| form.workspace_path.trim().is_empty()))
+                .into_element();
+            }
+            let path = value;
             let selected_path = path.clone();
             OptionRow::new(
                 format!("bot-workspace-option-{}", entry.index),

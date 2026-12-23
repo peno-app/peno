@@ -155,6 +155,53 @@ impl Default for Store {
     }
 }
 
+fn restored_session(session: persist::PersistedSession) -> RestoredSession {
+    let kind = session
+        .provider_name()
+        .and_then(ProviderKind::from_name)
+        .unwrap_or(DEFAULT_PROVIDER);
+    let title = session
+        .title()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned);
+    // Older state files only persisted user-renamed titles, so a
+    // titled entry without a source is a user title.
+    let title_source = match session.title_source() {
+        Some(name) => TitleSource::from_name(name).unwrap_or(TitleSource::User),
+        None if title.is_some() => TitleSource::User,
+        None => TitleSource::Default,
+    };
+    let title_stage = session
+        .title_stage()
+        .and_then(TitleStage::from_name)
+        .unwrap_or_else(|| {
+            if title_source == TitleSource::User {
+                TitleStage::Refined
+            } else {
+                TitleStage::Seed
+            }
+        });
+    RestoredSession {
+        kind,
+        id: session.id().to_owned(),
+        title,
+        title_source,
+        title_stage,
+        updated_at: session.updated_at(),
+        model: session.model().cloned(),
+        effort: session.effort().map(str::to_owned),
+        permission_mode: session.permission_mode().map(str::to_owned),
+        context_tokens: session.context_tokens(),
+        context_window: session.context_window(),
+        pinned: session.pinned(),
+        archived: session.archived(),
+        automation_id: session.automation_id(),
+        bot_id: session.bot_id(),
+        bot_home: session.bot_home(),
+    }
+}
+
 impl Store {
     /// Create the store and load previously saved workspaces (call once in the root component body).
     pub fn new() -> Self {
@@ -343,71 +390,105 @@ impl Store {
     }
 
     fn bootstrap(&self, persisted: persist::PersistedState) {
+        let bots = self.bots_signal().with_untracked(|list| list.to_vec());
+        let mut migrated_bot_sessions: HashMap<u64, Vec<RestoredSession>> = HashMap::new();
         for workspace in persisted.workspaces {
-            let path = PathBuf::from(&workspace.path);
-            if !path.is_dir() {
-                continue;
-            }
-            let sessions: Vec<RestoredSession> = workspace
+            let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
+            let mut sessions = Vec::new();
+            for session in workspace
                 .sessions
                 .into_iter()
                 .filter(|session| !session.is_empty())
-                .map(|session| {
-                    let kind = session
-                        .provider_name()
-                        .and_then(ProviderKind::from_name)
-                        .unwrap_or(DEFAULT_PROVIDER);
-                    let title = session
-                        .title()
-                        .map(str::trim)
-                        .filter(|title| !title.is_empty())
-                        .map(str::to_owned);
-                    // Older state files only persisted user-renamed titles, so a
-                    // titled entry without a source is a user title.
-                    let title_source = match session.title_source() {
-                        Some(name) => TitleSource::from_name(name).unwrap_or(TitleSource::User),
-                        None if title.is_some() => TitleSource::User,
-                        None => TitleSource::Default,
-                    };
-                    let title_stage = session
-                        .title_stage()
-                        .and_then(TitleStage::from_name)
-                        .unwrap_or_else(|| {
-                            if title_source == TitleSource::User {
-                                TitleStage::Refined
-                            } else {
-                                TitleStage::Seed
-                            }
-                        });
-                    RestoredSession {
-                        kind,
-                        id: session.id().to_owned(),
-                        title,
-                        title_source,
-                        title_stage,
-                        updated_at: session.updated_at(),
-                        model: session.model().cloned(),
-                        effort: session.effort().map(str::to_owned),
-                        permission_mode: session.permission_mode().map(str::to_owned),
-                        context_tokens: session.context_tokens(),
-                        context_window: session.context_window(),
-                        pinned: session.pinned(),
-                        archived: session.archived(),
-                        automation_id: session.automation_id(),
-                        bot_id: session.bot_id(),
-                        bot_home: session.bot_home(),
-                    }
+            {
+                let restored = restored_session(session);
+                if workspace.bot_owner.is_none()
+                    && let Some(bot_id) = restored.bot_id
+                {
+                    migrated_bot_sessions.entry(bot_id).or_default().push(restored);
+                    continue;
+                }
+                sessions.push(restored);
+            }
+            if let Some(bot_owner) = workspace.bot_owner {
+                let Some(bot) = bots.iter().find(|bot| bot.id == bot_owner) else {
+                    continue;
+                };
+                let path = self.bot_effective_cwd(bot);
+                let _ = std::fs::create_dir_all(&path);
+                self.push_workspace(
+                    path,
+                    sessions,
+                    false,
+                    icon,
+                    Some(bot.name.clone()),
+                    true,
+                    Some(bot_owner),
+                );
+            } else {
+                let path = PathBuf::from(&workspace.path);
+                if !path.is_dir() {
+                    continue;
+                }
+                self.push_workspace(
+                    path,
+                    sessions,
+                    false,
+                    icon,
+                    workspace.name,
+                    workspace.collapsed,
+                    None,
+                );
+            }
+        }
+        for bot in &bots {
+            let Some(workspace) = self.sync_bot_workspace(bot.id) else {
+                continue;
+            };
+            let Some(migrated) = migrated_bot_sessions.remove(&bot.id) else {
+                continue;
+            };
+            let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+            let mut has_home = workspace.sessions.with_untracked(|entries| {
+                entries.iter().any(|entry| {
+                    entry
+                        .model
+                        .meta
+                        .with_untracked(|meta| meta.bot_home && !meta.archived)
                 })
-                .collect();
-            let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
-            self.push_workspace(
-                path,
-                sessions,
-                false,
-                icon,
-                workspace.name,
-                workspace.collapsed,
-            );
+            });
+            for session in migrated {
+                if session.bot_home {
+                    if has_home {
+                        continue;
+                    }
+                    has_home = true;
+                }
+                let entry = self.create_session_entry(
+                    &path,
+                    Some(session.id),
+                    false,
+                    session.kind,
+                    session.title,
+                    session.title_source,
+                    session.title_stage,
+                    session.updated_at,
+                    session.model,
+                    session.effort,
+                    session.permission_mode,
+                    session.context_tokens,
+                    session.context_window,
+                    session.pinned,
+                    session.archived,
+                    false,
+                );
+                if session.bot_id.is_some() || session.bot_home {
+                    entry.model.meta.update(|meta| {
+                        meta.bot_id = session.bot_id;
+                        meta.bot_home = session.bot_home;
+                    });
+                }
+                workspace.sessions.update(|list| list.push(entry));
+            }
         }
         if let Some(index) = persisted.active_workspace {
             let count = self.workspaces_signal().with_untracked(Vec::len);
@@ -424,7 +505,9 @@ impl Store {
             .workspaces_signal()
             .with_untracked(|list| list.to_vec());
         for workspace in workspaces {
-            self.schedule_icon_discovery(workspace);
+            if workspace.bot_owner.is_none() {
+                self.schedule_icon_discovery(workspace);
+            }
         }
     }
 

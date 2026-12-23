@@ -64,7 +64,8 @@ impl AutomationForm {
         let workspace_path = store
             .workspaces_signal()
             .get_untracked()
-            .first()
+            .iter()
+            .find(|workspace| workspace.bot_owner.is_none())
             .map(|workspace| workspace.path.get_untracked().to_string())
             .unwrap_or_default();
         let provider = store.effective_default_agent();
@@ -1299,6 +1300,7 @@ fn workspace_select(
                 .workspaces_signal()
                 .get()
                 .into_iter()
+                .filter(|workspace| workspace.bot_owner.is_none())
                 .map(|workspace| {
                     let path = workspace.path.get().to_string();
                     SelectItem::new(path.clone(), workspace_short_name(&path))
@@ -1986,6 +1988,7 @@ fn workspace_display_name(store: Store, path: &str) -> String {
         .workspaces_signal()
         .get()
         .into_iter()
+        .filter(|workspace| workspace.bot_owner.is_none())
         .find(|workspace| workspace.path.get().as_ref() == path)
         .and_then(|workspace| workspace.name.get().map(|name| name.to_string()))
         .filter(|name| !name.trim().is_empty())

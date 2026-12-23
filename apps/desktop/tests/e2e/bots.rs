@@ -92,6 +92,32 @@ fn wait_for_user_text(app: &mut Headless, log: &Path, needle: &str) {
     }
 }
 
+fn last_claude_cwd(log: &Path) -> Option<String> {
+    std::fs::read_to_string(log)
+        .ok()?
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).ok()?;
+            value.get("cwd")?.as_str().map(str::to_owned)
+        })
+}
+
+fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
+    let started = std::time::Instant::now();
+    loop {
+        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+        if state.contains(needle) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "state never contained `{needle}`: {state}"
+        );
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+    }
+}
+
 #[test]
 fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -312,18 +338,47 @@ fn disabled_bot_blocks_turns_until_reenabled() {
 }
 
 #[test]
-fn changing_a_bot_workspace_moves_its_single_home_chat() {
+fn standalone_bot_runs_in_its_home_without_a_workspace() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, _project, log) = start_bot_app("standalone");
+
+    // No folder is open: a standalone bot lives in its own home workspace.
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Solo").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.wait_for("id:bot-row-1").unwrap();
+
+    app.type_text(input_selector(), "hello standalone").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    wait_for_user_text(&mut app, &log, "hello standalone");
+
+    let expected = std::fs::canonicalize(data_dir.join("bots/1")).unwrap();
+    let cwd = last_claude_cwd(&log).expect("provider cwd");
+    assert_eq!(PathBuf::from(cwd), expected);
+
+    wait_for_state(&mut app, &data_dir, "\"bot_id\": 1");
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"workspace_path\": \"\""), "{bots_json}");
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
+    assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
+    assert_eq!(state.matches("\"bot_home\": true").count(), 1, "{state}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn binding_a_workspace_retargets_the_single_home_chat() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, project, log) = start_bot_app("workspace");
-    let second = data_dir.join("project-two");
-    std::fs::create_dir_all(&second).unwrap();
-    app.on_pick_paths(vec![project.clone()]).unwrap();
-    app.wait_for("Open Folder").unwrap();
-    app.press("Open Folder").unwrap();
-    app.wait_for("New Session").unwrap();
-    app.on_pick_paths(vec![second.clone()]).unwrap();
-    app.press("id:open-folder").unwrap();
-    app.wait_for("project-two").unwrap();
+    open_folder(&mut app, &project);
 
     app.press("id:bot-new").unwrap();
     app.wait_for("id:bot-settings").unwrap();
@@ -333,9 +388,16 @@ fn changing_a_bot_workspace_moves_its_single_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:composer-input").unwrap();
-    app.type_text(input_selector(), "hello before move").unwrap();
+    app.type_text(input_selector(), "hello before bind").unwrap();
     app.submit(input_selector()).unwrap();
-    wait_for_user_text(&mut app, &log, "hello before move");
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    wait_for_user_text(&mut app, &log, "hello before bind");
+    wait_for_state(&mut app, &data_dir, "\"bot_id\": 1");
+    let home = std::fs::canonicalize(data_dir.join("bots/1")).unwrap();
+    assert_eq!(
+        PathBuf::from(last_claude_cwd(&log).expect("home cwd")),
+        home
+    );
 
     app.press("id:bot-settings-1").unwrap();
     app.wait_for("id:bot-settings").unwrap();
@@ -346,21 +408,38 @@ fn changing_a_bot_workspace_moves_its_single_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
 
+    let project_path = std::fs::canonicalize(&project).unwrap();
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
-    assert!(bots_json.contains("project-two"), "{bots_json}");
+    assert!(
+        bots_json.contains(&project_path.to_string_lossy().to_string()),
+        "{bots_json}"
+    );
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(
         state.matches("\"bot_id\": 1").count(),
         1,
-        "the Home chat moved instead of being duplicated: {state}"
+        "binding keeps a single Home chat: {state}"
     );
     assert_eq!(state.matches("\"bot_home\": true").count(), 1, "{state}");
 
     app.wait_for("id:composer-input").unwrap();
-    app.press("id:bot-row-1").unwrap();
-    app.wait_for("id:composer-input").unwrap();
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
+    app.type_text(input_selector(), "hello after bind").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello after bind");
+    app.wait_until("second bot reply", Duration::from_secs(5), |screen| {
+        screen
+            .texts()
+            .iter()
+            .filter(|text| **text == "Hello, I'm fake claude.")
+            .count()
+            >= 2
+    })
+    .unwrap();
+    assert_eq!(
+        PathBuf::from(last_claude_cwd(&log).expect("bound cwd")),
+        project_path
+    );
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -416,14 +495,7 @@ fn reloaded_bot_history_hides_the_preamble() {
         .find(|text| text.contains("--- User message ---\nhello"))
         .expect("provider prompt");
     assert!(provider_text.contains("Always answer in haiku."));
-    let cwd = std::fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .find_map(|line| {
-            let value: serde_json::Value = serde_json::from_str(line).ok()?;
-            value.get("cwd")?.as_str().map(str::to_owned)
-        })
-        .expect("provider cwd");
+    let cwd = last_claude_cwd(&log).expect("provider cwd");
     let encoded: String = cwd
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })

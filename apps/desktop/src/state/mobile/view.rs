@@ -116,6 +116,7 @@ pub(super) fn workspace_list(store: Store, active: WorkspaceId) -> View {
     let workspaces = store.workspaces_signal().with_untracked(|entries| {
         entries
             .iter()
+            .filter(|workspace| workspace.bot_owner.is_none())
             .map(|workspace| {
                 let name = workspace
                     .name
@@ -183,7 +184,9 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         .collect();
     with_agent_icons(View::Sessions {
         workspace: label(name, &mut truncated),
-        workspace_count: store.workspaces_signal().with_untracked(Vec::len),
+        workspace_count: store
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().filter(|workspace| workspace.bot_owner.is_none()).count()),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         agents,
         agent_icons: Default::default(),

@@ -75,6 +75,7 @@ impl Store {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let existing = self.workspaces_signal().with_untracked(|list| {
             list.iter()
+                .filter(|w| w.bot_owner.is_none())
                 .position(|w| std::path::Path::new(w.path.get_untracked().as_ref()) == path)
         });
         let index = match existing {
@@ -105,7 +106,7 @@ impl Store {
                         });
                     }
                 }
-                self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false);
+                self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false, None);
                 self.workspaces_signal().with_untracked(Vec::len) - 1
             }
         };
@@ -118,6 +119,7 @@ impl Store {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_workspace(
         &self,
         path: PathBuf,
@@ -126,6 +128,7 @@ impl Store {
         icon: WorkspaceIcon,
         name: Option<String>,
         collapsed: bool,
+        bot_owner: Option<u64>,
     ) {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
@@ -186,6 +189,7 @@ impl Store {
         let workspace = WorkspaceModel {
             id,
             path,
+            bot_owner,
             sessions: sessions_signal,
             active,
             git: git_branch,
@@ -214,8 +218,9 @@ impl Store {
         if save {
             self.refresh_git_checkout(workspace);
         }
-        // Create a session when there is none.
-        if workspace.sessions.with_untracked(Vec::is_empty) {
+        // Create a session when there is none; bot home workspaces own their
+        // single Home chat instead of generic project drafts.
+        if workspace.bot_owner.is_none() && workspace.sessions.with_untracked(Vec::is_empty) {
             let kind = self.default_new_provider();
             self.new_session_in(workspace, kind);
         }
@@ -239,7 +244,17 @@ impl Store {
         self.workspaces_signal().with_untracked(|list| {
             list.iter()
                 .copied()
+                .filter(|workspace| workspace.bot_owner.is_none())
                 .find(|workspace| workspace.path.with_untracked(|p| p.as_ref() == path))
+        })
+    }
+
+    /// The hidden home workspace owned by a bot, if it has been created.
+    pub(super) fn bot_workspace(&self, bot_id: u64) -> Option<WorkspaceModel> {
+        self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .copied()
+                .find(|workspace| workspace.bot_owner == Some(bot_id))
         })
     }
 
@@ -316,6 +331,7 @@ impl Store {
         self.workspaces_signal()
             .get()
             .iter()
+            .filter(|workspace| workspace.bot_owner.is_none())
             .any(|workspace| !workspace.collapsed.get())
     }
 
@@ -323,7 +339,9 @@ impl Store {
     pub fn set_all_workspaces_collapsed(&self, collapsed: bool) {
         self.workspaces_signal().with_untracked(|list| {
             for workspace in list {
-                workspace.collapsed.set(collapsed);
+                if workspace.bot_owner.is_none() {
+                    workspace.collapsed.set(collapsed);
+                }
             }
         });
         self.save_state();

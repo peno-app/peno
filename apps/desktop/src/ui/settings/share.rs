@@ -528,8 +528,12 @@ impl Share {
 
     pub(super) fn card(self, store: Store) -> impl IntoElement {
         let available = move || {
-            store.workspaces_signal().with(Vec::len);
-            store.active_workspace().is_some()
+            store
+                .workspaces_signal()
+                .with(|list| list.iter().any(|workspace| workspace.bot_owner.is_none()));
+            store
+                .active_workspace()
+                .is_some_and(|workspace| workspace.bot_owner.is_none())
         };
         settings_card(
             view()

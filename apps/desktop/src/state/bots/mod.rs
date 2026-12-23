@@ -95,10 +95,11 @@ impl Store {
                 "Bot 名称不能超过 64 个字符。",
             ));
         }
-        if self.workspace_by_path(input.workspace_path.trim()).is_none() {
+        let workspace_path = input.workspace_path.trim();
+        if !workspace_path.is_empty() && self.workspace_by_path(workspace_path).is_none() {
             return Err(tr(
-                "Choose an open workspace for this bot.",
-                "请为 Bot 选择一个已打开的工作区。",
+                "The selected workspace is not open.",
+                "所选工作区尚未打开。",
             ));
         }
         let Some(kind) = ProviderKind::from_name(&input.provider) else {
@@ -130,7 +131,6 @@ impl Store {
         let name = self.validate_bot_input(input)?;
         let now = now_unix_millis();
         let workspace_path = input.workspace_path.trim().to_owned();
-        let target_workspace_path = workspace_path.clone();
         let summary = input.summary.trim().to_owned();
         let model = input.model.clone().filter(|model| !model.id.is_empty());
         let effort = input
@@ -209,56 +209,110 @@ impl Store {
                 });
             }
         }
-        self.relocate_bot_home_session(bot_id, &target_workspace_path);
+        self.sync_bot_workspace(bot_id);
         self.save_bots();
+        self.save_state();
         Ok(bot_id)
     }
 
-    /// Keep a bot's single Home chat in the workspace it is bound to.
-    fn relocate_bot_home_session(&self, bot_id: BotId, target_path: &str) {
-        let Some(target) = self.workspace_by_path(target_path) else {
+    fn bot_home_dir(&self, id: BotId) -> PathBuf {
+        if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
+            file::home_dir(&dir, id)
+        } else {
+            std::env::temp_dir()
+                .join(format!("nsh-agent-ide-bots-{}", std::process::id()))
+                .join(id.to_string())
+        }
+    }
+
+    /// Working directory for a bot's Home chat: its bound workspace when set,
+    /// otherwise its own home folder.
+    pub(super) fn bot_effective_cwd(&self, bot: &Bot) -> PathBuf {
+        let bound = bot.workspace_path.trim();
+        if !bound.is_empty() && Path::new(bound).is_dir() {
+            return std::fs::canonicalize(bound).unwrap_or_else(|_| PathBuf::from(bound));
+        }
+        let home = self.bot_home_dir(bot.id);
+        let _ = std::fs::create_dir_all(&home);
+        std::fs::canonicalize(&home).unwrap_or(home)
+    }
+
+    /// Ensure the bot's hidden home workspace exists, is named after it and
+    /// points at its effective working directory.
+    pub(super) fn sync_bot_workspace(&self, bot_id: BotId) -> Option<WorkspaceModel> {
+        let bot = self.bot(bot_id)?;
+        let target = self.bot_effective_cwd(&bot);
+        let _ = std::fs::create_dir_all(&target);
+        let target = std::fs::canonicalize(&target).unwrap_or(target);
+        let target_text = target.to_string_lossy().into_owned();
+        if let Some(workspace) = self.bot_workspace(bot_id) {
+            let current = workspace.path.with_untracked(|path| path.to_string());
+            if current != target_text {
+                workspace
+                    .path
+                    .set(SharedString::from(target_text));
+                self.refresh_git_checkout(workspace);
+                let entries = workspace.sessions.with_untracked(|list| list.clone());
+                for entry in entries {
+                    self.inner.with(|i| {
+                        if let Some(runtime) = i.runtime.get_mut(&entry.id) {
+                            runtime.cwd = target.clone();
+                            // The provider process still runs in the old
+                            // directory; the next turn must respawn there.
+                            runtime.process = None;
+                            runtime.session_ready = false;
+                            runtime.spawned_effort = None;
+                            runtime.spawned_permission_mode = None;
+                        }
+                    });
+                }
+            }
+            let name_changed = workspace
+                .name
+                .with_untracked(|name| name.as_deref() != Some(bot.name.as_str()));
+            if name_changed {
+                workspace.name.set(Some(SharedString::from(bot.name.clone())));
+            }
+            return Some(workspace);
+        }
+        self.push_workspace(
+            target,
+            Vec::new(),
+            false,
+            WorkspaceIcon::None,
+            Some(bot.name.clone()),
+            true,
+            Some(bot_id),
+        );
+        self.bot_workspace(bot_id)
+    }
+
+    fn remove_bot_workspace(&self, workspace: WorkspaceModel) {
+        let Some(index) = self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .position(|candidate| candidate.id == workspace.id)
+        }) else {
             return;
         };
-        let target_has_home = target.sessions.with_untracked(|list| {
-            list.iter().any(|entry| {
-                entry.model.meta.with_untracked(|meta| {
-                    meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
-                })
-            })
-        });
-        if target_has_home {
-            return;
-        }
-        let sources: Vec<(WorkspaceModel, SessionEntry)> = self
-            .workspaces_signal()
-            .with_untracked(|list| list.clone())
-            .into_iter()
-            .filter(|workspace| workspace.id != target.id)
-            .filter_map(|workspace| {
-                let entry = workspace.sessions.with_untracked(|list| {
-                    list.iter().copied().find(|entry| {
-                        entry.model.meta.with_untracked(|meta| {
-                            meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
-                        })
-                    })
-                })?;
-                Some((workspace, entry))
-            })
-            .collect();
-        if let Some((source, entry)) = sources.into_iter().next() {
-            let was_active = source.active.get_untracked() == Some(entry.id);
-            source
-                .sessions
-                .update(|list| list.retain(|item| item.id != entry.id));
-            if was_active {
-                let next = source
-                    .sessions
-                    .with_untracked(|list| list.first().map(|item| item.id));
-                source.active.set(next);
+        let entries = workspace.sessions.with_untracked(|list| list.clone());
+        self.inner.with(|i| {
+            for entry in entries {
+                i.runtime.remove(&entry.id);
             }
-            target.sessions.update(|list| list.push(entry));
-            if was_active {
-                self.select_in_workspace(target, entry.id);
+        });
+        self.workspaces_signal()
+            .update(|list| list.retain(|candidate| candidate.id != workspace.id));
+        let active = self.active_workspace_signal();
+        if let Some(active_index) = active.get_untracked() {
+            if active_index == index {
+                let next = self.workspaces_signal().with_untracked(|list| {
+                    list.iter()
+                        .position(|candidate| candidate.bot_owner.is_none())
+                        .or_else(|| (!list.is_empty()).then_some(index.min(list.len() - 1)))
+                });
+                active.set(next);
+            } else if active_index > index {
+                active.set(Some(active_index - 1));
             }
         }
     }
@@ -275,14 +329,44 @@ impl Store {
             self.close_bot_settings();
         }
         self.bots_signal().update(|list| list.retain(|bot| bot.id != id));
-        for chat in self.bot_sessions(id) {
-            self.delete_session_in(chat.workspace, chat.entry.id);
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| list.clone());
+        let mut removed_active = false;
+        for workspace in workspaces {
+            if workspace.bot_owner == Some(id) {
+                if self.active_workspace().is_some_and(|active| active.id == workspace.id) {
+                    removed_active = true;
+                }
+                self.remove_bot_workspace(workspace);
+            } else {
+                let sessions: Vec<SessionId> = workspace.sessions.with_untracked(|list| {
+                    list.iter()
+                        .filter(|entry| {
+                            entry
+                                .model
+                                .meta
+                                .with_untracked(|meta| meta.bot_id == Some(id))
+                        })
+                        .map(|entry| entry.id)
+                        .collect()
+                });
+                for session_id in sessions {
+                    self.remove_session_entry(workspace, session_id);
+                }
+            }
         }
         if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
             file::remove_home(&dir, id);
         }
         self.save_bots();
-        self.save_state();
+        if removed_active && self.active_workspace_index().is_some() {
+            if let Some(index) = self.active_workspace_index() {
+                self.activate_workspace(index, true);
+            }
+        } else {
+            self.save_state();
+        }
     }
 
     /// All non-archived sessions belonging to a bot, across open workspaces.
@@ -310,11 +394,15 @@ impl Store {
         chats
     }
 
-    /// Find the bot's existing Home chat across open workspaces.
+    /// Find the bot's existing Home chat, preferring its hidden home workspace.
     fn find_bot_home_session(&self, bot_id: BotId) -> Option<(WorkspaceModel, SessionId)> {
-        let workspaces = self
-            .workspaces_signal()
-            .with_untracked(|list| list.clone());
+        let home = self.bot_workspace(bot_id);
+        let mut workspaces = home.into_iter().collect::<Vec<_>>();
+        for workspace in self.workspaces_signal().with_untracked(|list| list.clone()) {
+            if workspace.bot_owner != Some(bot_id) {
+                workspaces.push(workspace);
+            }
+        }
         for workspace in workspaces {
             let session_id = workspace.sessions.with_untracked(|list| {
                 list.iter()
@@ -338,10 +426,10 @@ impl Store {
             return Some(session_id);
         }
         let bot = self.bot(bot_id)?;
-        let workspace = self.workspace_by_path(&bot.workspace_path)?;
+        let workspace = self.sync_bot_workspace(bot_id)?;
         let kind = bot.provider_kind()?;
         let permission = bot.permission();
-        let cwd = PathBuf::from(&bot.workspace_path);
+        let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
         let entry = self.create_session_entry(
             &cwd,
             None,
@@ -370,17 +458,10 @@ impl Store {
 
     /// Open a bot's single Home chat, creating it when missing.
     pub fn open_bot(&self, bot_id: BotId) -> bool {
-        let Some(bot) = self.bot(bot_id) else {
-            return false;
-        };
-        if let Some((workspace, session_id)) = self.find_bot_home_session(bot_id) {
-            self.select_in_workspace(workspace, session_id);
-            return true;
-        }
-        let Some(workspace) = self.workspace_by_path(&bot.workspace_path) else {
-            return false;
-        };
         let Some(session_id) = self.ensure_bot_home_session(bot_id) else {
+            return false;
+        };
+        let Some((workspace, _)) = self.find_bot_home_session(bot_id) else {
             return false;
         };
         self.select_in_workspace(workspace, session_id);
