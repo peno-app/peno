@@ -490,9 +490,7 @@ impl Store {
         if let Some(active_index) = active.get_untracked() {
             if active_index == index {
                 let next = self.workspaces_signal().with_untracked(|list| {
-                    list.iter()
-                        .position(|candidate| candidate.bot_owner.is_none())
-                        .or_else(|| (!list.is_empty()).then_some(index.min(list.len() - 1)))
+                    list.iter().position(|candidate| candidate.bot_owner.is_none())
                 });
                 active.set(next);
             } else if active_index > index {

@@ -34,10 +34,21 @@ fn bots_file(dir: &Path) -> PathBuf {
 }
 
 pub fn load_from(dir: &Path) -> BotsFile {
-    let Ok(text) = std::fs::read_to_string(bots_file(dir)) else {
+    let path = bots_file(dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
         return BotsFile::default();
     };
-    serde_json::from_str::<BotsFile>(&text).unwrap_or_default()
+    match serde_json::from_str::<BotsFile>(&text) {
+        Ok(file) => file,
+        Err(error) => {
+            log::warn!("Failed to parse {}: {error}", path.display());
+            let backup = dir.join(format!("{BOTS_FILE}.corrupt"));
+            if let Err(backup_error) = std::fs::write(&backup, &text) {
+                log::warn!("Failed to back up {}: {backup_error}", path.display());
+            }
+            BotsFile::default()
+        }
+    }
 }
 
 pub fn save_to(dir: &Path, bots: &[Bot]) -> std::io::Result<()> {
@@ -118,6 +129,10 @@ mod tests {
         assert_eq!(load_from(&dir).bots, vec![bot]);
         std::fs::write(bots_file(&dir), "{broken").unwrap();
         assert!(load_from(&dir).bots.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("bots.json.corrupt")).unwrap(),
+            "{broken"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

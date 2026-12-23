@@ -676,6 +676,117 @@ fn switching_bot_agent_to_pi_updates_existing_home_chat() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn deleting_active_bot_does_not_activate_another_hidden_bot_workspace() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, _project, _log) = start_bot_app("delete-active");
+    app.wait_for("Open Folder").unwrap();
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "First").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Second").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:bot-row-2").unwrap();
+
+    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
+    app.press("id:bot-settings-2").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-delete").unwrap();
+    app.wait_for_gone("id:bot-row-2", Duration::from_secs(3))
+        .unwrap();
+
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(
+        state.contains("\"active_workspace\": null"),
+        "no hidden bot workspace becomes active: {state}"
+    );
+    assert!(state.contains("\"bot_owner\": 1"), "{state}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn corrupt_bots_json_backs_up_and_keeps_bot_sessions() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("corrupt");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Scout").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello corrupt").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello corrupt");
+    wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
+    drop(app);
+
+    std::fs::write(data_dir.join("bots.json"), "{broken").unwrap();
+    let mut app = start_headless(&data_dir);
+    app.wait_for("Scout").unwrap();
+    app.wait_for_gone("id:bot-row-1", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(data_dir.join("bots.json.corrupt")).unwrap(),
+        "{broken"
+    );
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|text| text.contains("Scout")),
+        "demoted workspace keeps the bot chat visible: {texts:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn bootstrap_keeps_orphan_bot_sessions_in_regular_workspaces() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (app, data_dir, project, _log) = start_bot_app("orphan-session");
+    drop(app);
+    let project = std::fs::canonicalize(&project).unwrap();
+    let state = serde_json::json!({
+        "workspaces": [{
+            "path": project.to_string_lossy(),
+            "sessions": [{
+                "provider": "claude",
+                "id": "11111111-2222-4333-8444-555555555555",
+                "title": "Orphan Chat",
+                "title_source": "user",
+                "title_stage": "refined",
+                "updated_at": 123,
+                "bot_id": 99,
+            }],
+        }],
+        "active_workspace": 0,
+    });
+    std::fs::write(
+        data_dir.join("state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+
+    let mut app = start_headless(&data_dir);
+    app.wait_for("Orphan Chat").unwrap();
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 struct HomeGuard(Option<std::ffi::OsString>);
 
 impl Drop for HomeGuard {

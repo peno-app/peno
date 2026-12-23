@@ -403,6 +403,7 @@ impl Store {
                 let restored = restored_session(session);
                 if workspace.bot_owner.is_none()
                     && let Some(bot_id) = restored.bot_id
+                    && bots.iter().any(|bot| bot.id == bot_id)
                 {
                     migrated_bot_sessions.entry(bot_id).or_default().push(restored);
                     continue;
@@ -410,20 +411,32 @@ impl Store {
                 sessions.push(restored);
             }
             if let Some(bot_owner) = workspace.bot_owner {
-                let Some(bot) = bots.iter().find(|bot| bot.id == bot_owner) else {
-                    continue;
-                };
-                let path = self.bot_effective_cwd(bot);
-                let _ = std::fs::create_dir_all(&path);
-                self.push_workspace(
-                    path,
-                    sessions,
-                    false,
-                    icon,
-                    Some(bot.name.clone()),
-                    true,
-                    Some(bot_owner),
-                );
+                if let Some(bot) = bots.iter().find(|bot| bot.id == bot_owner) {
+                    let path = self.bot_effective_cwd(bot);
+                    let _ = std::fs::create_dir_all(&path);
+                    self.push_workspace(
+                        path,
+                        sessions,
+                        false,
+                        icon,
+                        Some(bot.name.clone()),
+                        true,
+                        Some(bot_owner),
+                    );
+                } else {
+                    // Keep sessions from a hidden workspace whose bot is gone
+                    // (for example after a corrupt bots.json) visible instead of
+                    // dropping them on the next state save.
+                    self.push_workspace(
+                        PathBuf::from(&workspace.path),
+                        sessions,
+                        false,
+                        icon,
+                        workspace.name,
+                        workspace.collapsed,
+                        None,
+                    );
+                }
             } else {
                 let path = PathBuf::from(&workspace.path);
                 if !path.is_dir() {
