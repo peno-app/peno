@@ -168,6 +168,11 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         .find(|text| text.contains("hello"))
         .expect("first turn text");
     assert!(first.contains("You are \"Scout\""), "{first}");
+    let home = std::fs::canonicalize(data_dir.join("bots/1")).unwrap();
+    assert!(
+        first.contains(&format!("Bot home: {}", home.display())),
+        "{first}"
+    );
     assert!(first.contains("<SOUL.md>\nAlways answer in haiku.\n</SOUL.md>"), "{first}");
     assert!(
         first.contains("<MEMORY.md>\nUser likes terse answers.\n</MEMORY.md>"),

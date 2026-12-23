@@ -650,6 +650,9 @@ impl Store {
             return text.to_owned();
         };
         let (soul, memory) = self.bot_docs(bot_id);
-        prompt::build_turn_prompt(&bot, &soul, &memory, text)
+        let home = self.bot_home_dir(bot_id);
+        let _ = std::fs::create_dir_all(&home);
+        let home = std::fs::canonicalize(&home).unwrap_or(home);
+        prompt::build_turn_prompt(&bot, &home, &soul, &memory, text)
     }
 }
