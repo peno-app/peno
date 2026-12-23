@@ -84,7 +84,8 @@ impl Store {
         }
     }
 
-    fn validate_bot_input(&self, input: &BotInput) -> Result<String, String> {
+    fn validate_bot_input(&self, id: Option<BotId>, input: &BotInput) -> Result<String, String> {
+        let existing = id.and_then(|id| self.bot(id));
         let name = input.name.trim().to_owned();
         if name.is_empty() {
             return Err(tr("Enter a bot name.", "请输入 Bot 名称。"));
@@ -96,7 +97,12 @@ impl Store {
             ));
         }
         let workspace_path = input.workspace_path.trim();
-        if !workspace_path.is_empty() && self.workspace_by_path(workspace_path).is_none() {
+        if !workspace_path.is_empty()
+            && self.workspace_by_path(workspace_path).is_none()
+            && !existing
+                .as_ref()
+                .is_some_and(|bot| bot.workspace_path.trim() == workspace_path)
+        {
             return Err(tr(
                 "The selected workspace is not open.",
                 "所选工作区尚未打开。",
@@ -105,7 +111,11 @@ impl Store {
         let Some(kind) = ProviderKind::from_name(&input.provider) else {
             return Err(tr("Pick a valid agent.", "请选择有效的智能体。"));
         };
-        if !self.is_agent_available(kind) {
+        if !self.is_agent_available(kind)
+            && !existing
+                .as_ref()
+                .is_some_and(|bot| bot.provider == input.provider)
+        {
             return Err(tr(
                 "The selected agent is not available.",
                 "所选智能体当前不可用。",
@@ -114,10 +124,8 @@ impl Store {
         let Some(permission) = PermissionMode::from_name(&input.permission_mode) else {
             return Err(tr("Pick a valid permission mode.", "请选择有效的权限模式。"));
         };
-        if !provider::provider(kind)
-            .permission_modes()
-            .contains(&permission)
-        {
+        let modes = provider::provider(kind).permission_modes();
+        if !modes.is_empty() && !modes.contains(&permission) {
             return Err(tr(
                 "This agent does not support the selected permission mode.",
                 "该智能体不支持所选权限模式。",
@@ -301,7 +309,7 @@ impl Store {
     /// Create (`id == None`) or update a bot and write its home Markdown files.
     pub fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
         let previous = id.and_then(|id| self.bot(id));
-        let name = self.validate_bot_input(input)?;
+        let name = self.validate_bot_input(id, input)?;
         let now = now_unix_millis();
         let workspace_path = input.workspace_path.trim().to_owned();
         let summary = input.summary.trim().to_owned();

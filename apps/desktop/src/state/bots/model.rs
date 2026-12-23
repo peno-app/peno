@@ -1,5 +1,7 @@
 //! Bot data: identity, launch defaults and the input form saves.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::events::{ModelInfo, PermissionMode};
@@ -68,6 +70,13 @@ impl Bot {
         } else {
             default_bot_avatar(self.id)
         }
+    }
+
+    /// A bound workspace is usable only while its folder exists; standalone
+    /// bots (empty `workspace_path`) are always usable.
+    pub fn workspace_available(&self) -> bool {
+        let bound = self.workspace_path.trim();
+        bound.is_empty() || Path::new(bound).is_dir()
     }
 }
 

@@ -211,13 +211,29 @@ impl Store {
         }
         let provider_text = match meta.bot_id {
             Some(bot_id) => {
-                if self.bot(bot_id).is_some_and(|bot| !bot.enabled) {
+                let Some(bot) = self.bot(bot_id) else {
+                    return false;
+                };
+                if !bot.enabled {
                     self.push_notice(
                         session_id,
                         model,
                         tr(
                             "This bot is turned off. Turn it on in Bot settings.",
                             "该 Bot 已停用，请在 Bot 设置中启用。",
+                        )
+                        .to_owned(),
+                        crate::agent::reducer::NoticeTone::Info,
+                    );
+                    return false;
+                }
+                if !bot.workspace_available() {
+                    self.push_notice(
+                        session_id,
+                        model,
+                        tr(
+                            "The workspace bound to this bot is unavailable. Pick another workspace in Bot settings.",
+                            "该 Bot 绑定的工作区不可用，请在 Bot 设置中选择其他工作区。",
                         )
                         .to_owned(),
                         crate::agent::reducer::NoticeTone::Info,

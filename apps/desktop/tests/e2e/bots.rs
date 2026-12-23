@@ -544,6 +544,138 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn missing_bound_workspace_blocks_turns_but_settings_still_save() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("missing-workspace");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Bound").unwrap();
+    app.press("id:bot-workspace").unwrap();
+    app.wait_for("id:bot-workspace-option-1").unwrap();
+    app.press("id:bot-workspace-option-1").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+
+    std::fs::remove_dir_all(&project).unwrap();
+
+    app.type_text(input_selector(), "hello missing workspace").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("The workspace bound to this bot is unavailable. Pick another workspace in Bot settings.")
+        .unwrap();
+    assert!(
+        !claude_user_texts(&log)
+            .iter()
+            .any(|text| text.contains("hello missing workspace")),
+        "blocked turn must not reach the agent: {:?}",
+        claude_user_texts(&log)
+    );
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.clear("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Updated").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"name\": \"Updated\""), "{bots_json}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn bot_settings_save_while_its_agent_is_disabled() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("disabled-agent");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "ClaudeOnly").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    drop(app);
+
+    let state_path = data_dir.join("state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+    state["disabled_agents"] = serde_json::json!(["claude"]);
+    std::fs::write(&state_path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+
+    let mut app = start_headless(&data_dir);
+    app.wait_for("id:bot-row-1").unwrap();
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.clear("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Still Claude").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(
+        bots_json.contains("\"name\": \"Still Claude\""),
+        "{bots_json}"
+    );
+    assert!(bots_json.contains("\"provider\": \"claude\""), "{bots_json}");
+    assert_eq!(claude_user_texts(&log).len(), 0);
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn switching_bot_agent_to_pi_updates_existing_home_chat() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("switch-pi");
+    open_folder(&mut app, &project);
+    let pi_log = data_dir.join("fake-pi.log");
+    unsafe {
+        std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
+    }
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Switcher").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello before switch").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello before switch");
+    wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-agent").unwrap();
+    app.wait_for("id:bot-agent-option-pi").unwrap();
+    app.press("id:bot-agent-option-pi").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+
+    app.type_text(input_selector(), "hello after switch").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake pi.").unwrap();
+    wait_for_state(&mut app, &data_dir, "\"provider\": \"pi\"");
+    assert_eq!(bot_home_session(&data_dir)["provider"], "pi");
+    let pi_log_text = std::fs::read_to_string(&pi_log).unwrap_or_default();
+    assert!(
+        !pi_log_text.contains("hello before switch") && pi_log_text.contains("\"prompt\""),
+        "fake pi handled the switched turn: {pi_log_text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 struct HomeGuard(Option<std::ffi::OsString>);
 
 impl Drop for HomeGuard {
