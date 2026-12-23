@@ -311,6 +311,20 @@ impl Chat {
             self.draft.with(|s| s.trim().is_empty()) && self.attachments.with(Vec::is_empty)
         };
         let waiting = move || !self.attachments.with(Vec::is_empty) && running();
+        let show_turn_waiting = move || {
+            self.sending.get()
+                || (self
+                    .current
+                    .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Running))
+                    && !self.messages.with(|messages| {
+                        messages.iter().any(|message| match message {
+                            Message::Assistant { streaming, .. }
+                            | Message::Thinking { streaming, .. } => *streaming,
+                            Message::Tool { status, .. } => *status == ToolStatus::Running,
+                            Message::User { .. } | Message::Notice { .. } => false,
+                        })
+                    }))
+        };
         let send_enabled = move || {
             available()
                 && !draft_empty()
@@ -371,6 +385,41 @@ impl Chat {
                         )
                     },
                 ))
+                .footer(when(show_turn_waiting, move || {
+                    view()
+                        .test_id("chat-turn-waiting")
+                        .w_full()
+                        .px(px(16.))
+                        .py(px(10.))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            view()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .rounded_full()
+                                .border(px(1.5))
+                                .border_color(BLUE.opacity(0.28))
+                                .border_t_color(BLUE)
+                                .when(!reduce_motion(), |v| {
+                                    v.animation(
+                                        KeyframeAnimation::new(Keyframes::Spin).frame_rate(30.0),
+                                    )
+                                }),
+                        )
+                        .child(
+                            text(move || {
+                                if self.sending.get() {
+                                    tr("Sending…", "正在发送…")
+                                } else {
+                                    tr("Working…", "处理中…")
+                                }
+                            })
+                            .text_size(px(13.))
+                            .text_color(MUTED),
+                        )
+                }))
                 .on_load_more_at_start(move || self.load_older())
                 .estimated_item_size(px(84.))
                 .test_id("chat-timeline")
@@ -517,8 +566,8 @@ impl Chat {
                                         move || {
                                             button()
                                                 .test_id("chat-attach")
-                                                .w_12()
-                                                .h_12()
+                                                .w(px(44.))
+                                                .h(px(44.))
                                                 .rounded_full()
                                                 .items_center()
                                                 .justify_center()
@@ -568,7 +617,9 @@ impl Chat {
                                             .on_blur(move || picker.focused.set(false))
                                             .on_change(move |s: &str| picker.changed(s))
                                             .on_selection_change(move |s: &Selection| {
-                                                picker.caret.set((s.start == s.end).then_some(s.end));
+                                                picker
+                                                    .caret
+                                                    .set((s.start == s.end).then_some(s.end));
                                             })
                                             .on_composition_change(move |e: &Composition| {
                                                 picker.composing.set(e.composing);
