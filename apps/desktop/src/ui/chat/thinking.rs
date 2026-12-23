@@ -14,23 +14,27 @@ pub(super) fn thinking_dot_spec(index: usize) -> MotionSpec {
     .values(MotionChannel::Opacity, [0.25, 1.0, 0.25])
 }
 
-fn thinking_label(data: Signal<ItemData>) -> String {
-    match data.get() {
+fn thinking_label_for(item: &ItemData) -> String {
+    match item {
         ItemData::Thinking {
             streaming,
             duration_ms,
             ..
         } => {
-            if streaming {
+            if *streaming {
                 tr("Thinking", "正在思考")
             } else if let Some(duration_ms) = duration_ms {
-                thought_duration_label(duration_ms)
+                thought_duration_label(*duration_ms)
             } else {
                 tr("Thought process", "思考过程")
             }
         }
         _ => String::new(),
     }
+}
+
+fn thinking_label(data: Signal<ItemData>) -> String {
+    data.with(thinking_label_for)
 }
 
 pub(super) fn thought_duration_label(duration_ms: u64) -> String {
@@ -48,13 +52,15 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
     let streaming = computed(move || {
-        matches!(
-            data.get(),
-            ItemData::Thinking {
-                streaming: true,
-                ..
-            }
-        )
+        data.with(|item| {
+            matches!(
+                item,
+                ItemData::Thinking {
+                    streaming: true,
+                    ..
+                }
+            )
+        })
     });
     // Decorative dots; native animation values, so they run on the UI
     // thread without rebuilding this row. `play` honors the system's
@@ -98,9 +104,13 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                                         .px(px(12.0))
                                         .py(px(10.0))
                                         .child(
-                                            text(move || match data.get() {
-                                                ItemData::Thinking { text, .. } => text,
-                                                _ => String::new(),
+                                            text(move || {
+                                                data.with(|item| match item {
+                                                    ItemData::Thinking { text, .. } => {
+                                                        text.clone()
+                                                    }
+                                                    _ => String::new(),
+                                                })
                                             })
                                             .text_size(px(12.5))
                                             .line_height(px(19.0))
@@ -114,12 +124,12 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                     button()
                         .expanded(move || Some(open.get()))
                         .accessibility_label(move || {
-                            Some(SharedString::from(match data.get() {
-                                ItemData::Thinking { streaming, .. } if streaming => {
+                            Some(SharedString::from(data.with(|item| match item {
+                                ItemData::Thinking { streaming: true, .. } => {
                                     tr("Thinking…", "正在思考…")
                                 }
-                                _ => thinking_label(data),
-                            }))
+                                _ => thinking_label_for(item),
+                            })))
                         })
                         .w_full()
                         .flex_row()

@@ -180,21 +180,62 @@ struct ProcessStats {
     end: Option<Instant>,
 }
 
-fn collect_stats(members: &[ItemSlot]) -> ProcessStats {
+/// The part of a step's data the process summary depends on. Text deltas
+/// update `ItemData` without changing this value, so the summary does not
+/// rescan the whole group while a thinking block streams.
+#[derive(Clone, PartialEq)]
+enum ProcessStep {
+    Other,
+    Thinking { streaming: bool },
+    Tool {
+        action: ToolAction,
+        status: ToolStatus,
+        label: String,
+    },
+}
+
+fn slot_process_step(slot: ItemSlot) -> ProcessStep {
+    slot.data.with(|data| match data {
+        ItemData::Thinking { streaming, .. } => ProcessStep::Thinking {
+            streaming: *streaming,
+        },
+        ItemData::Tool(tool) => {
+            let action = tool_action(&tool.name);
+            let status = tool.status;
+            let label = match status {
+                ToolStatus::Running
+                | ToolStatus::AwaitingPermission
+                | ToolStatus::Failed
+                | ToolStatus::Interrupted => tool_row_label(&tool.name, &tool.input, status),
+                ToolStatus::Done | ToolStatus::Denied => String::new(),
+            };
+            ProcessStep::Tool {
+                action,
+                status,
+                label,
+            }
+        }
+        _ => ProcessStep::Other,
+    })
+}
+
+fn collect_stats(members: &[ItemSlot], steps: &[ProcessStep]) -> ProcessStats {
     let mut stats = ProcessStats {
         steps: members.len(),
         ..Default::default()
     };
-    for slot in members {
-        slot.data.with(|data| match data {
-            ItemData::Thinking { streaming, .. } => {
-                if *streaming {
-                    stats.active = true;
-                    stats.current_action = Some(tr("Thinking…", "正在思考…"));
-                }
+    for step in steps {
+        match step {
+            ProcessStep::Thinking { streaming: true } => {
+                stats.active = true;
+                stats.current_action = Some(tr("Thinking…", "正在思考…"));
             }
-            ItemData::Tool(tool) => {
-                match tool_action(&tool.name) {
+            ProcessStep::Tool {
+                action,
+                status,
+                label,
+            } => {
+                match action {
                     ToolAction::Read => stats.read += 1,
                     ToolAction::Write => stats.write += 1,
                     ToolAction::Edit => stats.edit += 1,
@@ -204,49 +245,33 @@ fn collect_stats(members: &[ItemSlot]) -> ProcessStats {
                     ToolAction::Delegate => stats.delegate += 1,
                     ToolAction::Other => stats.other += 1,
                 }
-                match tool.status {
+                match status {
                     ToolStatus::Running => {
                         stats.active = true;
-                        stats.current_action = Some(tool_row_label(
-                            &tool.name,
-                            &tool.input,
-                            tool.status,
-                        ));
+                        stats.current_action = Some(label.clone());
                     }
                     ToolStatus::AwaitingPermission => {
                         stats.active = true;
                         stats.awaiting += 1;
-                        stats.current_action = Some(tool_row_label(
-                            &tool.name,
-                            &tool.input,
-                            tool.status,
-                        ));
+                        stats.current_action = Some(label.clone());
                     }
                     ToolStatus::Failed => {
                         stats.failed += 1;
                         if stats.first_failure.is_none() {
-                            stats.first_failure = Some(tool_row_label(
-                                &tool.name,
-                                &tool.input,
-                                tool.status,
-                            ));
+                            stats.first_failure = Some(label.clone());
                         }
                     }
                     ToolStatus::Interrupted => {
                         stats.interrupted += 1;
                         if stats.first_interrupted.is_none() {
-                            stats.first_interrupted = Some(tool_row_label(
-                                &tool.name,
-                                &tool.input,
-                                tool.status,
-                            ));
+                            stats.first_interrupted = Some(label.clone());
                         }
                     }
                     ToolStatus::Done | ToolStatus::Denied => {}
                 }
             }
-            _ => {}
-        });
+            ProcessStep::Other | ProcessStep::Thinking { streaming: false } => {}
+        }
     }
     stats.start = members.iter().filter_map(|slot| slot.started_at).min();
     stats.end = members
@@ -417,7 +442,17 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
     let ProcessGroup { key, members } = group;
     let fold = members[0].fold;
     let stats_members = members.clone();
-    let stats = computed(move || collect_stats(&stats_members));
+    let member_steps: Vec<_> = members
+        .iter()
+        .map(|slot| {
+            let slot = *slot;
+            computed(move || slot_process_step(slot))
+        })
+        .collect();
+    let stats = computed(move || {
+        let steps: Vec<ProcessStep> = member_steps.iter().map(|step| step.get()).collect();
+        collect_stats(&stats_members, &steps)
+    });
     let awaiting = computed(move || stats.get().awaiting > 0);
     // Unchosen groups follow their live state: open while running, collapsed once settled.
     // A pending approval always wins so the reader can see what is waiting.
@@ -482,31 +517,33 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         },
     );
     let content_members = members;
+    let content = dynamic(move || {
+        let members = content_members.clone();
+        view()
+            .w_full()
+            .pl(px(13.0))
+            .pb(px(4.0))
+            .pt(px(2.0))
+            .child(
+                view()
+                    .w_full()
+                    .border_l_1()
+                    .border_l_color(move || theme().border)
+                    .pl(px(15.0))
+                    .py(px(2.0))
+                    .flex_col()
+                    .children(
+                        members
+                            .into_iter()
+                            .map(|slot| process_member_view(slot, store)),
+                    ),
+            )
+    });
     view().w_full().child(
         collapsible()
             .open(open)
             .reveal(true)
-            .content(
-                view()
-                    .w_full()
-                    .pl(px(13.0))
-                    .pb(px(4.0))
-                    .pt(px(2.0))
-                    .child(
-                        view()
-                            .w_full()
-                            .border_l_1()
-                            .border_l_color(move || theme().border)
-                            .pl(px(15.0))
-                            .py(px(2.0))
-                            .flex_col()
-                            .children(
-                                content_members
-                                    .into_iter()
-                                    .map(|slot| process_member_view(slot, store)),
-                            ),
-                    ),
-            )
+            .content(content)
             .child(
                 view().w_full().flex_col().child(
                     button()

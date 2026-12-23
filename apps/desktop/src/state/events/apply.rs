@@ -154,14 +154,16 @@ fn apply_changes(
     }
     if refresh_active_output {
         let active = model.items.with_untracked(|slots| {
-            slots.iter().any(|slot| match slot.data.get_untracked() {
-                ItemData::Assistant { streaming: true, .. }
-                | ItemData::Thinking { streaming: true, .. } => true,
-                ItemData::Tool(tool) => matches!(
-                    tool.status,
-                    ToolStatus::Running | ToolStatus::AwaitingPermission
-                ),
-                _ => false,
+            slots.iter().rev().any(|slot| {
+                slot.data.with_untracked(|data| match data {
+                    ItemData::Assistant { streaming: true, .. }
+                    | ItemData::Thinking { streaming: true, .. } => true,
+                    ItemData::Tool(tool) => matches!(
+                        tool.status,
+                        ToolStatus::Running | ToolStatus::AwaitingPermission
+                    ),
+                    _ => false,
+                })
             })
         });
         if model.active_output.with_untracked(|current| *current) != active {

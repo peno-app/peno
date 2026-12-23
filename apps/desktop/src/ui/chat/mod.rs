@@ -47,14 +47,12 @@ fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
 
 pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     let items = session.items;
-    // Grouping depends only on item kinds, so it re-runs on appends/history loads,
-    // never on streaming text deltas or tool result updates.
+    let status = computed(move || session.meta.with(|meta| meta.status));
+    // Grouping depends only on item kinds and settle state, so it re-runs on
+    // appends/history loads or status flips, never on unrelated meta updates,
+    // streaming text deltas or tool result updates.
     let rows = computed(move || {
-        items.with(|list| {
-            let settled =
-                session.meta.with(|meta| meta.status == SessionStatus::Idle);
-            project_rows(list, settled)
-        })
+        items.with(|list| project_rows(list, status.get() == SessionStatus::Idle))
     });
     let workspace = store.session_cwd(session.id).unwrap_or_default();
     let scroll_ref = element_ref();
@@ -64,8 +62,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     // animating the transcript filling in.
     let follow_animated = signal(false);
     let pending = computed(move || {
-        session.meta.with(|meta| meta.status) == SessionStatus::Running
-            && !session.active_output.get()
+        status.get() == SessionStatus::Running && !session.active_output.get()
     });
     const FOLLOW_THRESHOLD: f32 = 120.0;
     view()
@@ -84,8 +81,12 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                         .child(dynamic(move || {
                             let index = at.index();
                             let row_count = rows.with(Vec::len);
-                            if pending.get() && index >= row_count {
-                                return pending_assistant_view(session).into_element();
+                            if index >= row_count {
+                                return if pending.get() {
+                                    pending_assistant_view(session).into_element()
+                                } else {
+                                    view().into_element()
+                                };
                             }
                             match rows.with_untracked(|list| list.get(index).cloned()) {
                                 Some(row) => {
@@ -262,16 +263,19 @@ fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
     });
     let after_output = computed(move || {
         session.items.with(|slots| {
-            for slot in slots.iter().rev() {
-                match slot.data.get_untracked() {
-                    ItemData::User { .. } => return false,
-                    ItemData::Assistant { .. }
-                    | ItemData::Thinking { .. }
-                    | ItemData::Tool(_) => return true,
-                    ItemData::Notice { .. } | ItemData::TurnResult(_) => {}
-                }
-            }
-            false
+            slots
+                .iter()
+                .rev()
+                .find_map(|slot| {
+                    slot.data.with_untracked(|data| match data {
+                        ItemData::User { .. } => Some(false),
+                        ItemData::Assistant { .. }
+                        | ItemData::Thinking { .. }
+                        | ItemData::Tool(_) => Some(true),
+                        ItemData::Notice { .. } | ItemData::TurnResult(_) => None,
+                    })
+                })
+                .unwrap_or(false)
         })
     });
     let label = move || {
@@ -343,9 +347,11 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                 .flex_col()
                 .gap(px(6.0))
                 .child(when(
-                    move || match data.get() {
-                        ItemData::User { attachments, .. } => !attachments.is_empty(),
-                        _ => false,
+                    move || {
+                        data.with(|item| match item {
+                            ItemData::User { attachments, .. } => !attachments.is_empty(),
+                            _ => false,
+                        })
                     },
                     move || {
                         view()
@@ -354,9 +360,11 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             .items_center()
                             .gap(px(6.0))
                             .child(each(
-                                move || match data.get() {
-                                    ItemData::User { attachments, .. } => attachments,
-                                    _ => Vec::new(),
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::User { attachments, .. } => attachments.clone(),
+                                        _ => Vec::new(),
+                                    })
                                 },
                                 |attachment: &crate::agent::events::MessageAttachment| {
                                     format!(
@@ -371,9 +379,11 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                     },
                 ))
                 .child(
-                    text(move || match data.get() {
-                        ItemData::User { text, .. } => text,
-                        _ => String::new(),
+                    text(move || {
+                        data.with(|item| match item {
+                            ItemData::User { text, .. } => text.clone(),
+                            _ => String::new(),
+                        })
                     })
                     .text_size(px(14.0))
                     .text_color(move || theme().secondary_foreground)
@@ -447,13 +457,15 @@ fn assistant_view(
 ) -> impl IntoElement {
     let data = slot.data;
     let streaming = computed(move || {
-        matches!(
-            data.get(),
-            ItemData::Assistant {
-                streaming: true,
-                ..
-            }
-        )
+        data.with(|item| {
+            matches!(
+                item,
+                ItemData::Assistant {
+                    streaming: true,
+                    ..
+                }
+            )
+        })
     });
     // Mirrors the competitors: only the turn's final reply gets Copy, never
     // commentary between tool calls, and never while it is still streaming.
@@ -675,26 +687,40 @@ fn disclosure_chevron(open: impl IntoReactive<bool>) -> impl IntoElement {
 fn notice_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     view().w_full().py(px(4.0)).child(
-        text(move || match data.get() {
-            ItemData::Notice { text, .. } => text,
-            _ => String::new(),
+        text(move || {
+            data.with(|item| match item {
+                ItemData::Notice { text, .. } => text.clone(),
+                _ => String::new(),
+            })
         })
-        .role(move || match data.get() {
-            ItemData::Notice { tone: NoticeTone::Error, .. } => AccessibilityRole::Alert,
-            _ => AccessibilityRole::Status,
+        .role(move || {
+            data.with(|item| match item {
+                ItemData::Notice {
+                    tone: NoticeTone::Error,
+                    ..
+                } => AccessibilityRole::Alert,
+                _ => AccessibilityRole::Status,
+            })
         })
-        .accessibility_live_region(move || match data.get() {
-            ItemData::Notice { tone: NoticeTone::Error, .. } => LiveRegion::Assertive,
-            _ => LiveRegion::Polite,
+        .accessibility_live_region(move || {
+            data.with(|item| match item {
+                ItemData::Notice {
+                    tone: NoticeTone::Error,
+                    ..
+                } => LiveRegion::Assertive,
+                _ => LiveRegion::Polite,
+            })
         })
         .text_size(px(12.0))
-        .text_color(move || match data.get() {
-            ItemData::Notice { tone, .. } => match tone {
-                NoticeTone::Info => theme().muted_foreground,
-                NoticeTone::Warning => theme().muted_foreground,
-                NoticeTone::Error => theme().destructive,
-            },
-            _ => theme().muted_foreground,
+        .text_color(move || {
+            data.with(|item| match item {
+                ItemData::Notice { tone, .. } => match tone {
+                    NoticeTone::Info => theme().muted_foreground,
+                    NoticeTone::Warning => theme().muted_foreground,
+                    NoticeTone::Error => theme().destructive,
+                },
+                _ => theme().muted_foreground,
+            })
         }),
     )
 }
@@ -702,14 +728,18 @@ fn notice_view(slot: ItemSlot) -> impl IntoElement {
 fn turn_result_view(slot: ItemSlot) -> impl IntoElement {
     let data = slot.data;
     view().w_full().py(px(6.0)).flex_col().gap(px(2.0)).child(
-        text(move || match data.get() {
-            ItemData::TurnResult(summary) => turn_summary_line(&summary),
-            _ => String::new(),
+        text(move || {
+            data.with(|item| match item {
+                ItemData::TurnResult(summary) => turn_summary_line(summary),
+                _ => String::new(),
+            })
         })
         .text_size(px(12.0))
-        .text_color(move || match data.get() {
-            ItemData::TurnResult(summary) if summary.is_error => theme().destructive,
-            _ => theme().muted_foreground,
+        .text_color(move || {
+            data.with(|item| match item {
+                ItemData::TurnResult(summary) if summary.is_error => theme().destructive,
+                _ => theme().muted_foreground,
+            })
         }),
     )
 }

@@ -227,11 +227,13 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                 .flex_col()
                 .gap(px(8.0))
                 .child(when(
-                    move || match data.get() {
-                        ItemData::Tool(tool) => {
-                            tool.result.is_some() || tool_has_input(&tool.input)
-                        }
-                        _ => false,
+                    move || {
+                        data.with(|item| match item {
+                            ItemData::Tool(tool) => {
+                                tool.result.is_some() || tool_has_input(&tool.input)
+                            }
+                            _ => false,
+                        })
                     },
                     move || {
                         view()
@@ -243,9 +245,11 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                             .flex_col()
                             .gap(px(8.0))
                             .child(when(
-                                move || match data.get() {
-                                    ItemData::Tool(tool) => tool.result.is_some(),
-                                    _ => false,
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool.result.is_some(),
+                                        _ => false,
+                                    })
                                 },
                                 move || {
                                     view()
@@ -253,22 +257,26 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                                         .flex_col()
                                         .gap(px(6.0))
                                         .child(
-                                            text(move || match data.get() {
-                                                ItemData::Tool(tool) => tool
-                                                    .result
-                                                    .as_deref()
-                                                    .map(|result| clip_text(result, 4000))
-                                                    .unwrap_or_default(),
-                                                _ => String::new(),
+                                            text(move || {
+                                                data.with(|item| match item {
+                                                    ItemData::Tool(tool) => tool
+                                                        .result
+                                                        .as_deref()
+                                                        .map(|result| clip_text(result, 4000))
+                                                        .unwrap_or_default(),
+                                                    _ => String::new(),
+                                                })
                                             })
                                             .font_family("monospace")
                                             .text_size(px(12.5))
                                             .line_height(px(19.0))
-                                            .text_color(move || match data.get() {
-                                                ItemData::Tool(tool) if tool.is_error => {
-                                                    theme().destructive
-                                                }
-                                                _ => theme().foreground,
+                                            .text_color(move || {
+                                                data.with(|item| match item {
+                                                    ItemData::Tool(tool) if tool.is_error => {
+                                                        theme().destructive
+                                                    }
+                                                    _ => theme().foreground,
+                                                })
                                             })
                                             .select_text(),
                                         )
@@ -292,14 +300,20 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                                 },
                             ))
                             .child(when(
-                                move || match data.get() {
-                                    ItemData::Tool(tool) => tool_has_input(&tool.input),
-                                    _ => false,
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool_has_input(&tool.input),
+                                        _ => false,
+                                    })
                                 },
                                 move || {
-                                    text(move || match data.get() {
-                                        ItemData::Tool(tool) => tool_input_detail(&tool.input),
-                                        _ => String::new(),
+                                    text(move || {
+                                        data.with(|item| match item {
+                                            ItemData::Tool(tool) => {
+                                                tool_input_detail(&tool.input)
+                                            }
+                                            _ => String::new(),
+                                        })
                                     })
                                     .font_family("monospace")
                                     .text_size(px(11.5))
@@ -311,9 +325,11 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                     },
                 ))
                 .child(when(
-                    move || match data.get() {
-                        ItemData::Tool(tool) => !tool.images.is_empty(),
-                        _ => false,
+                    move || {
+                        data.with(|item| match item {
+                            ItemData::Tool(tool) => !tool.images.is_empty(),
+                            _ => false,
+                        })
                     },
                     move || {
                         view()
@@ -322,9 +338,11 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                             .flex_wrap()
                             .gap(px(6.0))
                             .child(each(
-                                move || match data.get() {
-                                    ItemData::Tool(tool) => tool.images,
-                                    _ => Vec::new(),
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool.images.clone(),
+                                        _ => Vec::new(),
+                                    })
                                 },
                                 |image: &crate::agent::events::ToolImage| {
                                     use std::hash::{Hash, Hasher};
@@ -345,10 +363,9 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
     let running = computed(move || {
-        matches!(
-            data.get(),
-            ItemData::Tool(tool) if tool.status == ToolStatus::Running
-        )
+        data.with(|item| {
+            matches!(item, ItemData::Tool(tool) if tool.status == ToolStatus::Running)
+        })
     });
     let spin = motion();
     effect(move || {
@@ -362,12 +379,12 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
         collapsible()
             .open(open)
             .reveal(true)
-            .content(tool_expanded_content(slot, store))
+            .content(dynamic(move || tool_expanded_content(slot, store)))
             .child(
                 button()
                     .expanded(move || Some(open.get()))
                     .accessibility_label(move || {
-                        Some(SharedString::from(match data.get() {
+                        Some(SharedString::from(data.with(|item| match item {
                             ItemData::Tool(tool) => format!(
                                 "{} {} — {} ({})",
                                 tr("Tool", "工具"),
@@ -376,7 +393,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                                 tool_status_label(tool.status)
                             ),
                             _ => String::new(),
-                        }))
+                        })))
                     })
                     .w_full()
                     .flex_row()
@@ -398,10 +415,10 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             .justify_center()
                             .bind_motion(&spin)
                             .child(dynamic(move || {
-                                let status = match data.get() {
+                                let status = data.with(|item| match item {
                                     ItemData::Tool(tool) => tool.status,
                                     _ => ToolStatus::Done,
-                                };
+                                });
                                 let (markup, color) = match status {
                                     ToolStatus::Running => (LOADER_ICON, theme().primary),
                                     ToolStatus::AwaitingPermission => {
@@ -429,18 +446,22 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             .items_center()
                             .gap(px(5.0))
                             .child(
-                                text(move || match data.get() {
-                                    ItemData::Tool(tool) => {
-                                        tool_row_label(&tool.name, &tool.input, tool.status)
-                                    }
-                                    _ => String::new(),
+                                text(move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => {
+                                            tool_row_label(&tool.name, &tool.input, tool.status)
+                                        }
+                                        _ => String::new(),
+                                    })
                                 })
                                 .flex_shrink(1.0)
                                 .truncate()
                                 .text_size(px(13.0))
-                                .text_color(move || match data.get() {
-                                    ItemData::Tool(tool) => tool_row_color(tool.status),
-                                    _ => theme().muted_foreground,
+                                .text_color(move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool_row_color(tool.status),
+                                        _ => theme().muted_foreground,
+                                    })
                                 }),
                             )
                             .child(disclosure_chevron(open)),
