@@ -1,6 +1,7 @@
 //! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
 
 mod automations;
+mod bot_avatars;
 mod bots;
 mod controls;
 mod chat;

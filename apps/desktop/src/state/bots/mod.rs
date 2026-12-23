@@ -7,7 +7,9 @@ mod prompt;
 use std::path::Path;
 use std::path::PathBuf;
 
-pub use model::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
+pub use model::{
+    Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_avatar, is_bot_avatar,
+};
 pub use prompt::{BOT_DOC_MAX_CHARS, strip_bot_preamble};
 
 use super::helpers::now_unix_millis;
@@ -33,6 +35,12 @@ impl Store {
     pub fn bot(&self, id: BotId) -> Option<Bot> {
         self.bots_signal()
             .with_untracked(|list| list.iter().find(|bot| bot.id == id).cloned())
+    }
+
+    /// The avatar a newly created bot will receive unless changed.
+    pub fn suggested_bot_avatar(&self) -> String {
+        let id = self.inner.with(|i| i.next_bot_id);
+        default_bot_avatar(id).to_owned()
     }
 
     pub fn bot_settings_signal(&self) -> Signal<Option<BotSettingsTarget>> {
@@ -147,6 +155,11 @@ impl Store {
                 id
             }),
         };
+        let avatar = if is_bot_avatar(&input.avatar) {
+            input.avatar.clone()
+        } else {
+            default_bot_avatar(bot_id).to_owned()
+        };
         if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
             let write = |doc: &str, content: &str| -> Result<(), String> {
                 file::write_doc(&dir, bot_id, doc, content).map_err(|error| {
@@ -166,6 +179,7 @@ impl Store {
                     if let Some(bot) = list.iter_mut().find(|bot| bot.id == id) {
                         bot.name = name;
                         bot.summary = summary;
+                        bot.avatar = avatar;
                         bot.workspace_path = workspace_path;
                         bot.provider = input.provider.clone();
                         bot.model = model;
@@ -182,6 +196,7 @@ impl Store {
                         id: bot_id,
                         name,
                         summary,
+                        avatar,
                         workspace_path,
                         provider: input.provider.clone(),
                         model,

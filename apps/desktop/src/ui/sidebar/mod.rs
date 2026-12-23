@@ -23,6 +23,15 @@ use nsh_core::prelude::*;
 use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_sidebar_width};
 
+/// Shared leading-icon column for sidebar item rows: Bot avatars, workspace
+/// icons and session status dots all center in this column, and titles start
+/// after [`ITEM_CONTENT_GAP`] so every list lines up on one vertical axis.
+pub(super) const ITEM_LEAD_COLUMN_LEFT: f32 = 40.0;
+pub(super) const ITEM_LEAD_COLUMN_WIDTH: f32 = 20.0;
+pub(super) const ITEM_CONTENT_GAP: f32 = 8.0;
+/// Inset of the workspace tree guide line from the sidebar edge.
+pub(super) const WORKSPACE_TREE_GUIDE_LEFT: f32 = 27.0;
+
 /// Sessions shown in the sidebar: archived rows are hidden, and an empty
 /// new-session draft stays out of the list until something is typed.
 fn session_visible(model: SessionModel) -> bool {

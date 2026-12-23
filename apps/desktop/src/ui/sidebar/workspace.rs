@@ -106,7 +106,7 @@ pub(super) fn workspace_block(
                                 .min_w(px(0.0))
                                 .flex_row()
                                 .items_center()
-                                .gap(px(9.0))
+                                .gap(px(ITEM_CONTENT_GAP))
                                 .px(px(10.0))
                                 .py(px(11.0))
                                 .cursor_pointer()
@@ -123,6 +123,11 @@ pub(super) fn workspace_block(
                                 .child(folder_chevron(collapsed))
                                 .child(
                                     view()
+                                        .flex_none()
+                                        .w(px(ITEM_LEAD_COLUMN_WIDTH))
+                                        .h(px(ITEM_LEAD_COLUMN_WIDTH))
+                                        .items_center()
+                                        .justify_center()
                                         .text_color(move || theme().sidebar_foreground)
                                         .child(dynamic(move || match workspace.icon.get() {
                                             WorkspaceIcon::BuiltIn(id) => {
@@ -288,10 +293,10 @@ pub(super) fn workspace_block(
             move || !collapsed.get(),
             move || {
                 view()
-                    .pl(px(11.0))
+                    .pl(px(ITEM_LEAD_COLUMN_LEFT - WORKSPACE_TREE_GUIDE_LEFT - 1.0))
                     .pb(px(8.0))
                     .pt(px(2.0))
-                    .ml(px(27.0))
+                    .ml(px(WORKSPACE_TREE_GUIDE_LEFT))
                     .mr(px(10.0))
                     .border_l_1()
                     .border_l_color(move || theme().sidebar_border.opacity(0.6))

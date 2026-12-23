@@ -1,6 +1,6 @@
 //! Bot settings window: identity, launch defaults and persona/memory files.
 
-use nsh_base::theme;
+use nsh_base::{button, theme};
 use nsh_base::{SelectEntry, SelectItem};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
@@ -16,6 +16,7 @@ use super::labels::{
 };
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
+use super::bot_avatars::avatar_view;
 use crate::i18n::tr;
 use crate::state::{
     Bot, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory, default_bot_soul,
@@ -24,7 +25,6 @@ use crate::state::{
 const DEFAULT_MODEL_VALUE: &str = "__default__";
 const LOADING_MODEL_VALUE: &str = "__loading__";
 
-const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/></svg>"#;
 
 #[derive(Clone, PartialEq)]
 struct BotForm {
@@ -32,6 +32,7 @@ struct BotForm {
     original_permission_mode: String,
     name: String,
     summary: String,
+    avatar: String,
     workspace_path: String,
     provider: String,
     model: Option<ModelInfo>,
@@ -56,6 +57,7 @@ impl BotForm {
             original_permission_mode: "ask".to_owned(),
             name: String::new(),
             summary: String::new(),
+            avatar: store.suggested_bot_avatar(),
             workspace_path,
             provider: provider.as_str().to_owned(),
             model: None,
@@ -74,6 +76,7 @@ impl BotForm {
             original_permission_mode: bot.permission_mode.clone(),
             name: bot.name.clone(),
             summary: bot.summary.clone(),
+            avatar: bot.avatar_id().to_owned(),
             workspace_path: bot.workspace_path.clone(),
             provider: bot.provider.clone(),
             model: bot.model.clone(),
@@ -99,6 +102,7 @@ impl BotForm {
         BotInput {
             name: self.name.clone(),
             summary: self.summary.clone(),
+            avatar: self.avatar.clone(),
             workspace_path: self.workspace_path.clone(),
             provider: self.provider.clone(),
             model: self.model.clone().filter(|model| !model.id.is_empty()),
@@ -150,15 +154,12 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                 .flex_none()
                 .w(px(48.0))
                 .h(px(48.0))
-                .rounded(px(14.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || theme().border.opacity(0.45))
-                .bg(move || theme().card)
                 .items_center()
                 .justify_center()
-                .text_color(move || theme().foreground)
-                .child(control_icon(BOT_ICON, 24.0)),
+                .child(dynamic(move || {
+                    let avatar = form.with(|form| form.avatar.clone());
+                    avatar_view(&avatar, 48.0).into_element()
+                })),
         )
         .child(
             view()
@@ -208,6 +209,17 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                 .w_full()
                 .flex_col()
                 .gap(px(12.0))
+                .child(field_label(tr("Avatar", "头像")))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(avatar_option(form, "bunny", "Bunny", "小兔"))
+                        .child(avatar_option(form, "bear", "Bear", "小熊"))
+                        .child(avatar_option(form, "frog", "Frog", "青蛙")),
+                )
                 .child(field_label(tr("Name", "名称")))
                 .child(
                     input()
@@ -551,6 +563,52 @@ fn notice_banner(notice: Signal<Option<String>>) -> impl IntoElement {
             ))
             .into_element()
     })
+}
+
+fn avatar_option(
+    form: Signal<BotForm>,
+    id: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
+) -> impl IntoElement {
+    let selected = move || form.with(|form| form.avatar == id);
+    button()
+        .test_id(&format!("bot-avatar-{id}"))
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {}",
+                tr("Avatar", "头像"),
+                tr(label_en, label_zh)
+            )))
+        })
+        .selected(selected)
+        .w(px(46.0))
+        .h(px(46.0))
+        .rounded(px(14.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || {
+            if selected() {
+                theme().primary
+            } else {
+                theme().border.opacity(0.4)
+            }
+        })
+        .bg(move || {
+            if selected() {
+                theme().primary.opacity(0.08)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().muted.opacity(0.5)))
+        .transition_colors()
+        .cursor_pointer()
+        .active(|s| s.opacity(0.7))
+        .items_center()
+        .justify_center()
+        .on_press(move || form.update(|form| form.avatar = id.to_owned()))
+        .child(avatar_view(id, 38.0))
 }
 
 fn field_label(label: String) -> impl IntoElement {

@@ -1,8 +1,11 @@
 //! Sidebar Bots section: one row per bot opening its single Home chat.
 
 use super::icons::{SETTINGS_ICON, icon_sized, icon_tooltip};
-use super::{section_action_button, section_header};
+use super::{
+    ITEM_CONTENT_GAP, ITEM_LEAD_COLUMN_LEFT, section_action_button, section_header,
+};
 use super::session::format_relative_time;
+use crate::ui::bot_avatars::avatar_view;
 
 use nsh_base::theme;
 use nsh_base::{button, tooltip};
@@ -11,7 +14,9 @@ use nsh_core::prelude::*;
 use crate::i18n::tr;
 use crate::state::{Bot, BotId, SessionStatus, Store};
 
-const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/></svg>"#;
+/// `ITEM_LEAD_COLUMN_LEFT` measured from the row button box, which starts
+/// after the 8px block padding and 4px hover-row padding.
+const BOT_ROW_LEAD_PADDING: f32 = ITEM_LEAD_COLUMN_LEFT - 12.0;
 
 pub(super) fn bot_matches_query(store: Store, bot: &Bot, query: &str) -> bool {
     bot.name.to_lowercase().contains(query)
@@ -141,8 +146,9 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                         .h(px(36.0))
                         .flex_row()
                         .items_center()
-                        .gap(px(9.0))
-                        .px(px(8.0))
+                        .gap(px(ITEM_CONTENT_GAP))
+                        .pl(px(BOT_ROW_LEAD_PADDING))
+                        .pr(px(8.0))
                         .cursor_pointer()
                         .active(|s| s.opacity(0.7))
                         .on_press(move || {
@@ -150,12 +156,10 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                                 store.open_bot_settings(id);
                             }
                         })
-                        .child(
-                            view()
-                                .flex_none()
-                                .text_color(move || theme().sidebar_foreground)
-                                .child(icon_sized(BOT_ICON, 15.0)),
-                        )
+                        .child(dynamic(move || {
+                            let avatar = bot.with(|bot| bot.avatar_id().to_owned());
+                            avatar_view(&avatar, 20.0).into_element()
+                        }))
                         .child(
                             text(name)
                                 .flex_1()

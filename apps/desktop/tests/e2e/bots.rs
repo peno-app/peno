@@ -125,6 +125,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
     assert!(bots_json.contains("\"name\": \"Scout\""), "{bots_json}");
     assert!(bots_json.contains("\"summary\": \"Watch CI\""), "{bots_json}");
+    assert!(bots_json.contains("\"avatar\": \"bunny\""), "{bots_json}");
 
     app.wait_for("id:composer-input").unwrap();
     app.wait_for("id:bot-row-1").unwrap();
@@ -202,6 +203,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     // Editing docs in settings writes them back and affects the next turn.
     app.press("id:bot-settings-1").unwrap();
     app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-avatar-bear").unwrap();
     app.clear("id:bot-soul").unwrap();
     app.type_text("id:bot-soul", "Always answer with a single word.")
         .unwrap();
@@ -212,6 +214,8 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         std::fs::read_to_string(data_dir.join("bots/1/SOUL.md")).unwrap(),
         "Always answer with a single word."
     );
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"avatar\": \"bear\""), "{bots_json}");
 
     app.type_text(input_selector(), "hello after restart")
         .unwrap();

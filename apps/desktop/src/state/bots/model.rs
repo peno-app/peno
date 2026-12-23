@@ -7,6 +7,22 @@ use crate::agent::provider::ProviderKind;
 
 pub type BotId = u64;
 
+/// Built-in default avatars, in display order.
+pub const BOT_AVATAR_IDS: &[&str] = &["bunny", "bear", "frog"];
+
+pub fn is_bot_avatar(id: &str) -> bool {
+    BOT_AVATAR_IDS.contains(&id)
+}
+
+/// The default avatar assigned to a bot that has not picked one.
+pub fn default_bot_avatar(id: BotId) -> &'static str {
+    match id.saturating_sub(1) % BOT_AVATAR_IDS.len() as u64 {
+        0 => "bunny",
+        1 => "bear",
+        _ => "frog",
+    }
+}
+
 /// A long-lived local agent identity with its own persona, memory files and chats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bot {
@@ -15,6 +31,9 @@ pub struct Bot {
     /// One-line purpose shown in settings; seeded into SOUL.md when created.
     #[serde(default)]
     pub summary: String,
+    /// Built-in avatar id (`bunny`, `bear` or `frog`); empty falls back by id.
+    #[serde(default)]
+    pub avatar: String,
     /// The open workspace folder new chats start in.
     pub workspace_path: String,
     /// Agent provider name (`claude`, `pi`, `codex`, ...).
@@ -42,6 +61,14 @@ impl Bot {
     pub fn permission(&self) -> PermissionMode {
         PermissionMode::from_name(&self.permission_mode).unwrap_or(PermissionMode::Ask)
     }
+
+    pub fn avatar_id(&self) -> &str {
+        if is_bot_avatar(&self.avatar) {
+            &self.avatar
+        } else {
+            default_bot_avatar(self.id)
+        }
+    }
 }
 
 /// What creating or editing a bot needs from settings.
@@ -49,6 +76,7 @@ impl Bot {
 pub struct BotInput {
     pub name: String,
     pub summary: String,
+    pub avatar: String,
     pub workspace_path: String,
     pub provider: String,
     pub model: Option<ModelInfo>,

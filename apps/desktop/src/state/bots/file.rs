@@ -104,6 +104,7 @@ mod tests {
             id: 1,
             name: "Scout".into(),
             summary: "Watch CI".into(),
+            avatar: "bunny".into(),
             workspace_path: "/tmp/project".into(),
             provider: "claude".into(),
             model: None,

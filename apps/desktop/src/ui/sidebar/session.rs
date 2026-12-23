@@ -2,6 +2,7 @@
 
 use super::menus::{session_actions_menu, session_menu_items};
 use super::rename::session_rename_editor;
+use super::{ITEM_CONTENT_GAP, ITEM_LEAD_COLUMN_WIDTH};
 
 use nsh_base::theme;
 use nsh_base::{ContextMenuEvents, button, context_menu};
@@ -53,7 +54,7 @@ pub(super) fn session_row(
         .w_full()
         .h(px(36.0))
         .my(px(2.0))
-        .px(px(10.0))
+        .pr(px(10.0))
         .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
         .selected(selected)
@@ -74,7 +75,7 @@ pub(super) fn session_row(
         })
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(ITEM_CONTENT_GAP))
         .bg(move || {
             if selected() {
                 theme().sidebar_foreground.opacity(0.09)
@@ -99,37 +100,42 @@ pub(super) fn session_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(ITEM_CONTENT_GAP))
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    view().bind_motion(&spin).child(
-                        text(move || {
-                            let meta = model.meta.get();
-                            if model.attention.get() {
-                                "●"
-                            } else {
-                                match meta.status {
-                                    SessionStatus::Running => "◐",
-                                    SessionStatus::WaitingPermission => "●",
-                                    SessionStatus::Idle => "○",
+                    view()
+                        .flex_none()
+                        .w(px(ITEM_LEAD_COLUMN_WIDTH))
+                        .items_center()
+                        .justify_center()
+                        .child(view().bind_motion(&spin).child(
+                            text(move || {
+                                let meta = model.meta.get();
+                                if model.attention.get() {
+                                    "●"
+                                } else {
+                                    match meta.status {
+                                        SessionStatus::Running => "◐",
+                                        SessionStatus::WaitingPermission => "●",
+                                        SessionStatus::Idle => "○",
+                                    }
                                 }
-                            }
-                        })
-                        .text_size(px(11.0))
-                        .text_color(move || {
-                            let meta = model.meta.get();
-                            if model.attention.get() {
-                                theme().primary
-                            } else {
-                                match meta.status {
-                                    SessionStatus::Running => theme().primary,
-                                    SessionStatus::WaitingPermission => theme().destructive,
-                                    SessionStatus::Idle => theme().muted_foreground,
+                            })
+                            .text_size(px(11.0))
+                            .text_color(move || {
+                                let meta = model.meta.get();
+                                if model.attention.get() {
+                                    theme().primary
+                                } else {
+                                    match meta.status {
+                                        SessionStatus::Running => theme().primary,
+                                        SessionStatus::WaitingPermission => theme().destructive,
+                                        SessionStatus::Idle => theme().muted_foreground,
+                                    }
                                 }
-                            }
-                        }),
-                    ),
+                            }),
+                        )),
                 )
                 .child(when(
                     move || model.meta.with(|meta| meta.automation_id.is_some()),
