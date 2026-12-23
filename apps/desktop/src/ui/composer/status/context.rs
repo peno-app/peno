@@ -306,6 +306,7 @@ mod tests {
             updated_at: 0,
             pinned: false,
             archived: false,
+            automation_id: None,
         }
     }
 

@@ -1,5 +1,6 @@
 //! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
 
+mod automations;
 mod chat;
 mod composer;
 mod labels;
@@ -357,6 +358,23 @@ fn main_pane(store: Store) -> impl IntoElement {
         .min_w(px(0.0))
         .flex_col()
         .bg(move || theme().background)
+        .child(when(
+            move || store.automations_open_signal().get(),
+            move || automations::automations_window(store),
+        ))
+        .child(when(
+            move || !store.automations_open_signal().get(),
+            move || chat_pane(store),
+        ))
+}
+
+fn chat_pane(store: Store) -> impl IntoElement {
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_w(px(0.0))
+        .flex_col()
         .child(dynamic(move || {
             let Some(workspace) = store.active_workspace() else {
                 return empty_state(store).into_element();

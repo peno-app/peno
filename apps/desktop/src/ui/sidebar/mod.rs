@@ -9,7 +9,7 @@ mod workspace;
 
 pub(crate) use icons::{builtin_icon_info, icon_sized};
 use empty::{collapse_all_icon, sidebar_hint, sidebar_search_empty};
-use icons::{FOLDER_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
+use icons::{CLOCK_ICON, FOLDER_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
 use workspace::workspace_block;
 
 use nsh_base::theme;
@@ -266,6 +266,81 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     )
                             },
                         )),
+                ),
+        )
+        .child(
+            view()
+                .flex_none()
+                .px(px(12.0))
+                .pb(px(8.0))
+                .child(
+                    button()
+                        .test_id("automations-open")
+                        .accessibility_label(move || {
+                            Some(SharedString::from(tr("Automations", "定时任务")))
+                        })
+                        .w_full()
+                        .h(px(34.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(9.0))
+                        .px(px(11.0))
+                        .rounded(px(11.0))
+                        .border_curve(BorderCurve::Continuous)
+                        .selected(move || store.automations_open_signal().get())
+                        .bg(move || {
+                            if store.automations_open_signal().get() {
+                                theme().sidebar_foreground.opacity(0.09)
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            }
+                        })
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                        .active(|s| s.opacity(0.65))
+                        .transition_colors()
+                        .cursor_pointer()
+                        .on_press(move || store.open_automations())
+                        .child(
+                            view()
+                                .text_color(move || {
+                                    if store.automations_open_signal().get() {
+                                        theme().sidebar_foreground
+                                    } else {
+                                        theme().muted_foreground
+                                    }
+                                })
+                                .child(icon_sized(CLOCK_ICON, 15.0)),
+                        )
+                        .child(
+                            text(move || tr("Automations", "定时任务"))
+                                .flex_1()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || {
+                                    if store.automations_open_signal().get() {
+                                        theme().sidebar_foreground
+                                    } else {
+                                        theme().sidebar_foreground.opacity(0.82)
+                                    }
+                                }),
+                        )
+                        .child(
+                            text(move || {
+                                let count = store
+                                    .automations_signal()
+                                    .get()
+                                    .into_iter()
+                                    .filter(|automation| automation.enabled)
+                                    .count();
+                                if count == 0 {
+                                    String::new()
+                                } else {
+                                    count.to_string()
+                                }
+                            })
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground),
+                        ),
                 ),
         )
         .child(

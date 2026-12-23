@@ -11,6 +11,7 @@
 //! `chat` and `events`.
 
 pub mod persist;
+mod automations;
 mod helpers;
 mod workspaces;
 mod sessions;
@@ -29,6 +30,11 @@ mod store;
 mod types;
 
 pub use composer::{Attachment, ComposerDraft};
+pub use automations::{
+    AUTOMATIONS_FILE, Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId,
+    AutomationRunStatus, AutomationRunTrigger, DueDecision, SchedulePreset, classify_cron,
+    local_timezone, next_occurrence_ms, normalize_timezone, validate_cron,
+};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
     GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,

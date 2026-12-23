@@ -128,6 +128,21 @@ impl Store {
             &model.meta.get_untracked().title,
         );
         self.resume_permission_mode_after_turn(session_id, model);
+        if finished.is_error {
+            self.finish_automation_run_for_session(
+                session_id,
+                AutomationRunStatus::Failed,
+                Some(super::super::automations::automation_turn_error(
+                    &finished.result_text,
+                )),
+            );
+        } else {
+            self.finish_automation_run_for_session(
+                session_id,
+                AutomationRunStatus::Succeeded,
+                None,
+            );
+        }
         turn_had_no_usage
     }
 

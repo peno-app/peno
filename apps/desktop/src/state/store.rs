@@ -15,7 +15,7 @@ use crate::i18n::{LanguagePreference, apply_language};
 
 use super::settings::detect_agent_statuses;
 use super::types::*;
-use super::{DEFAULT_SIDEBAR_WIDTH, SessionId, WorkspaceId, clamp_sidebar_width, persist};
+use super::{Automation, AutomationRun, DEFAULT_SIDEBAR_WIDTH, SessionId, WorkspaceId, clamp_sidebar_width, persist};
 
 /// A message queued until the provider's session is ready.
 #[derive(Debug, Clone)]
@@ -96,6 +96,11 @@ pub(crate) struct StoreInner {
     pub sidebar_search_focus_request: Signal<bool>,
     /// Workspace id whose standalone settings window is open.
     pub workspace_settings: Signal<Option<WorkspaceId>>,
+    /// Scheduled automations and bounded run history.
+    pub automations: Signal<Vec<Automation>>,
+    pub automation_runs: Signal<Vec<AutomationRun>>,
+    /// Whether the standalone automations window is open.
+    pub automations_open: Signal<bool>,
     /// Image shown in the full-window viewer, if any.
     pub image_preview: Signal<Option<ImagePreview>>,
     /// Preferred provider for new sessions (None: automatic choice).
@@ -124,6 +129,8 @@ pub(crate) struct StoreInner {
     pub(super) next_workspace_id: WorkspaceId,
     pub(super) next_generation: u64,
     pub(super) next_item_key: u64,
+    pub(super) next_automation_id: u64,
+    pub(super) next_automation_run_id: u64,
 }
 
 /// App state handle (`Copy`, can be captured by closures and passed to tasks: engine thread only).
@@ -154,6 +161,29 @@ impl Store {
             .as_ref()
             .map(|dir| persist::load_from(dir))
             .unwrap_or_default();
+        let mut automation_file = dir
+            .as_ref()
+            .map(|dir| super::automations::load_automations_file(dir))
+            .unwrap_or_default();
+        super::automations::prune_runs(&mut automation_file.runs);
+        let recovered_automation_runs = super::automations::recover_interrupted_runs(
+            &mut automation_file.runs,
+            super::helpers::now_unix_millis(),
+        );
+        let next_automation_id = automation_file
+            .automations
+            .iter()
+            .map(|automation| automation.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let next_automation_run_id = automation_file
+            .runs
+            .iter()
+            .map(|run| run.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let disabled: HashSet<String> = persisted.disabled_agents.iter().cloned().collect();
         let default_agent = persisted
             .default_agent
@@ -236,6 +266,9 @@ impl Store {
                 session_rename_request: signal(None),
                 sidebar_search_focus_request: signal(false),
                 workspace_settings: signal(None),
+                automations: signal(automation_file.automations),
+                automation_runs: signal(automation_file.runs),
+                automations_open: signal(false),
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
                 default_models: signal(default_models),
@@ -252,9 +285,17 @@ impl Store {
                 next_workspace_id: 1,
                 next_generation: 1,
                 next_item_key: 1,
+                next_automation_id,
+                next_automation_run_id,
             }),
         };
         set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
+        set_interval(Duration::from_secs(30), move || {
+            store.evaluate_due_automations();
+        });
+        set_timeout(Duration::from_millis(500), move || {
+            store.evaluate_due_automations();
+        });
         // Defaults already follow the system; avoid extra startup actions.
         if theme != ThemePreference::System {
             set_color_scheme(theme.appearance());
@@ -264,6 +305,9 @@ impl Store {
         }
         store.bootstrap(persisted);
         store.probe_agent_versions();
+        if recovered_automation_runs {
+            store.save_automations();
+        }
         store
     }
 
@@ -333,6 +377,7 @@ impl Store {
                         context_window: session.context_window(),
                         pinned: session.pinned(),
                         archived: session.archived(),
+                        automation_id: session.automation_id(),
                     }
                 })
                 .collect();

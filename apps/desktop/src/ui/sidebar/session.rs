@@ -131,6 +131,15 @@ pub(super) fn session_row(
                         }),
                     ),
                 )
+                .child(when(
+                    move || model.meta.with(|meta| meta.automation_id.is_some()),
+                    move || {
+                        view()
+                            .flex_none()
+                            .text_color(move || theme().muted_foreground)
+                            .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
+                    },
+                ))
                 .child(
                     text(move || model.meta.with(|meta| meta.title.clone()))
                         .flex_1()

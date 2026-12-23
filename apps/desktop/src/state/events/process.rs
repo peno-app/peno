@@ -39,6 +39,11 @@ impl Store {
         );
         model.meta.update(|m| m.status = SessionStatus::Idle);
         self.clear_live_speed(session_id, model);
+        self.finish_automation_run_for_session(
+            session_id,
+            AutomationRunStatus::Failed,
+            Some(message),
+        );
         true
     }
 
@@ -80,7 +85,12 @@ impl Store {
                     None => format!("{name} process exited"),
                 }
             };
-            self.push_notice(session_id, model, text, NoticeTone::Warning);
+            self.push_notice(session_id, model, text.clone(), NoticeTone::Warning);
+            self.finish_automation_run_for_session(
+                session_id,
+                AutomationRunStatus::Failed,
+                Some(text),
+            );
         }
         model.meta.update(|m| m.status = SessionStatus::Idle);
         self.clear_live_speed(session_id, model);

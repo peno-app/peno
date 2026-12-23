@@ -71,6 +71,7 @@ impl Store {
 
     /// Add a workspace folder (or select it if it already exists).
     pub fn add_workspace(&self, path: PathBuf) {
+        self.close_automations();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let existing = self.workspaces_signal().with_untracked(|list| {
             list.iter()
@@ -98,6 +99,7 @@ impl Store {
                             context_window: None,
                             pinned: false,
                             archived: false,
+                            automation_id: None,
                         });
                     }
                 }
@@ -127,7 +129,7 @@ impl Store {
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
             .map(|session| {
-                self.create_session_entry(
+                let entry = self.create_session_entry(
                     &path,
                     Some(session.id),
                     false,
@@ -144,7 +146,11 @@ impl Store {
                     session.pinned,
                     session.archived,
                     false,
-                )
+                );
+                if let Some(automation_id) = session.automation_id {
+                    entry.model.meta.update(|meta| meta.automation_id = Some(automation_id));
+                }
+                entry
             })
             .collect();
         let first = sessions.first().map(|entry| entry.id);

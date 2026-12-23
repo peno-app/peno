@@ -291,6 +291,31 @@ edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, A
 modes, narrowed to what the agent's ACP catalog exposes. Pi has no native permission protocol:
 its selector stays hidden and it runs with its tools until a permission-gate mechanism exists.
 
+### Scheduled automations
+
+Scheduled tasks (desktop stage) live in `apps/desktop/src/state/automations/` and run inside the desktop
+process alongside sessions; they move to the daemon with the Phase 1 session extraction.
+`automations.json` in the app data directory stores definitions and up to 20 finished runs per automation
+(atomic writes; missing or corrupt files load as empty). Schedules are canonical 5-field cron expressions
+evaluated in an IANA timezone with `croner` plus `chrono-tz`; presets (hourly, daily, weekdays, weekly)
+map to canonical cron. A 30-second interval tick advances `next_run_at` from the cron expression rather
+than accumulating intervals. A due occurrence runs only when its automation has no active run and fewer
+than three automation runs are in flight; otherwise it is recorded as skipped. Missed occurrences collapse
+into the newest one: within the 30-minute grace window it runs once on startup/ticks, and beyond grace it
+is recorded as skipped and the schedule advances. Unfinished runs from a previous process are marked
+failed on load.
+
+Each run creates a new session in the target workspace (automation name as a user title, origin recorded
+on the session and persisted) and sends the prompt through the provider-neutral send path with the
+automation's provider, model, effort, and permission mode. The run settles to succeeded/failed from the
+existing turn-finished, spawn-failed, process-exit, and session-deleted hooks; pending approvals behave
+like any other session and leave the run running. The sidebar's Automations entry switches the main pane to the Automations page (highlighted like
+Orca's active view; sessions, new-session actions and workspace opens switch back to chat) for
+creating, editing, toggling, running now, and inspecting history; run rows link back to their
+session. The page header exposes creation as an icon-only button, an empty list shows a centered
+empty-state icon with its own create entry, and the create/edit form opens as a modal overlay above
+the list instead of replacing it.
+
 ### Process supervision and lifecycle
 
 - The daemon spawns and owns every harness subprocess: stdin writes, line reading, stderr capture,

@@ -8,6 +8,7 @@ impl Store {
     /// New session (sidebar button): select the workspace's single draft
     /// session, refreshing an untouched empty draft to the current defaults.
     pub fn new_session(&self) {
+        self.close_automations();
         let Some(workspace) = self.active_workspace() else {
             return;
         };
@@ -20,6 +21,7 @@ impl Store {
     /// New session in a specific project (the project row's "+"): makes that
     /// project active and selects its draft session.
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
+        self.close_automations();
         let index = self
             .workspaces_signal()
             .with_untracked(|list| list.iter().position(|w| w.id == workspace.id));
@@ -193,6 +195,7 @@ impl Store {
                 },
                 pinned,
                 archived,
+                automation_id: None,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -253,6 +256,11 @@ impl Store {
 
     /// Remove one session entry and its runtime from a workspace.
     pub(super) fn remove_session_entry(&self, workspace: WorkspaceModel, id: SessionId) {
+        self.finish_automation_run_for_session(
+            id,
+            AutomationRunStatus::Failed,
+            Some(tr("The session was deleted.", "会话已删除。")),
+        );
         workspace
             .sessions
             .update(|list| list.retain(|entry| entry.id != id));
@@ -631,11 +639,13 @@ impl Store {
 
     /// Sidebar workspace header click: make that workspace current.
     pub fn open_workspace_at(&self, index: usize) {
+        self.close_automations();
         self.activate_workspace(index, true);
     }
 
     /// Click a session in a workspace: switch to that workspace and select the session.
     pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
+        self.close_automations();
         if !workspace
             .sessions
             .with_untracked(|list| list.iter().any(|entry| entry.id == session_id))

@@ -226,6 +226,8 @@ pub struct SessionMeta {
     pub pinned: bool,
     /// Hidden from active session lists.
     pub archived: bool,
+    /// Automation that created this session, when it was started by one.
+    pub automation_id: Option<u64>,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -380,6 +382,7 @@ pub(crate) struct RestoredSession {
     pub(super) context_window: Option<u64>,
     pub(super) pinned: bool,
     pub(super) archived: bool,
+    pub(super) automation_id: Option<u64>,
 }
 
 impl PartialEq for WorkspaceModel {

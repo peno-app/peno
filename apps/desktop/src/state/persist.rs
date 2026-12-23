@@ -154,6 +154,9 @@ pub enum PersistedSession {
         /// Hidden from the active session list.
         #[serde(default, skip_serializing_if = "is_false")]
         archived: bool,
+        /// Automation that created this session, when started by one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation_id: Option<u64>,
     },
 }
 
@@ -173,6 +176,7 @@ impl PersistedSession {
             context_window: None,
             pinned: false,
             archived: false,
+            automation_id: None,
         }
     }
 
@@ -316,6 +320,24 @@ impl PersistedSession {
         match self {
             PersistedSession::Legacy(_) => false,
             PersistedSession::Detailed { archived, .. } => *archived,
+        }
+    }
+
+    pub fn with_automation_id(mut self, automation_id: Option<u64>) -> Self {
+        if let PersistedSession::Detailed {
+            automation_id: current,
+            ..
+        } = &mut self
+        {
+            *current = automation_id;
+        }
+        self
+    }
+
+    pub fn automation_id(&self) -> Option<u64> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { automation_id, .. } => *automation_id,
         }
     }
 
@@ -469,6 +491,7 @@ impl Store {
                                             )
                                             .with_pinned(meta.pinned)
                                             .with_archived(meta.archived)
+                                            .with_automation_id(meta.automation_id)
                                         })
                                     })
                                 })
