@@ -80,6 +80,7 @@ fn agent_key(kind: ProviderKind) -> &'static str {
         ProviderKind::CommandCode => "commandcode",
         ProviderKind::OpenCode => "opencode",
         ProviderKind::Dsh => "dsh",
+        ProviderKind::Fx => "fx",
     }
 }
 
@@ -115,6 +116,7 @@ fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) ->
             ProviderKind::CommandCode => "agent-launch-commandcode",
             ProviderKind::OpenCode => "agent-launch-opencode",
             ProviderKind::Dsh => "agent-launch-dsh",
+            ProviderKind::Fx => "agent-launch-fx",
         })
         .expanded(move || Some(open.get()))
         .accessibility_label(move || {
@@ -195,6 +197,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
             ProviderKind::CommandCode => "agent-row-commandcode",
             ProviderKind::OpenCode => "agent-row-opencode",
             ProviderKind::Dsh => "agent-row-dsh",
+            ProviderKind::Fx => "agent-row-fx",
         })
         .w_full()
         .flex_col()
@@ -258,6 +261,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                                                 ProviderKind::CommandCode => "agent-version-commandcode",
                                                 ProviderKind::OpenCode => "agent-version-opencode",
                                                 ProviderKind::Dsh => "agent-version-dsh",
+                                                ProviderKind::Fx => "agent-version-fx",
                                             })
                                             .px(px(6.0))
                                             .py(px(1.0))
@@ -709,6 +713,7 @@ fn toggle_button(
             ProviderKind::CommandCode => "agent-toggle-commandcode",
             ProviderKind::OpenCode => "agent-toggle-opencode",
             ProviderKind::Dsh => "agent-toggle-dsh",
+            ProviderKind::Fx => "agent-toggle-fx",
         },
         enabled,
         move |next: &bool| {

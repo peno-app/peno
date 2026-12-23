@@ -10,8 +10,8 @@
 
 ## Goals
 
-- Keep everything that works today: native desktop UI, six local agent CLIs (Claude Code, Pi,
-  Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness), streaming timelines, approvals, session resume,
+- Keep everything that works today: native desktop UI, ten local agent CLIs (Claude Code, Pi,
+  Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness, fx), streaming timelines, approvals, session resume,
   workspaces.
 - Let agents keep running when the desktop window is closed.
 - Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
@@ -213,12 +213,13 @@ desktop app is closed, and broader production operations remain planned.
 | Command Code | `command-code acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.commandcode/projects/<slug>/<id>.jsonl` |
 | OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
 | DeepSeek Harness | `dsh --profile acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/resume` (no `session/load`) | ACP `session/request_permission` (no native modes; Ask + host-enforced Full access) | `$DSH_HOME/sessions/<encoded-cwd>/<id>/session.vN.jsonl(.zstd)` (v0–v4; subagent sessions skipped) |
+| fx | `fx acp --permission-mode ask|auto|full-access` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (native `ask`/`auto`/`full-access` modes through the `mode` config option) | `fx sessions --json` / `fx session <id> --json` (covers v1/v2 storage formats); resume via `session/load` |
 
-Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and DeepSeek Harness share the ACP module. Any provider-specific behavior stays inside its adapter;
+Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness and fx share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file
 changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
-images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode send image attachments as native image content blocks.
+images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode/fx send image attachments as native image content blocks.
 
 Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
 Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
@@ -242,7 +243,12 @@ sessions (OpenCode) delete them afterwards with ACP `session/delete`; DeepSeek H
 and every `session/new` persists, so its catalog probe launches with a temporary `--patch` redirecting
 session persistence out of the user's history. DeepSeek Harness also exposes models as grouped
 `configOptions` entries with JSON-tuple ids, and its child environment strips `DSH_PERMISSION_MODE` so
-chat permissions flow only through ACP. Listings reported by live session
+chat permissions flow only through ACP. fx keeps `session/new` in memory until the first prompt, so
+its probe leaves no persisted session; it opts into `_meta.fx.configOptionUpdates` during
+`initialize`, strips `FX_PERMISSION_MODE`/`FX_MODEL`/`FX_EFFORT` from the child environment and
+aligns the launch mode with `--permission-mode`. Its binary is verified through the `--help` marker
+`Fast, native coding agent for the terminal.` (fail-closed), since `fx --version` only prints a
+bare version and unrelated tools may share the name. Listings reported by live session
 processes write back to the shared catalog. New and restored sessions seed from the catalog
 immediately; sessions that already listed their own live catalog keep it.
 
@@ -283,7 +289,11 @@ ACP agents advertise native permission-mode catalogs parsed from `session/new`, 
 `fullAccess`, Antigravity maps to `default` / `acceptEdits` / `auto` / `yolo` (with
 `bypassPermissions` accepted as a Full-access alias), and Command Code maps to `default` / `auto-accept` / `bypass` (with `plan` and `dont-ask` unoffered, and no mode
 config option: switching falls back to `session/set_mode`); `dontAsk`, `plan` and
-`bypassPermissions` are intentionally not offered as separate modes. OpenCode leaves its
+`bypassPermissions` are intentionally not offered as separate modes. fx maps `ask` / `auto` /
+`full-access` through its `mode` config option (with `session/set_mode` as fallback), reports
+`usage_update` (`used`/`size`/`cost`) for turn usage, supports inline images, and restores history
+from `fx session <id> --json` while `session/load` replays are suppressed. Its catalog probe launches
+with `--permission-mode ask` and never needs `session/delete`. OpenCode leaves its
 `build`/`plan` agent `mode` config option unmapped (it selects primary agents, not permission
 levels), so only Ask and Full access are offered and Full access is host-enforced. DeepSeek Harness
 advertises no native permission modes over ACP, so it offers the same Ask + host-enforced Full access
@@ -310,7 +320,8 @@ edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, A
 `on-request` + `workspace-write` + `approvalsReviewer: auto_review`, and Full access to
 `never` + `danger-full-access`. Qoder, CodeBuddy and Antigravity advertise the four provider
 modes; Command Code advertises three (Ask, Accept edits, Full access), narrowed to what the
-agent's ACP catalog exposes; OpenCode and DeepSeek Harness advertise two (Ask, Full access). Pi has no native permission protocol:
+agent's ACP catalog exposes; OpenCode and DeepSeek Harness advertise two (Ask, Full access); fx
+advertises three native modes (Ask, Auto, Full access). Pi has no native permission protocol:
 its selector stays hidden and it runs with its tools until a permission-gate mechanism exists.
 
 ### Scheduled automations

@@ -9,6 +9,7 @@ pub mod codex;
 pub mod commandcode;
 pub mod detect;
 pub mod dsh;
+pub mod fx;
 pub mod events;
 pub mod icons;
 pub mod opencode;

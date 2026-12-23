@@ -762,3 +762,116 @@ fn opencode_auth_error_adds_login_hint() {
         AgentEvent::Notice { text, .. } if text.contains("OpenCode") && text.contains("opencode auth login")
     )), "{events:#?}");
 }
+
+#[test]
+fn fx_config_options_parse_models_effort_modes_and_tool_names() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Fx, false)
+        .with_permission_modes(crate::agent::fx::permission_mode_from_agent);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-fx","modes":{"availableModes":[{"id":"auto","name":"Auto"},{"id":"ask","name":"Ask"},{"id":"full-access","name":"Full Access"}],"currentModeId":"ask"},"configOptions":[{"type":"select","id":"provider","category":"model_config","currentValue":"fake","options":[{"value":"fake","name":"Fake"}]},{"type":"select","id":"model","category":"model","currentValue":"fake/fx-two","options":[{"value":"fake/fx-one","name":"Fake fx One"},{"value":"fake/fx-two","name":"Fake fx Two"}]},{"type":"select","id":"mode","category":"mode","currentValue":"ask","options":[{"value":"auto","name":"Auto"},{"value":"ask","name":"Ask"},{"value":"full-access","name":"Full Access"}]},{"type":"select","id":"effort","category":"thought_level","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"write_file","title":"Running","kind":"edit","status":"pending","rawInput":{"path":"/example/project/note.txt","content":"banana"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{"sessionId":"sid-fx","options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"allow_always","name":"Allow for this session","kind":"allow_always"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}],"toolCall":{"toolCallId":"call-1","name":"write_file","title":"Running","kind":"edit","rawInput":{"path":"/example/project/note.txt","content":"banana"}}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ModelsListed { models }
+            if models.len() == 2
+                && models.iter().any(|model| model.id == "fake/fx-two" && model.is_default)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+            if config_id.as_deref() == Some("effort")
+                && options.iter().any(|option| option.id == "high")
+                && selected.as_deref() == Some("medium")
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModesListed { config_id, modes, current }
+            if config_id.as_deref() == Some("mode")
+                && modes.len() == 3
+                && modes.contains(&crate::agent::events::PermissionMode::Ask)
+                && modes.contains(&crate::agent::events::PermissionMode::Auto)
+                && modes.contains(&crate::agent::events::PermissionMode::FullAccess)
+                && *current == Some(crate::agent::events::PermissionMode::Ask)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCall { tool_use_id, name, input }
+            if tool_use_id == "call-1"
+                && name == "Write"
+                && input["file_path"] == "/example/project/note.txt"
+    )), "{events:#?}");
+    let options = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::PermissionRequest {
+                tool_name,
+                options,
+                ..
+            } if tool_name == "Write" => Some(options.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        crate::agent::acp::protocol::select_option(&options, true, false).as_deref(),
+        Some("allow_once")
+    );
+    assert_eq!(
+        crate::agent::acp::protocol::select_option(&options, true, true).as_deref(),
+        Some("allow_always")
+    );
+    assert_eq!(
+        crate::agent::acp::protocol::select_option(&options, false, false).as_deref(),
+        Some("reject_once")
+    );
+}
+
+#[test]
+fn fx_config_write_response_updates_catalog_and_usage_tracks_turn_cost() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Fx, false)
+        .with_permission_modes(crate::agent::fx::permission_mode_from_agent);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-set-config-1","result":{"configOptions":[{"type":"select","id":"model","category":"model","currentValue":"fake/fx-one","options":[{"value":"fake/fx-one","name":"Fake fx One"},{"value":"fake/fx-two","name":"Fake fx Two"}]},{"type":"select","id":"mode","category":"mode","currentValue":"auto","options":[{"value":"auto","name":"Auto"},{"value":"ask","name":"Ask"},{"value":"full-access","name":"Full Access"}]}]}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":1234,"size":200000,"cost":{"amount":0.02,"currency":"USD"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":1200,"outputTokens":340,"totalTokens":1540}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ModelsListed { models }
+            if models.iter().any(|model| model.id == "fake/fx-one" && model.is_default)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModesListed { current, .. }
+            if *current == Some(crate::agent::events::PermissionMode::Auto)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished(finished)
+            if finished.context_window == Some(200000)
+                && finished.context_tokens == Some(1234)
+                && finished.total_cost_usd == Some(0.02)
+                && finished.usage.input_tokens == 1200
+                && finished.usage.output_tokens == 340
+    )), "{events:#?}");
+}
+
+#[test]
+fn fx_auth_error_adds_login_hint() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Fx, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-session-new","error":{"code":-32000,"message":"Authentication required. Run fx login to sign in."}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Notice { text, .. } if text.contains("fx:") && text.contains("fx login")
+    )), "{events:#?}");
+}

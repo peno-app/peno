@@ -14,10 +14,89 @@ use std::time::{Duration, Instant};
 
 use super::provider::{ProviderKind, provider};
 
-/// Resolve the executable for `kind`, respecting its `NSH_*_BIN` override.
+/// Marker in `fx --help` that identifies Vercel fx; `fx --version` alone only
+/// prints a bare version number, and other unrelated tools may also be named
+/// `fx`.
+pub const FX_HELP_MARKER: &str = "Fast, native coding agent for the terminal.";
+
+/// Resolve the executable for `kind`, respecting its `NSH_*_BIN` override,
+/// and verify the binary identity for providers that share a generic command
+/// name.
 pub fn detected_path(kind: ProviderKind) -> Option<PathBuf> {
     let program = provider(kind).program();
-    resolve_program(&program, &search_paths())
+    let path = resolve_program(&program, &search_paths())?;
+    verify_program(kind, path)
+}
+
+/// Verify that a resolved executable really belongs to `kind`.
+pub fn verify_program(kind: ProviderKind, path: PathBuf) -> Option<PathBuf> {
+    match kind {
+        ProviderKind::Fx => is_fx_binary(&path).then_some(path),
+        _ => Some(path),
+    }
+}
+
+/// Whether `path --help` carries fx's identity marker.
+pub fn is_fx_binary(path: &Path) -> bool {
+    probe_help(path).is_some_and(|help| help.contains(FX_HELP_MARKER))
+}
+
+fn probe_help(path: &Path) -> Option<String> {
+    let mut child = Command::new(path)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stderr_tx = tx.clone();
+    std::thread::spawn(move || {
+        let mut reader = stdout;
+        let mut bytes = Vec::new();
+        let _ = reader.read_to_end(&mut bytes);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    std::thread::spawn(move || {
+        let mut reader = stderr;
+        let mut bytes = Vec::new();
+        let _ = reader.read_to_end(&mut bytes);
+        let _ = stderr_tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                break;
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut combined = String::new();
+    for _ in 0..2 {
+        if let Ok(text) = rx.recv_timeout(Duration::from_millis(200)) {
+            combined.push_str(&text);
+            combined.push('\n');
+        }
+    }
+    Some(combined)
 }
 
 /// Resolve `program` (absolute/relative path or bare command name).
@@ -278,11 +357,11 @@ mod tests {
         // Pure filesystem checks: no process spawning.
         let dir = temp_dir("providers");
         #[cfg(unix)]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh"] {
+        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh", "fx"] {
             write_executable(&dir.join(name), true);
         }
         #[cfg(not(unix))]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh"] {
+        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh", "fx"] {
             std::fs::write(dir.join(name), "ok").unwrap();
         }
         let paths = vec![dir.clone()];
@@ -293,6 +372,43 @@ mod tests {
                 kind.as_str()
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verifies_fx_binary_by_help_marker() {
+        let dir = temp_dir("fx-identity");
+        let real = dir.join("fx");
+        std::fs::write(
+            &real,
+            "#!/bin/sh\necho '𝒇x v0.0.19'\necho 'Fast, native coding agent for the terminal.'\n",
+        )
+        .unwrap();
+        let impostor = dir.join("fx-other");
+        std::fs::write(&impostor, "#!/bin/sh\necho 'fx 35.0.0 - JSON viewer'\n").unwrap();
+        let failing = dir.join("fx-failing");
+        std::fs::write(
+            &failing,
+            "#!/bin/sh\necho 'Fast, native coding agent for the terminal.' >&2\nexit 1\n",
+        )
+        .unwrap();
+        for path in [&real, &impostor, &failing] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(is_fx_binary(&real));
+        assert!(!is_fx_binary(&impostor));
+        assert!(!is_fx_binary(&failing));
+        assert_eq!(
+            verify_program(ProviderKind::Fx, real.clone()),
+            Some(real)
+        );
+        assert_eq!(verify_program(ProviderKind::Fx, impostor), None);
+        assert_eq!(
+            verify_program(ProviderKind::Claude, dir.join("fx-other")),
+            Some(dir.join("fx-other"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

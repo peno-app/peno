@@ -443,6 +443,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> AnyElement {
         ProviderKind::CommandCode => "default-agent-commandcode",
         ProviderKind::OpenCode => "default-agent-opencode",
         ProviderKind::Dsh => "default-agent-dsh",
+        ProviderKind::Fx => "default-agent-fx",
     };
     OptionRow::new(test_id, kind.display_name())
         .leading(agent_icon_tile(kind, 24.0))

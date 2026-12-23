@@ -53,6 +53,10 @@ pub(super) fn fake_dsh() -> PathBuf {
     fixture("fake-dsh.py")
 }
 
+pub(super) fn fake_fx() -> PathBuf {
+    fixture("fake-fx.py")
+}
+
 pub(super) fn fake_git() -> PathBuf {
     fixture("fake-git.py")
 }
@@ -82,6 +86,7 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::set_var("NSH_FX_BIN", fake_fx());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_AGENT_IDE_HOME", &home);
@@ -97,6 +102,10 @@ pub(super) fn start_app_with_os(
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
+        std::env::remove_var("FX_PERMISSION_MODE");
+        std::env::remove_var("FX_MODEL");
+        std::env::remove_var("FX_EFFORT");
+        std::env::remove_var("FX_HOME");
     }
     let project =
         std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));

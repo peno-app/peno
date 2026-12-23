@@ -211,8 +211,14 @@ impl AcpAdapter {
         self.turn_usage = Some(usage);
     }
 
-    pub(super) fn take_opencode_turn_usage(&mut self) -> Option<TurnUsage> {
-        if self.flavor == AcpFlavor::OpenCode {
+    /// Usage snapshots from `usage_update` belong to the running turn for
+    /// OpenCode and fx, which report the context size there.
+    pub(super) fn records_turn_usage(&self) -> bool {
+        matches!(self.flavor, AcpFlavor::OpenCode | AcpFlavor::Fx)
+    }
+
+    pub(super) fn take_turn_usage(&mut self) -> Option<TurnUsage> {
+        if self.records_turn_usage() {
             self.turn_usage.take()
         } else {
             None

@@ -352,6 +352,7 @@ pub(super) fn effort_event_from_config(options: &[Value]) -> AgentEvent {
                     | Some("thought_level")
                     | Some("thinking_level")
                     | Some("effortLevel")
+                    | Some("effort")
             )
     });
     let config_id = option

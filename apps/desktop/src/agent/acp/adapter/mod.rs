@@ -26,6 +26,7 @@ pub enum AcpFlavor {
     CommandCode,
     OpenCode,
     Dsh,
+    Fx,
 }
 
 impl AcpFlavor {
@@ -37,6 +38,7 @@ impl AcpFlavor {
             AcpFlavor::CommandCode => "Command Code",
             AcpFlavor::OpenCode => "OpenCode",
             AcpFlavor::Dsh => "DeepSeek Harness",
+            AcpFlavor::Fx => "fx",
         }
     }
 
@@ -48,10 +50,21 @@ impl AcpFlavor {
             AcpFlavor::CommandCode => "Run `command-code login` in your terminal first",
             AcpFlavor::OpenCode => "Run `opencode auth login` in your terminal first",
             AcpFlavor::Dsh => "Run `dsh web` or set DEEPSEEK_API_KEY first",
+            AcpFlavor::Fx => "Run `fx login` in your terminal first",
         }
     }
 
     pub(super) fn is_auth_error(self, message: &str) -> bool {
+        if self == AcpFlavor::Fx {
+            let lower = message.to_lowercase();
+            if lower.contains("sign-in")
+                || lower.contains("credential")
+                || lower.contains("api key")
+                || lower.contains("not signed in")
+            {
+                return true;
+            }
+        }
         if self == AcpFlavor::Dsh {
             let lower = message.to_lowercase();
             if lower.contains("no api key for provider route")
@@ -151,6 +164,10 @@ impl AcpAdapter {
     pub(super) fn tool_fields(&self, tool_call: &Value) -> (String, Value) {
         match self.flavor {
             AcpFlavor::OpenCode => opencode::tool_fields(tool_call),
+            AcpFlavor::Fx => {
+                let (name, input) = self.tool_fields_default(tool_call);
+                crate::agent::fx::tools::normalize_tool_fields(&name, input)
+            }
             _ => self.tool_fields_default(tool_call),
         }
     }

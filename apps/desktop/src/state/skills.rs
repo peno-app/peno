@@ -36,7 +36,7 @@ pub struct Catalog {
 /// How the provider invokes a skill in prompt text.
 pub fn skill_token(provider: ProviderKind, name: &str) -> String {
     match provider {
-        ProviderKind::Codex => format!("${name}"),
+        ProviderKind::Codex | ProviderKind::Fx => format!("${name}"),
         ProviderKind::Pi if !name.starts_with("skill:") => format!("/skill:{name}"),
         _ => format!("/{name}"),
     }
@@ -167,6 +167,14 @@ fn skill_roots(
                 roots.push((home.join(".dsh/skills"), SkillOrigin::Home));
                 roots.extend(shared_home());
             }
+            ProviderKind::Fx => {
+                roots.push((home.join(".fx/skills"), SkillOrigin::Home));
+                roots.push((home.join(".config/opencode/skills"), SkillOrigin::Home));
+                roots.push((home.join(".codex/skills"), SkillOrigin::Home));
+                roots.push((home.join(".claude/skills"), SkillOrigin::Home));
+                roots.extend(shared_home());
+                roots.push((home.join(".claw/skills"), SkillOrigin::Home));
+            }
         }
     }
     let shared_workspace = (workspace.join(".agents/skills"), SkillOrigin::Workspace);
@@ -204,6 +212,15 @@ fn skill_roots(
         ProviderKind::Dsh => {
             roots.push((workspace.join(".dsh/skills"), SkillOrigin::Workspace));
             roots.push(shared_workspace);
+        }
+        ProviderKind::Fx => {
+            roots.push((workspace.join(".fx/skills"), SkillOrigin::Workspace));
+            roots.push((workspace.join("skills"), SkillOrigin::Workspace));
+            roots.push((workspace.join(".opencode/skills"), SkillOrigin::Workspace));
+            roots.push((workspace.join(".codex/skills"), SkillOrigin::Workspace));
+            roots.push((workspace.join(".claude/skills"), SkillOrigin::Workspace));
+            roots.push(shared_workspace);
+            roots.push((workspace.join(".claw/skills"), SkillOrigin::Workspace));
         }
     }
     roots
@@ -474,6 +491,7 @@ mod tests {
         assert_eq!(skill_token(ProviderKind::Qoder, "review"), "/review");
         assert_eq!(skill_token(ProviderKind::CommandCode, "review"), "/review");
         assert_eq!(skill_token(ProviderKind::OpenCode, "review"), "/review");
+        assert_eq!(skill_token(ProviderKind::Fx, "review"), "$review");
     }
 
     #[test]
@@ -584,6 +602,48 @@ mod tests {
         assert_eq!(
             names,
             vec!["home-skill", "project-skill", "shared-skill"]
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn discovers_fx_roots_and_plain_skills_directory() {
+        let base = temp_dir("fx");
+        let home = base.join("home");
+        let workspace = base.join("project");
+        fs::create_dir_all(&workspace).unwrap();
+        write_skill(
+            &home.join(".fx/skills"),
+            "fx-home",
+            "---\nname: fx-home\ndescription: Home\n---\n",
+        );
+        write_skill(
+            &home.join(".claude/skills"),
+            "claude-home",
+            "---\nname: claude-home\ndescription: Claude\n---\n",
+        );
+        write_skill(
+            &workspace.join(".fx/skills"),
+            "fx-project",
+            "---\nname: fx-project\ndescription: Project\n---\n",
+        );
+        write_skill(
+            &workspace.join("skills"),
+            "plain-project",
+            "---\nname: plain-project\ndescription: Plain\n---\n",
+        );
+        write_skill(
+            &workspace.join(".agents/skills"),
+            "shared-skill",
+            "---\nname: shared-skill\ndescription: Shared\n---\n",
+        );
+        let names: Vec<String> = discover_skills_in(&workspace, Some(&home), ProviderKind::Fx)
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["claude-home", "fx-home", "fx-project", "plain-project", "shared-skill"]
         );
         let _ = fs::remove_dir_all(&base);
     }

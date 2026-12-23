@@ -1,4 +1,4 @@
-//! Provider end-to-end tests: Claude, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and DeepSeek Harness.
+//! Provider end-to-end tests: Claude, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness and fx.
 
 use std::path::PathBuf;
 
@@ -8,6 +8,7 @@ mod codebuddy;
 mod commandcode;
 mod codex;
 mod dsh;
+mod fx;
 mod opencode;
 mod pi;
 mod qoder;

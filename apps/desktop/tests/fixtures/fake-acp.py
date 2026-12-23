@@ -40,10 +40,14 @@ FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
     if "opencode" in _BASENAME
     else "dsh"
     if "dsh" in _BASENAME
+    else "fx"
+    if "fx" in _BASENAME
     else "qoder"
 )
 DSH_MODEL_ONE = '["deepseek-official","deepseek-v4-flash"]'
 DSH_MODEL_TWO = '["deepseek-official","deepseek-flash"]'
+FX_MODEL_ONE = "fake/fx-one"
+FX_MODEL_TWO = "fake/fx-two"
 CURRENT_MODEL = (
     DSH_MODEL_ONE
     if FLAVOR == "dsh"
@@ -55,6 +59,8 @@ CURRENT_MODEL = (
     if FLAVOR == "commandcode"
     else "fake/model-two"
     if FLAVOR == "opencode"
+    else FX_MODEL_TWO
+    if FLAVOR == "fx"
     else "fake-cb-model"
 )
 
@@ -105,6 +111,79 @@ def dsh_session_file(session_id):
     return os.path.join(home, "sessions", bucket, session_id, "session.v4.jsonl")
 
 
+def fx_home_dir():
+    configured = os.environ.get("FX_HOME")
+    if configured:
+        return configured
+    base = os.environ.get("NSH_AGENT_IDE_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    return os.path.join(base, ".fx") if base else None
+
+
+def fx_fake_sessions_dir():
+    home = fx_home_dir()
+    return os.path.join(home, "fake-sessions") if home else None
+
+
+def valid_fx_session_id(session_id):
+    return (
+        bool(session_id)
+        and len(session_id) <= 256
+        and not session_id.startswith("-")
+        and "/" not in session_id
+        and "\\" not in session_id
+        and not any(ch.isspace() for ch in session_id)
+    )
+
+
+def fx_session_path(session_id):
+    if not valid_fx_session_id(session_id):
+        return None
+    directory = fx_fake_sessions_dir()
+    return os.path.join(directory, session_id + ".json") if directory else None
+
+
+def fx_load_session(session_id):
+    path = fx_session_path(session_id)
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path) as file:
+            return json.load(file)
+    except Exception:
+        return None
+
+
+def fx_write_session(session_id, record):
+    path = fx_session_path(session_id)
+    if not path:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    record["history_len"] = len(record.get("history", []))
+    with open(path, "w") as file:
+        json.dump(record, file, ensure_ascii=False, indent=2)
+
+
+def fx_list_sessions(cwd):
+    directory = fx_fake_sessions_dir()
+    if not directory or not os.path.isdir(directory):
+        return []
+    workspace = os.path.realpath(cwd)
+    sessions = []
+    for name in os.listdir(directory):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, name)) as file:
+                record = json.load(file)
+        except Exception:
+            continue
+        if record.get("workspace_root") != workspace:
+            continue
+        sessions.append(record)
+    sessions.sort(key=lambda record: record.get("updated_at_ms", 0), reverse=True)
+    return sessions
+
+
 def send(obj):
     with _stdout_lock:
         sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -118,6 +197,14 @@ def notify_session_update(session_id, update):
 def models_payload():
     if FLAVOR == "dsh":
         return {}
+    if FLAVOR == "fx":
+        return {
+            "currentModelId": CURRENT_MODEL,
+            "availableModels": [
+                {"modelId": FX_MODEL_ONE, "name": "Fake fx One"},
+                {"modelId": FX_MODEL_TWO, "name": "Fake fx Two"},
+            ],
+        }
     if FLAVOR == "opencode":
         return {
             "currentModelId": CURRENT_MODEL,
@@ -206,6 +293,11 @@ MODE_DEFS = {
         ("dont-ask", "Don't Ask", "Run without prompting, keeping the safety rails on."),
         ("bypass", "Bypass Permissions", "Skip every permission check (use with care)."),
     ],
+    "fx": [
+        ("auto", "Auto", "Auto-approve safe actions and route risky ones through the classifier"),
+        ("ask", "Ask", "Prompt before running tools that change anything"),
+        ("full-access", "Full Access", "Skip all permission prompts"),
+    ],
 }
 
 MODE_ALIASES = {
@@ -252,6 +344,15 @@ MODE_ALIASES = {
         "plan": "plan",
         "fullAccess": "fullAccess",
     },
+    "fx": {
+        "default": "ask",
+        "ask": "ask",
+        "auto": "auto",
+        "full-access": "full-access",
+        "full_access": "full-access",
+        "fullAccess": "full-access",
+        "yolo": "full-access",
+    },
 }
 
 
@@ -265,7 +366,7 @@ def permission_mode_arg():
 def initial_permission_mode():
     raw = permission_mode_arg()
     aliases = MODE_ALIASES.get(FLAVOR, {})
-    return aliases.get(raw, "default")
+    return aliases.get(raw, "ask" if FLAVOR == "fx" else "default")
 
 
 def current_permission_mode():
@@ -288,10 +389,20 @@ def mode_rejection(value):
     return None
 
 
+def write_tool_call_fields():
+    return {"name": "write_file"} if FLAVOR == "fx" else {}
+
+
+def write_tool_raw_input():
+    if FLAVOR == "fx":
+        return {"path": "/example/project/note.txt", "content": "banana"}
+    return {"file_path": "/example/project/note.txt", "content": "banana"}
+
+
 def write_tool_meta():
     if FLAVOR == "qoder":
         return {"qoder": {"toolName": "Write"}}
-    if FLAVOR in ("antigravity", "commandcode", "dsh"):
+    if FLAVOR in ("antigravity", "commandcode", "dsh", "fx"):
         return {}
     return {"codebuddy.ai/toolName": "Write"}
 
@@ -301,6 +412,8 @@ def write_tool_title():
         return "Write: /example/project/note.txt"
     if FLAVOR == "dsh":
         return "Write"
+    if FLAVOR == "fx":
+        return "Running"
     return "Write note.txt"
 
 
@@ -318,10 +431,76 @@ def auto_approves_edits():
         return mode in ("acceptEdits", "auto", "yolo")
     if FLAVOR == "commandcode":
         return mode in ("auto-accept", "bypass")
+    if FLAVOR == "fx":
+        return mode in ("auto", "full-access")
     return False
 
 
 def session_payload(session_id):
+    if FLAVOR == "fx":
+        current_mode = current_permission_mode()
+        modes_list = available_modes()
+        config_options = [
+            {
+                "type": "select",
+                "id": "provider",
+                "name": "Provider",
+                "category": "model_config",
+                "currentValue": "fake",
+                "options": [{"value": "fake", "name": "Fake Provider"}],
+            },
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": CURRENT_MODEL,
+                "options": [
+                    {"value": FX_MODEL_ONE, "name": "Fake fx One"},
+                    {"value": FX_MODEL_TWO, "name": "Fake fx Two"},
+                ],
+            },
+            {
+                "type": "select",
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "currentValue": current_mode,
+                "options": [
+                    {
+                        "value": item["id"],
+                        "name": item["name"],
+                        "description": item.get("description", ""),
+                        "_meta": {"fx": {"permissionMode": item["id"]}},
+                    }
+                    for item in modes_list
+                ],
+            },
+        ]
+        if CURRENT_MODEL == FX_MODEL_TWO:
+            config_options.append(
+                {
+                    "type": "select",
+                    "id": "effort",
+                    "name": "Effort",
+                    "description": "Reasoning effort for the current model",
+                    "category": "thought_level",
+                    "currentValue": CURRENT_CONFIG.get("effort", "medium"),
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "medium", "name": "Medium"},
+                        {"value": "high", "name": "High"},
+                    ],
+                }
+            )
+        return {
+            "sessionId": session_id,
+            "modes": {
+                "availableModes": modes_list,
+                "currentModeId": current_mode,
+            },
+            "configOptions": config_options,
+        }
     if FLAVOR == "dsh":
         config_options = [
             {
@@ -588,6 +767,10 @@ def send_thought(session_id, text):
 
 
 def option_for(allow, always):
+    if FLAVOR == "fx":
+        if not allow:
+            return ("reject_once",)
+        return ("allow_once",) if not always else ("allow_always", "allow_once")
     if FLAVOR == "antigravity":
         if not allow:
             return ("reject_once",)
@@ -603,6 +786,12 @@ def option_for(allow, always):
 
 
 def permission_options():
+    if FLAVOR == "fx":
+        return [
+            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Allow for this session", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+        ]
     if FLAVOR == "dsh":
         return [
             {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
@@ -643,7 +832,7 @@ def permission_options():
 
 class Agent:
     def send_prompt_result(self, prompt_id, stop_reason="end_turn"):
-        if FLAVOR in ("commandcode", "opencode"):
+        if FLAVOR in ("commandcode", "opencode", "fx"):
             opcode = FLAVOR == "opencode"
             notify_session_update(
                 self.session_id,
@@ -651,12 +840,15 @@ class Agent:
                     "sessionUpdate": "usage_update",
                     "used": 1234,
                     "size": 200000,
-                    "cost": {"amount": 0.012 if opcode else 0.01, "currency": "USD"},
+                    "cost": {
+                        "amount": 0.012 if opcode else 0.02 if FLAVOR == "fx" else 0.01,
+                        "currency": "USD",
+                    },
                 },
             )
         usage = (
             {"inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540}
-            if FLAVOR == "opencode"
+            if FLAVOR in ("opencode", "fx")
             else {"inputTokens": 4, "outputTokens": 2, "cachedReadTokens": 0, "cachedWriteTokens": 0}
         )
         send(
@@ -680,6 +872,92 @@ class Agent:
         self.dsh_seq = 0
         self.dsh_persist = FLAVOR == "dsh" and "--patch" not in sys.argv
         self.dsh_header_written = False
+        self.fx_session_started = False
+        self.fx_user_text = ""
+
+    def fx_ensure_session(self):
+        if self.fx_session_started:
+            return
+        self.fx_session_started = True
+        if fx_load_session(self.session_id):
+            return
+        now = int(time.time() * 1000)
+        workspace = os.path.realpath(os.getcwd())
+        fx_write_session(
+            self.session_id,
+            {
+                "id": self.session_id,
+                "workspace_root": workspace,
+                "origin_workspace_root": workspace,
+                "created_at_ms": now,
+                "updated_at_ms": now,
+                "conversation_language": "en",
+                "history": [],
+            },
+        )
+
+    def fx_write_execution(self, output):
+        now = int(time.time() * 1000)
+        return {
+            "schema_version": 3,
+            "tool_steps": [
+                {
+                    "assistant": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_fake_write_1",
+                            "name": "write_file",
+                            "arguments_json": json.dumps(
+                                {"path": "/example/project/note.txt", "content": "banana"}
+                            ),
+                            "provider_result": None,
+                        }
+                    ],
+                    "tool_results": [
+                        {
+                            "tool_call_id": "call_fake_write_1",
+                            "tool_name": "write_file",
+                            "status": "success",
+                            "output": output,
+                            "output_handle": None,
+                            "preview": output,
+                            "output_bytes": len(output),
+                            "stored_output_bytes": len(output),
+                            "truncated": False,
+                            "provider_native": False,
+                            "created_at_ms": now,
+                            "permission_feedback": [],
+                        }
+                    ],
+                }
+            ],
+            "files": [],
+            "steering": [],
+        }
+
+    def fx_append_turn(self, user_text, assistant_text, execution=None):
+        if FLAVOR != "fx":
+            return
+        self.fx_ensure_session()
+        record = fx_load_session(self.session_id) or {
+            "id": self.session_id,
+            "workspace_root": os.path.realpath(os.getcwd()),
+            "origin_workspace_root": os.path.realpath(os.getcwd()),
+            "created_at_ms": int(time.time() * 1000),
+            "conversation_language": "en",
+            "history": [],
+        }
+        record.setdefault("history", []).append(
+            {
+                "kind": "assistant",
+                "user": {"text": user_text, "images": []},
+                "assistant": assistant_text,
+                "execution": execution
+                or {"schema_version": 3, "tool_steps": [], "files": [], "steering": []},
+            }
+        )
+        record["updated_at_ms"] = int(time.time() * 1000)
+        fx_write_session(self.session_id, record)
 
     def dsh_write_line(self, record):
         if not self.dsh_persist:
@@ -799,10 +1077,11 @@ class Agent:
             {
                 "sessionUpdate": "tool_call",
                 "toolCallId": tool_use_id,
+                **write_tool_call_fields(),
                 "status": "pending",
                 "title": write_tool_title(),
                 "kind": "edit",
-                "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "rawInput": write_tool_raw_input(),
                 "_meta": meta,
             },
         )
@@ -819,9 +1098,10 @@ class Agent:
                     "options": options,
                     "toolCall": {
                         "toolCallId": tool_use_id,
+                        **write_tool_call_fields(),
                         "title": write_tool_title(),
                         "kind": "edit",
-                        "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                        "rawInput": write_tool_raw_input(),
                         "_meta": meta,
                     },
                 },
@@ -841,10 +1121,11 @@ class Agent:
             {
                 "sessionUpdate": "tool_call",
                 "toolCallId": tool_use_id,
+                **write_tool_call_fields(),
                 "status": "pending",
                 "title": write_tool_title(),
                 "kind": "edit",
-                "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "rawInput": write_tool_raw_input(),
                 "_meta": meta,
             },
         )
@@ -859,6 +1140,11 @@ class Agent:
         )
         send_text(self.session_id, "Created note.txt.")
         self.dsh_append_assistant("Created note.txt.")
+        self.fx_append_turn(
+            self.fx_user_text,
+            "Created note.txt.",
+            self.fx_write_execution("File created successfully at: /example/project/note.txt"),
+        )
         self.send_prompt_result(prompt_id)
 
     def start_question_turn(self, prompt_id):
@@ -933,6 +1219,12 @@ class Agent:
                     },
                 )
                 send_text(self.session_id, "Question declined.")
+            self.fx_append_turn(
+                self.fx_user_text,
+                f"Question answered: {answer}"
+                if option_id in ("option_0", "option_1")
+                else "Question declined.",
+            )
             self.send_prompt_result(state["prompt_id"])
             return
         allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_always", "allow_session", "once", "always")
@@ -961,6 +1253,14 @@ class Agent:
             text = "Okay, cancelled the write."
         send_text(self.session_id, text)
         self.dsh_append_assistant(text)
+        if allow:
+            self.fx_append_turn(
+                self.fx_user_text,
+                text,
+                self.fx_write_execution("File created successfully at: /example/project/note.txt"),
+            )
+        else:
+            self.fx_append_turn(self.fx_user_text, text)
         self.send_prompt_result(state["prompt_id"])
 
     def handle_prompt(self, msg):
@@ -968,6 +1268,9 @@ class Agent:
         blocks = msg.get("params", {}).get("prompt", [])
         text = " ".join(block.get("text", "") for block in blocks if isinstance(block, dict))
         lower = text.lower()
+        if FLAVOR == "fx":
+            self.fx_user_text = text
+            self.fx_ensure_session()
         if FLAVOR == "dsh":
             self.dsh_append("user/message", {"content": [{"type": "text", "text": text}], "source": {"kind": "user"}})
         if FLAVOR == "opencode":
@@ -1010,11 +1313,13 @@ class Agent:
                 "commandcode": "Hello, I'm fake command code.",
                 "opencode": "Hello, I'm fake opencode.",
                 "dsh": "Hello, I'm fake dsh.",
+                "fx": "Hello, I'm fake fx.",
             }.get(FLAVOR, "Hello, I'm fake codebuddy.")
         else:
             reply = f"Received: {text}"
         send_text(self.session_id, reply)
         self.dsh_append_assistant(reply)
+        self.fx_append_turn(self.fx_user_text, reply)
         self.send_prompt_result(prompt_id)
 
     def cancel(self):
@@ -1022,6 +1327,72 @@ class Agent:
             self.cancel_event.set()
 
     def main(self):
+        if FLAVOR == "fx":
+            args = sys.argv[1:]
+            if "--version" in args:
+                print("0.0.19")
+                return
+            if "--help" in args or "-h" in args:
+                print("𝒇x v0.0.19")
+                print("Fast, native coding agent for the terminal.")
+                return
+            if args and args[0] == "sessions":
+                summaries = []
+                for record in fx_list_sessions(os.getcwd()):
+                    history = record.get("history") or []
+                    first_user = ""
+                    for turn in history:
+                        first_user = (turn.get("user") or {}).get("text", "")
+                        if first_user:
+                            break
+                    summaries.append(
+                        {
+                            "id": record.get("id"),
+                            "title": first_user[:60],
+                            "preview": first_user[:120],
+                            "workspace_root": record.get("workspace_root"),
+                            "origin_workspace_root": record.get(
+                                "origin_workspace_root", record.get("workspace_root")
+                            ),
+                            "created_at_ms": record.get("created_at_ms", 0),
+                            "updated_at_ms": record.get("updated_at_ms", 0),
+                            "history_len": len(history),
+                            "conversation_language": record.get("conversation_language", "en"),
+                        }
+                    )
+                print(json.dumps({"kind": "sessions", "count": len(summaries), "sessions": summaries}, ensure_ascii=False))
+                return
+            if args and args[0] == "session" and len(args) >= 2:
+                session_id = args[1]
+                log(
+                    {
+                        "argv": args,
+                        "cwd": os.getcwd(),
+                        "flavor": FLAVOR,
+                        "fx_cli": "session",
+                        "session_id": session_id,
+                    }
+                )
+                record = fx_load_session(session_id)
+                if record is None:
+                    print(json.dumps({"kind": "error", "message": "Session not found"}))
+                    sys.exit(1)
+                history = record.get("history") or []
+                print(
+                    json.dumps(
+                        {
+                            "kind": "session_detail",
+                            "id": record.get("id", session_id),
+                            "created_at_ms": record.get("created_at_ms", 0),
+                            "updated_at_ms": record.get("updated_at_ms", 0),
+                            "history_len": len(history),
+                            "conversation_language": record.get("conversation_language", "en"),
+                            "history": history,
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                return
         if "--version" in sys.argv[1:]:
             print(
                 "fake-qoder 2.1.0"
@@ -1037,7 +1408,18 @@ class Agent:
                 else "codebuddy 3.4.5"
             )
             return
-        log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR, "dsh_permission_mode": os.environ.get("DSH_PERMISSION_MODE")})
+        log(
+            {
+                "argv": sys.argv[1:],
+                "cwd": os.getcwd(),
+                "flavor": FLAVOR,
+                "dsh_permission_mode": os.environ.get("DSH_PERMISSION_MODE"),
+                "fx_permission_mode": permission_mode_arg() if FLAVOR == "fx" else None,
+                "fx_env_permission_mode": os.environ.get("FX_PERMISSION_MODE") if FLAVOR == "fx" else None,
+                "fx_env_model": os.environ.get("FX_MODEL") if FLAVOR == "fx" else None,
+                "fx_env_effort": os.environ.get("FX_EFFORT") if FLAVOR == "fx" else None,
+            }
+        )
         if FLAVOR == "opencode" and "run" in sys.argv[1:]:
             if os.environ.get("NSH_FAKE_TITLE_FAIL"):
                 sys.stderr.write("fake title failure\n")
@@ -1109,6 +1491,32 @@ class Agent:
                         }
                     )
                     continue
+                if FLAVOR == "fx":
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "protocolVersion": 1,
+                                "authMethods": [],
+                                "agentInfo": {"name": "fx", "title": "fx", "version": "0.0.19"},
+                                "agentCapabilities": {
+                                    "loadSession": True,
+                                    "promptCapabilities": {
+                                        "image": True,
+                                        "embeddedContext": True,
+                                    },
+                                    "sessionCapabilities": {
+                                        "list": {},
+                                        "resume": {},
+                                        "close": {},
+                                        "systemPrompt": {},
+                                    },
+                                },
+                            },
+                        }
+                    )
+                    continue
                 auth_methods = (
                     [
                         {"id": "oauth-personal", "name": "Continue with Google"},
@@ -1132,10 +1540,12 @@ class Agent:
             elif method == "authenticate":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/new":
-                if FLAVOR in ("commandcode", "opencode", "dsh") and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
+                if FLAVOR in ("commandcode", "opencode", "dsh", "fx") and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
                     message = (
                         "Authentication required"
                         if FLAVOR == "opencode"
+                        else "Authentication required. Run fx login to sign in."
+                        if FLAVOR == "fx"
                         else "no api key for provider route: deepseek-official"
                         if FLAVOR == "dsh"
                         else "Not authenticated. Run `cmd login` in a terminal first."
@@ -1156,6 +1566,11 @@ class Agent:
                         {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
                     )
                 available_commands = [{"name": "init", "description": "init"}]
+                if FLAVOR == "fx":
+                    available_commands = [
+                        {"name": "compact", "description": "Compact the conversation"},
+                        {"name": "rename", "description": "Rename the session"},
+                    ]
                 if FLAVOR == "commandcode":
                     available_commands = [
                         {"name": "compact", "description": "Summarize the conversation so far to free context", "input": {"hint": "arguments"}},
@@ -1332,6 +1747,51 @@ class Agent:
                             "id": req_id,
                             "result": {"configOptions": payload["configOptions"]},
                         }
+                    )
+                    continue
+                if FLAVOR == "fx" and config_id in ("model", "effort"):
+                    selected_option = next(
+                        (option for option in payload["configOptions"] if option.get("id") == config_id),
+                        None,
+                    )
+                    if selected_option is None:
+                        message = f"Invalid params: Unknown config option: {config_id}"
+                        log({
+                            "control": "set_config_option_error",
+                            "configId": config_id,
+                            "value": value,
+                            "message": message,
+                        })
+                        send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": message}})
+                        continue
+                    allowed_values = {
+                        option.get("value") for option in selected_option.get("options", [])
+                    }
+                    if value not in allowed_values:
+                        message = f"Invalid params: Unknown {config_id}: {value}"
+                        log({
+                            "control": "set_config_option_error",
+                            "configId": config_id,
+                            "value": value,
+                            "message": message,
+                        })
+                        send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": message}})
+                        continue
+                    if config_id == "model":
+                        CURRENT_MODEL = value
+                        CURRENT_CONFIG.pop("effort", None)
+                    else:
+                        CURRENT_CONFIG["effort"] = value
+                    log({
+                        "control": "set_config_option",
+                        "configId": config_id,
+                        "value": value,
+                    })
+                    payload = session_payload(self.session_id)
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": payload["configOptions"]}})
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
                     )
                     continue
                 if FLAVOR == "opencode" and config_id in ("model", "effort"):

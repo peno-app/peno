@@ -30,15 +30,21 @@ fn encode(value: &Value) -> String {
 }
 
 pub fn initialize_line() -> String {
+    initialize_line_with_capabilities(json!({
+        "fs": { "readTextFile": false, "writeTextFile": false }
+    }))
+}
+
+/// `initialize` with provider-specific client capabilities layered into the
+/// base `fs` capability (for example fx's `_meta.fx.configOptionUpdates`).
+pub fn initialize_line_with_capabilities(client_capabilities: Value) -> String {
     encode(&json!({
         "jsonrpc": "2.0",
         "id": INIT_ID,
         "method": "initialize",
         "params": {
             "protocolVersion": 1,
-            "clientCapabilities": {
-                "fs": { "readTextFile": false, "writeTextFile": false }
-            }
+            "clientCapabilities": client_capabilities
         }
     }))
 }

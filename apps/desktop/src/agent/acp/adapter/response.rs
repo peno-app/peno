@@ -92,7 +92,7 @@ impl AcpAdapter {
                     self.started_text.clear();
                     self.started_thinking.clear();
                     self.block_epoch = self.block_epoch.wrapping_add(1);
-                    let _ = self.take_opencode_turn_usage();
+                    let _ = self.take_turn_usage();
                     return vec![AgentEvent::TurnFinished(TurnFinished {
                         subtype: "error".to_owned(),
                         is_error: true,
@@ -150,7 +150,7 @@ impl AcpAdapter {
             }
             if (id.starts_with(protocol::SET_MODEL_ID_PREFIX)
                 || id.starts_with(protocol::SET_CONFIG_ID_PREFIX))
-                && self.flavor == AcpFlavor::Dsh
+                && matches!(self.flavor, AcpFlavor::Dsh | AcpFlavor::Fx)
                 && let Some(options) = result.get("configOptions").and_then(Value::as_array)
             {
                 return self.config_options_events(options);
@@ -218,7 +218,7 @@ impl AcpAdapter {
                     .unwrap_or("end_turn");
                 let cancelled = stop_reason == "cancelled";
                 let usage = parse_usage(result.get("usage"));
-                let turn_usage = self.take_opencode_turn_usage();
+                let turn_usage = self.take_turn_usage();
                 return vec![AgentEvent::TurnFinished(TurnFinished {
                     subtype: if cancelled {
                         "error_during_execution".to_owned()

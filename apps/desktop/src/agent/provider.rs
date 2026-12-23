@@ -192,6 +192,7 @@ pub enum ProviderKind {
     CommandCode,
     OpenCode,
     Dsh,
+    Fx,
 }
 
 /// Every provider the app knows about.
@@ -205,6 +206,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::CommandCode,
     ProviderKind::OpenCode,
     ProviderKind::Dsh,
+    ProviderKind::Fx,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -222,6 +224,7 @@ impl ProviderKind {
             ProviderKind::CommandCode => "commandcode",
             ProviderKind::OpenCode => "opencode",
             ProviderKind::Dsh => "dsh",
+            ProviderKind::Fx => "fx",
         }
     }
 
@@ -236,6 +239,7 @@ impl ProviderKind {
             ProviderKind::CommandCode => "Command Code",
             ProviderKind::OpenCode => "OpenCode",
             ProviderKind::Dsh => "DeepSeek Harness",
+            ProviderKind::Fx => "fx",
         }
     }
 
@@ -251,6 +255,7 @@ impl ProviderKind {
             ProviderKind::CommandCode => "command-code",
             ProviderKind::OpenCode => "opencode",
             ProviderKind::Dsh => "dsh",
+            ProviderKind::Fx => "fx",
         }
     }
 
@@ -279,12 +284,13 @@ impl ProviderKind {
                 ..ProviderCapabilities::ACP
             },
             ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
-            ProviderKind::CommandCode | ProviderKind::OpenCode | ProviderKind::Dsh => {
-                ProviderCapabilities {
-                    effort_tracks_model_config: true,
-                    ..ProviderCapabilities::ACP
-                }
-            }
+            ProviderKind::CommandCode
+            | ProviderKind::OpenCode
+            | ProviderKind::Dsh
+            | ProviderKind::Fx => ProviderCapabilities {
+                effort_tracks_model_config: true,
+                ..ProviderCapabilities::ACP
+            },
         }
     }
 }
@@ -701,6 +707,7 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::CommandCode => &super::commandcode::INSTANCE,
         ProviderKind::OpenCode => &super::opencode::INSTANCE,
         ProviderKind::Dsh => &super::dsh::INSTANCE,
+        ProviderKind::Fx => &super::fx::INSTANCE,
     }
 }
 
@@ -874,6 +881,10 @@ mod tests {
             ),
             (
                 ProviderKind::Dsh,
+                [true, false, true, false, true, true, true, true],
+            ),
+            (
+                ProviderKind::Fx,
                 [true, false, true, false, true, true, true, true],
             ),
         ];
