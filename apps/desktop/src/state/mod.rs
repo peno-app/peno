@@ -29,7 +29,11 @@ mod store;
 mod types;
 
 pub use composer::{Attachment, ComposerDraft};
-pub use git::GitCheckout;
+pub use git::{
+    BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
+    GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,
+    switch_branch,
+};
 pub use helpers::{permission_summary, tool_input_summary};
 pub use store::*;
 pub use types::*;

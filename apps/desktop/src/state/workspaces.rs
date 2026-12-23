@@ -493,6 +493,18 @@ impl Store {
         Ok(true)
     }
 
+    /// Whether any session in `workspace` is running or waiting for approval.
+    pub fn workspace_has_running_agent(&self, workspace: WorkspaceModel) -> bool {
+        workspace.sessions.with(|sessions| {
+            sessions.iter().any(|entry| {
+                entry
+                    .model
+                    .meta
+                    .with(|meta| meta.status != SessionStatus::Idle)
+            })
+        })
+    }
+
     /// Re-read the active workspace's checkout (window focus regained).
     pub(super) fn refresh_active_git_checkout(&self) {
         if let Some(workspace) = self.active_workspace() {
@@ -501,7 +513,7 @@ impl Store {
     }
 
     /// Re-read `workspace`'s Git checkout and update its signal only on change.
-    pub(super) fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
+    pub(crate) fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
         let next = git::read_checkout(&path);
         if workspace.git.with_untracked(|current| current != &next) {

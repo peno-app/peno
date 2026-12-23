@@ -132,7 +132,7 @@ Rationale:
 |---|---|
 | `src/lib.rs`, `src/ui/`, `src/i18n.rs` | `apps/desktop/src/` (UI stays; state becomes a daemon client) |
 | `src/agent/*` (providers, reducer, events, runtime, detect) | `daemon/src/agent/` and `daemon/src/settings/` |
-| `src/state/` (`store`/`types`, `events`, `chat`, `permission`, `settings`/`catalog`, `mobile`, `workspaces`, `sessions`, `titles`, `persist`) | Split into `daemon/src/session/`, `approval/`, `api/`, plus client state in `apps/desktop` |
+| `src/state/` (`store`/`types`, `events`, `chat`, `permission`, `settings`/`catalog`, `mobile`, `workspaces`, `git`, `sessions`, `titles`, `persist`) | Split into `daemon/src/session/`, `approval/`, `api/`, plus client state in `apps/desktop` |
 | `src/state/persist.rs` (`state.json`) | Daemon persistence with a migration from `state.json`; UI-local preferences stay local |
 | `tests/e2e.rs`, `tests/fixtures/` | `apps/desktop/tests/` during Phase 0; fixtures reused as daemon harness contract tests |
 | `nsh.json`, `tsconfig.json`, `Cargo.toml`, `Cargo.lock`, `App.test.tsx` | `apps/desktop/` |

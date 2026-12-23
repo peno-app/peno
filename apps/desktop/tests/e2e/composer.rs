@@ -984,3 +984,293 @@ fn composer_slash_menu_floats_with_capped_height_and_reveals_selection() {
     )
     .unwrap();
 }
+
+fn seed_fake_repo(
+    project: &std::path::Path,
+    current: &str,
+    branches: &[&str],
+    status: &str,
+) {
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(
+        project.join(".git/HEAD"),
+        format!("ref: refs/heads/{current}\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(project.join(".fake-git")).unwrap();
+    std::fs::write(
+        project.join(".fake-git/branches"),
+        format!("{}\n", branches.join("\n")),
+    )
+    .unwrap();
+    std::fs::write(project.join(".fake-git/status"), status).unwrap();
+}
+
+fn start_branch_app(
+    tag: &str,
+    current: &str,
+    branches: &[&str],
+    status: &str,
+) -> (Headless, std::path::PathBuf) {
+    let (mut app, project, _log) = start_app(tag);
+    seed_fake_repo(&project, current, branches, status);
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("id:composer-git-branch").unwrap();
+    (app, project)
+}
+
+fn open_branch_panel(app: &mut Headless) {
+    app.press("id:composer-git-branch").unwrap();
+    app.wait_for("id:branch-panel").unwrap();
+}
+
+fn head_branch(project: &std::path::Path) -> String {
+    std::fs::read_to_string(project.join(".git/HEAD"))
+        .unwrap()
+        .trim()
+        .strip_prefix("ref: refs/heads/")
+        .unwrap()
+        .to_owned()
+}
+
+fn wait_for_branch_chip(app: &mut Headless, branch: &str) {
+    let branch = branch.to_owned();
+    app.wait_until(
+        &format!("branch chip shows {branch}"),
+        std::time::Duration::from_secs(5),
+        move |screen| {
+            screen
+                .accessibility(Some("id:composer-git-branch"))
+                .ok()
+                .flatten()
+                .is_some_and(|node| node.name.contains(&branch))
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn branch_picker_switches_copies_and_creates_branches() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project) = start_branch_app(
+        "branch-picker",
+        "feat/composer",
+        &["feat/composer", "main", "release"],
+        "",
+    );
+
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-current").unwrap();
+    app.wait_for("id:branch-option-0").unwrap();
+    app.wait_for("id:branch-option-1").unwrap();
+    let texts = app.screen().texts();
+    assert!(texts.contains(&"feat/composer"), "current row: {texts:?}");
+    assert!(texts.contains(&"main"), "local branch: {texts:?}");
+    assert!(texts.contains(&"release"), "local branch: {texts:?}");
+    assert!(
+        app.screen().layout("id:branch-blocker").unwrap().is_none(),
+        "clean checkout should not show a blocker"
+    );
+
+    // Arrow keys move the highlight and Enter activates it.
+    app.press_key("down").unwrap();
+    let second = app
+        .screen()
+        .accessibility(Some("id:branch-option-1"))
+        .unwrap()
+        .expect("second option in accessibility tree");
+    assert!(second.selected, "ArrowDown should highlight option 1");
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "release");
+    assert_eq!(head_branch(&project), "release");
+
+    // Copying from the current row keeps the old click-to-copy affordance;
+    // Escape closes the popover.
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-option-0").unwrap();
+    app.press("id:branch-copy").unwrap();
+    assert_eq!(app.screen().clipboard(), Some("release"));
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+
+    // Clicking a filtered local branch switches branches.
+    open_branch_panel(&mut app);
+    app.type_text("id:branch-search", "main").unwrap();
+    app.wait_for("id:branch-option-0").unwrap();
+    app.press("id:branch-option-0").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "main");
+    assert_eq!(head_branch(&project), "main");
+
+    // Submitting the search filter switches without a pointer press.
+    open_branch_panel(&mut app);
+    app.type_text("id:branch-search", "rel").unwrap();
+    app.wait_for("id:branch-option-0").unwrap();
+    app.submit("id:branch-search").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "release");
+    assert_eq!(head_branch(&project), "release");
+
+    // An invalid query offers no create row.
+    open_branch_panel(&mut app);
+    app.type_text("id:branch-search", "bad name").unwrap();
+    app.wait_for("id:branch-empty").unwrap();
+    assert!(
+        app.screen().layout("id:branch-create").unwrap().is_none(),
+        "invalid branch names should not offer create"
+    );
+    app.clear("id:branch-search").unwrap();
+
+    // A new valid name creates the branch from the current one.
+    app.type_text("id:branch-search", "feature/new").unwrap();
+    app.wait_for("id:branch-create").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.contains(&"Create branch feature/new from release"),
+        "create row label: {texts:?}"
+    );
+    app.press("id:branch-create").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "feature/new");
+    assert_eq!(head_branch(&project), "feature/new");
+    let branches = std::fs::read_to_string(project.join(".fake-git/branches")).unwrap();
+    assert!(
+        branches.lines().any(|line| line == "feature/new"),
+        "created branch recorded: {branches:?}"
+    );
+}
+
+#[test]
+fn branch_picker_blocks_dirty_worktree_and_in_progress_operations() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project) = start_branch_app(
+        "branch-blocked",
+        "main",
+        &["main", "dev"],
+        " M src/app.rs\n?? notes.txt\n",
+    );
+
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-blocker").unwrap();
+    app.wait_for("id:branch-option-0").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.contains(&"Commit or discard 2 changed files before switching branches."),
+        "dirty blocker: {texts:?}"
+    );
+    app.press("id:branch-option-0").unwrap();
+    app.wait(std::time::Duration::from_millis(150)).unwrap();
+    assert_eq!(head_branch(&project), "main");
+    assert!(
+        app.screen().layout("id:branch-panel").unwrap().is_some(),
+        "panel stays open while blocked"
+    );
+
+    // Clearing the working tree and reopening lifts the blocker.
+    std::fs::write(project.join(".fake-git/status"), "").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-option-0").unwrap();
+    assert!(
+        app.screen().layout("id:branch-blocker").unwrap().is_none(),
+        "blocker clears after status reload"
+    );
+    app.press("id:branch-option-0").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "dev");
+    assert_eq!(head_branch(&project), "dev");
+
+    // An in-progress merge blocks switching too.
+    std::fs::write(project.join(".git/MERGE_HEAD"), "0123456789abcdef\n").unwrap();
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-blocker").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("merge") && text.contains("switching branches")),
+        "merge blocker: {texts:?}"
+    );
+}
+
+#[test]
+fn branch_picker_reports_git_failure_and_keeps_checkout() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project) = start_branch_app("branch-fail", "main", &["main", "dev"], "");
+    std::fs::write(
+        project.join(".fake-git/fail"),
+        "fatal: fake checkout failure\n",
+    )
+    .unwrap();
+
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-option-0").unwrap();
+    app.press("id:branch-option-0").unwrap();
+    app.wait_for("id:branch-error").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.contains(&"Couldn't switch branches: fatal: fake checkout failure"),
+        "switch error: {texts:?}"
+    );
+    assert_eq!(head_branch(&project), "main");
+    assert!(
+        app.screen().layout("id:branch-panel").unwrap().is_some(),
+        "panel stays open on failure"
+    );
+}
+
+#[test]
+fn branch_picker_blocks_while_agent_is_running() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project) = start_branch_app("branch-running", "main", &["main", "dev"], "");
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.25");
+    }
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-blocker").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.contains(&"Wait for the agent to finish."),
+        "agent blocker: {texts:?}"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    app.press("Stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+    }
+
+    // Once the turn settles the picker switches again.
+    open_branch_panel(&mut app);
+    app.wait_for("id:branch-option-0").unwrap();
+    assert!(
+        app.screen().layout("id:branch-blocker").unwrap().is_none(),
+        "blocker clears after the turn stops: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:branch-option-0").unwrap();
+    app.wait_for_gone("id:branch-panel", std::time::Duration::from_secs(5))
+        .unwrap();
+    wait_for_branch_chip(&mut app, "dev");
+    assert_eq!(head_branch(&project), "dev");
+}

@@ -1,11 +1,19 @@
-//! Read the current checkout (branch or detached commit) of a workspace
-//! without spawning `git`.
+//! Git state for a workspace: cheap `HEAD` reads plus branch listing and
+//! in-place switching through the local `git` CLI.
 //!
-//! Mirrors the approach used by Crush and Orca: walk up from the workspace to
+//! The `HEAD` reader mirrors Crush and Orca: walk up from the workspace to
 //! the nearest `.git` directory (or `gitdir:` pointer used by worktrees and
 //! submodules) and read its small `HEAD` file. It is cheap enough to refresh
 //! on workspace switches, window focus and turn completion rather than every
-//! frame.
+//! frame. Branch operations live in `branch.rs`; process execution in `exec.rs`.
+
+mod branch;
+mod exec;
+
+pub use branch::{
+    BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
+    GitOperation, WorktreeStatus, branch_choices, load_branch_environment, switch_branch,
+};
 
 use crate::i18n::tr;
 use std::fs;

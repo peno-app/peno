@@ -1,5 +1,6 @@
 //! Composer status strip: workspace, Git branch, token speed and context usage.
 
+mod branch_picker;
 mod context;
 mod git;
 mod speed;
@@ -11,6 +12,7 @@ use git::git_chip;
 use speed::speed_chip;
 
 pub(super) fn status_strip(
+    store: Store,
     session: SessionModel,
     workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
@@ -37,7 +39,7 @@ pub(super) fn status_strip(
                     move || workspace.is_some(),
                     move || workspace_chip(workspace.expect("checked by when")),
                 ))
-                .child(git_chip(git)),
+                .child(git_chip(store, workspace, git)),
         )
         .child(
             view()
