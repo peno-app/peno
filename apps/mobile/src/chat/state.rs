@@ -25,7 +25,7 @@ impl Chat {
         self.current.set(None);
         self.sessions.set(Vec::new());
         self.messages.set(Vec::new());
-        self.expanded.update(HashSet::clear);
+        self.expanded.set(Default::default());
         self.interaction.set(None);
         self.capabilities.set(Capabilities::default());
         self.has_more.set(false);
@@ -152,7 +152,7 @@ impl Chat {
                 self.pending_pick.replace(None);
                 self.picking.set(false);
                 self.messages.set(Vec::new());
-                self.expanded.update(HashSet::clear);
+                self.expanded.set(Default::default());
                 self.has_more.set(false);
                 self.truncated.set(truncated);
                 self.phase.set(Phase::Online);
@@ -202,7 +202,7 @@ impl Chat {
                     self.pending_pick.replace(None);
                     self.picking.set(false);
                     self.messages.set(messages);
-                    self.expanded.update(HashSet::clear);
+                    self.expanded.set(Default::default());
                     self.has_more.set(has_more);
                     self.truncated.set(truncated);
                     self.sheet_open.set(false);
@@ -234,8 +234,8 @@ impl Chat {
                 // index after merging history and align its bottom with the viewport.
                 if let Some(id) = sent_message
                     && let Some(index) = self
-                        .messages
-                        .with_untracked(|rows| rows.iter().rposition(|row| message_id(row) == id))
+                        .timeline_rows
+                        .with_untracked(|rows| rows.iter().rposition(|row| row.id == id))
                 {
                     self.timeline.scroll_to_index(
                         index as u32,
@@ -288,7 +288,7 @@ impl Chat {
                 if reason == Problem::Missing && self.current.with_untracked(Option::is_some) {
                     self.current.set(None);
                     self.messages.set(vec![]);
-                    self.expanded.update(HashSet::clear);
+                    self.expanded.set(Default::default());
                     self.has_more.set(false);
                     self.interaction.set(None);
                     self.draft.set(String::new());

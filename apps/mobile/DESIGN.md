@@ -15,6 +15,15 @@
 
 The waiting row follows local send state and the session’s running state. It must not depend on a `Thinking` message, which some providers omit.
 
+## Conversation process rows
+
+**Primary task:** scan what ran, then inspect a thought or tool result without losing the reply. The conversation owns group choices separately from step details, keyed by message identity. Touch, keyboard and assistive technology use the same full-width disclosure buttons with named, expanded states.
+
+- Press and pointer hover use the 120 ms ease-out wash, immediate with reduced motion. Keyboard focus outlines the row.
+- Groups and step details use the native Collapsible reveal. The chevron turns 90 degrees over 140 ms ease-out. Both changes are immediate with reduced motion.
+- Live groups open, settled groups fold, and a waiting approval forces the group open. A manually folded live group previews its two latest steps. Counts, status glyphs and streamed text update in place without entry animations.
+- Running tools and groups use the native spin; thinking uses the desktop 1.1 s three-dot opacity wave, staggered by 160 ms. With reduced motion the indicators stay still. The status text remains visible in either case.
+
 ## Conversation composer: slash commands and skills
 
 **Primary task:** choose a local command, agent command or skill in the active session. **Owner:** the desktop owns discovery, command semantics and each agent's invocation token; mobile owns the input draft, picker visibility, query, focus and selection.

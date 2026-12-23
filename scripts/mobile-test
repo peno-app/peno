@@ -193,11 +193,14 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
     for d in devices:
         if wanted and wanted not in (d["udid"], d["name"]):
             continue
+        if (d.get("deviceTypeIdentifier") == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+                or d["name"].startswith("iPhone Duo")):
+            continue
         if not wanted and not d["name"].startswith("iPhone"):
             continue
         candidates.append((d["state"] == "Booted", tuple(map(int, version.groups())), d))
 if not candidates:
-    sys.exit("No matching iOS simulator. Check xcrun simctl list devices available.")
+    sys.exit("No matching iOS simulator (iPhone Duo is excluded). Check xcrun simctl list devices available.")
 _, (major, minor), chosen = next((item for item in candidates if item[0]),
                                  max(candidates, key=lambda item: item[1]))
 print("iOS simulator: {} (iOS {}.{}) {}".format(chosen["name"], major, minor, chosen["udid"]), file=sys.stderr)

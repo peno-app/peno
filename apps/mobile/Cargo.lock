@@ -499,6 +499,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chat-presentation"
+version = "0.1.0"
+dependencies = [
+ "native-agent-protocol",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2109,6 +2116,7 @@ name = "nsh-app-native-agent-mobile"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chat-presentation",
  "chrono",
  "getrandom 0.4.4",
  "nsh-base",

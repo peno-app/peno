@@ -2,9 +2,9 @@
 use super::*;
 use crate::i18n::{
     delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
-    resume_error, status_label, thinking_label, tool_status_label,
+    resume_error, status_label,
 };
-use crate::ui::{ICON_CLOSE, icon};
+use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
@@ -195,7 +195,8 @@ pub(super) struct Chat {
     sessions: Signal<Vec<Session>>,
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
-    expanded: Signal<HashSet<u64>>,
+    timeline_rows: Memo<Vec<rows::TimelineRow>>,
+    expanded: Signal<rows::Disclosures>,
     reconnect: Signal<Option<ReconnectState>>,
     diag: Signal<Vec<DiagEntry>>,
     diag_open: Signal<bool>,
@@ -269,6 +270,7 @@ impl Chat {
             Vec::new()
         };
         let current = signal(None);
+        let messages = signal(Vec::<Message>::new());
         let previews = Previews::new(current);
         previews.restore(devices.draft_key());
         Self {
@@ -287,8 +289,9 @@ impl Chat {
             agent: signal(None),
             sessions: signal(vec![]),
             current,
-            messages: signal(vec![]),
-            expanded: signal(HashSet::new()),
+            messages,
+            timeline_rows: computed(move || messages.with(|items| rows::project(items))),
+            expanded: signal(rows::Disclosures::default()),
             reconnect: signal(reconnect),
             diag: signal(diag),
             diag_open: signal(false),
@@ -699,7 +702,6 @@ const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
 const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-const ICON_CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
 const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>"#;
 const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
 const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;

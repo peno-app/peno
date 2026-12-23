@@ -20,32 +20,13 @@ fn thinking_label_for(item: &ItemData) -> String {
             streaming,
             duration_ms,
             ..
-        } => {
-            if *streaming {
-                tr("Thinking", "正在思考")
-            } else if let Some(duration_ms) = duration_ms {
-                thought_duration_label(*duration_ms)
-            } else {
-                tr("Thought process", "思考过程")
-            }
-        }
+        } => crate::i18n::process_labels().thinking(*streaming, *duration_ms),
         _ => String::new(),
     }
 }
 
 fn thinking_label(data: Signal<ItemData>) -> String {
     data.with(thinking_label_for)
-}
-
-pub(super) fn thought_duration_label(duration_ms: u64) -> String {
-    let seconds = duration_ms as f64 / 1000.0;
-    if seconds < 1.0 {
-        tr("Thought for <1s", "思考了不到 1 秒")
-    } else if chinese() {
-        format!("思考了 {} 秒", seconds.round() as u64)
-    } else {
-        format!("Thought for {}s", seconds.round() as u64)
-    }
 }
 
 pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
@@ -126,7 +107,7 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                         .accessibility_label(move || {
                             Some(SharedString::from(data.with(|item| match item {
                                 ItemData::Thinking { streaming: true, .. } => {
-                                    tr("Thinking…", "正在思考…")
+                                    crate::i18n::process_labels().thinking_progress().to_owned()
                                 }
                                 _ => thinking_label_for(item),
                             })))

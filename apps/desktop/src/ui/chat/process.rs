@@ -3,11 +3,10 @@
 use std::time::Instant;
 
 use super::thinking::thinking_view;
-use super::tools::{ToolAction, tool_action, tool_row_label, tool_view};
+use super::tools::{tool_row_label, tool_view};
 use super::*;
-
-/// How many recent steps stay visible under a collapsed, still-running group.
-const PREVIEW_STEPS: usize = 2;
+use crate::i18n::process_labels;
+use chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
 
 /// A run of adjacent thinking/tool steps. The first member owns the reader's
 /// explicit fold choice so it survives virtual-list row recycling and session switches.
@@ -73,11 +72,7 @@ fn slot_is_process(slot: ItemSlot) -> bool {
 /// Group consecutive thinking/tool items; single steps stay as plain rows.
 /// Runs end at user/assistant prose, notices and turn results.
 pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<TimelineRow> {
-    let process: Vec<bool> = items
-        .iter()
-        .map(|slot| slot_is_process(*slot))
-        .collect();
-    let mut rows: Vec<TimelineRow> = row_spans(&process)
+    let mut rows: Vec<TimelineRow> = row_spans(items.iter().copied().map(slot_is_process))
         .into_iter()
         .map(|(start, end)| {
             if end - start > 1 {
@@ -138,279 +133,25 @@ fn mark_final_answer(row: &mut TimelineRow) {
     }
 }
 
-/// Half-open ranges over the rows: contiguous process steps merge, everything else is one row.
-fn row_spans(process: &[bool]) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut index = 0;
-    while index < process.len() {
-        let start = index;
-        if process[index] {
-            index += 1;
-            while index < process.len() && process[index] {
-                index += 1;
-            }
-        } else {
-            index += 1;
-        }
-        spans.push((start, index));
-    }
-    spans
-}
-
-/// Aggregated view of one process group, recomputed only when a member changes.
-#[derive(Default, Clone, PartialEq)]
-struct ProcessStats {
-    steps: usize,
-    active: bool,
-    awaiting: usize,
-    failed: usize,
-    first_failure: Option<String>,
-    interrupted: usize,
-    first_interrupted: Option<String>,
-    current_action: Option<String>,
-    read: usize,
-    write: usize,
-    edit: usize,
-    run: usize,
-    search: usize,
-    fetch: usize,
-    delegate: usize,
-    other: usize,
-    start: Option<Instant>,
-    end: Option<Instant>,
-}
-
-/// The part of a step's data the process summary depends on. Text deltas
-/// update `ItemData` without changing this value, so the summary does not
-/// rescan the whole group while a thinking block streams.
-#[derive(Clone, PartialEq)]
-enum ProcessStep {
-    Other,
-    Thinking { streaming: bool },
-    Tool {
-        action: ToolAction,
-        status: ToolStatus,
-        label: String,
-    },
-}
-
-fn slot_process_step(slot: ItemSlot) -> ProcessStep {
+// A streaming text delta does not change this memo or rescan the group.
+fn slot_process_step(slot: ItemSlot) -> Option<ProcessStep> {
     slot.data.with(|data| match data {
-        ItemData::Thinking { streaming, .. } => ProcessStep::Thinking {
+        ItemData::Thinking { streaming, .. } => Some(ProcessStep::Thinking {
             streaming: *streaming,
-        },
-        ItemData::Tool(tool) => {
-            let action = tool_action(&tool.name);
-            let status = tool.status;
-            let label = match status {
-                ToolStatus::Running
-                | ToolStatus::AwaitingPermission
-                | ToolStatus::Failed
-                | ToolStatus::Interrupted => tool_row_label(&tool.name, &tool.input, status),
-                ToolStatus::Done | ToolStatus::Denied => String::new(),
-            };
-            ProcessStep::Tool {
-                action,
-                status,
-                label,
-            }
-        }
-        _ => ProcessStep::Other,
+        }),
+        ItemData::Tool(tool) => Some(ProcessStep::tool(&tool.name, tool.status.into(), || {
+            tool_row_label(&tool.name, &tool.input, tool.status)
+        })),
+        _ => None,
     })
 }
 
-fn collect_stats(members: &[ItemSlot], steps: &[ProcessStep]) -> ProcessStats {
-    let mut stats = ProcessStats {
-        steps: members.len(),
-        ..Default::default()
-    };
-    for step in steps {
-        match step {
-            ProcessStep::Thinking { streaming: true } => {
-                stats.active = true;
-                stats.current_action = Some(tr("Thinking…", "正在思考…"));
-            }
-            ProcessStep::Tool {
-                action,
-                status,
-                label,
-            } => {
-                match action {
-                    ToolAction::Read => stats.read += 1,
-                    ToolAction::Write => stats.write += 1,
-                    ToolAction::Edit => stats.edit += 1,
-                    ToolAction::Run => stats.run += 1,
-                    ToolAction::Search => stats.search += 1,
-                    ToolAction::Fetch => stats.fetch += 1,
-                    ToolAction::Delegate => stats.delegate += 1,
-                    ToolAction::Other => stats.other += 1,
-                }
-                match status {
-                    ToolStatus::Running => {
-                        stats.active = true;
-                        stats.current_action = Some(label.clone());
-                    }
-                    ToolStatus::AwaitingPermission => {
-                        stats.active = true;
-                        stats.awaiting += 1;
-                        stats.current_action = Some(label.clone());
-                    }
-                    ToolStatus::Failed => {
-                        stats.failed += 1;
-                        if stats.first_failure.is_none() {
-                            stats.first_failure = Some(label.clone());
-                        }
-                    }
-                    ToolStatus::Interrupted => {
-                        stats.interrupted += 1;
-                        if stats.first_interrupted.is_none() {
-                            stats.first_interrupted = Some(label.clone());
-                        }
-                    }
-                    ToolStatus::Done | ToolStatus::Denied => {}
-                }
-            }
-            ProcessStep::Other | ProcessStep::Thinking { streaming: false } => {}
-        }
-    }
-    stats.start = members.iter().filter_map(|slot| slot.started_at).min();
-    stats.end = members
-        .iter()
-        .filter_map(|slot| slot.finished_at.get())
-        .max();
-    stats
-}
-
-fn steps_phrase(count: usize) -> String {
-    if chinese() {
-        format!("{count} 步")
-    } else if count == 1 {
-        "1 step".to_owned()
-    } else {
-        format!("{count} steps")
-    }
-}
-
 fn group_title(stats: &ProcessStats) -> String {
-    let steps = steps_phrase(stats.steps);
-    if chinese() {
-        if stats.awaiting > 0 {
-            format!("等待审批 · {steps}")
-        } else if stats.active {
-            format!("正在处理 · {steps}")
-        } else {
-            format!("已处理 {steps}")
-        }
-    } else if stats.awaiting > 0 {
-        format!("Awaiting approval · {steps}")
-    } else if stats.active {
-        format!("Working · {steps}")
-    } else {
-        format!("Processed {steps}")
-    }
-}
-
-fn duration_text(secs: u64) -> String {
-    if chinese() {
-        if secs == 0 {
-            "不足 1 秒".to_owned()
-        } else {
-            format!("{secs} 秒")
-        }
-    } else if secs == 0 {
-        "<1s".to_owned()
-    } else {
-        format!("{secs}s")
-    }
-}
-
-fn count_phrase(count: usize, en: (&str, &str), zh: &str) -> String {
-    if chinese() {
-        format!("{zh} {count}")
-    } else {
-        let noun = if count == 1 { en.0 } else { en.1 };
-        format!("{count} {noun}")
-    }
+    process_labels().group_title(stats)
 }
 
 fn group_detail(stats: &ProcessStats, elapsed: Option<u64>) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    // A failure stays visible even while later steps keep the group live.
-    if stats.failed > 0 {
-        let count = if chinese() {
-            format!("{} 项失败", stats.failed)
-        } else if stats.failed == 1 {
-            "1 failed".to_owned()
-        } else {
-            format!("{} failed", stats.failed)
-        };
-        let failure = match &stats.first_failure {
-            Some(first) if chinese() => format!("{count}：{first}"),
-            Some(first) => format!("{count}: {first}"),
-            None => count,
-        };
-        parts.push(failure);
-    }
-    if stats.interrupted > 0 {
-        let count = if chinese() {
-            format!("{} 项中断", stats.interrupted)
-        } else if stats.interrupted == 1 {
-            "1 interrupted".to_owned()
-        } else {
-            format!("{} interrupted", stats.interrupted)
-        };
-        let interrupted = match &stats.first_interrupted {
-            Some(first) if chinese() => format!("{count}：{first}"),
-            Some(first) => format!("{count}: {first}"),
-            None => count,
-        };
-        parts.push(interrupted);
-    }
-    if stats.active {
-        if let Some(action) = &stats.current_action {
-            parts.push(action.clone());
-        }
-        if let Some(secs) = elapsed {
-            parts.push(duration_text(secs));
-        }
-        return parts.join(" · ");
-    }
-    if let Some(secs) = elapsed {
-        parts.push(duration_text(secs));
-    }
-    let mut counts: Vec<String> = Vec::new();
-    if stats.read > 0 {
-        counts.push(count_phrase(stats.read, ("read", "reads"), "读取"));
-    }
-    if stats.write > 0 {
-        counts.push(count_phrase(stats.write, ("write", "writes"), "写入"));
-    }
-    if stats.edit > 0 {
-        counts.push(count_phrase(stats.edit, ("edit", "edits"), "编辑"));
-    }
-    if stats.run > 0 {
-        counts.push(count_phrase(stats.run, ("run", "runs"), "运行"));
-    }
-    if stats.search > 0 {
-        counts.push(count_phrase(stats.search, ("search", "searches"), "搜索"));
-    }
-    if stats.fetch > 0 {
-        counts.push(count_phrase(stats.fetch, ("fetch", "fetches"), "获取"));
-    }
-    if stats.delegate > 0 {
-        counts.push(count_phrase(
-            stats.delegate,
-            ("delegate", "delegates"),
-            "委派",
-        ));
-    }
-    if stats.other > 0 {
-        counts.push(count_phrase(stats.other, ("other", "others"), "其他"));
-    }
-    if !counts.is_empty() {
-        parts.push(counts.join(" · "));
-    }
-    parts.join(" · ")
+    process_labels().group_detail(stats, elapsed)
 }
 
 fn process_member_view(slot: ItemSlot, store: Store) -> impl IntoElement {
@@ -428,20 +169,11 @@ fn process_member_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     }
 }
 
-/// A reader's explicit choice wins; otherwise the group follows its live state.
-/// Pending approval always reveals the group.
-fn effective_open(fold: Option<bool>, active: bool, awaiting: bool) -> bool {
-    if awaiting {
-        true
-    } else {
-        fold.unwrap_or(active)
-    }
-}
-
 pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElement {
     let ProcessGroup { key, members } = group;
     let fold = members[0].fold;
-    let stats_members = members.clone();
+    let start = members.iter().filter_map(|slot| slot.started_at).min();
+    let timed_members = members.clone();
     let member_steps: Vec<_> = members
         .iter()
         .map(|slot| {
@@ -450,8 +182,12 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         })
         .collect();
     let stats = computed(move || {
-        let steps: Vec<ProcessStep> = member_steps.iter().map(|step| step.get()).collect();
-        collect_stats(&stats_members, &steps)
+        let mut stats = ProcessStats::default();
+        let labels = process_labels();
+        for step in member_steps.iter().filter_map(|step| step.get()) {
+            stats.record(step, labels);
+        }
+        stats
     });
     let awaiting = computed(move || stats.get().awaiting > 0);
     // Unchosen groups follow their live state: open while running, collapsed once settled.
@@ -459,14 +195,16 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
     let open = computed(move || effective_open(fold.get(), stats.get().active, awaiting.get()));
     let clock = store.clock_signal();
     let elapsed = computed(move || {
-        let snapshot = stats.get();
-        let start = snapshot.start?;
-        let end = if snapshot.active {
+        let start = start?;
+        let end = if stats.with(|stats| stats.active) {
             // Subscribes only while live, so settled headers never wake on the clock tick.
             clock.get();
             Instant::now()
         } else {
-            snapshot.end?
+            timed_members
+                .iter()
+                .filter_map(|slot| slot.finished_at.get())
+                .max()?
         };
         Some(end.saturating_duration_since(start).as_secs())
     });
@@ -652,12 +390,12 @@ mod tests {
     #[test]
     fn row_spans_merge_only_consecutive_process_steps() {
         assert_eq!(
-            row_spans(&[true, true, true, false, true, false, true, true]),
+            row_spans([true, true, true, false, true, false, true, true]),
             vec![(0, 3), (3, 4), (4, 5), (5, 6), (6, 8)]
         );
-        assert_eq!(row_spans(&[true]), vec![(0, 1)]);
-        assert_eq!(row_spans(&[false, false]), vec![(0, 1), (1, 2)]);
-        assert!(row_spans(&[]).is_empty());
+        assert_eq!(row_spans([true]), vec![(0, 1)]);
+        assert_eq!(row_spans([false, false]), vec![(0, 1), (1, 2)]);
+        assert!(row_spans([]).is_empty());
     }
 
     #[test]

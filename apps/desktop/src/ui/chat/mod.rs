@@ -875,7 +875,6 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::thinking::thought_duration_label;
     use super::tools::tool_row_label;
     use super::*;
     use serde_json::json;
@@ -961,7 +960,8 @@ mod tests {
 
     #[test]
     fn thought_duration_label_rounds_seconds() {
-        assert_eq!(thought_duration_label(0), "Thought for <1s");
-        assert_eq!(thought_duration_label(4_600), "Thought for 5s");
+        let labels = crate::i18n::process_labels();
+        assert_eq!(labels.thinking(false, Some(0)), "Thought for <1s");
+        assert_eq!(labels.thinking(false, Some(4_600)), "Thought for 5s");
     }
 }

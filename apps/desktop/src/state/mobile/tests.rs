@@ -140,6 +140,25 @@ fn builds_structured_tool_messages() {
 }
 
 #[test]
+fn phone_uses_the_same_one_line_action_summary_as_desktop() {
+    let item = ItemData::Tool(ToolItem {
+        tool_use_id: "tool_2".into(),
+        name: "exec_command".into(),
+        input: serde_json::json!({"cmd": ["ls", "-la\n"], "extra": "not for display"}),
+        status: DesktopToolStatus::Done,
+        result: None,
+        images: Vec::new(),
+        is_error: false,
+    });
+    let Built::Message(Message::Tool { summary, .. }) =
+        build_message(1, &item, &mut 2_000, &mut false)
+    else {
+        panic!("tool message was skipped");
+    };
+    assert_eq!(summary, "ls -la");
+}
+
+#[test]
 fn clips_long_text_to_remaining_frame_budget() {
     let item = ItemData::Assistant {
         text: "x".repeat(400),

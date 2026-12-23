@@ -270,38 +270,18 @@ pub fn status_label(status: Status) -> &'static str {
     }
 }
 
-pub fn tool_status_label(status: ToolStatus) -> &'static str {
-    match status {
-        ToolStatus::Running => tr("Running", "运行中"),
-        ToolStatus::AwaitingPermission => tr("Waiting", "等待审批"),
-        ToolStatus::Denied => tr("Denied", "已拒绝"),
-        ToolStatus::Done => tr("Done", "已完成"),
-        ToolStatus::Failed => tr("Failed", "失败"),
-        ToolStatus::Interrupted => tr("Interrupted", "已中断"),
-    }
-}
-
 fn chinese() -> bool {
     locale().as_str().starts_with("zh")
 }
 
-pub fn thinking_label(streaming: bool, duration_ms: Option<u64>) -> String {
-    if streaming {
-        return tr("Thinking…", "正在思考…").to_owned();
-    }
-    if let Some(duration_ms) = duration_ms {
-        let seconds = duration_ms as f64 / 1000.0;
-        if seconds < 1.0 {
-            return tr("Thought for <1s", "思考了不到 1 秒").to_owned();
-        }
-        let seconds = seconds.round() as u64;
-        return if chinese() {
-            format!("思考了 {seconds} 秒")
-        } else {
-            format!("Thought for {seconds}s")
-        };
-    }
-    tr("Thought process", "思考过程").to_owned()
+pub fn process_labels() -> chat_presentation::ProcessLabels {
+    chat_presentation::ProcessLabels { chinese: chinese() }
+}
+
+pub fn tool_description(name: &str, label: &str, status: ToolStatus) -> String {
+    let tool = tr("Tool", "工具");
+    let status = process_labels().tool_status(status);
+    format!("{tool} {name} — {label} ({status})")
 }
 
 pub fn request_error(error: Problem) -> &'static str {

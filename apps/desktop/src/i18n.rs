@@ -47,6 +47,10 @@ pub fn chinese() -> bool {
     locale().as_str().starts_with("zh")
 }
 
+pub(crate) fn process_labels() -> chat_presentation::ProcessLabels {
+    chat_presentation::ProcessLabels { chinese: chinese() }
+}
+
 /// The text in the active interface language.
 pub fn tr(en: &'static str, zh: &'static str) -> String {
     if chinese() {

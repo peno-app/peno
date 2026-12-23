@@ -361,18 +361,17 @@ impl Chat {
             ))
             .child(
                 list(
-                    move || self.messages.with(Vec::len),
+                    move || self.timeline_rows.with(Vec::len),
                     move |at| {
-                        // One memo per recycled row: a streaming update must not remount the whole list.
                         let row = computed(move || {
-                            self.messages.with(|rows| rows.get(at.index()).cloned())
+                            self.timeline_rows.with(|rows| rows.get(at.index()).copied())
                         });
-                        rows::message_row(row, self.expanded, self.previews)
+                        rows::timeline_row(self, row)
                     },
                 )
                 .key_at(move |index| {
-                    self.messages
-                        .with(|rows| rows.get(index).map(message_id).unwrap_or_default())
+                    self.timeline_rows
+                        .with(|rows| rows.get(index).map(|row| row.id))
                 })
                 .header(when(
                     move || self.loading_older.get() && self.pending.get(),

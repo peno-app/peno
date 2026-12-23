@@ -1,4 +1,13 @@
 use super::*;
+use crate::i18n::{process_labels, tool_description};
+use crate::ui::process::{self, Header, Indicator};
+use chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Disclosures {
+    steps: HashSet<u64>,
+    groups: HashMap<u64, bool>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
@@ -21,33 +30,335 @@ impl MessageKind {
     }
 }
 
-fn markdown_options() -> MarkdownOptions {
-    let mut options = MarkdownOptions::default();
-    options.math = false;
-    options.html = false;
-    options
+/// Only identity and bounds are structural. Neither streaming text nor a tool
+/// changing status should replace a list cell or its disclosure controls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct TimelineRow {
+    pub id: u64,
+    start: usize,
+    end: usize,
 }
 
-fn tool_status_color(status: ToolStatus) -> AdaptiveColor {
-    match status {
-        ToolStatus::Running => BLUE,
-        ToolStatus::AwaitingPermission => AMBER,
-        ToolStatus::Denied | ToolStatus::Failed => RED,
-        ToolStatus::Done => GREEN,
-        ToolStatus::Interrupted => MUTED,
+pub(super) fn project(messages: &[Message]) -> Vec<TimelineRow> {
+    let process = messages
+        .iter()
+        .map(|m| matches!(m, Message::Thinking { .. } | Message::Tool { .. }));
+    row_spans(process)
+        .into_iter()
+        .map(|(start, end)| TimelineRow {
+            id: message_id(&messages[start]),
+            start,
+            end,
+        })
+        .collect()
+}
+
+fn markdown_options() -> MarkdownOptions {
+    MarkdownOptions {
+        math: false,
+        html: false,
+        ..Default::default()
     }
 }
 
-pub(super) fn message_row(
+pub(super) fn timeline_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
+    let group = computed(move || row.get().is_some_and(|r| r.end - r.start > 1));
+    view().w_full().px_4().child(
+        when(group, move || group_row(chat, row)).otherwise(move || {
+            let item = computed(move || {
+                let index = row.get()?.start;
+                chat.messages.with(|items| items.get(index).cloned())
+            });
+            message_row(item, chat.expanded, chat.previews)
+        }),
+    )
+}
+
+fn group_stats(messages: &[Message]) -> ProcessStats {
+    let labels = process_labels();
+    let mut stats = ProcessStats::default();
+    for message in messages {
+        let step = match message {
+            Message::Thinking { streaming, .. } => ProcessStep::Thinking {
+                streaming: *streaming,
+            },
+            Message::Tool {
+                name,
+                summary,
+                status,
+                ..
+            } => ProcessStep::tool(name, *status, || labels.tool(name, summary, *status)),
+            _ => continue,
+        };
+        stats.record(step, labels);
+    }
+    stats
+}
+
+fn group_header(stats: &ProcessStats) -> Header {
+    let labels = process_labels();
+    let title = labels.group_title(stats);
+    // A snapshot has per-thought durations, not the wall-clock span of the group.
+    let detail = labels.group_detail(stats, None);
+    let accessible = if detail.is_empty() {
+        title.clone()
+    } else {
+        format!("{title} — {detail}")
+    };
+    let indicator = if stats.awaiting > 0 {
+        Indicator::Approval
+    } else if stats.active {
+        Indicator::Running
+    } else if stats.failed > 0 {
+        Indicator::Failed
+    } else if stats.interrupted > 0 {
+        Indicator::Stopped
+    } else {
+        Indicator::Done
+    };
+    Header {
+        title,
+        detail: (!detail.is_empty()).then_some(detail),
+        accessible,
+        indicator,
+        alert: stats.failed > 0 || stats.awaiting > 0,
+        can_toggle: stats.awaiting == 0,
+    }
+}
+
+fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
+    let stats = computed(move || {
+        let Some(row) = row.get() else {
+            return ProcessStats::default();
+        };
+        chat.messages
+            .with(|messages| group_stats(messages.get(row.start..row.end).unwrap_or_default()))
+    });
+    let header = computed(move || stats.with(group_header));
+    let open = computed(move || {
+        let fold = row.get().and_then(|row| {
+            chat.expanded
+                .with(|state| state.groups.get(&row.id).copied())
+        });
+        stats.with(|s| effective_open(fold, s.active, s.awaiting > 0))
+    });
+    let preview = when(
+        move || !open.get() && stats.with(|s| s.active),
+        move || group_members(chat, row, true),
+    );
+    process::disclosure(
+        "chat-process",
+        header,
+        open,
+        move || {
+            if let Some(row) = row.get_untracked() {
+                let next = !open.get_untracked();
+                chat.expanded.update(|state| {
+                    state.groups.insert(row.id, next);
+                });
+            }
+        },
+        group_members(chat, row, false),
+        Some(preview.into_element()),
+    )
+}
+
+fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> impl IntoElement {
+    // Key the nested rows as well: a live group grows in place, and an older
+    // history page can move every member to a different source index.
+    let members = computed(move || {
+        let Some(row) = row.get() else { return vec![] };
+        let start = if preview {
+            row.start.max(row.end.saturating_sub(PREVIEW_STEPS))
+        } else {
+            row.start
+        };
+        chat.messages.with(|messages| {
+            messages
+                .get(start..row.end)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .map(|(offset, message)| (message_id(message), start + offset))
+                .collect::<Vec<_>>()
+        })
+    });
+    process::branch(each(
+        members,
+        |&(id, _)| id,
+        move |member, _| {
+            let item = computed(move || {
+                let (id, index) = member.get();
+                chat.messages
+                    .with(|messages| messages.get(index).filter(|m| message_id(m) == id).cloned())
+            });
+            message_row(item, chat.expanded, chat.previews)
+        },
+    ))
+}
+
+fn step_header(item: &Option<Message>) -> Header {
+    let labels = process_labels();
+    match item {
+        Some(Message::Tool {
+            name,
+            summary,
+            status,
+            output,
+            ..
+        }) => {
+            let title = labels.tool(name, summary, *status);
+            let indicator = match status {
+                ToolStatus::Running => Indicator::Running,
+                ToolStatus::AwaitingPermission => Indicator::Approval,
+                ToolStatus::Denied | ToolStatus::Interrupted => Indicator::Stopped,
+                ToolStatus::Done => Indicator::Done,
+                ToolStatus::Failed => Indicator::Failed,
+            };
+            Header {
+                accessible: tool_description(name, &title, *status),
+                title,
+                detail: None,
+                indicator,
+                alert: matches!(indicator, Indicator::Failed | Indicator::Approval),
+                can_toggle: !summary.trim().is_empty()
+                    || output.as_ref().is_some_and(|s| !s.trim().is_empty()),
+            }
+        }
+        _ => {
+            let (streaming, duration) = match item {
+                Some(Message::Thinking {
+                    streaming,
+                    duration_ms,
+                    ..
+                }) => (*streaming, *duration_ms),
+                _ => (false, None),
+            };
+            let title = labels.thinking(streaming, duration);
+            Header {
+                accessible: if streaming {
+                    labels.thinking_progress().to_owned()
+                } else {
+                    title.clone()
+                },
+                title,
+                detail: None,
+                indicator: if streaming {
+                    Indicator::Thinking
+                } else {
+                    Indicator::Done
+                },
+                alert: false,
+                can_toggle: true,
+            }
+        }
+    }
+}
+
+fn step_row(
     row: Memo<Option<Message>>,
-    expanded: Signal<HashSet<u64>>,
+    expanded: Signal<Disclosures>,
+    tool: bool,
+) -> impl IntoElement {
+    let header = computed(move || row.with(step_header));
+    let id = computed(move || row.with(|m| m.as_ref().map(message_id)));
+    let open = computed(move || {
+        header.with(|h| h.can_toggle)
+            && id
+                .get()
+                .is_some_and(|id| expanded.with(|s| s.steps.contains(&id)))
+    });
+    let content = if tool {
+        dynamic(move || {
+            let output = computed(move || {
+                row.with(|m| match m {
+                    Some(Message::Tool {
+                        output: Some(text), ..
+                    }) => text.clone(),
+                    _ => String::new(),
+                })
+            });
+            let summary = computed(move || {
+                row.with(|m| match m {
+                    Some(Message::Tool { summary, .. }) => summary.clone(),
+                    _ => String::new(),
+                })
+            });
+            view()
+                .w_full()
+                .gap_2()
+                .child(when(
+                    move || output.with(|s| !s.trim().is_empty()),
+                    move || {
+                        text(move || output.get())
+                            .font_family("monospace")
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .selectable(true)
+                            .text_color(move || {
+                                if header.with(|h| h.indicator == Indicator::Failed) {
+                                    RED
+                                } else {
+                                    INK
+                                }
+                            })
+                    },
+                ))
+                .child(when(
+                    move || summary.with(|s| !s.trim().is_empty()),
+                    move || {
+                        text(move || summary.get())
+                            .font_family("monospace")
+                            .text_xs()
+                            .line_height(px(18.))
+                            .selectable(true)
+                            .text_color(MUTED)
+                    },
+                ))
+        })
+    } else {
+        text(move || {
+            row.with(|m| match m {
+                Some(Message::Thinking { text, .. }) => text.clone(),
+                _ => String::new(),
+            })
+        })
+        .selectable(true)
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .text_color(MUTED)
+        .into_element()
+    };
+    process::disclosure(
+        if tool { "chat-tool" } else { "chat-thinking" },
+        header,
+        open,
+        move || {
+            if let Some(id) = id.get_untracked() {
+                expanded.update(|s| {
+                    if !s.steps.remove(&id) {
+                        s.steps.insert(id);
+                    }
+                });
+            }
+        },
+        process::details(content),
+        None,
+    )
+}
+
+fn message_row(
+    row: Memo<Option<Message>>,
+    expanded: Signal<Disclosures>,
     previews: Previews,
 ) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
         .w_full()
-        .px(px(16.))
-        .py(px(6.))
+        .py(move || match kind.get() {
+            Some(MessageKind::Thinking | MessageKind::Tool) => px(0.),
+            _ => px(6.),
+        })
         .child(dynamic(move || match kind.get() {
             Some(MessageKind::User) => view()
                 .w_full()
@@ -80,237 +391,8 @@ pub(super) fn message_row(
                         .code_block_actions(vec![TextViewCodeAction::new("copy")]),
                 )
                 .into_element(),
-            Some(MessageKind::Thinking) => {
-                let open = computed(move || {
-                    row.with(|item| match item {
-                        Some(Message::Thinking { id, .. }) => expanded.with(|ids| ids.contains(id)),
-                        _ => false,
-                    })
-                });
-                view()
-                    .w_full()
-                    .pl(px(2.))
-                    .child(
-                        collapsible()
-                            .open(move || open.get())
-                            .reveal(true)
-                            .content(
-                                view()
-                                    .w_full()
-                                    .pt(px(4.))
-                                    .pl(px(10.))
-                                    .border_l_1()
-                                    .border_color(MUTED.opacity(0.35))
-                                    .child(
-                                        text(move || match row.get() {
-                                            Some(Message::Thinking { text, .. }) => text,
-                                            _ => String::new(),
-                                        })
-                                        .selectable(true)
-                                        .text_size(px(13.))
-                                        .line_height(px(19.))
-                                        .text_color(MUTED),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .test_id("chat-thinking")
-                                    .w_full()
-                                    .h(px(40.))
-                                    .rounded(px(8.))
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .expanded(move || Some(open.get()))
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(match row.get() {
-                                            Some(Message::Thinking {
-                                                streaming,
-                                                duration_ms,
-                                                ..
-                                            }) => thinking_label(streaming, duration_ms),
-                                            _ => String::new(),
-                                        }))
-                                    })
-                                    .active(|s| s.opacity(0.6))
-                                    .on_press(move || {
-                                        let Some(id) = row.with_untracked(|item| match item {
-                                            Some(Message::Thinking { id, .. }) => Some(*id),
-                                            _ => None,
-                                        }) else {
-                                            return;
-                                        };
-                                        expanded.update(|ids| {
-                                            if !ids.remove(&id) {
-                                                ids.insert(id);
-                                            }
-                                        });
-                                    })
-                                    .child(
-                                        text(move || match row.get() {
-                                            Some(Message::Thinking {
-                                                streaming,
-                                                duration_ms,
-                                                ..
-                                            }) => thinking_label(streaming, duration_ms),
-                                            _ => String::new(),
-                                        })
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(MUTED),
-                                    )
-                                    .child(dynamic(move || {
-                                        icon(
-                                            if open.get() {
-                                                ICON_CHEVRON_DOWN
-                                            } else {
-                                                ICON_CHEVRON_RIGHT
-                                            },
-                                            14.0,
-                                            MUTED,
-                                        )
-                                        .into_element()
-                                    })),
-                            ),
-                    )
-                    .into_element()
-            }
-            Some(MessageKind::Tool) => {
-                let open = computed(move || {
-                    row.with(|item| match item {
-                        Some(Message::Tool { id, .. }) => expanded.with(|ids| ids.contains(id)),
-                        _ => false,
-                    })
-                });
-                let has_output = computed(move || {
-                    row.with(|item| match item {
-                        Some(Message::Tool {
-                            output: Some(output),
-                            ..
-                        }) => !output.trim().is_empty(),
-                        _ => false,
-                    })
-                });
-                view()
-                    .w_full()
-                    .rounded(px(14.))
-                    .bg(MUTED.opacity(0.06))
-                    .border_1()
-                    .border_color(MUTED.opacity(0.12))
-                    .px(px(12.))
-                    .py(px(5.))
-                    .child(
-                        collapsible()
-                            .open(move || open.get())
-                            .reveal(true)
-                            .content(
-                                view()
-                                    .w_full()
-                                    .pb(px(4.))
-                                    .pl(px(10.))
-                                    .border_l_1()
-                                    .border_color(MUTED.opacity(0.35))
-                                    .child(
-                                        text(move || match row.get() {
-                                            Some(Message::Tool { output, .. }) => {
-                                                output.unwrap_or_default()
-                                            }
-                                            _ => String::new(),
-                                        })
-                                        .selectable(true)
-                                        .font_family("monospace")
-                                        .text_size(px(12.))
-                                        .line_height(px(18.))
-                                        .text_color(MUTED),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .test_id("chat-tool")
-                                    .w_full()
-                                    .min_h(px(36.))
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(10.))
-                                    .expanded(move || Some(open.get()))
-                                    .active(|s| s.opacity(0.6))
-                                    .on_press(move || {
-                                        if !has_output.with_untracked(|has| *has) {
-                                            return;
-                                        }
-                                        let Some(id) = row.with_untracked(|item| match item {
-                                            Some(Message::Tool { id, .. }) => Some(*id),
-                                            _ => None,
-                                        }) else {
-                                            return;
-                                        };
-                                        expanded.update(|ids| {
-                                            if !ids.remove(&id) {
-                                                ids.insert(id);
-                                            }
-                                        });
-                                    })
-                                    .child(
-                                        text(move || match row.get() {
-                                            Some(Message::Tool { name, summary, .. }) => {
-                                                if summary.is_empty() {
-                                                    name
-                                                } else {
-                                                    format!("{name} · {summary}")
-                                                }
-                                            }
-                                            _ => String::new(),
-                                        })
-                                        .flex_1()
-                                        .truncate()
-                                        .font_family("monospace")
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_size(px(12.))
-                                        .text_color(INK),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .child(
-                                                text(move || match row.get() {
-                                                    Some(Message::Tool { status, .. }) => {
-                                                        tool_status_label(status)
-                                                    }
-                                                    _ => "",
-                                                })
-                                                .text_size(px(12.))
-                                                .text_color(move || match row.get() {
-                                                    Some(Message::Tool { status, .. }) => {
-                                                        tool_status_color(status)
-                                                    }
-                                                    _ => MUTED,
-                                                }),
-                                            )
-                                            .child(when(
-                                                move || has_output.get(),
-                                                move || {
-                                                    dynamic(move || {
-                                                        icon(
-                                                            if open.get() {
-                                                                ICON_CHEVRON_DOWN
-                                                            } else {
-                                                                ICON_CHEVRON_RIGHT
-                                                            },
-                                                            14.0,
-                                                            MUTED,
-                                                        )
-                                                        .into_element()
-                                                    })
-                                                },
-                                            )),
-                                    ),
-                            ),
-                    )
-                    .into_element()
-            }
+            Some(MessageKind::Thinking) => step_row(row, expanded, false).into_element(),
+            Some(MessageKind::Tool) => step_row(row, expanded, true).into_element(),
             Some(MessageKind::Notice) => view()
                 .w_full()
                 .child(
@@ -336,73 +418,4 @@ pub(super) fn message_row(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nsh_engine::EngineConfig;
-    use nsh_testing::Headless;
-
-    #[component]
-    fn ThinkingFixture() -> impl IntoElement {
-        let messages = signal(vec![Message::Thinking {
-            id: 7,
-            text: "hidden thought".into(),
-            streaming: false,
-            duration_ms: Some(1200),
-        }]);
-        let open = signal(HashSet::new());
-        let row = computed(move || messages.with(|rows| rows.first().cloned()));
-        view().child(message_row(row, open, Previews::new(signal(None))))
-    }
-
-    #[component]
-    fn ToolFixture() -> impl IntoElement {
-        let messages = signal(vec![Message::Tool {
-            id: 11,
-            name: "bash".into(),
-            summary: "ls".into(),
-            status: ToolStatus::Done,
-            output: Some("hidden output".into()),
-        }]);
-        let expanded = signal(HashSet::new());
-        let row = computed(move || messages.with(|rows| rows.first().cloned()));
-        view().child(message_row(row, expanded, Previews::new(signal(None))))
-    }
-
-    #[test]
-    fn tool_row_is_collapsed_until_pressed() {
-        let mut app = Headless::start(EngineConfig::new(
-            nsh_testing::windowed_root::<ToolFixture>(),
-        ))
-        .unwrap();
-        app.wait_for("bash · ls").unwrap();
-        assert!(!app
-            .screen()
-            .texts()
-            .iter()
-            .any(|text| text.contains("hidden output")));
-        app.press("id:chat-tool").unwrap();
-        app.wait_for("hidden output").unwrap();
-        app.press("id:chat-tool").unwrap();
-        app.wait_for_gone("hidden output", Duration::from_secs(2))
-            .unwrap();
-    }
-
-    #[test]
-    fn thinking_row_is_collapsed_until_pressed() {
-        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
-            ThinkingFixture,
-        >()))
-        .unwrap();
-        app.wait_for("Thought for 1s").unwrap();
-        assert!(!app
-            .screen()
-            .texts()
-            .iter()
-            .any(|text| text.contains("hidden thought")));
-        app.press("id:chat-thinking").unwrap();
-        app.wait_for("hidden thought").unwrap();
-        app.press("id:chat-thinking").unwrap();
-        app.wait_for_gone("hidden thought", Duration::from_secs(2))
-            .unwrap();
-    }
-}
+mod tests;

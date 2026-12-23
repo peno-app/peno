@@ -74,6 +74,7 @@ native-agent-ide/
       tsconfig.json
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
+    chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
     relay-probe/            # shared WebSocket plumbing, session links and isolated probes
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
@@ -598,7 +599,11 @@ with Markdown rendering on the phone and older-page history loading instead of a
 96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
 session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
 archive, delete or search sessions. Raw tool inputs stay on the desktop; the phone receives
-a one-line summary and a bounded output preview.
+a one-line summary and a bounded output preview. Both clients use `apps/chat-presentation`
+for grouping adjacent thinking and tool steps, counting actions, and formatting localized
+labels. Fold choices are local to each client and independent of individual step details.
+The phone shows per-thought durations when provided; group elapsed time needs desktop-only
+live timestamps.
 
 ### Drafts and attachments
 

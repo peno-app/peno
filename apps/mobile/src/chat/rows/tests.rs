@@ -1,0 +1,296 @@
+use super::*;
+use nsh_core::platform::{Idiom, Locale, Os};
+use nsh_engine::{ColorScheme, EngineConfig};
+use nsh_testing::Headless;
+
+fn thought(id: u64, text: &str) -> Message {
+    Message::Thinking {
+        id,
+        text: text.into(),
+        streaming: false,
+        duration_ms: None,
+    }
+}
+
+fn tool(id: u64, status: ToolStatus) -> Message {
+    Message::Tool {
+        id,
+        name: "Bash".into(),
+        summary: "ls -la".into(),
+        status,
+        output: Some("hidden output".into()),
+    }
+}
+
+fn group() -> Vec<Message> {
+    vec![
+        thought(7, "first thought"),
+        tool(8, ToolStatus::Done),
+        thought(9, "last thought"),
+    ]
+}
+
+#[test]
+fn only_adjacent_steps_group_and_prose_keeps_its_scroll_target() {
+    let mut items = group();
+    items.extend([
+        Message::Assistant {
+            id: 10,
+            text: "answer".into(),
+            streaming: false,
+        },
+        thought(11, "single"),
+        Message::Notice {
+            id: 12,
+            text: "notice".into(),
+            tone: NoticeTone::Info,
+        },
+        tool(13, ToolStatus::Failed),
+        Message::User {
+            id: 14,
+            text: "upload".into(),
+            thumbnails: vec![],
+        },
+        thought(15, "next"),
+        thought(16, "next again"),
+    ]);
+    let rows = project(&items);
+    assert_eq!(
+        rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [7, 10, 11, 12, 13, 14, 15]
+    );
+    assert_eq!(rows[5].start, 7);
+    assert_eq!(rows[6].end, 10);
+    assert_eq!(project(&items[..1]).len(), 1);
+    assert!(project(&[]).is_empty());
+}
+
+#[component]
+fn Fixture() -> impl IntoElement {
+    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    chat.phase.set(Phase::Online);
+    chat.current.set(Some(Session {
+        id: 3,
+        title: "Example".into(),
+        agent: "Fake".into(),
+        status: Status::Idle,
+        writable: true,
+        pinned: false,
+        updated_at_ms: None,
+    }));
+    chat.messages.set(group());
+    let change = move |id, status| {
+        button().test_id(id).child(text(id)).on_press(move || {
+            chat.messages.update(|items| items[1] = tool(8, status));
+        })
+    };
+    view()
+        .flex_1()
+        .child(chat.conversation())
+        .child(change("run", ToolStatus::Running))
+        .child(change("approval", ToolStatus::AwaitingPermission))
+        .child(change("done", ToolStatus::Done))
+        .child(change("fail", ToolStatus::Failed))
+        .child(
+            button()
+                .test_id("delta")
+                .child(text("Delta"))
+                .on_press(move || {
+                    chat.messages.update(|items| {
+                        if let Some(Message::Thinking { text, .. }) = items.last_mut() {
+                            text.push_str(" updated");
+                        }
+                    });
+                }),
+        )
+        .child(
+            button()
+                .test_id("stream")
+                .child(text("Stream"))
+                .on_press(move || {
+                    chat.messages.update(|items| {
+                        items.push(Message::Thinking {
+                            id: 10,
+                            text: "new thought".into(),
+                            streaming: true,
+                            duration_ms: None,
+                        })
+                    });
+                }),
+        )
+        .child(
+            button()
+                .test_id("history")
+                .child(text("History"))
+                .on_press(move || {
+                    chat.apply(
+                        View::History {
+                            session: 3,
+                            messages: vec![Message::User {
+                                id: 1,
+                                text: "earlier prompt".into(),
+                                thumbnails: vec![],
+                            }],
+                            has_more: false,
+                            truncated: false,
+                        },
+                        false,
+                    );
+                }),
+        )
+}
+
+fn start() -> Headless {
+    Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Fixture>())).unwrap()
+}
+
+#[test]
+fn process_chevron_follows_the_summary_not_the_screen_edge() -> Result<(), String> {
+    let mut app = start();
+    app.wait_for("1 run")?;
+    let chevron_x = |app: &Headless| -> Result<Points, String> {
+        let screen = app.screen();
+        let detail = screen.layout("1 run")?.unwrap().bounds;
+        let arrow = screen
+            .layout("id:chat-process >> id:chat-disclosure-chevron")?
+            .unwrap()
+            .bounds;
+        assert_eq!(arrow.origin.x - detail.right(), px(8.));
+        Ok(arrow.origin.x)
+    };
+    let initial = chevron_x(&app)?;
+    app.set_viewport(Size::new(px(540.), px(844.)))?;
+    assert_eq!(chevron_x(&app)?, initial);
+    Ok(())
+}
+
+#[test]
+fn completed_group_and_steps_have_independent_disclosures() -> Result<(), String> {
+    let mut app = start();
+    app.wait_for("Processed 3 steps")?;
+    app.wait_for("1 run")?;
+    assert!(!app.shows("Thought process"));
+    app.press("role:button[Processed 3 steps — 1 run]")?;
+    app.wait_for("Ran ls -la")?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
+    assert!(!app.shows("first thought"));
+    assert!(!app.shows("hidden output"));
+    app.press("id:chat-thinking >> nth=0")?;
+    app.wait_for("first thought")?;
+    app.press("id:chat-tool")?;
+    app.wait_for("hidden output")?;
+    app.press("id:chat-process")?;
+    app.wait_for_gone("first thought", Duration::from_secs(2))?;
+    app.press("id:chat-process")?;
+    app.wait_for("first thought")?;
+    app.wait_for("hidden output")?;
+    app.press("id:chat-tool")?;
+    app.wait_for_gone("hidden output", Duration::from_secs(2))?;
+    app.press("id:history")?;
+    app.wait_for("earlier prompt")?;
+    app.wait_for("first thought")?;
+    assert!(!app.shows("last thought"));
+    Ok(())
+}
+
+#[test]
+fn live_preview_grows_and_approval_overrides_manual_fold() -> Result<(), String> {
+    let mut app = start();
+    app.wait_for("Processed 3 steps")?;
+    app.press("id:run")?;
+    app.wait_for("Working · 3 steps")?;
+    app.wait_for("id:chat-tool")?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
+    app.press("id:chat-process")?;
+    app.wait_for_gone("id:chat-thinking >> nth=1", Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 1);
+    app.press("id:stream")?;
+    app.wait_for("Working · 4 steps")?;
+    app.wait_for("Thinking")?;
+    app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
+    app.press("role:button[Thinking…]")?;
+    app.wait_for("new thought")?;
+    app.press("id:delta")?;
+    app.wait_for("new thought updated")?;
+    app.press("id:approval")?;
+    app.wait_for("Awaiting approval · 4 steps")?;
+    app.wait_for("Needs approval to run ls -la")?;
+    let approval = app
+        .screen()
+        .accessibility(Some("id:chat-process"))?
+        .unwrap();
+    assert!(approval.disabled);
+    assert_eq!(approval.expanded, Some(true));
+    assert_eq!(app.screen().count("id:chat-thinking")?, 3);
+    app.press("id:done")?;
+    app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[test]
+fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), String> {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
+    config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.color_scheme = ColorScheme::Dark;
+    config.environment.reduce_motion = true;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("已处理 3 步")?;
+    app.wait_for("运行 1")?;
+    app.press("id:run")?;
+    app.wait_for("正在处理 · 3 步")?;
+    app.wait_for("思考过程")?;
+    app.press("id:fail")?;
+    app.wait_for("1 项失败：运行失败：ls -la · 运行 1")?;
+    app.wait_for_gone("思考过程", Duration::from_secs(2))?;
+    app.press("已处理 3 步")?;
+    app.wait_for("运行失败：ls -la")?;
+    app.press("id:done")?;
+    app.wait_for("已运行 ls -la")?;
+    Ok(())
+}
+
+#[component]
+fn SingleSteps() -> impl IntoElement {
+    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    chat.messages.set(vec![
+        Message::Thinking {
+            id: 1,
+            text: "hidden thought".into(),
+            streaming: false,
+            duration_ms: Some(1200),
+        },
+        Message::Notice {
+            id: 2,
+            text: "notice".into(),
+            tone: NoticeTone::Info,
+        },
+        tool(3, ToolStatus::Done),
+    ]);
+    view().w_full().child(each(
+        move || chat.timeline_rows.get(),
+        |r: &TimelineRow| r.id,
+        move |r, _| timeline_row(chat, computed(move || Some(r.get()))),
+    ))
+}
+
+#[test]
+fn single_steps_remain_collapsed_and_keyboard_accessible() -> Result<(), String> {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<SingleSteps>());
+    config.environment.os = Os::MacOs;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("Thought for 1s")?;
+    app.wait_for("Ran ls -la")?;
+    assert!(!app.shows("id:chat-process"));
+    assert!(!app.shows("hidden thought"));
+    app.press_key("tab")?;
+    app.press_key("enter")?;
+    app.wait_for("hidden thought")?;
+    app.press_key("space")?;
+    app.wait_for_gone("hidden thought", Duration::from_secs(2))?;
+    app.press("id:chat-tool")?;
+    app.wait_for("hidden output")?;
+    app.press("id:chat-tool")?;
+    app.wait_for_gone("hidden output", Duration::from_secs(2))?;
+    Ok(())
+}

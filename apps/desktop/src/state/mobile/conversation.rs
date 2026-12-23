@@ -4,7 +4,7 @@ use super::view::{controls, label, summary};
 use super::CAPABILITIES;
 
 use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
-use crate::state::{ItemData, SessionModel, Store, tool_input_summary};
+use crate::state::{ItemData, SessionModel, Store, tool_action_summary};
 use relay_probe::app::{Interaction, Message, NoticeTone, ToolStatus, View, MAX_FRAME_BYTES};
 
 // Structured message frames reserve metadata for each entry and a larger
@@ -34,14 +34,16 @@ fn message_tail<'a>(text: &'a str, remaining: &mut usize) -> &'a str {
     &text[start..]
 }
 
-fn tool_status(status: DesktopToolStatus) -> ToolStatus {
-    match status {
-        DesktopToolStatus::Running => ToolStatus::Running,
-        DesktopToolStatus::AwaitingPermission => ToolStatus::AwaitingPermission,
-        DesktopToolStatus::Denied => ToolStatus::Denied,
-        DesktopToolStatus::Done => ToolStatus::Done,
-        DesktopToolStatus::Failed => ToolStatus::Failed,
-        DesktopToolStatus::Interrupted => ToolStatus::Interrupted,
+impl From<DesktopToolStatus> for ToolStatus {
+    fn from(status: DesktopToolStatus) -> Self {
+        match status {
+            DesktopToolStatus::Running => Self::Running,
+            DesktopToolStatus::AwaitingPermission => Self::AwaitingPermission,
+            DesktopToolStatus::Denied => Self::Denied,
+            DesktopToolStatus::Done => Self::Done,
+            DesktopToolStatus::Failed => Self::Failed,
+            DesktopToolStatus::Interrupted => Self::Interrupted,
+        }
     }
 }
 
@@ -136,8 +138,8 @@ pub(super) fn build_message(
         ItemData::Tool(tool) => Message::Tool {
             id,
             name: label(&tool.name, truncated),
-            summary: tool_input_summary(&tool.name, &tool.input),
-            status: tool_status(tool.status),
+            summary: tool_action_summary(&tool.name, &tool.input),
+            status: tool.status.into(),
             output: tool
                 .result
                 .as_deref()
