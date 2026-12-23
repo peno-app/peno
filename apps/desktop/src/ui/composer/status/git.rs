@@ -39,8 +39,24 @@ pub(super) fn git_chip(
 
 /// Detached commit chip: copies the short commit hash on click and briefly
 /// shows a check mark.
+fn detached_chip_color(
+    copied: Signal<bool>,
+    hovered: Signal<bool>,
+    pressed: Signal<bool>,
+) -> AdaptiveColor {
+    if copied.get() || pressed.get() {
+        theme().primary
+    } else if hovered.get() {
+        theme().foreground
+    } else {
+        theme().muted_foreground
+    }
+}
+
 fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
     let copied = signal(false);
+    let hovered = signal(false);
+    let pressed = signal(false);
     button()
         .test_id("composer-git-branch")
         .accessibility_label(move || {
@@ -62,7 +78,13 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
         .items_center()
         .gap(px(5.0))
         .cursor_pointer()
-        .active(|s| s.opacity(0.65))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            hovered.set(false);
+            pressed.set(false);
+        })
+        .on_press_down(move || pressed.set(true))
+        .on_press_up(move || pressed.set(false))
         .tooltip(tooltip().child(
             view()
                 .px(px(9.0))
@@ -96,13 +118,8 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .text_color(move || {
-                    if copied.get() {
-                        theme().primary
-                    } else {
-                        theme().muted_foreground
-                    }
-                })
+                .text_color(move || detached_chip_color(copied, hovered, pressed))
+                .transition_colors()
                 .child(
                     svg(move || {
                         let detached = matches!(git.get(), Some(GitCheckout::Detached(_)));
@@ -131,13 +148,8 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
             })
             .min_w(px(0.0))
             .text_size(px(11.0))
-            .text_color(move || {
-                if copied.get() {
-                    theme().primary
-                } else {
-                    theme().muted_foreground
-                }
-            })
+            .text_color(move || detached_chip_color(copied, hovered, pressed))
+            .transition_colors()
             .truncate(),
         )
 }

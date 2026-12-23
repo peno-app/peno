@@ -79,6 +79,36 @@ fn composer_controls_show_border_only_on_hover() {
 }
 
 #[test]
+fn branch_chip_has_no_background_on_hover() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) =
+        start_app_with_os("branch-chip-hover", Some(nsh_core::platform::Os::MacOs));
+
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/feat/composer\n").unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("feat/composer").unwrap();
+
+    let background = |app: &Headless| {
+        app.screen()
+            .view_style("id:composer-git-branch")
+            .unwrap()
+            .expect("branch chip is laid out")
+            .background_color
+    };
+    assert_eq!(background(&app), None, "branch chip has no background at rest");
+    app.hover("id:composer-git-branch").unwrap();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    assert_eq!(background(&app), None, "branch chip has no background on hover");
+}
+
+#[test]
 fn composer_shows_workspace_name_left_of_branch() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _log) = start_app("composer-workspace");
