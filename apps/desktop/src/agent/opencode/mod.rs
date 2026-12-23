@@ -9,10 +9,10 @@ use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{
-    AttachmentKind, InputAttachment, ModelInfo, PermissionMode,
+    InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    base64_encode, prompt_with_attachment_paths, LoadedHistory, PermissionAnswer, Provider,
+    LoadedHistory, PermissionAnswer, Provider,
     ProviderKind, SessionAdapter, TitleInvocation,
 };
 
@@ -140,34 +140,10 @@ impl Provider for OpenCodeProvider {
         _model: Option<&ModelInfo>,
         _effort: Option<&str>,
     ) -> Option<String> {
-        let images: Vec<(String, String)> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
-            })
-            .filter_map(|attachment| {
-                attachment
-                    .data
-                    .as_ref()
-                    .map(|data| (attachment.mime.clone(), base64_encode(data)))
-            })
-            .collect();
-        if images.is_empty() {
-            let prompt = prompt_with_attachment_paths(text, attachments);
-            return Some(protocol::prompt_line(session_id?, &prompt));
-        }
-        let path_only: Vec<InputAttachment> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
-            })
-            .cloned()
-            .collect();
-        let prompt = prompt_with_attachment_paths(text, &path_only);
-        Some(protocol::prompt_line_with_images(
+        Some(protocol::prompt_line_with_attachments(
             session_id?,
-            &prompt,
-            &images,
+            text,
+            attachments,
         ))
     }
 

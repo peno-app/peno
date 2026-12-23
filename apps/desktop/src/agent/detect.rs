@@ -41,39 +41,14 @@ pub fn is_fx_binary(path: &Path) -> bool {
     probe_help(path).is_some_and(|help| help.contains(FX_HELP_MARKER))
 }
 
-fn probe_help(path: &Path) -> Option<String> {
-    let mut child = Command::new(path)
-        .arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let stderr = child.stderr.take()?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let stderr_tx = tx.clone();
-    std::thread::spawn(move || {
-        let mut reader = stdout;
-        let mut bytes = Vec::new();
-        let _ = reader.read_to_end(&mut bytes);
-        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
-    });
-    std::thread::spawn(move || {
-        let mut reader = stderr;
-        let mut bytes = Vec::new();
-        let _ = reader.read_to_end(&mut bytes);
-        let _ = stderr_tx.send(String::from_utf8_lossy(&bytes).into_owned());
-    });
-    let deadline = Instant::now() + Duration::from_secs(2);
+fn wait_with_deadline(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return None;
-                }
-                break;
-            }
+            Ok(Some(status)) => return Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
@@ -89,14 +64,31 @@ fn probe_help(path: &Path) -> Option<String> {
             }
         }
     }
-    let mut combined = String::new();
-    for _ in 0..2 {
-        if let Ok(text) = rx.recv_timeout(Duration::from_millis(200)) {
-            combined.push_str(&text);
-            combined.push('\n');
-        }
+}
+
+fn read_to_string(mut reader: impl Read) -> String {
+    let mut bytes = Vec::new();
+    let _ = reader.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn probe_help(path: &Path) -> Option<String> {
+    let mut child = Command::new(path)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let stdout = std::thread::spawn(move || read_to_string(stdout));
+    let stderr = std::thread::spawn(move || read_to_string(stderr));
+    let status = wait_with_deadline(&mut child, Duration::from_secs(2))?;
+    if !status.success() {
+        return None;
     }
-    Some(combined)
+    Some(format!("{}\n{}", stdout.join().ok()?, stderr.join().ok()?))
 }
 
 /// Resolve `program` (absolute/relative path or bare command name).
@@ -159,28 +151,9 @@ pub fn probe_version(path: &Path) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let mut output = Vec::new();
-    child.stdout.take()?.read_to_end(&mut output).ok()?;
-    parse_version_output(&String::from_utf8_lossy(&output))
+    wait_with_deadline(&mut child, Duration::from_secs(2))?;
+    let output = read_to_string(child.stdout.take()?);
+    parse_version_output(&output)
 }
 
 /// Extract a compact one-line version label from CLI `--version` output.

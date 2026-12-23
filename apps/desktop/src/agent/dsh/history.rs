@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::agent::events::AgentEvent;
 use crate::agent::opencode::tools;
@@ -316,27 +316,6 @@ fn canonical_tool_name(raw: &str) -> String {
     }
 }
 
-fn parse_tool_arguments(arguments: Option<&Value>) -> Value {
-    let parsed = match arguments {
-        Some(Value::String(raw)) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                json!({})
-            } else {
-                serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({ "input": trimmed }))
-            }
-        }
-        Some(value) if value.is_null() => json!({}),
-        Some(value) => value.clone(),
-        None => json!({}),
-    };
-    if parsed.is_object() {
-        parsed
-    } else {
-        json!({ "input": parsed })
-    }
-}
-
 struct SessionHeader {
     version: u32,
     subagent: bool,
@@ -459,7 +438,7 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
                 let name = canonical_tool_name(raw_name);
                 let input = tools::normalize_tool_input(
                     &name,
-                    parse_tool_arguments(data.get("arguments")),
+                    tools::parse_tool_arguments(data.get("arguments")),
                 );
                 events.push((
                     AgentEvent::ToolCall {

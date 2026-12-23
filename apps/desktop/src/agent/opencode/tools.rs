@@ -65,6 +65,28 @@ pub fn normalize_tool_input(name: &str, input: Value) -> Value {
     Value::Object(map)
 }
 
+/// Parse tool arguments from a provider-supplied JSON string or value.
+pub fn parse_tool_arguments(arguments: Option<&Value>) -> Value {
+    let parsed = match arguments {
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({ "input": trimmed }))
+            }
+        }
+        Some(value) if value.is_null() => json!({}),
+        Some(value) => value.clone(),
+        None => json!({}),
+    };
+    if parsed.is_object() {
+        parsed
+    } else {
+        json!({ "input": parsed })
+    }
+}
+
 fn raw_input_of(tool_call: &Value) -> Value {
     let raw = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
     if raw.is_object() {
@@ -155,5 +177,19 @@ mod tests {
         assert_eq!(input["file_path"], "/tmp/a");
         assert_eq!(input["old_string"], "a");
         assert_eq!(input["new_string"], "b");
+    }
+
+    #[test]
+    fn parses_tool_arguments_json() {
+        assert_eq!(
+            parse_tool_arguments(Some(&json!(r#"{"path":"a.txt"}"#))),
+            json!({ "path": "a.txt" })
+        );
+        assert_eq!(
+            parse_tool_arguments(Some(&json!("plain"))),
+            json!({ "input": "plain" })
+        );
+        assert_eq!(parse_tool_arguments(Some(&Value::Null)), json!({}));
+        assert_eq!(parse_tool_arguments(None), json!({}));
     }
 }

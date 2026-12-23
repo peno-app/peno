@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use super::super::events::PermissionOption;
+use super::super::events::{AttachmentKind, InputAttachment, PermissionOption};
+use super::super::provider::{base64_encode, prompt_with_attachment_paths};
 
 pub const INIT_ID: &str = "acp-init";
 pub const AUTH_ID: &str = "acp-authenticate";
@@ -133,6 +134,37 @@ pub fn prompt_line_with_images(
             "prompt": prompt
         }
     }))
+}
+
+/// Build an ACP `session/prompt` line with attached files and images: inline
+/// images become ACP image blocks, while other attachments are appended as
+/// file paths.
+pub fn prompt_line_with_attachments(
+    session_id: &str,
+    text: &str,
+    attachments: &[InputAttachment],
+) -> String {
+    let images: Vec<(String, String)> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Image && attachment.data.is_some())
+        .filter_map(|attachment| {
+            attachment
+                .data
+                .as_ref()
+                .map(|data| (attachment.mime.clone(), base64_encode(data)))
+        })
+        .collect();
+    if images.is_empty() {
+        let prompt = prompt_with_attachment_paths(text, attachments);
+        return prompt_line(session_id, &prompt);
+    }
+    let path_only: Vec<InputAttachment> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind != AttachmentKind::Image || attachment.data.is_none())
+        .cloned()
+        .collect();
+    let prompt = prompt_with_attachment_paths(text, &path_only);
+    prompt_line_with_images(session_id, &prompt, &images)
 }
 
 pub fn set_model_line(session_id: &str, model_id: &str) -> String {

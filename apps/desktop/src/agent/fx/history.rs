@@ -1,6 +1,7 @@
 //! Read fx session history through its documented CLI JSON:
 //! `fx sessions --json` for ids and `fx session <id> --json` for turns.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -53,12 +54,14 @@ fn valid_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id.len() <= 256
         && !session_id.starts_with('-')
-        && !session_id.chars().any(char::is_whitespace)
+        && !session_id
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '/' | '\\'))
 }
 
 /// Parse `fx sessions --json` into session ids in reported order.
 pub fn parse_session_list(value: &Value) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     value
         .get("sessions")
         .and_then(Value::as_array)
@@ -110,7 +113,7 @@ fn tool_result_text(result: &Value) -> String {
 
 fn push_tool_call(
     events: &mut Vec<AgentEvent>,
-    seen_tool_ids: &mut std::collections::HashSet<String>,
+    seen_tool_ids: &mut HashSet<String>,
     call: &Value,
 ) {
     let Some(id) = call
@@ -139,7 +142,7 @@ fn push_tool_call(
 
 fn push_execution(
     events: &mut Vec<AgentEvent>,
-    seen_tool_ids: &mut std::collections::HashSet<String>,
+    seen_tool_ids: &mut HashSet<String>,
     execution: Option<&Value>,
 ) {
     let Some(steps) = execution
@@ -194,7 +197,7 @@ fn push_user_turn(events: &mut Vec<AgentEvent>, turn: &Value) {
 /// Convert `fx session <id> --json` history turns into provider-neutral events.
 pub fn history_events(value: &Value) -> Vec<AgentEvent> {
     let mut events = Vec::new();
-    let mut seen_tool_ids = std::collections::HashSet::new();
+    let mut seen_tool_ids = HashSet::new();
     let Some(turns) = value.get("history").and_then(Value::as_array) else {
         return events;
     };
@@ -256,11 +259,6 @@ pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistor
     parse_session_detail(&value)
 }
 
-/// `fx session <id> --json` carries no context usage snapshot; live
-/// `usage_update` frames cover the current session.
-pub fn load_session_usage(_cwd: &Path, _session_id: &str) -> Option<HistoryUsage> {
-    None
-}
 
 #[cfg(test)]
 mod tests {
@@ -393,6 +391,8 @@ mod tests {
         assert!(!valid_session_id("-x"));
         assert!(!valid_session_id("a b"));
         assert!(!valid_session_id(""));
+        assert!(!valid_session_id("../etc"));
+        assert!(!valid_session_id("a\\b"));
         assert!(valid_session_id("1787160004396-abc"));
     }
 }

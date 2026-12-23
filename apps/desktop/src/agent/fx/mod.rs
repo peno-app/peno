@@ -9,10 +9,10 @@ use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{
-    AttachmentKind, InputAttachment, ModelInfo, PermissionMode,
+    InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    base64_encode, prompt_with_attachment_paths, LoadedHistory, PermissionAnswer, Provider,
+    LoadedHistory, PermissionAnswer, Provider,
     ProviderKind, SessionAdapter,
 };
 
@@ -114,7 +114,12 @@ impl Provider for FxProvider {
         _model: Option<&ModelInfo>,
         _permission_mode: PermissionMode,
     ) -> Vec<String> {
-        initialize_line()
+        // Opt into fx's `_meta.fx.configOptionUpdates` capability so live
+        // model/effort catalog refreshes arrive as session updates.
+        vec![protocol::initialize_line_with_capabilities(serde_json::json!({
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "_meta": { "fx": { "configOptionUpdates": true } }
+        }))]
     }
 
     fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
@@ -142,34 +147,10 @@ impl Provider for FxProvider {
         _model: Option<&ModelInfo>,
         _effort: Option<&str>,
     ) -> Option<String> {
-        let images: Vec<(String, String)> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
-            })
-            .filter_map(|attachment| {
-                attachment
-                    .data
-                    .as_ref()
-                    .map(|data| (attachment.mime.clone(), base64_encode(data)))
-            })
-            .collect();
-        if images.is_empty() {
-            let prompt = prompt_with_attachment_paths(text, attachments);
-            return Some(protocol::prompt_line(session_id?, &prompt));
-        }
-        let path_only: Vec<InputAttachment> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
-            })
-            .cloned()
-            .collect();
-        let prompt = prompt_with_attachment_paths(text, &path_only);
-        Some(protocol::prompt_line_with_images(
+        Some(protocol::prompt_line_with_attachments(
             session_id?,
-            &prompt,
-            &images,
+            text,
+            attachments,
         ))
     }
 
@@ -248,23 +229,6 @@ impl Provider for FxProvider {
     fn load_history(&self, cwd: &Path, session_id: &str) -> Option<LoadedHistory> {
         history::load_session_history(cwd, session_id)
     }
-
-    fn session_usage(
-        &self,
-        cwd: &Path,
-        session_id: &str,
-    ) -> Option<crate::agent::provider::HistoryUsage> {
-        history::load_session_usage(cwd, session_id)
-    }
-}
-
-/// fx streams model/effort catalog refreshes when the client opts into
-/// `_meta.fx.configOptionUpdates` during initialize.
-fn initialize_line() -> Vec<String> {
-    vec![protocol::initialize_line_with_capabilities(serde_json::json!({
-        "fs": { "readTextFile": false, "writeTextFile": false },
-        "_meta": { "fx": { "configOptionUpdates": true } }
-    }))]
 }
 
 #[cfg(test)]

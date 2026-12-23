@@ -14,6 +14,7 @@ mod opencode;
 mod permission;
 mod response;
 mod update;
+mod usage;
 
 #[cfg(test)]
 mod tests;
@@ -124,8 +125,8 @@ pub struct AcpAdapter {
     /// Latest non-empty raw input per tool call, used when a permission
     /// request repeats the call without `rawInput`.
     tool_inputs: HashMap<String, Value>,
-    /// Usage snapshot from `usage_update` for the running turn (OpenCode).
-    turn_usage: Option<opencode::TurnUsage>,
+    /// Usage snapshot from `usage_update` for the running turn (OpenCode, fx).
+    turn_usage: Option<usage::TurnUsage>,
 }
 
 impl AcpAdapter {

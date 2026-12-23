@@ -4,6 +4,8 @@ use serde_json::Value;
 
 use crate::agent::opencode::tools;
 
+pub use crate::agent::opencode::tools::parse_tool_arguments;
+
 /// Map fx's snake_case tool names to the canonical names the timeline renders
 /// specially.
 pub fn canonical_tool_name(raw: &str) -> Option<&'static str> {
@@ -44,29 +46,6 @@ pub fn normalize_tool_fields(raw_name: &str, input: Value) -> (String, Value) {
         (_, input) => input,
     };
     (name, input)
-}
-
-/// Parse fx history `arguments_json` into an object.
-pub fn parse_tool_arguments(arguments: Option<&Value>) -> Value {
-    use serde_json::json;
-    let parsed = match arguments {
-        Some(Value::String(raw)) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                json!({})
-            } else {
-                serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({ "input": trimmed }))
-            }
-        }
-        Some(value) if value.is_null() => json!({}),
-        Some(value) => value.clone(),
-        None => json!({}),
-    };
-    if parsed.is_object() {
-        parsed
-    } else {
-        json!({ "input": parsed })
-    }
 }
 
 #[cfg(test)]
@@ -111,15 +90,5 @@ mod tests {
         );
         assert_eq!(name, "Bash");
         assert_eq!(input["command"], "echo hi");
-    }
-
-    #[test]
-    fn parses_arguments_json() {
-        assert_eq!(
-            parse_tool_arguments(Some(&json!(r#"{"path":"a.txt"}"#))),
-            json!({ "path": "a.txt" })
-        );
-        assert_eq!(parse_tool_arguments(Some(&json!("plain"))), json!({ "input": "plain" }));
-        assert_eq!(parse_tool_arguments(None), json!({}));
     }
 }

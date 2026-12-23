@@ -10,13 +10,6 @@ use super::super::parse::*;
 use super::*;
 use crate::agent::opencode::tools;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct TurnUsage {
-    pub used: Option<u64>,
-    pub window: Option<u64>,
-    pub cost_usd: Option<f64>,
-}
-
 pub(super) fn tool_fields(tool_call: &Value) -> (String, Value) {
     tools::tool_fields(tool_call)
 }
@@ -184,44 +177,5 @@ impl AcpAdapter {
             self.tool_inputs.insert(id.to_owned(), input.clone());
         }
         (name, input)
-    }
-
-    pub(super) fn opencode_usage_update(&mut self, update: &Value) {
-        let mut usage = self.turn_usage.take().unwrap_or_default();
-        if let Some(used) = update
-            .get("used")
-            .and_then(Value::as_u64)
-            .filter(|used| *used > 0)
-        {
-            usage.used = Some(used);
-        }
-        if let Some(window) = update
-            .get("size")
-            .and_then(Value::as_u64)
-            .filter(|size| *size > 0)
-        {
-            usage.window = Some(window);
-        }
-        if let Some(amount) = update
-            .pointer("/cost/amount")
-            .and_then(Value::as_f64)
-        {
-            usage.cost_usd = Some(amount);
-        }
-        self.turn_usage = Some(usage);
-    }
-
-    /// Usage snapshots from `usage_update` belong to the running turn for
-    /// OpenCode and fx, which report the context size there.
-    pub(super) fn records_turn_usage(&self) -> bool {
-        matches!(self.flavor, AcpFlavor::OpenCode | AcpFlavor::Fx)
-    }
-
-    pub(super) fn take_turn_usage(&mut self) -> Option<TurnUsage> {
-        if self.records_turn_usage() {
-            self.turn_usage.take()
-        } else {
-            None
-        }
     }
 }

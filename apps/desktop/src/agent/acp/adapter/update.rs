@@ -145,9 +145,7 @@ impl AcpAdapter {
                     {
                         self.context_window = Some(size);
                     }
-                    if self.records_turn_usage() {
-                        self.opencode_usage_update(update);
-                    }
+                    self.record_usage_update(update);
                     Vec::new()
                 }
                 "config_option_update" => {
