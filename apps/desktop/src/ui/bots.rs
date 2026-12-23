@@ -689,8 +689,7 @@ fn workspace_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-workspace",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -796,8 +795,7 @@ fn workspace_select(
 fn agent_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-agent",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -875,8 +873,7 @@ fn agent_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
 fn model_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-model",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -990,8 +987,7 @@ fn model_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
 fn effort_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-effort",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -1074,8 +1070,7 @@ fn effort_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> imp
 fn permission_select(form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-permission",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || permission_label(&form.with(|form| form.permission_mode.clone())),

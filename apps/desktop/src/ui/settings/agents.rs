@@ -654,8 +654,7 @@ fn effort_field(
         },
         select_trigger(
             &trigger_test_id,
-            SelectSize::Compact,
-            SelectTriggerTone::Outlined,
+            SelectTriggerTone::Outlined(SelectSize::Compact),
             true,
             move || open.get(),
             current_label,

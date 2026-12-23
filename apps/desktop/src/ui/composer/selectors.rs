@@ -3,9 +3,9 @@
 use super::*;
 use crate::agent::events::PermissionMode;
 use crate::ui::controls::{
-    CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, SelectSize,
-    SelectTriggerTone, agent_icon_tile, app_select, control_icon, quiet_trigger_bg,
-    quiet_trigger_border, quiet_trigger_hover, select_trigger,
+    CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
+    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, agent_icon_tile, app_select,
+    control_icon, quiet_trigger, select_trigger,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
 
@@ -74,7 +74,7 @@ pub(super) fn session_config_picker(
 }
 
 fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl IntoElement {
-    view()
+    let trigger = view()
         .test_id("session-config-picker")
         .h(px(QUIET_TRIGGER_HEIGHT))
         .min_w(px(0.0))
@@ -82,15 +82,8 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .px(px(10.0))
+        .px(px(QUIET_TRIGGER_PADDING_X))
         .rounded(px(QUIET_TRIGGER_RADIUS))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(quiet_trigger_border(move || open.get()))
-        .bg(quiet_trigger_bg(move || open.get()))
-        .hover(quiet_trigger_hover(move || open.get()))
-        .transition_colors()
-        .active(|s| s.opacity(0.7))
         .cursor_pointer()
         .accessible(true)
         .label(move || {
@@ -116,7 +109,7 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
             text(move || session_config_label(session))
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(12.0))
+                .text_size(px(QUIET_TRIGGER_FONT_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground)
                 .truncate(),
@@ -126,7 +119,8 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
                 .flex_none()
                 .text_color(move || theme().muted_foreground)
                 .child(control_icon(CHEVRON_DOWN_ICON, 14.0)),
-        )
+        );
+    quiet_trigger!(trigger, move || open.get())
 }
 
 fn session_config_panel(
@@ -447,7 +441,6 @@ pub(super) fn permission_select(
         },
         select_trigger(
             "permission-select",
-            SelectSize::Compact,
             SelectTriggerTone::Quiet,
             false,
             move || open.get(),

@@ -2,6 +2,7 @@
 
 use super::*;
 
+use crate::ui::controls::{QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, quiet_trigger};
 use nsh_core::keymap::When;
 
 const ADD_MENU_WIDTH: f32 = 280.0;
@@ -191,29 +192,25 @@ pub(super) fn add_menu(
 }
 
 fn add_trigger(open: Signal<bool>) -> impl IntoElement {
-    button()
-        .test_id("composer-add")
-        .accessibility_label(move || Some(SharedString::from(tr("Add to message", "添加到消息"))))
-        .flex_none()
-        .w(px(QUIET_TRIGGER_HEIGHT))
-        .h(px(QUIET_TRIGGER_HEIGHT))
-        .rounded(px(QUIET_TRIGGER_RADIUS))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(quiet_trigger_border(move || open.get()))
-        .bg(quiet_trigger_bg(move || open.get()))
-        .hover(quiet_trigger_hover(move || open.get()))
-        .transition_colors()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .active(|s| s.opacity(0.65))
-        .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
-        .child(
-            view()
-                .text_color(move || theme().muted_foreground)
-                .child(icon(PLUS_ICON)),
-        )
+    quiet_trigger!(
+        button()
+            .test_id("composer-add")
+            .accessibility_label(move || Some(SharedString::from(tr("Add to message", "添加到消息"))))
+            .flex_none()
+            .w(px(QUIET_TRIGGER_HEIGHT))
+            .h(px(QUIET_TRIGGER_HEIGHT))
+            .rounded(px(QUIET_TRIGGER_RADIUS))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
+            .child(
+                view()
+                    .text_color(move || theme().muted_foreground)
+                    .child(icon(PLUS_ICON)),
+            ),
+        move || open.get()
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

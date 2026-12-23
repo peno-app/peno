@@ -206,8 +206,7 @@ pub(super) fn default_agent_card(store: Store) -> impl IntoElement {
                 },
                 select_trigger(
                     "default-agent-select",
-                    SelectSize::Regular,
-                    SelectTriggerTone::Outlined,
+                    SelectTriggerTone::Outlined(SelectSize::Regular),
                     true,
                     move || open.get(),
                     move || store.effective_default_agent().display_name().to_owned(),
@@ -365,8 +364,7 @@ fn default_model_select(store: Store, open: Signal<bool>) -> impl IntoElement {
         },
         select_trigger(
             "default-model-select",
-            SelectSize::Regular,
-            SelectTriggerTone::Outlined,
+            SelectTriggerTone::Outlined(SelectSize::Regular),
             true,
             move || open.get(),
             move || default_model_label(store),

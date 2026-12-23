@@ -1272,8 +1272,7 @@ fn workspace_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-workspace",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -1349,8 +1348,7 @@ fn agent_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-agent",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -1432,8 +1430,7 @@ fn model_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-model",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -1551,8 +1548,7 @@ fn effort_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-effort",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || {
@@ -1645,8 +1641,7 @@ fn permission_select(
 ) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-permission",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || permission_label(&form.with(|form| form.permission_mode.clone())),
@@ -1733,8 +1728,7 @@ fn permission_select(
 fn weekday_select(form: Signal<AutomationForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-weekday",
-        SelectSize::Regular,
-        SelectTriggerTone::Outlined,
+        SelectTriggerTone::Outlined(SelectSize::Regular),
         true,
         move || open.get(),
         move || weekday_label(form.with(|form| form.weekday)),
