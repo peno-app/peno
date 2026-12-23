@@ -1,8 +1,8 @@
 //! Composer, attachments, timeline rendering and image viewer end-to-end tests.
 
 use super::support::*;
-use nsh_testing::Headless;
 use nsh_core::prelude::*;
+use nsh_testing::Headless;
 
 #[test]
 fn composer_shows_git_branch_and_context_usage() {
@@ -25,25 +25,15 @@ fn composer_shows_git_branch_and_context_usage() {
     // fake-claude reports 12,500 context tokens of a 200,000 window -> 6%.
     app.wait_for("6%").unwrap();
     let texts = app.screen().texts();
-    assert!(
-        texts.contains(&"feat/composer"),
-        "branch chip: {texts:?}"
-    );
-    assert!(
-        texts.contains(&"6%"),
-        "context percent: {texts:?}"
-    );
+    assert!(texts.contains(&"feat/composer"), "branch chip: {texts:?}");
+    assert!(texts.contains(&"6%"), "context percent: {texts:?}");
 }
 
 #[test]
 fn composer_shows_workspace_name_left_of_branch() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _log) = start_app("composer-workspace");
-    let folder = project
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let folder = project.file_name().unwrap().to_string_lossy().into_owned();
 
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/feat/composer\n").unwrap();
@@ -218,10 +208,7 @@ fn assistant_markdown_code_blocks_render_with_header() {
             .any(|t| t.contains("main") || t.contains("println")),
         "highlighted code content: {texts:?}"
     );
-    assert!(
-        texts.contains(&"Copy"),
-        "code block copy button: {texts:?}"
-    );
+    assert!(texts.contains(&"Copy"), "code block copy button: {texts:?}");
 }
 
 #[test]
@@ -246,10 +233,7 @@ fn token_speed_is_shown_for_completed_turns() {
         texts.iter().any(|t| t.contains("500 out")),
         "turn output token count: {texts:?}"
     );
-    assert!(
-        texts.contains(&"2000 tok/s"),
-        "speed chip: {texts:?}"
-    );
+    assert!(texts.contains(&"2000 tok/s"), "speed chip: {texts:?}");
 }
 
 #[test]
@@ -299,7 +283,7 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
     };
     let card = bounds(&app, "id:composer-card");
     let input = bounds(&app, "id:composer-input");
-    let attach = bounds(&app, "id:composer-attach");
+    let add = bounds(&app, "id:composer-add");
     let picker = bounds(&app, "id:session-config-picker");
     let send = bounds(&app, "id:composer-send");
 
@@ -333,7 +317,7 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
     );
 
     // The combined configuration pill sits immediately left of Send.
-    assert!(attach.origin.x.0 < picker.origin.x.0, "{attach:?} {picker:?}");
+    assert!(add.origin.x.0 < picker.origin.x.0, "{add:?} {picker:?}");
     assert!(right(&picker) <= send.origin.x.0, "{picker:?} {send:?}");
     assert!(
         send.origin.x.0 - right(&picker) <= 10.0,
@@ -419,7 +403,9 @@ fn composer_attachments_send_paths_and_images() {
 
     app.on_pick_paths(vec![notes.clone(), image.clone()])
         .unwrap();
-    app.press("id:composer-attach").unwrap();
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.press("id:add-menu-files").unwrap();
     app.wait_for("notes.txt").unwrap();
     app.wait_for("shot.png").unwrap();
 
@@ -462,7 +448,9 @@ fn images_open_in_full_window_viewer() {
 
     // A composer thumbnail opens the full-window viewer before sending.
     app.on_pick_paths(vec![image]).unwrap();
-    app.press("id:composer-attach").unwrap();
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.press("id:add-menu-files").unwrap();
     app.wait_for("label:Preview image shot.png").unwrap();
     app.press("label:Preview image shot.png").unwrap();
     app.wait_for("id:image-viewer").unwrap();
@@ -527,7 +515,56 @@ fn composer_provider_slash_commands_come_from_claude_init() {
     app.wait_for("Hello, I'm fake claude.").unwrap();
     app.wait_for("Idle · $0.001").unwrap();
 
-    app.type_text(input_selector(), "/rev").unwrap();
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+
+    // Local commands and agent-reported commands are separate groups in both
+    // the slash menu and the + Commands picker.
+    app.type_text(input_selector(), "/").unwrap();
+    app.wait_for("id:composer-trigger-menu").unwrap();
+    app.wait_for("id:trigger-group-local").unwrap();
+    app.wait_for("id:trigger-group-agent").unwrap();
+    let local_group = bounds(&app, "id:trigger-group-local");
+    let agent_group = bounds(&app, "id:trigger-group-agent");
+    assert!(
+        local_group.origin.y.0 + local_group.size.height.0 <= agent_group.origin.y.0 + 1.0,
+        "local commands should sit above agent commands: {local_group:?} {agent_group:?}"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:composer-trigger-menu", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-commands").unwrap();
+    app.press("id:add-menu-commands").unwrap();
+    app.wait_for("id:add-menu-search").unwrap();
+    app.wait_for("id:add-group-local").unwrap();
+    app.wait_for("id:add-group-agent").unwrap();
+    let local_group = bounds(&app, "id:add-group-local");
+    let agent_group = bounds(&app, "id:add-group-agent");
+    assert!(
+        local_group.origin.y.0 + local_group.size.height.0 <= agent_group.origin.y.0 + 1.0,
+        "local commands should sit above agent commands in the + picker: {local_group:?} {agent_group:?}"
+    );
+    app.type_text("id:add-menu-search", "review").unwrap();
+    app.wait_for_gone("id:add-group-local", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:composer-add-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // Complete the slash opened above with the provider command query.
+    app.type_text(input_selector(), "rev").unwrap();
+    app.wait_for("id:trigger-group-agent").unwrap();
+    app.wait_for_gone("id:trigger-group-local", std::time::Duration::from_secs(2))
+        .unwrap();
     app.wait_for("trigger-option-0").ok();
     app.press("id:trigger-option-0").unwrap();
     app.wait_for("/review").ok();
@@ -579,9 +616,7 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
         .unwrap()
         .expect("combined picker trigger in accessibility tree");
     assert!(
-        node.name.contains("Pi")
-            && node.name.contains("Fake Pi Two")
-            && node.name.contains("High"),
+        node.name.contains("Pi") && node.name.contains("Fake Pi Two") && node.name.contains("High"),
         "trigger accessible name should summarize the configuration: {}",
         node.name
     );
@@ -608,7 +643,11 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
 fn composer_lists_workspace_skills_and_preserves_picked_local_names() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _log) = start_app("slash-skills");
-    for (name, description) in [("deploy", "Deploy the app"), ("clear", "Clear a deploy cache")] {
+    for (name, description) in [
+        ("deploy", "Deploy the app"),
+        ("clear", "Clear a deploy cache"),
+        ("ship", "Ship a release"),
+    ] {
         let dir = project.join(".claude/skills").join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -622,21 +661,326 @@ fn composer_lists_workspace_skills_and_preserves_picked_local_names() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
+    let wait_for_input = |app: &mut Headless, expected: &str| {
+        let expected = expected.to_owned();
+        app.wait_until(
+            &format!("composer input `{expected}`"),
+            std::time::Duration::from_secs(2),
+            move |screen| {
+                screen
+                    .accessibility(Some(input_selector()))
+                    .ok()
+                    .flatten()
+                    .and_then(|node| node.value)
+                    .is_some_and(|value| value == expected)
+            },
+        )
+        .unwrap();
+    };
+
     // A draft session has no provider process yet; workspace skills are still listed.
+    // Tab completes the highlighted skill without sending.
     app.type_text(input_selector(), "/dep").unwrap();
     app.wait_for("trigger-option-0").unwrap();
     app.wait_for("Skills").unwrap();
-    app.press("id:trigger-option-0").unwrap();
-    app.wait_for("/deploy").ok();
+    app.press_key("tab").unwrap();
+    wait_for_input(&mut app, "/deploy ");
+    app.wait_for_gone(
+        "id:composer-trigger-menu",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Received: /deploy").unwrap();
 
     // A picked skill named like a local command reaches the provider instead of
     // clearing the session locally.
-    app.type_text(input_selector(), "/clear").unwrap();
+    app.type_text(input_selector(), "/cl").unwrap();
     app.wait_for("trigger-option-1").unwrap();
-    app.press("id:trigger-option-1").unwrap();
-    app.wait_for("/clear").ok();
+    app.press_key("down").unwrap();
+    app.press_key("tab").unwrap();
+    wait_for_input(&mut app, "/clear ");
+    app.wait_for_gone(
+        "id:composer-trigger-menu",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Received: /clear").unwrap();
+
+    // Pressing Enter on an exact skill token completes it into the draft first;
+    // a second Enter sends it.
+    app.type_text(input_selector(), "/ship").unwrap();
+    app.wait_for("trigger-option-0").unwrap();
+    app.press_key("enter").unwrap();
+    wait_for_input(&mut app, "/ship ");
+    app.wait_for_gone(
+        "id:composer-trigger-menu",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /ship").unwrap();
+}
+
+#[test]
+fn composer_add_menu_picks_files_skills_and_commands() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("add-menu");
+    for (name, description) in [
+        ("deploy", "Deploy the app"),
+        ("clear", "Clear a deploy cache"),
+    ] {
+        let dir = project.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let wait_for_input = |app: &mut Headless, expected: &str| {
+        let expected = expected.to_owned();
+        app.wait_until(
+            &format!("composer input `{expected}`"),
+            std::time::Duration::from_secs(2),
+            move |screen| {
+                screen
+                    .accessibility(Some(input_selector()))
+                    .ok()
+                    .flatten()
+                    .and_then(|node| node.value)
+                    .is_some_and(|value| value == expected)
+            },
+        )
+        .unwrap();
+    };
+    let wait_for_option = |app: &mut Headless, index: usize, needle: &str| {
+        let selector = format!("id:add-option-{index}");
+        let needle = needle.to_owned();
+        app.wait_until(
+            &format!("add menu option {index} containing `{needle}`"),
+            std::time::Duration::from_secs(2),
+            move |screen| {
+                screen
+                    .accessibility(Some(&selector))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|node| node.name.contains(&needle))
+            },
+        )
+        .unwrap();
+    };
+    let wait_selected = |app: &mut Headless, selector: &'static str, want: bool| {
+        app.wait_until(
+            &format!("{selector} selected == {want}"),
+            std::time::Duration::from_secs(2),
+            move |screen| {
+                screen
+                    .accessibility(Some(selector))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|node| node.selected == want)
+            },
+        )
+        .unwrap();
+    };
+    let open_page = |app: &mut Headless, row: &str| {
+        app.press("id:composer-add").unwrap();
+        app.wait_for(row).unwrap();
+        app.press(row).unwrap();
+        app.wait_for("id:add-menu-search").unwrap();
+    };
+
+    // The + menu groups attachments, skills and commands; the first row is
+    // highlighted for keyboard use, and Escape goes back one page before
+    // dismissing the popover.
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.wait_for("id:add-menu-skills").unwrap();
+    app.wait_for("id:add-menu-commands").unwrap();
+    wait_selected(&mut app, "id:add-menu-files", true);
+    app.press_key("down").unwrap();
+    wait_selected(&mut app, "id:add-menu-skills", true);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:add-menu-search").unwrap();
+    app.wait_for("add-option-0").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    wait_selected(&mut app, "id:add-menu-files", true);
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:composer-add-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // A skill found through the description inserts its provider token into the
+    // draft without sending.
+    open_page(&mut app, "id:add-menu-skills");
+    app.type_text("id:add-menu-search", "app").unwrap();
+    wait_for_option(&mut app, 0, "/deploy");
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:composer-add-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+    wait_for_input(&mut app, "/deploy ");
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| !text.contains("Received: /deploy")),
+        "picking a skill must not send the draft"
+    );
+    app.type_text(input_selector(), "run it").unwrap();
+    wait_for_input(&mut app, "/deploy run it");
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /deploy run it").unwrap();
+
+    // A picked skill named like a local command keeps its skill origin.
+    open_page(&mut app, "id:add-menu-skills");
+    app.type_text("id:add-menu-search", "clear").unwrap();
+    wait_for_option(&mut app, 0, "/clear");
+    app.press_key("enter").unwrap();
+    wait_for_input(&mut app, "/clear ");
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: /clear").unwrap();
+
+    // Commands use the same picker, group local commands separately, insert
+    // the token, and run on submit.
+    open_page(&mut app, "id:add-menu-commands");
+    app.wait_for("id:add-group-local").unwrap();
+    app.type_text("id:add-menu-search", "help").unwrap();
+    wait_for_option(&mut app, 0, "/help");
+    app.press_key("tab").unwrap();
+    wait_for_input(&mut app, "/help ");
+    app.submit(input_selector()).unwrap();
+    app.wait_for("text:/Available commands:/").unwrap();
+}
+
+#[test]
+fn composer_add_menu_inserts_codex_skill_tokens() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("add-codex-skill");
+    let dir = project.join(".codex/skills/codex-ship");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: codex-ship\ndescription: Ship with Codex\n---\n",
+    )
+    .unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codex").unwrap();
+    wait_for_picker(&mut app, "Agent: Codex");
+
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-skills").unwrap();
+    app.press("id:add-menu-skills").unwrap();
+    app.wait_for("id:add-menu-search").unwrap();
+    app.wait_until(
+        "add menu shows Codex skill",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .accessibility(Some("id:add-option-0"))
+                .ok()
+                .flatten()
+                .is_some_and(|node| node.name.contains("$codex-ship"))
+        },
+    )
+    .unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_until(
+        "composer input takes `$codex-ship `",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .accessibility(Some(input_selector()))
+                .ok()
+                .flatten()
+                .and_then(|node| node.value)
+                .is_some_and(|value| value == "$codex-ship ")
+        },
+    )
+    .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Received: $codex-ship").unwrap();
+}
+
+#[test]
+fn composer_slash_menu_floats_with_capped_height_and_reveals_selection() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("slash-menu");
+    for index in 0..12 {
+        let name = format!("skill-{index:02}");
+        let dir = project.join(".claude/skills").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Skill number {index}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+
+    let card_before = bounds(&app, "id:composer-card");
+    app.type_text(input_selector(), "/skill").unwrap();
+    app.wait_for("trigger-option-0").unwrap();
+    let card_after = bounds(&app, "id:composer-card");
+    assert!(
+        (card_after.size.height.0 - card_before.size.height.0).abs() <= 0.5
+            && (card_after.origin.y.0 - card_before.origin.y.0).abs() <= 0.5,
+        "slash menu should float without resizing the card: before {card_before:?}, after {card_after:?}"
+    );
+
+    let menu = bounds(&app, "id:composer-trigger-menu");
+    assert!(
+        menu.size.height.0 <= 244.0,
+        "menu height should be capped: {menu:?}"
+    );
+    assert!(
+        menu.origin.y.0 + menu.size.height.0 <= card_after.origin.y.0 + 1.0,
+        "menu should sit above the composer card: {menu:?} {card_after:?}"
+    );
+
+    // Moving past the visible rows scrolls the highlighted row into view.
+    for _ in 0..11 {
+        app.press_key("down").unwrap();
+    }
+    let selected_11 = app
+        .screen()
+        .accessibility(Some("id:trigger-option-11"))
+        .unwrap()
+        .expect("option 11 in accessibility tree")
+        .selected;
+    assert!(selected_11, "ArrowDown should highlight option 11");
+    let row = bounds(&app, "id:trigger-option-11");
+    assert!(
+        row.origin.y.0 >= menu.origin.y.0 - 1.0
+            && row.origin.y.0 + row.size.height.0 <= menu.origin.y.0 + menu.size.height.0 + 1.0,
+        "selected row should stay inside the menu viewport: row {row:?}, menu {menu:?}"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(
+        "id:composer-trigger-menu",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
 }

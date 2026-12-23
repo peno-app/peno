@@ -2,11 +2,13 @@
 //! selectors, send/stop controls and the workspace status strip (workspace
 //! name and Git branch on the left, context usage on the right).
 
+mod add_menu;
 mod attachments;
 mod selectors;
 mod status;
 
-use attachments::{attach_button, attachment_strip, trigger_menu};
+use add_menu::add_menu;
+use attachments::{attachment_strip, trigger_menu};
 use selectors::{permission_select, session_config_picker};
 use status::status_strip;
 
@@ -18,12 +20,13 @@ use std::time::Duration;
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, SelectEntry, SelectEvent, SelectItem, button, popover, select};
-use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::AccessibilityValue;
 use nsh_core::ClipInset;
+use nsh_core::LiveRegion;
+use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
 
 use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
 use crate::agent::icons::provider_icon;
@@ -34,7 +37,7 @@ use crate::state::composer::{
 };
 use crate::state::skills;
 use crate::state::{
-    GitCheckout, PermissionDecision, PendingPermission, SessionMeta, SessionModel, SessionStats,
+    GitCheckout, PendingPermission, PermissionDecision, SessionMeta, SessionModel, SessionStats,
     SessionStatus, Store, WorkspaceModel,
 };
 use crate::ui::sidebar::workspace_display_name;
@@ -47,6 +50,11 @@ const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" 
 const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/></svg>"#;
 const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
+const SKILL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>"#;
+const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
+const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
+const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
+const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
 
@@ -156,9 +164,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .child(ghost_button(
                     "Always Allow for Session",
                     "本次会话始终允许",
-                    move || {
-                        store.respond_permission(session_id, PermissionDecision::AllowAlways)
-                    },
+                    move || store.respond_permission(session_id, PermissionDecision::AllowAlways),
                 ))
                 .child(primary_button("Allow Once", "允许一次", move || {
                     store.respond_permission(session_id, PermissionDecision::AllowOnce)
@@ -205,7 +211,62 @@ enum Suggestion {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SuggestionGroup {
+    Local,
+    Agent,
+    Skill,
+}
+
+impl SuggestionGroup {
+    fn key(self) -> &'static str {
+        match self {
+            SuggestionGroup::Local => "local",
+            SuggestionGroup::Agent => "agent",
+            SuggestionGroup::Skill => "skill",
+        }
+    }
+
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            SuggestionGroup::Local => ("Local", "本地"),
+            SuggestionGroup::Agent => ("Agent", "智能体"),
+            SuggestionGroup::Skill => ("Skills", "技能"),
+        }
+    }
+}
+
+pub(super) const SUGGESTION_GROUP_HEIGHT: f32 = 20.0;
+
+pub(super) fn suggestion_group_heading(
+    group: SuggestionGroup,
+    prefix: &'static str,
+) -> impl IntoElement {
+    let (label_en, label_zh) = group.label();
+    let label = tr(label_en, label_zh);
+    view()
+        .test_id(&format!("{prefix}-group-{}", group.key()))
+        .h(px(SUGGESTION_GROUP_HEIGHT))
+        .items_center()
+        .px(px(8.0))
+        .child(
+            text(label)
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
 impl Suggestion {
+    fn group(&self) -> Option<SuggestionGroup> {
+        match self {
+            Suggestion::Mention(_) => None,
+            Suggestion::Command { local: true, .. } => Some(SuggestionGroup::Local),
+            Suggestion::Command { local: false, .. } => Some(SuggestionGroup::Agent),
+            Suggestion::Skill { .. } => Some(SuggestionGroup::Skill),
+        }
+    }
+
     fn name(&self) -> Option<&str> {
         match self {
             Suggestion::Mention(_) => None,
@@ -227,8 +288,112 @@ impl Suggestion {
 const COMMAND_RESULT_LIMIT: usize = 12;
 const SKILL_RESULT_LIMIT: usize = 30;
 
+fn composer_catalog(store: Store, session: SessionModel) -> skills::Catalog {
+    let provider = session.meta.with(|meta| meta.provider);
+    let reported = session.slash_commands.get();
+    let scanned = store
+        .active_workspace()
+        .map(|workspace| store.agent_skills(workspace, provider))
+        .unwrap_or_default();
+    skills::build_catalog(provider, &reported, &scanned)
+}
+
+fn command_suggestions(
+    store: Store,
+    session: SessionModel,
+    query: &str,
+    limit: usize,
+) -> Vec<Suggestion> {
+    let query = query.to_ascii_lowercase();
+    let catalog = composer_catalog(store, session);
+    let mut items = Vec::new();
+    let mut names = Vec::new();
+    for command in LOCAL_COMMANDS {
+        if query.is_empty() || command.name.contains(&query) {
+            names.push(command.name.to_owned());
+            items.push(Suggestion::Command {
+                name: command.name.to_owned(),
+                description: command.description(),
+                local: true,
+            });
+        }
+    }
+    for command in catalog.commands {
+        if query.is_empty() || command.name.to_ascii_lowercase().contains(&query) {
+            if names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&command.name))
+            {
+                continue;
+            }
+            let description = if command.description.is_empty() {
+                tr("Agent command", "智能体命令")
+            } else {
+                command.description
+            };
+            items.push(Suggestion::Command {
+                name: command.name,
+                description,
+                local: false,
+            });
+        }
+    }
+    items.truncate(limit);
+    items
+}
+
+fn skill_suggestions(
+    store: Store,
+    session: SessionModel,
+    query: &str,
+    search_description: bool,
+    limit: usize,
+) -> Vec<Suggestion> {
+    let query = query.to_ascii_lowercase();
+    let catalog = composer_catalog(store, session);
+    let mut ranked: Vec<(u8, String, Suggestion)> = catalog
+        .skills
+        .into_iter()
+        .filter_map(|skill| {
+            let lower_name = skill.name.to_ascii_lowercase();
+            let rank = if query.is_empty() {
+                0
+            } else if lower_name == query {
+                1
+            } else if lower_name.starts_with(&query) {
+                2
+            } else if lower_name.contains(&query) {
+                3
+            } else if search_description && skill.description.to_ascii_lowercase().contains(&query)
+            {
+                4
+            } else {
+                return None;
+            };
+            let description = if skill.description.is_empty() {
+                tr("Skill", "技能")
+            } else {
+                skill.description
+            };
+            Some((
+                rank,
+                lower_name,
+                Suggestion::Skill {
+                    name: skill.name,
+                    description,
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, item)| item)
+        .collect()
+}
+
 fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> Vec<Suggestion> {
-    let query = trigger.query.to_ascii_lowercase();
     match trigger.kind {
         TriggerKind::Mention => {
             let Some(workspace) = store.active_workspace() else {
@@ -240,93 +405,24 @@ fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> V
                 .map(Suggestion::Mention)
                 .collect()
         }
-        TriggerKind::Slash | TriggerKind::Skill => {
+        TriggerKind::Slash => {
+            let mut items =
+                command_suggestions(store, session, &trigger.query, COMMAND_RESULT_LIMIT);
+            items.extend(skill_suggestions(
+                store,
+                session,
+                &trigger.query,
+                true,
+                SKILL_RESULT_LIMIT,
+            ));
+            items
+        }
+        TriggerKind::Skill => {
             let provider = session.meta.with(|meta| meta.provider);
-            if trigger.kind == TriggerKind::Skill && provider != ProviderKind::Codex {
+            if provider != ProviderKind::Codex {
                 return Vec::new();
             }
-            let reported = session.slash_commands.get();
-            let scanned = store
-                .active_workspace()
-                .map(|workspace| store.agent_skills(workspace, provider))
-                .unwrap_or_default();
-            let catalog = skills::build_catalog(provider, &reported, &scanned);
-            let mut items = Vec::new();
-            if trigger.kind == TriggerKind::Slash {
-                let mut names = Vec::new();
-                for command in LOCAL_COMMANDS {
-                    if query.is_empty() || command.name.contains(&query) {
-                        names.push(command.name.to_owned());
-                        items.push(Suggestion::Command {
-                            name: command.name.to_owned(),
-                            description: command.description(),
-                            local: true,
-                        });
-                    }
-                }
-                for command in catalog.commands {
-                    if query.is_empty() || command.name.to_ascii_lowercase().contains(&query) {
-                        if names.iter().any(|name| name.eq_ignore_ascii_case(&command.name)) {
-                            continue;
-                        }
-                        let description = if command.description.is_empty() {
-                            tr("Agent command", "智能体命令")
-                        } else {
-                            command.description
-                        };
-                        items.push(Suggestion::Command {
-                            name: command.name,
-                            description,
-                            local: false,
-                        });
-                    }
-                }
-                items.truncate(COMMAND_RESULT_LIMIT);
-            }
-            let search_description = trigger.kind == TriggerKind::Slash;
-            let mut ranked: Vec<(u8, String, Suggestion)> = catalog
-                .skills
-                .into_iter()
-                .filter_map(|skill| {
-                    let lower_name = skill.name.to_ascii_lowercase();
-                    let rank = if query.is_empty() {
-                        0
-                    } else if lower_name == query {
-                        1
-                    } else if lower_name.starts_with(&query) {
-                        2
-                    } else if lower_name.contains(&query) {
-                        3
-                    } else if search_description
-                        && skill.description.to_ascii_lowercase().contains(&query)
-                    {
-                        4
-                    } else {
-                        return None;
-                    };
-                    let description = if skill.description.is_empty() {
-                        tr("Skill", "技能")
-                    } else {
-                        skill.description
-                    };
-                    Some((
-                        rank,
-                        lower_name,
-                        Suggestion::Skill {
-                            name: skill.name,
-                            description,
-                        },
-                    ))
-                })
-                .collect();
-            ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            items.extend(
-                ranked
-                    .into_iter()
-                    .take(SKILL_RESULT_LIMIT)
-                    .map(|(_, _, item)| item),
-            );
-            items
+            skill_suggestions(store, session, &trigger.query, false, SKILL_RESULT_LIMIT)
         }
     }
 }
@@ -370,6 +466,50 @@ fn apply_suggestion(
     input_ref.focus();
 }
 
+fn apply_selected_suggestion(
+    draft_sig: Signal<ComposerDraft>,
+    provider: ProviderKind,
+    selected: &Suggestion,
+    trigger: &Trigger,
+    input_ref: ElementRef,
+) {
+    let draft = draft_sig.get();
+    let replacement = selected.replacement(provider);
+    let picked = picked_skill_token(selected, provider, &draft.text, trigger);
+    apply_suggestion(
+        draft_sig,
+        trigger,
+        &replacement,
+        picked.as_deref(),
+        input_ref,
+    );
+}
+
+fn apply_add_suggestion(
+    draft_sig: Signal<ComposerDraft>,
+    provider: ProviderKind,
+    selected: &Suggestion,
+    input_ref: ElementRef,
+) {
+    if matches!(selected, Suggestion::Mention(_)) {
+        return;
+    }
+    let draft = draft_sig.get();
+    let replacement = selected.replacement(provider);
+    let (text, caret) = draft_model::apply_leading_command(&draft.text, &replacement);
+    let picked = match selected {
+        Suggestion::Skill { name, .. } => Some(skills::skill_token(provider, name)),
+        _ => None,
+    };
+    draft_sig.update(|draft| {
+        draft.text = text;
+        draft.caret = caret;
+        draft.picked_skill = picked;
+    });
+    input_ref.set_selection(caret, caret);
+    input_ref.focus();
+}
+
 fn handle_submit(
     store: Store,
     session: SessionModel,
@@ -385,55 +525,45 @@ fn handle_submit(
     }
     let provider = session.meta.with(|meta| meta.provider);
     if let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret)
-        && !dismissed.get() {
-            let items = suggestion_items(store, session, &trigger);
-            if !items.is_empty() {
-                let index = highlight.get().min(items.len() - 1);
-                let selected = &items[index];
-                let leading_position = draft.text
-                    [..trigger.start_byte.min(draft.text.len())]
-                    .trim()
-                    .is_empty();
-                let exact = trigger.kind != TriggerKind::Mention
-                    && leading_position
-                    && selected
-                        .name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&trigger.query));
-                if exact {
-                    if let Suggestion::Skill { name, .. } = selected {
-                        let token = skills::skill_token(provider, name);
-                        draft_sig.update(|draft| draft.picked_skill = Some(token));
-                    } else if let Suggestion::Command {
-                        name, local: true, ..
-                    } = selected
-                        && name.eq_ignore_ascii_case("model")
-                        && draft.attachments.is_empty()
-                    {
-                        draft_sig.update(|draft| {
-                            draft.text.clear();
-                            draft.caret = 0;
-                            draft.picked_skill = None;
-                        });
-                        store.ensure_models_loaded(session.id);
-                        config_open.set(true);
-                        input_ref.focus();
-                        return;
-                    }
-                    store.send_composer();
+        && !dismissed.get()
+    {
+        let items = suggestion_items(store, session, &trigger);
+        if !items.is_empty() {
+            let index = highlight.get().min(items.len() - 1);
+            let selected = &items[index];
+            let leading_position = draft.text[..trigger.start_byte.min(draft.text.len())]
+                .trim()
+                .is_empty();
+            let exact = trigger.kind != TriggerKind::Mention
+                && leading_position
+                && matches!(selected, Suggestion::Command { .. })
+                && selected
+                    .name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&trigger.query));
+            if exact {
+                if let Suggestion::Command {
+                    name, local: true, ..
+                } = selected
+                    && name.eq_ignore_ascii_case("model")
+                    && draft.attachments.is_empty()
+                {
+                    draft_sig.update(|draft| {
+                        draft.text.clear();
+                        draft.caret = 0;
+                        draft.picked_skill = None;
+                    });
+                    store.ensure_models_loaded(session.id);
+                    config_open.set(true);
+                    input_ref.focus();
                     return;
                 }
-                let replacement = selected.replacement(provider);
-                let picked = picked_skill_token(selected, provider, &draft.text, &trigger);
-                apply_suggestion(
-                    draft_sig,
-                    &trigger,
-                    &replacement,
-                    picked.as_deref(),
-                    input_ref,
-                );
+                store.send_composer();
                 return;
             }
+            apply_selected_suggestion(draft_sig, provider, selected, &trigger, input_ref);
+            return;
         }
+    }
     let picked_leading = draft
         .picked_skill
         .as_deref()
@@ -441,17 +571,18 @@ fn handle_submit(
     if !picked_leading
         && draft.attachments.is_empty()
         && let Some((name, _args)) = draft_model::parse_leading_slash(&draft.text)
-            && name.eq_ignore_ascii_case("model") {
-                draft_sig.update(|draft| {
-                    draft.text.clear();
-                    draft.caret = 0;
-                    draft.picked_skill = None;
-                });
-                store.ensure_models_loaded(session.id);
-                config_open.set(true);
-                input_ref.focus();
-                return;
-            }
+        && name.eq_ignore_ascii_case("model")
+    {
+        draft_sig.update(|draft| {
+            draft.text.clear();
+            draft.caret = 0;
+            draft.picked_skill = None;
+        });
+        store.ensure_models_loaded(session.id);
+        config_open.set(true);
+        input_ref.focus();
+        return;
+    }
     store.send_composer();
 }
 
@@ -478,9 +609,11 @@ fn input_card(
     let notice = signal(Option::<String>::None);
     let drag_active = signal(false);
     let input_ref = element_ref();
+    let card_ref = element_ref();
     let status = move || session.meta.get().status;
     view()
         .test_id("composer-card")
+        .element_ref(&card_ref)
         .w_full()
         .rounded(px(24.0))
         .clip_path(ClipInset::new().rounded(px(24.0)))
@@ -544,14 +677,6 @@ fn input_card(
             view()
                 .w_full()
                 .flex_col()
-                .child(trigger_menu(
-                    store,
-                    session,
-                    draft_sig,
-                    highlight,
-                    dismissed,
-                    input_ref,
-                ))
                 .child(when(
                     move || drag_active.get(),
                     move || {
@@ -613,6 +738,12 @@ fn input_card(
                             input()
                                 .test_id("composer-input")
                                 .value(move || draft_sig.with(|draft| draft.text.clone()))
+                                .accessibility_value(move || {
+                                    Some(AccessibilityValue {
+                                        text: Some(draft_sig.with(|draft| draft.text.clone()).into()),
+                                        ..Default::default()
+                                    })
+                                })
                                 .on_change(move |text: &str| {
                                     let next = text.to_owned();
                                     draft_sig.update(|draft| {
@@ -648,30 +779,15 @@ fn input_card(
                                     highlight.set(0);
                                 })
                                 .on_key_press(move |key: &str| {
-                                    let draft = draft_sig.get();
-                                    if dismissed.get() {
-                                        return;
-                                    }
-                                    let Some(trigger) =
-                                        draft_model::detect_trigger(&draft.text, draft.caret)
-                                    else {
-                                        return;
-                                    };
-                                    let count = suggestion_items(store, session, &trigger).len();
-                                    if count == 0 {
-                                        return;
-                                    }
-                                    match key {
-                                        "ArrowDown" => {
-                                            highlight.update(|index| *index = (*index + 1) % count);
-                                        }
-                                        "ArrowUp" => {
-                                            highlight.update(|index| {
-                                                *index = if *index == 0 { count - 1 } else { *index - 1 };
-                                            });
-                                        }
-                                        "Escape" => dismissed.set(true),
-                                        _ => {}
+                                    if key == "Escape"
+                                        && !dismissed.get()
+                                        && draft_sig
+                                            .with(|draft| {
+                                                draft_model::detect_trigger(&draft.text, draft.caret)
+                                                    .is_some()
+                                            })
+                                    {
+                                        dismissed.set(true);
                                     }
                                 })
                                 .on_paste(move |paste: &PasteEvent| {
@@ -765,7 +881,7 @@ fn input_card(
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(attach_button(store, session, notice))
+                .child(add_menu(store, session, notice, input_ref))
                 .child(when(
                     move || session.permission_modes.with(|modes| modes.len() > 1),
                     move || permission_select(store, session, permission_open),
@@ -790,6 +906,15 @@ fn input_card(
         )
         // Status strip: workspace and Git branch bottom-left, context usage bottom-right.
         .child(status_strip(session, workspace, git))
+        .child(trigger_menu(
+            store,
+            session,
+            draft_sig,
+            highlight,
+            dismissed,
+            input_ref,
+            card_ref,
+        ))
 }
 
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {

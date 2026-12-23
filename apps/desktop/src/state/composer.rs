@@ -16,8 +16,7 @@ const MAX_INDEXED_FILES: usize = 5000;
 const MENTION_LIMIT: usize = 8;
 
 /// Per-session composer draft.
-#[derive(Debug, Clone, PartialEq)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComposerDraft {
     pub text: String,
     /// Caret in UTF-16 code units (what the input's selection events report).
@@ -26,7 +25,6 @@ pub struct ComposerDraft {
     /// Skill token picked from the composer menu at the start of the draft.
     pub picked_skill: Option<String>,
 }
-
 
 impl ComposerDraft {
     pub fn is_empty(&self) -> bool {
@@ -76,21 +74,63 @@ fn next_id() -> u64 {
 
 fn attachment_kind(name: &str, mime: &str) -> AttachmentKind {
     let mime = mime.to_ascii_lowercase();
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if mime.starts_with("image/") || matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff") {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if mime.starts_with("image/")
+        || matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff"
+        )
+    {
         return AttachmentKind::Image;
     }
     let text_ext = matches!(
         ext.as_str(),
-        "txt" | "md" | "markdown" | "json" | "jsonl" | "yaml" | "yml" | "toml" | "xml" | "csv"
-            | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "java" | "kt" | "swift"
-            | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "rb" | "php" | "sh" | "zsh" | "bash"
-            | "fish" | "sql" | "html" | "css" | "scss" | "less" | "vue" | "svelte" | "lock"
-            | "gitignore" | "env" | "ini" | "conf" | "gradle" | "dockerfile"
+        "txt"
+            | "md"
+            | "markdown"
+            | "json"
+            | "jsonl"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "csv"
+            | "rs"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "go"
+            | "java"
+            | "kt"
+            | "swift"
+            | "c"
+            | "h"
+            | "cc"
+            | "cpp"
+            | "hpp"
+            | "cs"
+            | "rb"
+            | "php"
+            | "sh"
+            | "zsh"
+            | "bash"
+            | "fish"
+            | "sql"
+            | "html"
+            | "css"
+            | "scss"
+            | "less"
+            | "vue"
+            | "svelte"
+            | "lock"
+            | "gitignore"
+            | "env"
+            | "ini"
+            | "conf"
+            | "gradle"
+            | "dockerfile"
     );
     if mime.starts_with("text/") || text_ext {
         return AttachmentKind::Text;
@@ -99,11 +139,7 @@ fn attachment_kind(name: &str, mime: &str) -> AttachmentKind {
 }
 
 fn mime_for_name(name: &str) -> String {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -136,9 +172,10 @@ fn limit_message(kind: AttachmentKind) -> String {
             "Images must be 10 MB or smaller.",
             "图片大小不能超过 10 MB。",
         ),
-        AttachmentKind::Text | AttachmentKind::File => {
-            tr("Files must be 50 MB or smaller.", "文件大小不能超过 50 MB。")
-        }
+        AttachmentKind::Text | AttachmentKind::File => tr(
+            "Files must be 50 MB or smaller.",
+            "文件大小不能超过 50 MB。",
+        ),
     }
 }
 
@@ -147,17 +184,19 @@ fn preview_cache_path(id: u64, name: &str) -> PathBuf {
     let _ = fs::create_dir_all(&dir);
     let safe: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     dir.join(format!("{id}-{safe}"))
 }
 
 /// Attach a local file path (picker / drag-drop / pasted file URI).
-pub fn add_path(
-    draft: &mut ComposerDraft,
-    workspace: &Path,
-    path: &Path,
-) -> Result<(), String> {
+pub fn add_path(draft: &mut ComposerDraft, workspace: &Path, path: &Path) -> Result<(), String> {
     let _ = workspace;
     let metadata = fs::metadata(path).map_err(|error| {
         let name = path
@@ -194,13 +233,12 @@ pub fn add_path(
         });
     }
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if draft
-        .attachments
-        .iter()
-        .any(|existing| existing.path.as_ref().is_some_and(|p| {
-            fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == canonical
-        }))
-    {
+    if draft.attachments.iter().any(|existing| {
+        existing
+            .path
+            .as_ref()
+            .is_some_and(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == canonical)
+    }) {
         return Err(if chinese() {
             format!("{} 已添加。", format_name(&name))
         } else {
@@ -280,11 +318,7 @@ pub fn add_bytes(
 }
 
 /// Attach a local file URI (`file://...`) from a paste/drop event.
-pub fn add_uri(
-    draft: &mut ComposerDraft,
-    workspace: &Path,
-    uri: &str,
-) -> Result<(), String> {
+pub fn add_uri(draft: &mut ComposerDraft, workspace: &Path, uri: &str) -> Result<(), String> {
     let Some(path) = file_uri_to_path(uri) else {
         return Err(tr(
             "Only local file attachments are supported.",
@@ -434,12 +468,10 @@ pub fn detect_trigger(text: &str, caret: u32) -> Option<Trigger> {
         // `@path:12-20` is a line reference, not a file search query.
         if let Some((_, line)) = query.rsplit_once(':')
             && !line.is_empty()
-                && line
-                    .chars()
-                    .all(|ch| ch.is_ascii_digit() || ch == '-')
-            {
-                return None;
-            }
+            && line.chars().all(|ch| ch.is_ascii_digit() || ch == '-')
+        {
+            return None;
+        }
         return Some(Trigger {
             kind: TriggerKind::Mention,
             query: query.to_owned(),
@@ -464,6 +496,32 @@ pub fn apply_trigger(text: &str, trigger: &Trigger, replacement: &str) -> (Strin
     (next, caret)
 }
 
+/// Put a picked command/skill token at the leading position of a draft,
+/// replacing an existing command token while keeping the rest of the message.
+pub fn apply_leading_command(text: &str, replacement: &str) -> (String, u32) {
+    let indent = text.len() - text.trim_start().len();
+    let rest = &text[indent..];
+    let token_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let leading = &rest[..token_end];
+    let replaces = leading.strip_prefix('/').is_some_and(command_token_body)
+        || leading.strip_prefix('$').is_some_and(command_token_body);
+    let tail = if replaces {
+        rest[token_end..].trim_start()
+    } else {
+        rest
+    };
+    let mut next = String::with_capacity(indent + replacement.len() + tail.len());
+    next.push_str(&text[..indent]);
+    next.push_str(replacement);
+    next.push_str(tail);
+    let caret = byte_to_utf16(&next, indent + replacement.len());
+    (next, caret)
+}
+
+fn command_token_body(body: &str) -> bool {
+    !body.is_empty() && !body.contains('/') && !body.contains('\\')
+}
+
 /// `@path` reference, quoted when the path contains whitespace or quotes.
 pub fn format_mention(path: &str) -> String {
     if path.chars().any(char::is_whitespace) || path.contains('"') {
@@ -483,9 +541,7 @@ pub fn leading_token(text: &str) -> &str {
 pub fn parse_leading_slash(text: &str) -> Option<(&str, &str)> {
     let trimmed = text.trim();
     let rest = trimmed.strip_prefix('/')?;
-    let name_end = rest
-        .find(char::is_whitespace)
-        .unwrap_or(rest.len());
+    let name_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     let name = &rest[..name_end];
     if name.is_empty() || name.contains('/') || name.contains('\\') {
         return None;
@@ -576,9 +632,10 @@ fn collect_recursive(root: &Path, dir: &Path, limit: usize, out: &mut Vec<String
             }
             collect_recursive(root, &path, limit, out);
         } else if file_type.is_file()
-            && let Ok(relative) = path.strip_prefix(root) {
-                out.push(relative.to_string_lossy().replace('\\', "/"));
-            }
+            && let Ok(relative) = path.strip_prefix(root)
+        {
+            out.push(relative.to_string_lossy().replace('\\', "/"));
+        }
     }
 }
 
@@ -631,8 +688,12 @@ fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
     if n.is_empty() {
         return true;
     }
-    h.windows(n.len())
-        .any(|window| window.iter().zip(n).all(|(a, b)| a.to_ascii_lowercase() == *b))
+    h.windows(n.len()).any(|window| {
+        window
+            .iter()
+            .zip(n)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
 }
 
 pub fn mention_candidates(files: &[String], query: &str) -> Vec<String> {
@@ -701,6 +762,26 @@ mod tests {
     }
 
     #[test]
+    fn applying_leading_command_inserts_or_replaces_the_first_token() {
+        let (next, caret) = apply_leading_command("", "/deploy ");
+        assert_eq!(next, "/deploy ");
+        assert_eq!(caret, "/deploy ".encode_utf16().count() as u32);
+
+        let (next, caret) = apply_leading_command("fix the build", "/deploy ");
+        assert_eq!(next, "/deploy fix the build");
+        assert_eq!(caret, "/deploy ".encode_utf16().count() as u32);
+
+        let (next, _) = apply_leading_command("/old task", "/deploy ");
+        assert_eq!(next, "/deploy task");
+
+        let (next, _) = apply_leading_command("$old task", "$deploy ");
+        assert_eq!(next, "$deploy task");
+
+        let (next, _) = apply_leading_command("/tmp/file fix", "/deploy ");
+        assert_eq!(next, "/deploy /tmp/file fix");
+    }
+
+    #[test]
     fn formats_mentions_and_parses_slash_commands() {
         assert_eq!(format_mention("src/main.rs"), "@src/main.rs");
         assert_eq!(format_mention("my file.txt"), "@\"my file.txt\"");
@@ -732,7 +813,15 @@ mod tests {
         assert_eq!(draft.attachments[0].kind, AttachmentKind::Image);
         assert!(draft.attachments[0].preview.is_some());
         assert!(add_bytes(&mut draft, "shot.png", "image/png", vec![1, 2, 3]).is_err());
-        assert!(add_bytes(&mut draft, "big.png", "image/png", vec![0; (MAX_IMAGE_BYTES + 1) as usize]).is_err());
+        assert!(
+            add_bytes(
+                &mut draft,
+                "big.png",
+                "image/png",
+                vec![0; (MAX_IMAGE_BYTES + 1) as usize]
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -744,7 +833,10 @@ mod tests {
         fs::write(dir.join("README.md"), "").unwrap();
         fs::write(dir.join("node_modules/pkg/index.js"), "").unwrap();
         let files = collect_workspace_files(&dir, 100);
-        assert_eq!(files, vec!["README.md".to_owned(), "src/main.rs".to_owned()]);
+        assert_eq!(
+            files,
+            vec!["README.md".to_owned(), "src/main.rs".to_owned()]
+        );
         let ranked = mention_candidates(&files, "main");
         assert_eq!(ranked, vec!["src/main.rs".to_owned()]);
         let _ = fs::remove_dir_all(&dir);

@@ -2,78 +2,13 @@
 
 use super::*;
 
-fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
-    view()
-        .px(px(9.0))
-        .py(px(6.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .child(
-            text(label)
-                .text_size(px(11.0))
-                .text_color(move || theme().foreground),
-        )
-}
+use nsh_core::keymap::When;
 
-pub(super) fn attach_button(
-    store: Store,
-    session: SessionModel,
-    notice: Signal<Option<String>>,
-) -> impl IntoElement {
-    let draft_sig = session.draft;
-    button()
-        .test_id("composer-attach")
-        .accessibility_label(move || Some(SharedString::from(tr("Attach files", "添加文件"))))
-        .flex_none()
-        .w(px(26.0))
-        .h(px(26.0))
-        .rounded(px(7.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .active(|s| s.opacity(0.65))
-        .tooltip(tooltip().child(tooltip_bubble(move || tr("Attach files", "添加文件"))))
-        .on_press(move || {
-            spawn(async move {
-                let dialog = OpenDialog::files()
-                    .multiple(true)
-                    .title(tr("Attach Files", "添加文件"));
-                match pick_paths(dialog).await {
-                    Ok(Some(paths)) => {
-                        let workspace = active_workspace_path(store);
-                        let mut errors = Vec::new();
-                        draft_sig.update(|draft| {
-                            for path in paths {
-                                if let Err(error) =
-                                    draft_model::add_path(draft, &workspace, &path)
-                                {
-                                    errors.push(error);
-                                }
-                            }
-                        });
-                        if !errors.is_empty() {
-                            notice.set(Some(errors.join(" ")));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        notice.set(Some(if chinese() {
-                            format!("无法打开文件选择器：{error}")
-                        } else {
-                            format!("Couldn't open the file picker: {error}")
-                        }));
-                    }
-                }
-            });
-        })
-        .child(
-            view()
-                .text_color(move || theme().muted_foreground)
-                .child(icon(PAPERCLIP_ICON)),
-        )
-}
+const TRIGGER_MENU_WIDTH: f32 = 400.0;
+const TRIGGER_MENU_MAX_HEIGHT: f32 = 240.0;
+const TRIGGER_LIST_PADDING: f32 = 4.0;
+const TRIGGER_LIST_GAP: f32 = 1.0;
+const TRIGGER_ROW_HEIGHT: f32 = 32.0;
 
 pub(super) fn trigger_menu(
     store: Store,
@@ -82,7 +17,91 @@ pub(super) fn trigger_menu(
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
+    anchor_ref: ElementRef,
 ) -> impl IntoElement {
+    let scroll_ref = element_ref();
+    let scroll_offset = signal(0.0f32);
+    let hover_pos = signal(Option::<(f32, f32)>::None);
+    effect(move || {
+        let draft = draft_sig.get();
+        let closed = dismissed.get();
+        let selected = highlight.get();
+        if closed {
+            return;
+        }
+        let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret) else {
+            return;
+        };
+        let provider = session.meta.with(|meta| meta.provider);
+        let count = suggestion_items(store, session, &trigger).len();
+        let menu_visible = count > 0
+            || match trigger.kind {
+                TriggerKind::Slash => !trigger.query.is_empty(),
+                TriggerKind::Skill => provider == ProviderKind::Codex && !trigger.query.is_empty(),
+                TriggerKind::Mention => false,
+            };
+        if !menu_visible {
+            return;
+        }
+        let options = |repeat: bool| KeyOptions {
+            when: When::Always,
+            repeat,
+            for_focus: true,
+            ..Default::default()
+        };
+        if count > 0 {
+            let tab = options(false);
+            on_key_with("tab", tab, move |_| {
+                let draft = draft_sig.get();
+                let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret) else {
+                    return;
+                };
+                let provider = session.meta.with(|meta| meta.provider);
+                let items = suggestion_items(store, session, &trigger);
+                if items.is_empty() {
+                    return;
+                }
+                let index = highlight.get_untracked().min(items.len() - 1);
+                apply_selected_suggestion(draft_sig, provider, &items[index], &trigger, input_ref);
+                dismissed.set(false);
+            });
+            on_key_with("down", options(true), move |_| {
+                highlight.update(|index| {
+                    let current = (*index).min(count - 1);
+                    *index = (current + 1) % count;
+                });
+            });
+            on_key_with("up", options(true), move |_| {
+                highlight.update(|index| {
+                    let current = (*index).min(count - 1);
+                    *index = if current == 0 { count - 1 } else { current - 1 };
+                });
+            });
+        }
+        on_key_with("escape", options(false), move |_| dismissed.set(true));
+
+        if count == 0 {
+            return;
+        }
+        let items = suggestion_items(store, session, &trigger);
+        let (rows, content_height) = trigger_layout(&items, trigger.kind);
+        let viewport = content_height.min(TRIGGER_MENU_MAX_HEIGHT);
+        let index = selected.min(rows.len() - 1);
+        let (top, bottom) = rows[index];
+        let offset = scroll_offset.get_untracked();
+        let mut target = offset;
+        if top < offset {
+            target = top;
+        } else if bottom > offset + viewport {
+            target = bottom - viewport;
+        }
+        let max_offset = (content_height - viewport).max(0.0);
+        let target = target.clamp(0.0, max_offset);
+        if (target - offset).abs() > 0.5 {
+            scroll_offset.set(target);
+            scroll_ref.scroll_to_offset(px(target), false);
+        }
+    });
     dynamic(move || {
         if dismissed.get() {
             return view().into_element();
@@ -91,39 +110,58 @@ pub(super) fn trigger_menu(
         let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret) else {
             return view().into_element();
         };
+        let provider = session.meta.with(|meta| meta.provider);
         let items = suggestion_items(store, session, &trigger);
         if items.is_empty() {
-            return view().into_element();
+            let show_empty = match trigger.kind {
+                TriggerKind::Slash => !trigger.query.is_empty(),
+                TriggerKind::Skill => provider == ProviderKind::Codex && !trigger.query.is_empty(),
+                TriggerKind::Mention => false,
+            };
+            if !show_empty {
+                return view().into_element();
+            }
+            let message = if trigger.kind == TriggerKind::Skill {
+                tr("No matching skills", "没有匹配的技能")
+            } else {
+                tr("No matching commands", "没有匹配的命令")
+            };
+            return trigger_overlay(
+                &anchor_ref,
+                dismissed,
+                view()
+                    .role(AccessibilityRole::Listbox)
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .child(
+                        text(message)
+                            .text_size(px(11.5))
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .into_element();
         }
-        let provider = session.meta.with(|meta| meta.provider);
         let selected = highlight.get().min(items.len() - 1);
-        let mut list = view().w_full().flex_col().gap(px(2.0));
-        let mut last_group: Option<bool> = None;
+        let mut list = view()
+            .role(AccessibilityRole::Listbox)
+            .w_full()
+            .flex_col()
+            .gap(px(TRIGGER_LIST_GAP))
+            .p(px(TRIGGER_LIST_PADDING));
+        let mut last_group: Option<SuggestionGroup> = None;
         for (index, item) in items.into_iter().enumerate() {
             let is_selected = index == selected;
             let is_skill = matches!(item, Suggestion::Skill { .. });
-            if trigger.kind != TriggerKind::Mention && last_group != Some(is_skill) {
-                let heading = if is_skill {
-                    tr("Skills", "技能")
-                } else {
-                    tr("Commands", "命令")
-                };
-                list = list.child(
-                    text(heading)
-                        .px(px(8.0))
-                        .pt(px(6.0))
-                        .pb(px(4.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().muted_foreground),
-                );
-                last_group = Some(is_skill);
+            if trigger.kind != TriggerKind::Mention
+                && let Some(group) = item.group()
+                && last_group != Some(group)
+            {
+                list = list.child(suggestion_group_heading(group, "trigger"));
+                last_group = Some(group);
             }
             let (label, detail) = match &item {
-                Suggestion::Mention(path) => (
-                    draft_model::format_mention(path),
-                    String::new(),
-                ),
+                Suggestion::Mention(path) => (draft_model::format_mention(path), String::new()),
                 Suggestion::Command {
                     name,
                     description,
@@ -136,15 +174,10 @@ pub(super) fn trigger_menu(
                         description.clone()
                     },
                 ),
-                Suggestion::Skill {
-                    name,
-                    description,
-                } => (
-                    skills::skill_token(provider, name),
-                    description.clone(),
-                ),
+                Suggestion::Skill { name, description } => {
+                    (skills::skill_token(provider, name), description.clone())
+                }
             };
-            let replacement = item.replacement(provider);
             let trigger_for_press = trigger.clone();
             let item_for_press = item.clone();
             let option_label = if detail.is_empty() {
@@ -152,64 +185,143 @@ pub(super) fn trigger_menu(
             } else {
                 format!("{label} — {detail}")
             };
-            list = list.child(
-                button()
-                    .test_id(&format!("trigger-option-{index}"))
-                    .selected(is_selected)
-                    .accessibility_label(move || Some(SharedString::from(option_label.clone())))
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(move || {
-                        if is_selected {
-                            theme().accent
-                        } else {
-                            AdaptiveColor::TRANSPARENT
+            let row = button()
+                .test_id(&format!("trigger-option-{index}"))
+                .selected(is_selected)
+                .accessibility_label(move || Some(SharedString::from(option_label.clone())))
+                .w_full()
+                .h(px(TRIGGER_ROW_HEIGHT))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .bg(move || {
+                    if is_selected {
+                        theme().accent
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .active(|s| s.opacity(0.7))
+                .cursor_pointer()
+                .on_mouse_move(move |event: &MouseEvent| {
+                    let pos = (event.page_position.x.0, event.page_position.y.0);
+                    if hover_pos.get_untracked() != Some(pos) {
+                        hover_pos.set(Some(pos));
+                        if highlight.get_untracked() != index {
+                            highlight.set(index);
                         }
-                    })
-                    .active(|s| s.opacity(0.7))
-                    .cursor_pointer()
-                    .on_press(move || {
-                        let text = draft_sig.with(|draft| draft.text.clone());
-                        let picked =
-                            picked_skill_token(&item_for_press, provider, &text, &trigger_for_press);
-                        apply_suggestion(
-                            draft_sig,
-                            &trigger_for_press,
-                            &replacement,
-                            picked.as_deref(),
-                            input_ref,
-                        );
-                        dismissed.set(false);
-                    })
-                    .child(
-                        text(label)
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground)
-                            .truncate(),
-                    )
-                    .child(
-                        text(detail)
-                            .flex_1()
-                            .text_size(px(11.0))
-                            .text_color(move || theme().muted_foreground)
-                            .truncate(),
-                    ),
+                    }
+                })
+                .on_press(move || {
+                    apply_selected_suggestion(
+                        draft_sig,
+                        provider,
+                        &item_for_press,
+                        &trigger_for_press,
+                        input_ref,
+                    );
+                    dismissed.set(false);
+                });
+            list = list.child(
+                row.child(when(is_skill, move || {
+                    view()
+                        .flex_none()
+                        .text_color(move || theme().muted_foreground)
+                        .child(
+                            svg(ImageSrc::svg_markup(SKILL_ICON))
+                                .flex_none()
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                }))
+                .child(
+                    text(label)
+                        .flex_none()
+                        .font_family("monospace")
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(detail)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.0))
+                        .text_color(move || theme().muted_foreground)
+                        .truncate(),
+                ),
             );
         }
-        view()
-            .test_id("composer-trigger-menu")
-            .w_full()
-            .px(px(16.0))
-            .pt(px(8.0))
-            .child(menu_panel(list))
-            .into_element()
+        trigger_overlay(
+            &anchor_ref,
+            dismissed,
+            scroll()
+                .element_ref(&scroll_ref)
+                .w_full()
+                .max_h(px(TRIGGER_MENU_MAX_HEIGHT))
+                .on_scroll(move |event: &ScrollEvent| {
+                    scroll_offset.set(event.offset.y.0);
+                })
+                .child(list),
+        )
+        .into_element()
     })
+}
+
+fn trigger_layout(items: &[Suggestion], trigger_kind: TriggerKind) -> (Vec<(f32, f32)>, f32) {
+    let mut rows = vec![(0.0, 0.0); items.len()];
+    let mut y = TRIGGER_LIST_PADDING;
+    let mut placed = false;
+    let mut last_group: Option<SuggestionGroup> = None;
+    for (index, item) in items.iter().enumerate() {
+        if trigger_kind != TriggerKind::Mention
+            && let Some(group) = item.group()
+            && last_group != Some(group)
+        {
+            if placed {
+                y += TRIGGER_LIST_GAP;
+            }
+            y += SUGGESTION_GROUP_HEIGHT;
+            placed = true;
+            last_group = Some(group);
+        }
+        if placed {
+            y += TRIGGER_LIST_GAP;
+        }
+        let top = y;
+        y += TRIGGER_ROW_HEIGHT;
+        rows[index] = (top, y);
+        placed = true;
+    }
+    (rows, y + TRIGGER_LIST_PADDING)
+}
+
+fn trigger_overlay(
+    anchor_ref: &ElementRef,
+    dismissed: Signal<bool>,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    overlay()
+        .test_id("composer-trigger-menu")
+        .anchor(anchor_ref)
+        .placement(Placement::Top)
+        .align(Align::Start)
+        .offset(Points(8.0))
+        .margin(Points(8.0))
+        .w(px(TRIGGER_MENU_WIDTH))
+        .flex_col()
+        .rounded(px(12.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.55))
+        .bg(move || theme().card)
+        .shadow_md()
+        .on_cancel(move || dismissed.set(true))
+        .on_press_outside(move |_point: &Point<Points>| dismissed.set(true))
+        .child(content)
 }
 
 pub(super) fn attachment_strip(store: Store, draft_sig: Signal<ComposerDraft>) -> impl IntoElement {
@@ -346,17 +458,4 @@ fn attachment_chip(
                         .text_color(move || theme().muted_foreground),
                 ),
         )
-}
-
-fn menu_panel(content: impl IntoElement) -> impl IntoElement {
-    view()
-        .role(AccessibilityRole::Listbox)
-        .w_full()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
-        .px(px(5.0))
-        .py(px(4.0))
-        .child(content)
 }
