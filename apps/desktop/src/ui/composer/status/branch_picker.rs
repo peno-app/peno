@@ -179,13 +179,17 @@ impl BranchPicker {
             .offset(Points(8.0))
             .margin(Points(8.0))
             .test_id("composer-branch-popover")
-            .trigger(branch_trigger(state.git))
+            .trigger(branch_trigger(state.git, state.open))
             .child(branch_panel(ctx, state, scroll_ref))
     }
 }
 
-fn branch_trigger_color(hovered: Signal<bool>, pressed: Signal<bool>) -> AdaptiveColor {
-    if pressed.get() {
+fn branch_trigger_color(
+    open: Signal<bool>,
+    hovered: Signal<bool>,
+    pressed: Signal<bool>,
+) -> AdaptiveColor {
+    if open.get() || pressed.get() {
         theme().primary
     } else if hovered.get() {
         theme().foreground
@@ -194,7 +198,7 @@ fn branch_trigger_color(hovered: Signal<bool>, pressed: Signal<bool>) -> Adaptiv
     }
 }
 
-fn branch_trigger(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
+fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl IntoElement {
     let hovered = signal(false);
     let pressed = signal(false);
     button()
@@ -224,7 +228,7 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .text_color(move || branch_trigger_color(hovered, pressed))
+                .text_color(move || branch_trigger_color(open, hovered, pressed))
                 .transition_colors()
                 .child(
                     svg(ImageSrc::svg_markup(GIT_BRANCH_ICON))
@@ -237,14 +241,14 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
             text(move || branch_name(git))
                 .min_w(px(0.0))
                 .text_size(px(11.0))
-                .text_color(move || branch_trigger_color(hovered, pressed))
+                .text_color(move || branch_trigger_color(open, hovered, pressed))
                 .transition_colors()
                 .truncate(),
         )
         .child(
             view()
                 .flex_none()
-                .text_color(move || branch_trigger_color(hovered, pressed))
+                .text_color(move || branch_trigger_color(open, hovered, pressed))
                 .transition_colors()
                 .child(
                     svg(ImageSrc::svg_markup(CHEVRON_DOWN_ICON))
