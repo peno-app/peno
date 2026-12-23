@@ -162,6 +162,9 @@ impl Store {
         let Some(model) = self.session_model(session_id) else {
             return false;
         };
+        if self.bot_turns_blocked(&model) {
+            return false;
+        }
         let mut queued = false;
         model.queued.update(|queue| {
             if queue.len() < 8 {
@@ -170,6 +173,16 @@ impl Store {
             }
         });
         queued
+    }
+
+    fn bot_turns_blocked(&self, model: &SessionModel) -> bool {
+        let Some(bot_id) = model.meta.with_untracked(|meta| meta.bot_id) else {
+            return false;
+        };
+        match self.bot(bot_id) {
+            Some(bot) => !bot.enabled || !bot.workspace_available(),
+            None => true,
+        }
     }
 
     /// Send the next queued prompt after a turn settles.
@@ -187,7 +200,11 @@ impl Store {
             }
         });
         if !self.send_message(session_id, &text) {
-            model.queued.update(|queue| queue.insert(0, text));
+            if self.bot_turns_blocked(&model) {
+                model.queued.set(Vec::new());
+            } else {
+                model.queued.update(|queue| queue.insert(0, text));
+            }
         }
     }
 

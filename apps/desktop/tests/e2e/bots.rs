@@ -852,6 +852,42 @@ fn bot_doc_counter_warns_when_over_prompt_limit() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+#[test]
+fn disabling_bot_stops_its_running_turn() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, _project, _log) = start_bot_app("disable-stop");
+    app.wait_for("Open Folder").unwrap();
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.25");
+    }
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Busy").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello slow turn").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Stop").unwrap();
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-enabled").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("Send").unwrap();
+
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 struct HomeGuard(Option<std::ffi::OsString>);
 
 impl Drop for HomeGuard {

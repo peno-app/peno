@@ -166,6 +166,23 @@ impl Store {
         });
     }
 
+    /// Stop every live turn and drop queued prompts when a bot is turned off.
+    fn stop_bot_sessions(&self, bot_id: BotId) {
+        for session in self.bot_sessions(bot_id) {
+            let model = session.entry.model;
+            model.queued.set(Vec::new());
+            self.inner.with(|i| {
+                if let Some(rt) = i.runtime.get_mut(&model.id) {
+                    rt.pending_texts.clear();
+                    rt.permission_retry_on_idle = false;
+                }
+            });
+            if model.meta.get_untracked().status != SessionStatus::Idle {
+                self.stop_session(model.id);
+            }
+        }
+    }
+
     /// Keep every bot Home chat in step with the bot's saved defaults.
     fn sync_home_chat_with_bot(&self, bot: &Bot, previous: Option<&Bot>) {
         let Some(kind) = bot.provider_kind() else {
@@ -235,19 +252,28 @@ impl Store {
                 continue;
             }
             let model_changed = match (&meta.model, &bot.model) {
+                (_, Some(desired)) => meta
+                    .model
+                    .as_ref()
+                    .is_none_or(|current| !current.same_model(desired)),
                 (None, None) => false,
-                (Some(current), Some(desired)) => !current.same_model(desired),
-                _ => true,
+                (Some(_), None) => previous.is_some_and(|previous| previous.model.is_some()),
             };
             if model_changed {
                 if let Some(chosen) = bot.model.clone() {
                     self.set_session_model(session_id, chosen);
                 } else {
                     self.reset_session_process(session_id);
+                    self.inner.with(|i| {
+                        if let Some(rt) = i.runtime.get_mut(&session_id) {
+                            rt.awaiting_default_model = true;
+                        }
+                    });
                     model.meta.update(|m| {
                         m.model = None;
                         m.context_window = None;
                     });
+                    self.seed_session_from_catalog(model, kind);
                 }
             }
             let current_effort = model.effort.get_untracked().selected;
@@ -391,6 +417,11 @@ impl Store {
         self.sync_bot_workspace(bot_id);
         if let Some(bot) = self.bot(bot_id) {
             self.sync_home_chat_with_bot(&bot, previous.as_ref());
+            let disabled = previous.as_ref().is_some_and(|previous| previous.enabled)
+                && !bot.enabled;
+            if disabled {
+                self.stop_bot_sessions(bot_id);
+            }
         }
         self.save_bots();
         self.save_state();
