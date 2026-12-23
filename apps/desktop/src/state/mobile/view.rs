@@ -154,7 +154,8 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
             .enumerate()
             .filter_map(|(index, entry)| {
                 entry.model.meta.with_untracked(|meta| {
-                    (!meta.archived).then_some((meta.pinned, meta.updated_at, index))
+                    (!meta.archived && meta.bot_id.is_none())
+                        .then_some((meta.pinned, meta.updated_at, index))
                 })
             })
             .collect();

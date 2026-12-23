@@ -21,6 +21,19 @@ impl Store {
     }
 
     pub(in crate::state) fn apply_to_reducer(&self, session_id: SessionId, event: AgentEvent) -> Vec<Change> {
+        let event = match event {
+            AgentEvent::UserMessage { text, attachments }
+                if self
+                    .session_model(session_id)
+                    .is_some_and(|model| model.meta.get_untracked().bot_id.is_some()) =>
+            {
+                AgentEvent::UserMessage {
+                    text: strip_bot_preamble(&text),
+                    attachments,
+                }
+            }
+            other => other,
+        };
         self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();

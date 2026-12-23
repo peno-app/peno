@@ -307,6 +307,8 @@ mod tests {
             pinned: false,
             archived: false,
             automation_id: None,
+            bot_id: None,
+            bot_home: false,
         }
     }
 

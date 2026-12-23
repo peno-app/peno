@@ -1,5 +1,6 @@
 //! Left sidebar: collapsible workspace groups and their sessions.
 
+mod bots;
 mod empty;
 mod icons;
 mod menus;
@@ -9,7 +10,7 @@ mod workspace;
 
 pub(crate) use icons::{builtin_icon_info, icon_sized};
 use empty::{collapse_all_icon, sidebar_hint, sidebar_search_empty};
-use icons::{CLOCK_ICON, FOLDER_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
+use icons::{CLOCK_ICON, PLUS_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
 use workspace::workspace_block;
 
 use nsh_base::theme;
@@ -25,8 +26,10 @@ use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_side
 /// Sessions shown in the sidebar: archived rows are hidden, and an empty
 /// new-session draft stays out of the list until something is typed.
 fn session_visible(model: SessionModel) -> bool {
-    let (archived, draft) = model.meta.with(|meta| (meta.archived, meta.draft));
-    !archived && (!draft || !model.draft.with(|draft| draft.is_empty()))
+    let (archived, draft, is_bot) = model
+        .meta
+        .with(|meta| (meta.archived, meta.draft, meta.bot_id.is_some()));
+    !archived && !is_bot && (!draft || !model.draft.with(|draft| draft.is_empty()))
 }
 
 pub fn sidebar(store: Store) -> impl IntoElement {
@@ -135,32 +138,6 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         ))
                         .child(
                             button()
-                                .test_id("open-folder")
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(tr("Open Folder", "打开文件夹")))
-                                })
-                                .w(px(30.0))
-                                .h(px(30.0))
-                                .rounded(px(9.0))
-                                .border_curve(BorderCurve::Continuous)
-                                .items_center()
-                                .justify_center()
-                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                                .transition_colors()
-                                .active(|s| s.opacity(0.6))
-                                .cursor_pointer()
-                                .tooltip(tooltip().child(icon_tooltip(move || {
-                                    tr("Open Folder", "打开文件夹")
-                                })))
-                                .on_press(move || store.open_folder_dialog())
-                                .child(
-                                    view()
-                                        .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(FOLDER_ICON, 16.0)),
-                                ),
-                        )
-                        .child(
-                            button()
                                 .test_id("settings-open")
                                 .accessibility_label(move || {
                                     Some(SharedString::from(tr("Settings", "设置")))
@@ -222,10 +199,10 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Search)
                                 .label(move || {
-                                    tr("Search workspaces and sessions", "搜索工作区和会话")
+                                    tr("Search bots, workspaces and sessions", "搜索 Bot、工作区或会话")
                                 })
                                 .placeholder(move || {
-                                    tr("Search workspaces or sessions…", "搜索工作区或会话…")
+                                    tr("Search bots, workspaces or sessions…", "搜索 Bot、工作区或会话…")
                                 })
                                 .placeholder_color(move || nsh_core::element::color(theme().muted_foreground))
                                 .value(move || query.get())
@@ -347,23 +324,50 @@ pub fn sidebar(store: Store) -> impl IntoElement {
             scroll()
                 .flex_1()
                 .w_full()
+                .child(bots::bots_section(store, query))
                 .child(
-                    when(
-                        move || workspaces.get().is_empty(),
-                        sidebar_hint,
-                    ),
+                    view()
+                        .test_id("workspaces-section")
+                        .w_full()
+                        .flex_col()
+                        .pt(px(4.0))
+                        .child(section_header(
+                            move || tr("Workspaces", "工作区").to_owned(),
+                            section_action_button(
+                                "open-folder",
+                                "Open Folder",
+                                "打开文件夹",
+                                move || store.open_folder_dialog(),
+                            ),
+                        ))
+                        .child(when(
+                            move || workspaces.get().is_empty(),
+                            sidebar_hint,
+                        ))
+                        .child(each(
+                            filtered,
+                            |(workspace, _)| workspace.id,
+                            move |item, _| {
+                                let (workspace, index) = item.get();
+                                workspace_block(store, workspace, index, query)
+                            },
+                        )),
                 )
                 .child(when(
-                    move || !workspaces.get().is_empty() && filtered.get().is_empty(),
-                    move || sidebar_search_empty(query),
-                ))
-                .child(each(
-                    filtered,
-                    |(workspace, _)| workspace.id,
-                    move |item, _| {
-                        let (workspace, index) = item.get();
-                        workspace_block(store, workspace, index, query)
+                    move || {
+                        let q = query.get().trim().to_lowercase();
+                        !workspaces.get().is_empty()
+                            && filtered.get().is_empty()
+                            && !store
+                                .bots_signal()
+                                .get()
+                                .iter()
+                                .any(|bot| {
+                                    q.is_empty()
+                                        || bots::bot_matches_query(store, bot, &q)
+                                })
                     },
+                    move || sidebar_search_empty(query),
                 )),
         )
         .child(
@@ -398,6 +402,54 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .group_active(|s| s.bg(move || theme().primary.opacity(0.9)))
                         .transition_colors(),
                 ),
+        )
+}
+
+pub(super) fn section_header(
+    title: impl Fn() -> String + 'static,
+    action: impl IntoElement,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .px(px(20.0))
+        .py(px(4.0))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            text(title)
+                .flex_1()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(action)
+}
+
+pub(super) fn section_action_button(
+    test_id: &'static str,
+    label_en: &'static str,
+    label_zh: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(test_id)
+        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
+        .w(px(24.0))
+        .h(px(24.0))
+        .rounded(px(7.0))
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+        .transition_colors()
+        .active(|s| s.opacity(0.6))
+        .cursor_pointer()
+        .tooltip(tooltip().child(icon_tooltip(move || tr(label_en, label_zh).to_owned())))
+        .on_press(on_press)
+        .child(
+            view()
+                .text_color(move || theme().muted_foreground)
+                .child(icon_sized(PLUS_ICON, 13.0)),
         )
 }
 

@@ -100,6 +100,8 @@ impl Store {
                             pinned: false,
                             archived: false,
                             automation_id: None,
+                            bot_id: None,
+                            bot_home: false,
                         });
                     }
                 }
@@ -149,6 +151,12 @@ impl Store {
                 );
                 if let Some(automation_id) = session.automation_id {
                     entry.model.meta.update(|meta| meta.automation_id = Some(automation_id));
+                }
+                if session.bot_id.is_some() || session.bot_home {
+                    entry.model.meta.update(|meta| {
+                        meta.bot_id = session.bot_id;
+                        meta.bot_home = session.bot_home;
+                    });
                 }
                 entry
             })

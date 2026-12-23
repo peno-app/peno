@@ -1,6 +1,7 @@
 //! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
 
 mod automations;
+mod bots;
 mod controls;
 mod chat;
 mod composer;
@@ -20,7 +21,7 @@ use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
 use crate::i18n::tr;
-use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
+use crate::state::{BotSettingsTarget, SessionMeta, SessionModel, SessionStatus, Store};
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
@@ -105,6 +106,33 @@ pub fn shell(store: Store) -> impl IntoElement {
                                 .into_element();
                         }
                     view().into_element()
+                }),
+        )
+        .child(
+            nsh_core::element::desktop::window()
+                .id("bot-settings")
+                .parent("main")
+                .default_position(WindowPosition::ParentCenter)
+                .default_size(Size {
+                    width: px(720.0),
+                    height: px(680.0),
+                })
+                .title(move || match store.bot_settings_signal().get() {
+                    Some(BotSettingsTarget::Bot(_)) => tr("Bot Settings", "Bot 设置"),
+                    _ => tr("New Bot", "新建 Bot"),
+                })
+                .open(move || store.bot_settings_signal().get().is_some())
+                .on_open_change(move |event| {
+                    if !event.open {
+                        store.close_bot_settings();
+                    }
+                })
+                .content(move || {
+                    if let Some(target) = store.bot_settings_signal().get() {
+                        bots::bot_settings(store, target).into_element()
+                    } else {
+                        view().into_element()
+                    }
                 }),
         )
         .child(share.indicator())

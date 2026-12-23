@@ -36,8 +36,8 @@ pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
         .child(
             text(move || {
                 tr(
-                    "Try another workspace, session or path.",
-                    "试试其他工作区、会话或路径。",
+                    "Try another bot, workspace or session.",
+                    "试试其他 Bot、工作区或会话。",
                 )
             })
             .text_size(px(12.0))

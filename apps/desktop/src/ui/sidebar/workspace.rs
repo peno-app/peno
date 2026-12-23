@@ -32,11 +32,10 @@ pub(super) fn workspace_block(
             .get()
             .iter()
             .filter(|entry| {
-                entry.model.attention.get()
-                    || matches!(
-                        entry.model.meta.get().status,
-                        SessionStatus::WaitingPermission
-                    )
+                let meta = entry.model.meta.get();
+                meta.bot_id.is_none()
+                    && (entry.model.attention.get()
+                        || matches!(meta.status, SessionStatus::WaitingPermission))
             })
             .count()
     });
@@ -46,8 +45,10 @@ pub(super) fn workspace_block(
             .get()
             .iter()
             .filter(|entry| {
-                !entry.model.attention.get()
-                    && matches!(entry.model.meta.get().status, SessionStatus::Running)
+                let meta = entry.model.meta.get();
+                meta.bot_id.is_none()
+                    && !entry.model.attention.get()
+                    && matches!(meta.status, SessionStatus::Running)
             })
             .count()
     });

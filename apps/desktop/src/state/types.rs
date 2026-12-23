@@ -232,6 +232,10 @@ pub struct SessionMeta {
     pub archived: bool,
     /// Automation that created this session, when it was started by one.
     pub automation_id: Option<u64>,
+    /// Bot this session belongs to, when it is a bot chat.
+    pub bot_id: Option<u64>,
+    /// Whether this is the bot's Home chat (otherwise an extra bot chat).
+    pub bot_home: bool,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -387,6 +391,8 @@ pub(crate) struct RestoredSession {
     pub(super) pinned: bool,
     pub(super) archived: bool,
     pub(super) automation_id: Option<u64>,
+    pub(super) bot_id: Option<u64>,
+    pub(super) bot_home: bool,
 }
 
 impl PartialEq for WorkspaceModel {

@@ -200,6 +200,25 @@ impl Store {
         if meta.status != SessionStatus::Idle {
             return false;
         }
+        let provider_text = match meta.bot_id {
+            Some(bot_id) => {
+                if self.bot(bot_id).is_some_and(|bot| !bot.enabled) {
+                    self.push_notice(
+                        session_id,
+                        model,
+                        tr(
+                            "This bot is turned off. Turn it on in Bot settings.",
+                            "该 Bot 已停用，请在 Bot 设置中启用。",
+                        )
+                        .to_owned(),
+                        crate::agent::reducer::NoticeTone::Info,
+                    );
+                    return false;
+                }
+                self.bot_provider_text(bot_id, text)
+            }
+            None => text.to_owned(),
+        };
         // Convert attachments into the provider-neutral input form, resolving
         // relative paths against the session's workspace and reading image
         // bytes up front.
@@ -319,12 +338,12 @@ impl Store {
                 || permission_blocked
             {
                 rt.pending_texts.push(PendingPrompt {
-                    text: text.to_owned(),
+                    text: provider_text.clone(),
                     attachments: input_attachments,
                 });
             } else {
                 match rt.provider.user_message_line_with_attachments(
-                    text,
+                    &provider_text,
                     &input_attachments,
                     stored_id.as_deref(),
                     model_choice.as_ref(),
@@ -333,7 +352,7 @@ impl Store {
                     Some(line) => process.send_line(line),
                     // Not ready yet (no session id): queue and send once known.
                     None => rt.pending_texts.push(PendingPrompt {
-                        text: text.to_owned(),
+                        text: provider_text.clone(),
                         attachments: input_attachments,
                     }),
                 }

@@ -15,7 +15,10 @@ use crate::i18n::{LanguagePreference, apply_language};
 
 use super::settings::detect_agent_statuses;
 use super::types::*;
-use super::{Automation, AutomationRun, DEFAULT_SIDEBAR_WIDTH, SessionId, WorkspaceId, clamp_sidebar_width, persist};
+use super::{
+    Automation, AutomationRun, Bot, BotId, BotSettingsTarget, DEFAULT_SIDEBAR_WIDTH, SessionId,
+    WorkspaceId, clamp_sidebar_width, persist,
+};
 
 /// A message queued until the provider's session is ready.
 #[derive(Debug, Clone)]
@@ -101,6 +104,9 @@ pub(crate) struct StoreInner {
     pub automation_runs: Signal<Vec<AutomationRun>>,
     /// Whether the standalone automations window is open.
     pub automations_open: Signal<bool>,
+    /// Local bots (persona/memory identities) and the settings window target.
+    pub bots: Signal<Vec<Bot>>,
+    pub bot_settings: Signal<Option<BotSettingsTarget>>,
     /// Image shown in the full-window viewer, if any.
     pub image_preview: Signal<Option<ImagePreview>>,
     /// Preferred provider for new sessions (None: automatic choice).
@@ -131,6 +137,7 @@ pub(crate) struct StoreInner {
     pub(super) next_item_key: u64,
     pub(super) next_automation_id: u64,
     pub(super) next_automation_run_id: u64,
+    pub(super) next_bot_id: BotId,
 }
 
 /// App state handle (`Copy`, can be captured by closures and passed to tasks: engine thread only).
@@ -184,6 +191,11 @@ impl Store {
             .max()
             .unwrap_or(0)
             + 1;
+        let saved_bots = dir
+            .as_ref()
+            .map(|dir| super::bots::load_bots_file(dir))
+            .unwrap_or_default();
+        let next_bot_id = saved_bots.iter().map(|bot| bot.id).max().unwrap_or(0) + 1;
         let disabled: HashSet<String> = persisted.disabled_agents.iter().cloned().collect();
         let default_agent = persisted
             .default_agent
@@ -270,6 +282,8 @@ impl Store {
                 automations: signal(automation_file.automations),
                 automation_runs: signal(automation_file.runs),
                 automations_open: signal(false),
+                bots: signal(saved_bots),
+                bot_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
                 default_models: signal(default_models),
@@ -288,6 +302,7 @@ impl Store {
                 next_item_key: 1,
                 next_automation_id,
                 next_automation_run_id,
+                next_bot_id,
             }),
         };
         set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
@@ -379,6 +394,8 @@ impl Store {
                         pinned: session.pinned(),
                         archived: session.archived(),
                         automation_id: session.automation_id(),
+                        bot_id: session.bot_id(),
+                        bot_home: session.bot_home(),
                     }
                 })
                 .collect();

@@ -196,6 +196,8 @@ impl Store {
                 pinned,
                 archived,
                 automation_id: None,
+                bot_id: None,
+                bot_home: false,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -470,6 +472,27 @@ impl Store {
         };
         let Some(model) = self.session_model(id) else {
             return;
+        };
+        let items: Vec<Item> = if model.meta.get_untracked().bot_id.is_some() {
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Item::User {
+                        id,
+                        text,
+                        attachments,
+                        created_at_ms,
+                    } => Item::User {
+                        id,
+                        text: strip_bot_preamble(&text),
+                        attachments,
+                        created_at_ms,
+                    },
+                    other => other,
+                })
+                .collect()
+        } else {
+            items
         };
         let slots: Vec<ItemSlot> = self.owner.run(|| {
             items

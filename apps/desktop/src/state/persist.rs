@@ -157,6 +157,12 @@ pub enum PersistedSession {
         /// Automation that created this session, when started by one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         automation_id: Option<u64>,
+        /// Bot this session belongs to, when it is a bot chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_id: Option<u64>,
+        /// Whether this is the bot's Home chat.
+        #[serde(default, skip_serializing_if = "is_false")]
+        bot_home: bool,
     },
 }
 
@@ -177,6 +183,8 @@ impl PersistedSession {
             pinned: false,
             archived: false,
             automation_id: None,
+            bot_id: None,
+            bot_home: false,
         }
     }
 
@@ -341,6 +349,40 @@ impl PersistedSession {
         }
     }
 
+    pub fn with_bot_id(mut self, bot_id: Option<u64>) -> Self {
+        if let PersistedSession::Detailed {
+            bot_id: current, ..
+        } = &mut self
+        {
+            *current = bot_id;
+        }
+        self
+    }
+
+    pub fn bot_id(&self) -> Option<u64> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { bot_id, .. } => *bot_id,
+        }
+    }
+
+    pub fn with_bot_home(mut self, bot_home: bool) -> Self {
+        if let PersistedSession::Detailed {
+            bot_home: current, ..
+        } = &mut self
+        {
+            *current = bot_home;
+        }
+        self
+    }
+
+    pub fn bot_home(&self) -> bool {
+        match self {
+            PersistedSession::Legacy(_) => false,
+            PersistedSession::Detailed { bot_home, .. } => *bot_home,
+        }
+    }
+
     /// Set the saved permission mode.
     pub fn with_permission_mode(mut self, permission_mode: Option<String>) -> Self {
         if let PersistedSession::Detailed {
@@ -492,6 +534,8 @@ impl Store {
                                             .with_pinned(meta.pinned)
                                             .with_archived(meta.archived)
                                             .with_automation_id(meta.automation_id)
+                                            .with_bot_id(meta.bot_id)
+                                            .with_bot_home(meta.bot_home)
                                         })
                                     })
                                 })

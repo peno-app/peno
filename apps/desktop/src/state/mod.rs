@@ -12,6 +12,7 @@
 
 pub mod persist;
 mod automations;
+mod bots;
 mod helpers;
 mod workspaces;
 mod sessions;
@@ -34,6 +35,11 @@ pub use automations::{
     AUTOMATIONS_FILE, Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId,
     AutomationRunStatus, AutomationRunTrigger, DueDecision, SchedulePreset, classify_cron,
     local_timezone, next_occurrence_ms, normalize_timezone, validate_cron,
+};
+pub use bots::{
+    BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
+    strip_bot_preamble,
+    default_bot_soul,
 };
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,

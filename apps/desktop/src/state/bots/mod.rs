@@ -1,0 +1,383 @@
+//! Bots: local agent identities, their home files and per-bot chats.
+
+mod file;
+mod model;
+mod prompt;
+
+use std::path::Path;
+use std::path::PathBuf;
+
+pub use model::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
+pub use prompt::{BOT_DOC_MAX_CHARS, strip_bot_preamble};
+
+use super::helpers::now_unix_millis;
+use super::*;
+
+pub(super) fn load_bots_file(dir: &Path) -> Vec<Bot> {
+    file::load_from(dir).bots
+}
+
+pub fn default_bot_soul(name: &str, summary: &str) -> String {
+    file::default_soul(name, summary)
+}
+
+pub fn default_bot_memory() -> String {
+    file::default_memory()
+}
+
+impl Store {
+    pub fn bots_signal(&self) -> Signal<Vec<Bot>> {
+        self.inner.with(|i| i.bots)
+    }
+
+    pub fn bot(&self, id: BotId) -> Option<Bot> {
+        self.bots_signal()
+            .with_untracked(|list| list.iter().find(|bot| bot.id == id).cloned())
+    }
+
+    pub fn bot_settings_signal(&self) -> Signal<Option<BotSettingsTarget>> {
+        self.inner.with(|i| i.bot_settings)
+    }
+
+    pub fn open_new_bot(&self) {
+        let settings = self.bot_settings_signal();
+        settings.set(Some(BotSettingsTarget::New));
+    }
+
+    pub fn open_bot_settings(&self, id: BotId) {
+        if self.bot(id).is_some() {
+            let settings = self.bot_settings_signal();
+            settings.set(Some(BotSettingsTarget::Bot(id)));
+        }
+    }
+
+    pub fn close_bot_settings(&self) {
+        let settings = self.bot_settings_signal();
+        settings.set(None);
+    }
+
+    /// The bot's `SOUL.md` and `MEMORY.md` contents (empty when unreadable).
+    pub fn bot_docs(&self, id: BotId) -> (String, String) {
+        let Some(dir) = self.inner.with(|i| i.data_dir.clone()) else {
+            return (String::new(), String::new());
+        };
+        (
+            file::read_doc(&dir, id, file::SOUL_FILE),
+            file::read_doc(&dir, id, file::MEMORY_FILE),
+        )
+    }
+
+    fn save_bots(&self) {
+        let dir = self.inner.with(|i| i.data_dir.clone());
+        let Some(dir) = dir else { return };
+        let bots = self.bots_signal().with_untracked(|list| list.clone());
+        if let Err(error) = file::save_to(&dir, &bots) {
+            log::warn!("Failed to save {}: {error}", file::BOTS_FILE);
+        }
+    }
+
+    fn validate_bot_input(&self, input: &BotInput) -> Result<String, String> {
+        let name = input.name.trim().to_owned();
+        if name.is_empty() {
+            return Err(tr("Enter a bot name.", "请输入 Bot 名称。"));
+        }
+        if name.chars().count() > 64 {
+            return Err(tr(
+                "Bot names must be 64 characters or fewer.",
+                "Bot 名称不能超过 64 个字符。",
+            ));
+        }
+        if self.workspace_by_path(input.workspace_path.trim()).is_none() {
+            return Err(tr(
+                "Choose an open workspace for this bot.",
+                "请为 Bot 选择一个已打开的工作区。",
+            ));
+        }
+        let Some(kind) = ProviderKind::from_name(&input.provider) else {
+            return Err(tr("Pick a valid agent.", "请选择有效的智能体。"));
+        };
+        if !self.is_agent_available(kind) {
+            return Err(tr(
+                "The selected agent is not available.",
+                "所选智能体当前不可用。",
+            ));
+        }
+        let Some(permission) = PermissionMode::from_name(&input.permission_mode) else {
+            return Err(tr("Pick a valid permission mode.", "请选择有效的权限模式。"));
+        };
+        if !provider::provider(kind)
+            .permission_modes()
+            .contains(&permission)
+        {
+            return Err(tr(
+                "This agent does not support the selected permission mode.",
+                "该智能体不支持所选权限模式。",
+            ));
+        }
+        Ok(name)
+    }
+
+    /// Create (`id == None`) or update a bot and write its home Markdown files.
+    pub fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
+        let name = self.validate_bot_input(input)?;
+        let now = now_unix_millis();
+        let workspace_path = input.workspace_path.trim().to_owned();
+        let target_workspace_path = workspace_path.clone();
+        let summary = input.summary.trim().to_owned();
+        let model = input.model.clone().filter(|model| !model.id.is_empty());
+        let effort = input
+            .effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty())
+            .map(str::to_owned);
+        let bot_id = match id {
+            Some(id) => {
+                let exists = self
+                    .bots_signal()
+                    .with_untracked(|list| list.iter().any(|bot| bot.id == id));
+                if !exists {
+                    return Err(tr("This bot no longer exists.", "该 Bot 已不存在。"));
+                }
+                id
+            }
+            None => self.inner.with(|i| {
+                let id = i.next_bot_id;
+                i.next_bot_id += 1;
+                id
+            }),
+        };
+        if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
+            let write = |doc: &str, content: &str| -> Result<(), String> {
+                file::write_doc(&dir, bot_id, doc, content).map_err(|error| {
+                    if crate::i18n::chinese() {
+                        format!("无法写入 {doc}：{error}")
+                    } else {
+                        format!("Couldn't write {doc}: {error}")
+                    }
+                })
+            };
+            write(file::SOUL_FILE, &input.soul)?;
+            write(file::MEMORY_FILE, &input.memory)?;
+        }
+        match id {
+            Some(id) => {
+                self.bots_signal().update(|list| {
+                    if let Some(bot) = list.iter_mut().find(|bot| bot.id == id) {
+                        bot.name = name;
+                        bot.summary = summary;
+                        bot.workspace_path = workspace_path;
+                        bot.provider = input.provider.clone();
+                        bot.model = model;
+                        bot.effort = effort;
+                        bot.permission_mode = input.permission_mode.clone();
+                        bot.enabled = input.enabled;
+                        bot.updated_at = now;
+                    }
+                });
+            }
+            None => {
+                self.bots_signal().update(|list| {
+                    list.push(Bot {
+                        id: bot_id,
+                        name,
+                        summary,
+                        workspace_path,
+                        provider: input.provider.clone(),
+                        model,
+                        effort,
+                        permission_mode: input.permission_mode.clone(),
+                        enabled: input.enabled,
+                        created_at: now,
+                        updated_at: now,
+                    });
+                });
+            }
+        }
+        self.relocate_bot_home_session(bot_id, &target_workspace_path);
+        self.save_bots();
+        Ok(bot_id)
+    }
+
+    /// Keep a bot's single Home chat in the workspace it is bound to.
+    fn relocate_bot_home_session(&self, bot_id: BotId, target_path: &str) {
+        let Some(target) = self.workspace_by_path(target_path) else {
+            return;
+        };
+        let target_has_home = target.sessions.with_untracked(|list| {
+            list.iter().any(|entry| {
+                entry.model.meta.with_untracked(|meta| {
+                    meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
+                })
+            })
+        });
+        if target_has_home {
+            return;
+        }
+        let sources: Vec<(WorkspaceModel, SessionEntry)> = self
+            .workspaces_signal()
+            .with_untracked(|list| list.clone())
+            .into_iter()
+            .filter(|workspace| workspace.id != target.id)
+            .filter_map(|workspace| {
+                let entry = workspace.sessions.with_untracked(|list| {
+                    list.iter().copied().find(|entry| {
+                        entry.model.meta.with_untracked(|meta| {
+                            meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
+                        })
+                    })
+                })?;
+                Some((workspace, entry))
+            })
+            .collect();
+        if let Some((source, entry)) = sources.into_iter().next() {
+            let was_active = source.active.get_untracked() == Some(entry.id);
+            source
+                .sessions
+                .update(|list| list.retain(|item| item.id != entry.id));
+            if was_active {
+                let next = source
+                    .sessions
+                    .with_untracked(|list| list.first().map(|item| item.id));
+                source.active.set(next);
+            }
+            target.sessions.update(|list| list.push(entry));
+            if was_active {
+                self.select_in_workspace(target, entry.id);
+            }
+        }
+    }
+
+    /// Delete a bot, its chats and its home folder.
+    pub fn delete_bot(&self, id: BotId) {
+        if self.bot(id).is_none() {
+            return;
+        }
+        if matches!(
+            self.bot_settings_signal().get_untracked(),
+            Some(BotSettingsTarget::Bot(target)) if target == id
+        ) {
+            self.close_bot_settings();
+        }
+        self.bots_signal().update(|list| list.retain(|bot| bot.id != id));
+        for chat in self.bot_sessions(id) {
+            self.delete_session_in(chat.workspace, chat.entry.id);
+        }
+        if let Some(dir) = self.inner.with(|i| i.data_dir.clone()) {
+            file::remove_home(&dir, id);
+        }
+        self.save_bots();
+        self.save_state();
+    }
+
+    /// All non-archived sessions belonging to a bot, across open workspaces.
+    pub fn bot_sessions(&self, bot_id: BotId) -> Vec<BotSessionRef> {
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().copied().enumerate().collect::<Vec<_>>());
+        let mut chats = Vec::new();
+        for (workspace_index, workspace) in workspaces {
+            let entries = workspace.sessions.with_untracked(|list| list.clone());
+            for entry in entries {
+                let (is_bot, home, archived) = entry.model.meta.with_untracked(|meta| {
+                    (meta.bot_id == Some(bot_id), meta.bot_home, meta.archived)
+                });
+                if is_bot && !archived {
+                    chats.push(BotSessionRef {
+                        workspace,
+                        workspace_index,
+                        entry,
+                        home,
+                    });
+                }
+            }
+        }
+        chats
+    }
+
+    /// Find the bot's existing Home chat across open workspaces.
+    fn find_bot_home_session(&self, bot_id: BotId) -> Option<(WorkspaceModel, SessionId)> {
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| list.clone());
+        for workspace in workspaces {
+            let session_id = workspace.sessions.with_untracked(|list| {
+                list.iter()
+                    .find(|entry| {
+                        entry.model.meta.with_untracked(|meta| {
+                            meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
+                        })
+                    })
+                    .map(|entry| entry.id)
+            });
+            if let Some(session_id) = session_id {
+                return Some((workspace, session_id));
+            }
+        }
+        None
+    }
+
+    /// Find or create the bot's Home chat session.
+    pub fn ensure_bot_home_session(&self, bot_id: BotId) -> Option<SessionId> {
+        if let Some((_, session_id)) = self.find_bot_home_session(bot_id) {
+            return Some(session_id);
+        }
+        let bot = self.bot(bot_id)?;
+        let workspace = self.workspace_by_path(&bot.workspace_path)?;
+        let kind = bot.provider_kind()?;
+        let permission = bot.permission();
+        let cwd = PathBuf::from(&bot.workspace_path);
+        let entry = self.create_session_entry(
+            &cwd,
+            None,
+            false,
+            kind,
+            Some(bot.name.clone()),
+            TitleSource::User,
+            TitleStage::Refined,
+            now_unix_millis(),
+            bot.model.clone(),
+            bot.effort.clone(),
+            Some(permission.as_str().to_owned()),
+            None,
+            None,
+            false,
+            false,
+            false,
+        );
+        entry.model.meta.update(|meta| {
+            meta.bot_id = Some(bot_id);
+            meta.bot_home = true;
+        });
+        workspace.sessions.update(|list| list.push(entry));
+        Some(entry.id)
+    }
+
+    /// Open a bot's single Home chat, creating it when missing.
+    pub fn open_bot(&self, bot_id: BotId) -> bool {
+        let Some(bot) = self.bot(bot_id) else {
+            return false;
+        };
+        if let Some((workspace, session_id)) = self.find_bot_home_session(bot_id) {
+            self.select_in_workspace(workspace, session_id);
+            return true;
+        }
+        let Some(workspace) = self.workspace_by_path(&bot.workspace_path) else {
+            return false;
+        };
+        let Some(session_id) = self.ensure_bot_home_session(bot_id) else {
+            return false;
+        };
+        self.select_in_workspace(workspace, session_id);
+        true
+    }
+
+    /// Provider-bound prompt for a bot turn: preamble plus the user's text.
+    pub fn bot_provider_text(&self, bot_id: BotId, text: &str) -> String {
+        let Some(bot) = self.bot(bot_id) else {
+            return text.to_owned();
+        };
+        let (soul, memory) = self.bot_docs(bot_id);
+        prompt::build_turn_prompt(&bot, &soul, &memory, text)
+    }
+}

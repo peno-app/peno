@@ -11,6 +11,7 @@ use nsh_testing::{DialogAnswer, Headless};
 use nsh_app_native_agent_ide::App;
 
 mod automations;
+mod bots;
 mod composer;
 mod providers;
 mod settings;

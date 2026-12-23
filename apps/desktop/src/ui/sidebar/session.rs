@@ -201,7 +201,7 @@ pub(super) fn session_row(
         ))
 }
 
-fn format_relative_time(timestamp_ms: u64) -> String {
+pub(super) fn format_relative_time(timestamp_ms: u64) -> String {
     if timestamp_ms == 0 {
         return String::new();
     }

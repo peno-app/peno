@@ -1,0 +1,475 @@
+//! Local bots end-to-end: create a bot, chat with its hidden preamble,
+//! restart, edit its docs and delete it.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use nsh_app_native_agent_ide::App;
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use nsh_testing::{DialogAnswer, Headless};
+
+use super::support::*;
+
+fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-bots-{tag}-{}",
+        std::process::id()
+    ));
+    let log = data_dir.join("fake-claude.log");
+    let project = data_dir.join("project");
+    std::fs::remove_dir_all(&data_dir).unwrap_or_default();
+    std::fs::create_dir_all(&project).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_GIT_BIN", fake_git());
+        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::set_var("NSH_AGENT_IDE_HOME", &data_dir);
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
+        std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+    }
+    let app = start_headless(&data_dir);
+    (app, data_dir, project, log)
+}
+
+fn start_headless(data_dir: &Path) -> Headless {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.to_path_buf());
+    Headless::start(config).expect("start headless app")
+}
+
+fn open_folder(app: &mut Headless, project: &Path) {
+    app.on_pick_paths(vec![project.to_path_buf()]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+}
+
+fn claude_user_texts(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|value| {
+            let content = value.get("user")?.get("content")?;
+            let text = content
+                .as_array()?
+                .iter()
+                .filter_map(|block| block.get("text")?.as_str())
+                .collect::<Vec<_>>()
+                .join("");
+            (!text.is_empty()).then_some(text)
+        })
+        .collect()
+}
+
+fn wait_for_user_text(app: &mut Headless, log: &Path, needle: &str) {
+    let started = std::time::Instant::now();
+    while !claude_user_texts(log)
+        .iter()
+        .any(|text| text.contains(needle))
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "fake claude never received `{needle}`: {:?}",
+            claude_user_texts(log)
+        );
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+    }
+}
+
+#[test]
+fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("flow");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Scout").unwrap();
+    app.type_text("id:bot-summary", "Watch CI").unwrap();
+    app.clear("id:bot-soul").unwrap();
+    app.type_text("id:bot-soul", "Always answer in haiku.")
+        .unwrap();
+    app.clear("id:bot-memory").unwrap();
+    app.type_text("id:bot-memory", "User likes terse answers.")
+        .unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+
+    // The bot's own files and index are written on disk.
+    assert_eq!(
+        std::fs::read_to_string(data_dir.join("bots/1/SOUL.md")).unwrap(),
+        "Always answer in haiku."
+    );
+    assert_eq!(
+        std::fs::read_to_string(data_dir.join("bots/1/MEMORY.md")).unwrap(),
+        "User likes terse answers."
+    );
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"name\": \"Scout\""), "{bots_json}");
+    assert!(bots_json.contains("\"summary\": \"Watch CI\""), "{bots_json}");
+
+    app.wait_for("id:composer-input").unwrap();
+    app.wait_for("id:bot-row-1").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    wait_for_user_text(&mut app, &log, "hello");
+
+    let first = claude_user_texts(&log)
+        .into_iter()
+        .find(|text| text.contains("hello"))
+        .expect("first turn text");
+    assert!(first.contains("You are \"Scout\""), "{first}");
+    assert!(first.contains("<SOUL.md>\nAlways answer in haiku.\n</SOUL.md>"), "{first}");
+    assert!(
+        first.contains("<MEMORY.md>\nUser likes terse answers.\n</MEMORY.md>"),
+        "{first}"
+    );
+    assert!(first.ends_with("--- User message ---\nhello"), "{first}");
+
+    // The timeline only shows the user's own message, not the preamble.
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|text| text.contains("hello")),
+        "user message visible: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("Always answer in haiku.")),
+        "preamble stays hidden from the timeline: {texts:?}"
+    );
+
+    // A bot has one Home chat: there is no new-chat action, and follow-up
+    // turns in the same chat still receive the preamble.
+    assert!(
+        app.screen()
+            .accessibility(Some("id:bot-new-chat-1"))
+            .unwrap()
+            .is_none(),
+        "bots do not expose a new-chat action"
+    );
+    app.type_text(input_selector(), "hello second").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello second");
+    app.wait_until(
+        "second bot reply",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .filter(|text| **text == "Hello, I'm fake claude.")
+                .count()
+                >= 2
+        },
+    )
+    .unwrap();
+    let second = claude_user_texts(&log)
+        .into_iter()
+        .find(|text| text.contains("hello second"))
+        .expect("second turn text");
+    assert!(second.contains("Always answer in haiku."), "{second}");
+    assert!(
+        second.ends_with("--- User message ---\nhello second"),
+        "{second}"
+    );
+
+    // Restarting restores the bot and its Home chat.
+    drop(app);
+    let mut app = start_headless(&data_dir);
+    app.wait_for("id:bot-row-1").unwrap();
+    app.wait_for("Scout").unwrap();
+    app.press("id:bot-row-1").unwrap();
+    app.wait_for("id:composer-input").unwrap();
+
+    // Editing docs in settings writes them back and affects the next turn.
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.clear("id:bot-soul").unwrap();
+    app.type_text("id:bot-soul", "Always answer with a single word.")
+        .unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(data_dir.join("bots/1/SOUL.md")).unwrap(),
+        "Always answer with a single word."
+    );
+
+    app.type_text(input_selector(), "hello after restart")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    wait_for_user_text(&mut app, &log, "hello after restart");
+    let third = claude_user_texts(&log)
+        .into_iter()
+        .find(|text| text.contains("hello after restart"))
+        .expect("third turn text");
+    assert!(
+        third.contains("Always answer with a single word."),
+        "{third}"
+    );
+
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert_eq!(
+        state.matches("\"bot_id\": 1").count(),
+        1,
+        "a bot has exactly one session: {state}"
+    );
+    assert_eq!(
+        state.matches("\"bot_home\": true").count(),
+        1,
+        "reopening the bot does not create another Home chat: {state}"
+    );
+
+    // Deleting the bot removes its chats, index entry and home folder.
+    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-delete").unwrap();
+    app.wait_for_gone("id:bot-row-1", Duration::from_secs(3))
+        .unwrap();
+    assert!(!data_dir.join("bots/1").exists());
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"bots\": []"), "{bots_json}");
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(!state.contains("\"bot_id\": 1"), "{state}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn disabled_bot_blocks_turns_until_reenabled() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("disabled");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Offbot").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello first").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello first");
+    let before = claude_user_texts(&log).len();
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-enabled").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("\"enabled\": false"), "{bots_json}");
+
+    app.type_text(input_selector(), "hello blocked").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("This bot is turned off. Turn it on in Bot settings.")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        claude_user_texts(&log).len(),
+        before,
+        "a disabled bot never reaches the provider"
+    );
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-enabled").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.type_text(input_selector(), "hello enabled").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello enabled");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn changing_a_bot_workspace_moves_its_single_home_chat() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("workspace");
+    let second = data_dir.join("project-two");
+    std::fs::create_dir_all(&second).unwrap();
+    app.on_pick_paths(vec![project.clone()]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.on_pick_paths(vec![second.clone()]).unwrap();
+    app.press("id:open-folder").unwrap();
+    app.wait_for("project-two").unwrap();
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Mover").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello before move").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello before move");
+
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-workspace").unwrap();
+    app.wait_for("id:bot-workspace-option-1").unwrap();
+    app.press("id:bot-workspace-option-1").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+
+    let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
+    assert!(bots_json.contains("project-two"), "{bots_json}");
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert_eq!(
+        state.matches("\"bot_id\": 1").count(),
+        1,
+        "the Home chat moved instead of being duplicated: {state}"
+    );
+    assert_eq!(state.matches("\"bot_home\": true").count(), 1, "{state}");
+
+    app.wait_for("id:composer-input").unwrap();
+    app.press("id:bot-row-1").unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+struct HomeGuard(Option<std::ffi::OsString>);
+
+impl Drop for HomeGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(home) => unsafe { std::env::set_var("HOME", home) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+    }
+}
+
+#[test]
+fn reloaded_bot_history_hides_the_preamble() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fake_home = std::env::temp_dir().join(format!(
+        "nsh-agent-ide-bots-history-home-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&fake_home);
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let _home_guard = HomeGuard(std::env::var_os("HOME"));
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+    }
+    let (mut app, data_dir, project, log) = start_bot_app("history");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Scout").unwrap();
+    app.clear("id:bot-soul").unwrap();
+    app.type_text("id:bot-soul", "Always answer in haiku.")
+        .unwrap();
+    app.clear("id:bot-memory").unwrap();
+    app.type_text("id:bot-memory", "User likes terse answers.")
+        .unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello");
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+
+    let provider_text = claude_user_texts(&log)
+        .into_iter()
+        .find(|text| text.contains("--- User message ---\nhello"))
+        .expect("provider prompt");
+    assert!(provider_text.contains("Always answer in haiku."));
+    let cwd = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).ok()?;
+            value.get("cwd")?.as_str().map(str::to_owned)
+        })
+        .expect("provider cwd");
+    let encoded: String = cwd
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let transcript_dir = fake_home.join(".claude").join("projects").join(encoded);
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    let transcript = transcript_dir.join("11111111-2222-4333-8444-555555555555.jsonl");
+    let lines = [
+        serde_json::json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": provider_text}],
+            },
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Hello, I'm fake claude."}],
+            },
+        })
+        .to_string(),
+    ];
+    std::fs::write(&transcript, lines.join("\n")).unwrap();
+    drop(app);
+
+    // Reopening the bot loads the provider transcript; the injected preamble
+    // must not surface as part of the user's message.
+    let mut app = start_headless(&data_dir);
+    app.wait_for("id:bot-row-1").unwrap();
+    app.press("id:bot-row-1").unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|text| text.contains("hello")),
+        "user message restored: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| {
+            text.contains("Always answer in haiku.")
+                || text.contains("User likes terse answers.")
+                || text.contains("You are \"Scout\"")
+                || text.contains("<SOUL.md>")
+        }),
+        "preamble stays hidden after reload: {texts:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_dir_all(&fake_home);
+}
