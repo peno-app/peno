@@ -64,6 +64,7 @@ pub(super) fn tool_fields(tool_call: &Value) -> (String, Value) {
         let standalone = match title.trim() {
             "Updating todos" => Some("TodoWrite"),
             "Diagnostics" => Some("Diagnostics"),
+            "ask_user_question" => Some("AskUserQuestion"),
             _ => None,
         };
         if let Some(name) = standalone {

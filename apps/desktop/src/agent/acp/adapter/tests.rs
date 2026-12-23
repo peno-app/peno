@@ -486,6 +486,7 @@ fn command_code_tool_titles_map_back_to_tool_names() {
             r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c2","status":"pending","title":"Write: /x/b.txt","kind":"edit","rawInput":{"file_path":"/x/b.txt","content":"hi"}}}}"#,
             r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c3","status":"pending","title":"Shell: ls -la","kind":"execute","rawInput":{"command":"ls -la"}}}}"#,
             r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c4","status":"pending","title":"mcp__docs__search","kind":"other","rawInput":{"q":"acp"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c5","status":"pending","title":"ask_user_question","kind":"think","rawInput":{"questions":[{"question":"Which framework?","options":[{"label":"React"}]}]}}}}"#,
         ],
     );
     let names: Vec<(String, String)> = events
@@ -504,6 +505,7 @@ fn command_code_tool_titles_map_back_to_tool_names() {
             ("c2".to_owned(), "Write".to_owned()),
             ("c3".to_owned(), "Bash".to_owned()),
             ("c4".to_owned(), "mcp__docs__search".to_owned()),
+            ("c5".to_owned(), "AskUserQuestion".to_owned()),
         ],
         "{events:#?}"
     );
