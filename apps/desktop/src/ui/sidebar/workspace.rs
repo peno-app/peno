@@ -73,12 +73,11 @@ pub(super) fn workspace_block(
     let block = view()
         .w_full()
         .flex_col()
-        .py(px(4.0))
+        .py(px(2.0))
         .child(
             view()
                 .w_full()
                 .px(px(8.0))
-                .pt(px(2.0))
                 .child(
                     view()
                         .group()
