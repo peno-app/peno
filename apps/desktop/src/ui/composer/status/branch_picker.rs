@@ -5,6 +5,7 @@
 //! latest reload generation.
 
 use super::super::*;
+use super::status_chip_color;
 use nsh_core::keymap::When;
 
 const BRANCH_LIST_MAX_HEIGHT: f32 = 240.0;
@@ -184,23 +185,10 @@ impl BranchPicker {
     }
 }
 
-fn branch_trigger_color(
-    open: Signal<bool>,
-    hovered: Signal<bool>,
-    pressed: Signal<bool>,
-) -> AdaptiveColor {
-    if open.get() || pressed.get() {
-        theme().primary
-    } else if hovered.get() {
-        theme().foreground
-    } else {
-        theme().muted_foreground
-    }
-}
-
 fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl IntoElement {
     let hovered = signal(false);
     let pressed = signal(false);
+    let trigger_color = move || status_chip_color(open.get(), hovered.get(), pressed.get());
     button()
         .test_id("composer-git-branch")
         .accessibility_label(move || {
@@ -228,7 +216,7 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl 
         .child(
             view()
                 .flex_none()
-                .text_color(move || branch_trigger_color(open, hovered, pressed))
+                .text_color(trigger_color)
                 .transition_colors()
                 .child(
                     svg(ImageSrc::svg_markup(GIT_BRANCH_ICON))
@@ -241,14 +229,14 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl 
             text(move || branch_name(git))
                 .min_w(px(0.0))
                 .text_size(px(11.0))
-                .text_color(move || branch_trigger_color(open, hovered, pressed))
+                .text_color(trigger_color)
                 .transition_colors()
                 .truncate(),
         )
         .child(
             view()
                 .flex_none()
-                .text_color(move || branch_trigger_color(open, hovered, pressed))
+                .text_color(trigger_color)
                 .transition_colors()
                 .child(
                     svg(ImageSrc::svg_markup(CHEVRON_DOWN_ICON))

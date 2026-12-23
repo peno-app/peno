@@ -11,6 +11,18 @@ use context::context_chip;
 use git::git_chip;
 use speed::speed_chip;
 
+/// Color feedback for interactive status-strip chips: active or pressed turns
+/// primary, hover brightens to foreground, rest stays muted.
+pub(super) fn status_chip_color(active: bool, hovered: bool, pressed: bool) -> AdaptiveColor {
+    if active || pressed {
+        theme().primary
+    } else if hovered {
+        theme().foreground
+    } else {
+        theme().muted_foreground
+    }
+}
+
 pub(super) fn status_strip(
     store: Store,
     session: SessionModel,

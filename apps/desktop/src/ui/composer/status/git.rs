@@ -3,6 +3,7 @@
 
 use super::super::*;
 use super::branch_picker::{self, BranchPicker};
+use super::status_chip_color;
 
 /// Bottom-left Git branch / detached commit chip.
 ///
@@ -39,24 +40,11 @@ pub(super) fn git_chip(
 
 /// Detached commit chip: copies the short commit hash on click and briefly
 /// shows a check mark.
-fn detached_chip_color(
-    copied: Signal<bool>,
-    hovered: Signal<bool>,
-    pressed: Signal<bool>,
-) -> AdaptiveColor {
-    if copied.get() || pressed.get() {
-        theme().primary
-    } else if hovered.get() {
-        theme().foreground
-    } else {
-        theme().muted_foreground
-    }
-}
-
 fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
     let copied = signal(false);
     let hovered = signal(false);
     let pressed = signal(false);
+    let chip_color = move || status_chip_color(copied.get(), hovered.get(), pressed.get());
     button()
         .test_id("composer-git-branch")
         .accessibility_label(move || {
@@ -118,7 +106,7 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .text_color(move || detached_chip_color(copied, hovered, pressed))
+                .text_color(chip_color)
                 .transition_colors()
                 .child(
                     svg(move || {
@@ -148,7 +136,7 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
             })
             .min_w(px(0.0))
             .text_size(px(11.0))
-            .text_color(move || detached_chip_color(copied, hovered, pressed))
+            .text_color(chip_color)
             .transition_colors()
             .truncate(),
         )
