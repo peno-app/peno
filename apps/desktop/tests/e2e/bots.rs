@@ -29,6 +29,7 @@ fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::set_var("NSH_AGENT_IDE_HOME", &data_dir);

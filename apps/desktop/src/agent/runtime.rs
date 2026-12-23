@@ -47,6 +47,7 @@ pub fn spawn_process(
     program: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    env_unset: Vec<String>,
     cwd: PathBuf,
     adapter: Box<dyn SessionAdapter>,
 ) -> (ChildHandle, UnboundedReceiver<RuntimeEvent>) {
@@ -57,7 +58,7 @@ pub fn spawn_process(
     nsh_core::element::blocking(move || {
         let handle = tokio::runtime::Handle::current();
         handle.spawn(supervise(
-            program, args, env, cwd, adapter, events_tx, lines_rx,
+            program, args, env, env_unset, cwd, adapter, events_tx, lines_rx,
         ));
     });
 
@@ -68,6 +69,7 @@ async fn supervise(
     program: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    env_unset: Vec<String>,
     cwd: PathBuf,
     mut adapter: Box<dyn SessionAdapter>,
     events_tx: UnboundedSender<RuntimeEvent>,
@@ -83,6 +85,9 @@ async fn supervise(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    for key in &env_unset {
+        command.env_remove(key);
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {

@@ -25,6 +25,7 @@ pub enum AcpFlavor {
     Antigravity,
     CommandCode,
     OpenCode,
+    Dsh,
 }
 
 impl AcpFlavor {
@@ -35,6 +36,7 @@ impl AcpFlavor {
             AcpFlavor::Antigravity => "Antigravity",
             AcpFlavor::CommandCode => "Command Code",
             AcpFlavor::OpenCode => "OpenCode",
+            AcpFlavor::Dsh => "DeepSeek Harness",
         }
     }
 
@@ -45,7 +47,36 @@ impl AcpFlavor {
             AcpFlavor::Antigravity => "Run `agy login` in your terminal first",
             AcpFlavor::CommandCode => "Run `command-code login` in your terminal first",
             AcpFlavor::OpenCode => "Run `opencode auth login` in your terminal first",
+            AcpFlavor::Dsh => "Run `dsh web` or set DEEPSEEK_API_KEY first",
         }
+    }
+
+    pub(super) fn is_auth_error(self, message: &str) -> bool {
+        if self == AcpFlavor::Dsh {
+            let lower = message.to_lowercase();
+            if lower.contains("no api key for provider route")
+                || lower.contains("deepseek_api_key")
+                || (lower.contains("api key") && lower.contains("missing"))
+                || lower.contains("invalid api key")
+                || lower.contains("not signed in")
+            {
+                return true;
+            }
+        }
+        super::parse::is_auth_error(message)
+    }
+
+    pub(super) fn error_text(self, message: &str) -> String {
+        if self != AcpFlavor::Dsh {
+            return message.to_owned();
+        }
+        let mut detail = message.trim();
+        for prefix in ["Internal error:", "turn failed:", "Invalid params:"] {
+            if let Some(rest) = detail.strip_prefix(prefix) {
+                detail = rest.trim();
+            }
+        }
+        detail.to_owned()
     }
 }
 

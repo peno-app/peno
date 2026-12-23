@@ -93,6 +93,7 @@ impl Store {
             resolved.program,
             resolved.args,
             resolved.env,
+            resolved.env_unset,
             cwd.clone(),
             adapter,
         );

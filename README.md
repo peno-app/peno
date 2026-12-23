@@ -1,7 +1,7 @@
 # Native Agent IDE
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI, no Electron or WebView),
-inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code and OpenCode — in
+inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and DeepSeek Harness — in
 workspaces, with streaming Markdown, tool-call cards, approvals, attachments and session resume.
 
 ## Run and test
@@ -158,7 +158,7 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 
 - **Workspaces** — open local folders; search, rename, collapse; built-in, uploaded or GitHub
   avatar icons; running/attention badges; per-workspace settings.
-- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode; agent selector for new sessions, model
+- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness; agent selector for new sessions, model
   switching (including mid-session), thinking-effort levels where supported.
 - **Mobile remote control** — see [Mobile app](#mobile-app) for pairing, desktop switching,
   conversation controls, attachments, notifications, tested limits and platform status.
@@ -180,7 +180,7 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 ```
 apps/desktop/src/lib.rs    Root component App (window, Store context)
 apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, process runtime;
-                           per-provider modules (claude, pi, codex, qoder, codebuddy, antigravity, commandcode, opencode) + shared acp/
+                           per-provider modules (claude, pi, codex, qoder, codebuddy, antigravity, commandcode, opencode, dsh) + shared acp/
 apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)

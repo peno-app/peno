@@ -26,6 +26,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -106,6 +107,7 @@ fn workspace_icon_uploads_a_local_image() {
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -195,6 +197,7 @@ fn restored_history_loads_in_background() {
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::set_var("CODEX_HOME", &codex_home);
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -316,6 +319,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");

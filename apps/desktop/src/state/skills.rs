@@ -52,6 +52,7 @@ fn mixes_skills_into_commands(provider: ProviderKind) -> bool {
             | ProviderKind::Antigravity
             | ProviderKind::CommandCode
             | ProviderKind::OpenCode
+            | ProviderKind::Dsh
     )
 }
 
@@ -162,6 +163,10 @@ fn skill_roots(
                 roots.push((home.join(".claude/skills"), SkillOrigin::Home));
                 roots.extend(shared_home());
             }
+            ProviderKind::Dsh => {
+                roots.push((home.join(".dsh/skills"), SkillOrigin::Home));
+                roots.extend(shared_home());
+            }
         }
     }
     let shared_workspace = (workspace.join(".agents/skills"), SkillOrigin::Workspace);
@@ -194,6 +199,10 @@ fn skill_roots(
         ProviderKind::OpenCode => {
             roots.push((workspace.join(".opencode/skills"), SkillOrigin::Workspace));
             roots.push((workspace.join(".claude/skills"), SkillOrigin::Workspace));
+            roots.push(shared_workspace);
+        }
+        ProviderKind::Dsh => {
+            roots.push((workspace.join(".dsh/skills"), SkillOrigin::Workspace));
             roots.push(shared_workspace);
         }
     }

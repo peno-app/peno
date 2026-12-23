@@ -11,6 +11,7 @@ pub const INIT_ID: &str = "acp-init";
 pub const AUTH_ID: &str = "acp-authenticate";
 pub const SESSION_NEW_ID: &str = "acp-session-new";
 pub const SESSION_LOAD_ID: &str = "acp-session-load";
+pub const SESSION_RESUME_ID: &str = "acp-session-resume";
 pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
 pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
 pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "acp-set-permission-mode";
@@ -75,6 +76,21 @@ pub fn session_load_line(cwd: &Path, session_id: &str) -> String {
         "jsonrpc": "2.0",
         "id": SESSION_LOAD_ID,
         "method": "session/load",
+        "params": {
+            "sessionId": session_id,
+            "cwd": cwd.to_string_lossy(),
+            "mcpServers": []
+        }
+    }))
+}
+
+/// ACP `session/resume` (no transcript replay): used by agents that advertise
+/// the resume capability instead of `session/load`.
+pub fn session_resume_line(cwd: &Path, session_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": SESSION_RESUME_ID,
+        "method": "session/resume",
         "params": {
             "sessionId": session_id,
             "cwd": cwd.to_string_lossy(),

@@ -8,6 +8,26 @@ use crate::agent::reducer::NoticeTone;
 use serde_json::Value;
 
 impl AcpAdapter {
+        pub(super) fn config_options_events(&self, options: &[Value]) -> Vec<AgentEvent> {
+            let mut events = Vec::new();
+            let models = models_from_config_options(options);
+            if !models.is_empty() {
+                events.push(AgentEvent::ModelsListed { models });
+            }
+            events.push(effort_event_from_config(options));
+            if let Some(info) = permission_modes_from_config_update(options) {
+                events.extend(self.permission_mode_events(info));
+            }
+            if let Some(model) = current_model_from_config(options) {
+                events.push(AgentEvent::SessionStarted {
+                    session_id: None,
+                    model: Some(model),
+                    cwd: None,
+                });
+            }
+            events
+        }
+
         pub(super) fn handle_response(&mut self, value: &Value) -> Vec<AgentEvent> {
             let id = value
                 .get("id")
@@ -22,10 +42,10 @@ impl AcpAdapter {
                     .and_then(Value::as_str)
                     .unwrap_or("ACP request failed")
                     .to_owned();
-                let formatted = if is_auth_error(&message) {
+                let formatted = if self.flavor.is_auth_error(&message) {
                     format!("{message}（{}）", self.flavor.login_hint())
                 } else {
-                    message.clone()
+                    self.flavor.error_text(&message)
                 };
                 if id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX) {
                     return vec![AgentEvent::PermissionModeRequestFailed {
@@ -44,6 +64,7 @@ impl AcpAdapter {
                 }
                 if id.starts_with(protocol::SESSION_NEW_ID)
                     || id.starts_with(protocol::SESSION_LOAD_ID)
+                    || id.starts_with(protocol::SESSION_RESUME_ID)
                 {
                     self.loading_history = false;
                     let text = format!("{}: {formatted}", self.flavor.label());
@@ -127,7 +148,17 @@ impl AcpAdapter {
                 }
                 return vec![AgentEvent::ProviderReady];
             }
-            if id == protocol::SESSION_NEW_ID || id == protocol::SESSION_LOAD_ID {
+            if (id.starts_with(protocol::SET_MODEL_ID_PREFIX)
+                || id.starts_with(protocol::SET_CONFIG_ID_PREFIX))
+                && self.flavor == AcpFlavor::Dsh
+                && let Some(options) = result.get("configOptions").and_then(Value::as_array)
+            {
+                return self.config_options_events(options);
+            }
+            if id == protocol::SESSION_NEW_ID
+                || id == protocol::SESSION_LOAD_ID
+                || id == protocol::SESSION_RESUME_ID
+            {
                 self.loading_history = false;
                 let mut events = Vec::new();
                 let session_id = result
@@ -135,7 +166,8 @@ impl AcpAdapter {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .or_else(|| {
-                        (id == protocol::SESSION_LOAD_ID)
+                        (id == protocol::SESSION_LOAD_ID
+                            || id == protocol::SESSION_RESUME_ID)
                             .then(|| self.resumed_session_id.clone())
                             .flatten()
                     });

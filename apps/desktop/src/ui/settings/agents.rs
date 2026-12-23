@@ -79,6 +79,7 @@ fn agent_key(kind: ProviderKind) -> &'static str {
         ProviderKind::Antigravity => "antigravity",
         ProviderKind::CommandCode => "commandcode",
         ProviderKind::OpenCode => "opencode",
+        ProviderKind::Dsh => "dsh",
     }
 }
 
@@ -113,6 +114,7 @@ fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) ->
             ProviderKind::Antigravity => "agent-launch-antigravity",
             ProviderKind::CommandCode => "agent-launch-commandcode",
             ProviderKind::OpenCode => "agent-launch-opencode",
+            ProviderKind::Dsh => "agent-launch-dsh",
         })
         .expanded(move || Some(open.get()))
         .accessibility_label(move || {
@@ -192,6 +194,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
             ProviderKind::Antigravity => "agent-row-antigravity",
             ProviderKind::CommandCode => "agent-row-commandcode",
             ProviderKind::OpenCode => "agent-row-opencode",
+            ProviderKind::Dsh => "agent-row-dsh",
         })
         .w_full()
         .flex_col()
@@ -254,6 +257,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                                                 ProviderKind::Antigravity => "agent-version-antigravity",
                                                 ProviderKind::CommandCode => "agent-version-commandcode",
                                                 ProviderKind::OpenCode => "agent-version-opencode",
+                                                ProviderKind::Dsh => "agent-version-dsh",
                                             })
                                             .px(px(6.0))
                                             .py(px(1.0))
@@ -704,6 +708,7 @@ fn toggle_button(
             ProviderKind::Antigravity => "agent-toggle-antigravity",
             ProviderKind::CommandCode => "agent-toggle-commandcode",
             ProviderKind::OpenCode => "agent-toggle-opencode",
+            ProviderKind::Dsh => "agent-toggle-dsh",
         },
         enabled,
         move |next: &bool| {

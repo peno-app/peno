@@ -191,6 +191,7 @@ pub enum ProviderKind {
     Antigravity,
     CommandCode,
     OpenCode,
+    Dsh,
 }
 
 /// Every provider the app knows about.
@@ -203,6 +204,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::Antigravity,
     ProviderKind::CommandCode,
     ProviderKind::OpenCode,
+    ProviderKind::Dsh,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -219,6 +221,7 @@ impl ProviderKind {
             ProviderKind::Antigravity => "antigravity",
             ProviderKind::CommandCode => "commandcode",
             ProviderKind::OpenCode => "opencode",
+            ProviderKind::Dsh => "dsh",
         }
     }
 
@@ -232,6 +235,7 @@ impl ProviderKind {
             ProviderKind::Antigravity => "Antigravity",
             ProviderKind::CommandCode => "Command Code",
             ProviderKind::OpenCode => "OpenCode",
+            ProviderKind::Dsh => "DeepSeek Harness",
         }
     }
 
@@ -246,6 +250,7 @@ impl ProviderKind {
             ProviderKind::Antigravity => "agy",
             ProviderKind::CommandCode => "command-code",
             ProviderKind::OpenCode => "opencode",
+            ProviderKind::Dsh => "dsh",
         }
     }
 
@@ -274,10 +279,12 @@ impl ProviderKind {
                 ..ProviderCapabilities::ACP
             },
             ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
-            ProviderKind::CommandCode | ProviderKind::OpenCode => ProviderCapabilities {
-                effort_tracks_model_config: true,
-                ..ProviderCapabilities::ACP
-            },
+            ProviderKind::CommandCode | ProviderKind::OpenCode | ProviderKind::Dsh => {
+                ProviderCapabilities {
+                    effort_tracks_model_config: true,
+                    ..ProviderCapabilities::ACP
+                }
+            }
         }
     }
 }
@@ -369,6 +376,18 @@ pub trait Provider: Send + Sync {
     fn launch_env_for(&self, launch: &LaunchConfig) -> Vec<(String, String)> {
         let _ = launch;
         self.launch_env()
+    }
+
+    /// Environment keys removed from the child, including inherited values.
+    fn launch_env_unset(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Extra launch arguments for the disposable model-catalog probe; `dir`
+    /// is a per-probe temporary directory the provider may populate.
+    fn catalog_probe_args(&self, dir: &Path) -> Vec<String> {
+        let _ = dir;
+        Vec::new()
     }
 
     /// Launch arguments, optionally resuming an existing session and
@@ -681,6 +700,7 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Antigravity => &super::antigravity::INSTANCE,
         ProviderKind::CommandCode => &super::commandcode::INSTANCE,
         ProviderKind::OpenCode => &super::opencode::INSTANCE,
+        ProviderKind::Dsh => &super::dsh::INSTANCE,
     }
 }
 
@@ -691,6 +711,13 @@ pub struct LaunchSpec {
     pub program: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub env_unset: Vec<String>,
+}
+
+fn env_key_unset(key: &str, unset: &[String]) -> bool {
+    unset
+        .iter()
+        .any(|name| name == key || (cfg!(windows) && name.eq_ignore_ascii_case(key)))
 }
 
 pub fn resolve_launch(
@@ -718,7 +745,12 @@ pub fn resolve_launch(
     }
     args.extend(extra);
     let mut env = provider.launch_env_for(launch);
+    let env_unset = provider.launch_env_unset();
+    env.retain(|(key, _)| !env_key_unset(key, &env_unset));
     for (key, value) in launch.env_pairs() {
+        if env_key_unset(&key, &env_unset) {
+            continue;
+        }
         env.retain(|(existing, _)| existing != &key);
         env.push((key, value));
     }
@@ -726,6 +758,7 @@ pub fn resolve_launch(
         program,
         args,
         env,
+        env_unset,
     }
 }
 
@@ -837,6 +870,10 @@ mod tests {
             ),
             (
                 ProviderKind::OpenCode,
+                [true, false, true, false, true, true, true, true],
+            ),
+            (
+                ProviderKind::Dsh,
                 [true, false, true, false, true, true, true, true],
             ),
         ];

@@ -11,7 +11,7 @@
 ## Goals
 
 - Keep everything that works today: native desktop UI, six local agent CLIs (Claude Code, Pi,
-  Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode), streaming timelines, approvals, session resume,
+  Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness), streaming timelines, approvals, session resume,
   workspaces.
 - Let agents keep running when the desktop window is closed.
 - Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
@@ -164,7 +164,7 @@ full extraction and desktop cut-over below remain planned.
    preferences stay in the UI; migrate existing `state.json` (workspaces, sessions, titles,
    agent settings) into daemon persistence.
 4. Adapt e2e tests to run through the daemon; keep provider/golden-JSONL tests as daemon tests.
-5. Exit criteria: all eight providers pass e2e through the daemon; closing and reopening the
+5. Exit criteria: all nine providers pass e2e through the daemon; closing and reopening the
    desktop window does not interrupt a running turn; approvals still work; NSH kill-criteria
    benchmarks still pass. Relay is not involved yet.
 
@@ -212,8 +212,9 @@ desktop app is closed, and broader production operations remain planned.
 | Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
 | Command Code | `command-code acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.commandcode/projects/<slug>/<id>.jsonl` |
 | OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
+| DeepSeek Harness | `dsh --profile acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/resume` (no `session/load`) | ACP `session/request_permission` (no native modes; Ask + host-enforced Full access) | `$DSH_HOME/sessions/<encoded-cwd>/<id>/session.vN.jsonl(.zstd)` (history loader pending) |
 
-Qoder, CodeBuddy, Antigravity, Command Code and OpenCode share the ACP module. Any provider-specific behavior stays inside its adapter;
+Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and DeepSeek Harness share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file
 changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
@@ -237,7 +238,11 @@ Model catalogs are cached per provider and shared by Settings, new sessions and 
 instead of living only on each session process. A standalone probe lists the catalog without
 starting a session: Codex skips `thread/start`/`thread/resume`, and ACP providers use a throwaway
 `session/new` (never `session/load`, so history is not replayed); providers that persist probe
-sessions (OpenCode) delete them afterwards with ACP `session/delete`. Listings reported by live session
+sessions (OpenCode) delete them afterwards with ACP `session/delete`; DeepSeek Harness has no delete
+and every `session/new` persists, so its catalog probe launches with a temporary `--patch` redirecting
+session persistence out of the user's history. DeepSeek Harness also exposes models as grouped
+`configOptions` entries with JSON-tuple ids, and its child environment strips `DSH_PERMISSION_MODE` so
+chat permissions flow only through ACP. Listings reported by live session
 processes write back to the shared catalog. New and restored sessions seed from the catalog
 immediately; sessions that already listed their own live catalog keep it.
 
@@ -280,7 +285,9 @@ ACP agents advertise native permission-mode catalogs parsed from `session/new`, 
 config option: switching falls back to `session/set_mode`); `dontAsk`, `plan` and
 `bypassPermissions` are intentionally not offered as separate modes. OpenCode leaves its
 `build`/`plan` agent `mode` config option unmapped (it selects primary agents, not permission
-levels), so only Ask and Full access are offered and Full access is host-enforced. Command Code also
+levels), so only Ask and Full access are offered and Full access is host-enforced. DeepSeek Harness
+advertises no native permission modes over ACP, so it offers the same Ask + host-enforced Full access
+pair. Command Code also
 reports its context window through `usage_update` and packages `ask_user_question` as
 an `allow_once`-only permission request, which stays out of Full-access auto-approval. OpenCode
 reports `usage_update` (`used`/`size`/`cost`) as the turn's context usage, buffers tool calls whose
@@ -303,7 +310,7 @@ edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, A
 `on-request` + `workspace-write` + `approvalsReviewer: auto_review`, and Full access to
 `never` + `danger-full-access`. Qoder, CodeBuddy and Antigravity advertise the four provider
 modes; Command Code advertises three (Ask, Accept edits, Full access), narrowed to what the
-agent's ACP catalog exposes; OpenCode advertises two (Ask, Full access). Pi has no native permission protocol:
+agent's ACP catalog exposes; OpenCode and DeepSeek Harness advertise two (Ask, Full access). Pi has no native permission protocol:
 its selector stays hidden and it runs with its tools until a permission-gate mechanism exists.
 
 ### Scheduled automations

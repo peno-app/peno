@@ -8,6 +8,7 @@ pub mod codebuddy;
 pub mod codex;
 pub mod commandcode;
 pub mod detect;
+pub mod dsh;
 pub mod events;
 pub mod icons;
 pub mod opencode;

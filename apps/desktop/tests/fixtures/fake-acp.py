@@ -38,10 +38,16 @@ FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
     if "command-code" in _BASENAME or "commandcode" in _BASENAME
     else "opencode"
     if "opencode" in _BASENAME
+    else "dsh"
+    if "dsh" in _BASENAME
     else "qoder"
 )
+DSH_MODEL_ONE = '["deepseek-official","deepseek-v4-flash"]'
+DSH_MODEL_TWO = '["deepseek-official","deepseek-flash"]'
 CURRENT_MODEL = (
-    MODEL_TWO
+    DSH_MODEL_ONE
+    if FLAVOR == "dsh"
+    else MODEL_TWO
     if FLAVOR == "qoder"
     else "fake-agy-one"
     if FLAVOR == "antigravity"
@@ -73,6 +79,8 @@ def notify_session_update(session_id, update):
 
 
 def models_payload():
+    if FLAVOR == "dsh":
+        return {}
     if FLAVOR == "opencode":
         return {
             "currentModelId": CURRENT_MODEL,
@@ -246,13 +254,17 @@ def mode_rejection(value):
 def write_tool_meta():
     if FLAVOR == "qoder":
         return {"qoder": {"toolName": "Write"}}
-    if FLAVOR in ("antigravity", "commandcode"):
+    if FLAVOR in ("antigravity", "commandcode", "dsh"):
         return {}
     return {"codebuddy.ai/toolName": "Write"}
 
 
 def write_tool_title():
-    return "Write: /example/project/note.txt" if FLAVOR == "commandcode" else "Write note.txt"
+    if FLAVOR == "commandcode":
+        return "Write: /example/project/note.txt"
+    if FLAVOR == "dsh":
+        return "Write"
+    return "Write note.txt"
 
 
 def auto_approves_edits():
@@ -273,6 +285,41 @@ def auto_approves_edits():
 
 
 def session_payload(session_id):
+    if FLAVOR == "dsh":
+        config_options = [
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": CURRENT_MODEL,
+                "options": [
+                    {
+                        "group": "deepseek-official",
+                        "name": "DeepSeek API",
+                        "options": [
+                            {"value": DSH_MODEL_ONE, "name": "deepseek-v4-flash"},
+                            {"value": DSH_MODEL_TWO, "name": "DeepSeek-V4.1-Flash"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "reasoning_effort",
+                "name": "Reasoning effort",
+                "description": "Reasoning effort for the current model",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": CURRENT_CONFIG.get("effort", "high"),
+                "options": [
+                    {"value": "off", "name": "Off"},
+                    {"value": "low", "name": "Low"},
+                    {"value": "high", "name": "High"},
+                    {"value": "max", "name": "Max"},
+                ],
+            },
+        ]
+        return {"sessionId": session_id, "configOptions": config_options}
     if FLAVOR == "opencode":
         current_mode = CURRENT_CONFIG.get("mode", "build")
         config_options = [
@@ -519,6 +566,12 @@ def option_for(allow, always):
 
 
 def permission_options():
+    if FLAVOR == "dsh":
+        return [
+            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+        ]
     if FLAVOR == "opencode":
         return [
             {"optionId": "once", "name": "Allow once", "kind": "allow_once"},
@@ -853,6 +906,7 @@ class Agent:
                 "antigravity": "Hello, I'm fake antigravity.",
                 "commandcode": "Hello, I'm fake command code.",
                 "opencode": "Hello, I'm fake opencode.",
+                "dsh": "Hello, I'm fake dsh.",
             }.get(FLAVOR, "Hello, I'm fake codebuddy.")
         else:
             reply = f"Received: {text}"
@@ -874,10 +928,12 @@ class Agent:
                 if FLAVOR == "commandcode"
                 else "opencode 1.18.40"
                 if FLAVOR == "opencode"
+                else "0.3.0-fake"
+                if FLAVOR == "dsh"
                 else "codebuddy 3.4.5"
             )
             return
-        log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
+        log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR, "dsh_permission_mode": os.environ.get("DSH_PERMISSION_MODE")})
         if FLAVOR == "opencode" and "run" in sys.argv[1:]:
             if os.environ.get("NSH_FAKE_TITLE_FAIL"):
                 sys.stderr.write("fake title failure\n")
@@ -921,6 +977,34 @@ class Agent:
             params = msg.get("params", {})
             if method == "initialize":
                 self.initialized = True
+                if FLAVOR == "dsh":
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "protocolVersion": 1,
+                                "authMethods": [],
+                                "agentInfo": {
+                                    "name": "deepseek-harness-acp",
+                                    "version": "fake",
+                                },
+                                "agentCapabilities": {
+                                    "promptCapabilities": {
+                                        "image": False,
+                                        "audio": False,
+                                        "embeddedContext": False,
+                                    },
+                                    "sessionCapabilities": {
+                                        "close": {},
+                                        "list": {},
+                                        "resume": {},
+                                    },
+                                },
+                            },
+                        }
+                    )
+                    continue
                 auth_methods = (
                     [
                         {"id": "oauth-personal", "name": "Continue with Google"},
@@ -944,10 +1028,12 @@ class Agent:
             elif method == "authenticate":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/new":
-                if FLAVOR in ("commandcode", "opencode") and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
+                if FLAVOR in ("commandcode", "opencode", "dsh") and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
                     message = (
                         "Authentication required"
                         if FLAVOR == "opencode"
+                        else "no api key for provider route: deepseek-official"
+                        if FLAVOR == "dsh"
                         else "Not authenticated. Run `cmd login` in a terminal first."
                     )
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": message}})
@@ -958,10 +1044,11 @@ class Agent:
                 session_id = SESSION_ID
                 # Out-of-order notifications before the response (like CodeBuddy).
                 payload = session_payload(session_id)
-                notify_session_update(
-                    session_id,
-                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
-                )
+                if FLAVOR != "dsh":
+                    notify_session_update(
+                        session_id,
+                        {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                    )
                 available_commands = [{"name": "init", "description": "init"}]
                 if FLAVOR == "commandcode":
                     available_commands = [
@@ -975,6 +1062,19 @@ class Agent:
                 )
                 send({"jsonrpc": "2.0", "id": req_id, "result": payload})
             elif method == "session/load":
+                if FLAVOR == "dsh":
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {
+                                "code": -32601,
+                                "message": "\"Method not found\": session/load",
+                                "data": {"method": "session/load"},
+                            },
+                        }
+                    )
+                    continue
                 if not self.initialized:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/load'"}})
                     continue
@@ -993,6 +1093,14 @@ class Agent:
                     # Real Qoder and Command Code omit sessionId from the session/load response.
                     payload.pop("sessionId", None)
                 send({"jsonrpc": "2.0", "id": req_id, "result": payload})
+            elif method == "session/resume":
+                if FLAVOR == "dsh":
+                    session_id = params.get("sessionId") or SESSION_ID
+                    payload = session_payload(session_id)
+                    payload.pop("sessionId", None)
+                    send({"jsonrpc": "2.0", "id": req_id, "result": payload})
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "\"Method not found\": session/resume"}})
             elif method == "session/prompt":
                 self.handle_prompt(msg)
             elif method == "session/set_model":
@@ -1067,6 +1175,58 @@ class Agent:
                             "data": {"configId": config_id},
                         },
                     })
+                    continue
+                if FLAVOR == "dsh" and config_id in ("model", "reasoning_effort"):
+                    selected_option = next(
+                        option for option in payload["configOptions"] if option.get("id") == config_id
+                    )
+
+                    def option_values(items):
+                        values = set()
+                        for item in items:
+                            if isinstance(item.get("options"), list):
+                                values.update(option_values(item["options"]))
+                            elif item.get("value") is not None:
+                                values.add(item["value"])
+                        return values
+
+                    if value not in option_values(selected_option.get("options", [])):
+                        message = f"Invalid params: Unknown {config_id}: {value}"
+                        log(
+                            {
+                                "control": "set_config_option_error",
+                                "configId": config_id,
+                                "value": value,
+                                "message": message,
+                            }
+                        )
+                        send(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "error": {"code": -32602, "message": message},
+                            }
+                        )
+                        continue
+                    if config_id == "model":
+                        CURRENT_MODEL = value
+                    else:
+                        CURRENT_CONFIG["effort"] = value
+                    log(
+                        {
+                            "control": "set_config_option",
+                            "configId": config_id,
+                            "value": value,
+                        }
+                    )
+                    payload = session_payload(self.session_id)
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {"configOptions": payload["configOptions"]},
+                        }
+                    )
                     continue
                 if FLAVOR == "opencode" and config_id in ("model", "effort"):
                     selected_option = next(

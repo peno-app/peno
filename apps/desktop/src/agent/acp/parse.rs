@@ -249,12 +249,23 @@ pub(super) fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
     let current = current_model_from_config(options);
     let mut models = Vec::new();
     let mut seen = HashSet::new();
-    for option in model_option
-        .get("options")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    if let Some(items) = model_option.get("options").and_then(Value::as_array) {
+        collect_config_models(items, current.as_deref(), &mut models, &mut seen);
+    }
+    models
+}
+
+fn collect_config_models(
+    items: &[Value],
+    current: Option<&str>,
+    models: &mut Vec<ModelInfo>,
+    seen: &mut HashSet<String>,
+) {
+    for option in items {
+        if let Some(nested) = option.get("options").and_then(Value::as_array) {
+            collect_config_models(nested, current, models, seen);
+            continue;
+        }
         let Some(id) = option.get("value").and_then(Value::as_str) else {
             continue;
         };
@@ -279,10 +290,9 @@ pub(super) fn models_from_config_options(options: &[Value]) -> Vec<ModelInfo> {
             credit_multiplier: model_credit_multiplier(option),
             reasoning_efforts: Vec::new(),
             default_effort: None,
-            is_default: current.as_deref() == Some(id),
+            is_default: current == Some(id),
         });
     }
-    models
 }
 
 /// Credit multiplier advertised for an ACP model: CodeBuddy exposes it in

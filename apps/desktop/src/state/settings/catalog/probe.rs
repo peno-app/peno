@@ -3,6 +3,17 @@
 use super::super::super::*;
 use super::{LiveEfforts, MODEL_CATALOG_FAILURE_HOLD_MS};
 
+fn probe_extra_args(prov: &'static dyn Provider) -> (Vec<String>, Option<tempfile::TempDir>) {
+    let Ok(dir) = tempfile::tempdir() else {
+        return (Vec::new(), None);
+    };
+    let extra = prov.catalog_probe_args(dir.path());
+    if extra.is_empty() {
+        return (Vec::new(), None);
+    }
+    (extra, Some(dir))
+}
+
 impl Store {
     /// Load the model catalog for `kind` once, using a short-lived provider
     /// process; the result updates `agent_models_signal` and every session
@@ -48,10 +59,14 @@ impl Store {
             prov.default_permission_mode(),
         );
         let adapter = prov.adapter_for(None, &launch);
+        let mut args = resolved.args;
+        let (extra_args, probe_dir) = probe_extra_args(prov);
+        args.extend(extra_args);
         let (handle, events) = spawn_process(
             resolved.program,
-            resolved.args,
+            args,
             resolved.env,
+            resolved.env_unset,
             cwd.clone(),
             adapter,
         );
@@ -72,6 +87,7 @@ impl Store {
         let store = *self;
         self.owner.run(|| {
             spawn(async move {
+                let _probe_dir = probe_dir;
                 let (models, efforts) =
                     background(probe_catalog(kind, prov, handle, events, cwd))
                         .await
@@ -129,10 +145,14 @@ impl Store {
             prov.default_permission_mode(),
         );
         let adapter = prov.adapter_for(None, &launch);
+        let mut args = resolved.args;
+        let (extra_args, probe_dir) = probe_extra_args(prov);
+        args.extend(extra_args);
         let (handle, events) = spawn_process(
             resolved.program,
-            resolved.args,
+            args,
             resolved.env,
+            resolved.env_unset,
             cwd.clone(),
             adapter,
         );
@@ -143,6 +163,7 @@ impl Store {
         let target = model.clone();
         self.owner.run(|| {
             spawn(async move {
+                let _probe_dir = probe_dir;
                 let options =
                     background(probe_model_efforts(kind, prov, handle, events, cwd, target))
                         .await
