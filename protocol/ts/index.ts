@@ -84,11 +84,12 @@ export type Command =
   | { type: "select_workspace"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
-  | { type: "send"; session: number; text: string }
+  | { type: "send"; session: number; text: string; picked_skill?: string | null }
   | { type: "send_attachments"; session: number; text?: string; attachments: AttachmentMeta[] }
   | { type: "stop"; session: number }
   | { type: "respond"; session: number; request_id: string; decision: Decision }
   | { type: "history"; session: number; before: number }
+  | { type: "skills"; session: number; offset: number }
   | { type: "rename"; session: number; title: string }
   | { type: "delete"; session: number }
   | { type: "pin"; session: number; pinned: boolean }
@@ -131,7 +132,15 @@ export type View =
       has_more: boolean;
       truncated: boolean;
     }
+  | { type: "skills"; session: number; options: SlashOption[]; has_more: boolean }
   | { type: "error"; reason: Problem };
+
+export type SlashOption = {
+  token: string;
+  description: string;
+  group: "local" | "agent" | "skill";
+  local: boolean;
+};
 
 export type Capabilities = {
   stop: boolean;
@@ -141,6 +150,7 @@ export type Capabilities = {
   controls: boolean;
   manage: boolean;
   attachments?: boolean;
+  skills?: boolean;
 };
 
 export type Workspace = { id: number; name: string };

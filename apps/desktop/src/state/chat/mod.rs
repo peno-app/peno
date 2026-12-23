@@ -28,7 +28,7 @@ impl Store {
         if !picked_leading
             && draft.attachments.is_empty()
             && let Some((name, _args)) = composer::parse_leading_slash(&text)
-                && self.handle_local_command(session, name) {
+                && self.handle_local_command(workspace, session, name) {
                     session.draft.update(ComposerDraft::clear);
                     return;
                 }
@@ -42,7 +42,12 @@ impl Store {
 
     /// Handle a local slash command typed in the composer. Returns whether the
     /// text was consumed as a local command.
-    fn handle_local_command(&self, session: SessionModel, name: &str) -> bool {
+    pub(crate) fn handle_local_command(
+        &self,
+        workspace: WorkspaceModel,
+        session: SessionModel,
+        name: &str,
+    ) -> bool {
         let Some(command) = composer::local_command(name) else {
             return false;
         };
@@ -113,7 +118,10 @@ impl Store {
                 self.push_notice(session.id, session, message, NoticeTone::Info);
             }
             "clear" => {
-                self.new_session();
+                let kind = self.default_new_provider();
+                let entry = self.new_session_in(workspace, kind);
+                workspace.active.set(Some(entry.id));
+                self.save_state();
             }
             "model" => {
                 self.push_notice(

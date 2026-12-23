@@ -8,6 +8,46 @@ use crate::state::ItemData;
 use relay_probe::app::{Message, ToolStatus};
 
 #[test]
+fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
+    use crate::agent::events::SlashCommand;
+    use crate::state::{ProviderKind, skills::{AgentSkill, SkillOrigin}};
+    use relay_probe::app::{MAX_FRAME_BYTES, SlashGroup, Update};
+
+    let catalog: Vec<_> = (0..200)
+        .map(|n| AgentSkill {
+            name: format!("deploy-{n}"),
+            description: "发布\"".repeat(80),
+            origin: SkillOrigin::Workspace,
+        })
+        .collect();
+    let mut offset = 0;
+    loop {
+        let view = view::slash_page(
+            u64::MAX,
+            ProviderKind::Codex,
+            vec![SlashCommand {
+                name: "review".into(),
+                description: "Review changes".into(),
+                kind: Default::default(),
+            }],
+            catalog.clone(),
+            offset,
+        );
+        let update = Update { reply: u64::MAX, view };
+        assert!(serde_json::to_vec(&update).unwrap().len() <= MAX_FRAME_BYTES);
+        let View::Skills { options, has_more, .. } = update.view else { panic!() };
+        assert!(!options.is_empty());
+        if offset == 0 {
+            assert_eq!(options[0].token, "/help");
+            assert_eq!(options[0].group, SlashGroup::Local);
+        }
+        offset += options.len();
+        if !has_more { break; }
+    }
+    assert!(offset >= 204);
+}
+
+#[test]
 fn uploads_are_ordered_verified_and_consumed_once() {
     use relay_probe::app::{AttachmentMeta, PhoneFrame};
     let mut host = SharedWorkspace::new(1);

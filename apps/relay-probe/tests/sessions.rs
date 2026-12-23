@@ -96,6 +96,7 @@ fn sample_query() -> Query {
         command: Command::Send {
             session: 3,
             text: "sample".into(),
+            picked_skill: None,
         },
     }
 }
@@ -118,6 +119,7 @@ fn sample_update() -> Update {
                 controls: true,
                 manage: true,
                 attachments: true,
+                skills: true,
             },
         },
     }

@@ -73,6 +73,10 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const respondIncomplete: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1" } };
     // @ts-expect-error History requires a before id.
     const historyIncomplete: Wire.Query = { id: 1, command: { type: "history", session: 7 } };
+    // @ts-expect-error Skills are scoped to the open session.
+    const skillsIncomplete: Wire.Query = { id: 1, command: { type: "skills", offset: 0 } };
+    // @ts-expect-error Slash suggestions never carry a host file path.
+    const skillWithPath: Wire.SlashOption = { token: "/deploy", description: "", group: "skill", local: false, path: "/tmp/skill" };
     // @ts-expect-error Pin requires pinned.
     const pinIncomplete: Wire.Query = { id: 1, command: { type: "pin", session: 7 } };
     // @ts-expect-error SetModel requires a model id.

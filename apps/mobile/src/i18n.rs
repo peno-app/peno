@@ -47,6 +47,28 @@ pub fn push_status(supported: Option<bool>, registered: bool) -> &'static str {
     }
 }
 
+pub fn slash_title() -> &'static str {
+    tr("Commands and skills", "命令和技能")
+}
+
+pub fn skills_title() -> &'static str {
+    tr("Skills", "技能")
+}
+
+pub fn dismiss_skills() -> &'static str {
+    tr("Close command and skill suggestions", "关闭命令和技能候选列表")
+}
+
+pub fn skills_status(loading: bool, empty: bool) -> &'static str {
+    if loading {
+        tr("Loading commands and skills…", "正在加载命令和技能…")
+    } else if empty {
+        tr("No commands or skills available.", "暂无可用命令或技能。")
+    } else {
+        tr("No matching commands or skills.", "没有匹配的命令或技能。")
+    }
+}
+
 pub fn skipped_files() -> &'static str {
     tr(
         "Skipped duplicate, empty, invalid or oversized files (10 MiB each).",

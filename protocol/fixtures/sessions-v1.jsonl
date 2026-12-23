@@ -46,7 +46,9 @@
 {"reply":6,"view":{"type":"error","reason":"read_only"}}
 {"reply":7,"view":{"type":"error","reason":"busy"}}
 {"reply":8,"view":{"type":"error","reason":"invalid_prompt"}}
-{"reply":0,"view":{"type":"sessions","workspace":"demo","agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"attachments":true}}}
+{"reply":0,"view":{"type":"sessions","workspace":"demo","workspace_count":1,"agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"attachments":true,"skills":true}}}
+{"id":27,"command":{"type":"skills","session":7,"offset":0}}
+{"reply":27,"view":{"type":"skills","session":7,"options":[{"token":"/help","description":"Show available commands","group":"local","local":true},{"token":"/deploy","description":"Deploy the app","group":"skill","local":false}],"has_more":false}}
 {"type":"attachment_start","meta":{"id":1,"name":"note.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},"total":1}
 {"type":"attachment_chunk","id":1,"index":0,"total":1,"data":"YWJj"}
 {"id":24,"command":{"type":"send_attachments","session":7,"text":"","attachments":[{"id":1,"name":"note.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}}

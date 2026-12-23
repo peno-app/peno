@@ -3,6 +3,7 @@ mod chat;
 mod diagnostics;
 mod i18n;
 mod push;
+mod ui;
 use relay_probe as probe;
 
 use std::time::Duration;

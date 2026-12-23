@@ -42,6 +42,7 @@ impl Chat {
         self.follow_animated.set(false);
         self.agent.set(None);
         self.draft.set(String::new());
+        self.picked_skill.set(None);
         self.drafts.with(|drafts| {
             drafts.clear();
         });
@@ -52,6 +53,11 @@ impl Chat {
     }
 
     pub(super) fn set_draft(self, text: String) {
+        self.picked_skill.update(|picked| {
+            if picked.as_deref() != Some(text.trim().split_whitespace().next().unwrap_or("")) {
+                *picked = None;
+            }
+        });
         self.draft.set(text.clone());
         if let Some(session) = self.current.get_untracked() {
             self.drafts.with(|drafts| {
@@ -66,6 +72,7 @@ impl Chat {
     }
 
     pub(super) fn clear_draft(self) {
+        self.picked_skill.set(None);
         self.draft.set(String::new());
         self.composer_height.set(px(44.));
         self.attachments.set(Vec::new());
@@ -176,8 +183,13 @@ impl Chat {
                 self.interaction.set(interaction);
                 self.queued.set(queued);
                 self.controls.set(controls);
-                let previous = self.current.with_untracked(|v| v.as_ref().map(|s| s.id));
-                if previous != Some(session.id) {
+                let previous = self.current.get_untracked();
+                if sent || previous.as_ref().is_some_and(|s| {
+                    s.agent != session.agent || s.writable != session.writable
+                }) {
+                    self.skills.set(Default::default());
+                }
+                if previous.as_ref().map(|s| s.id) != Some(session.id) {
                     self.draft.set(
                         self.drafts
                             .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
@@ -233,6 +245,20 @@ impl Chat {
                     );
                 }
                 self.current.set(Some(session));
+            }
+            View::Skills {
+                session,
+                options,
+                has_more,
+            } => {
+                if self.current.with_untracked(|s| {
+                    s.as_ref().is_some_and(|s| s.id == session && s.writable)
+                }) {
+                    self.skills.update(|catalog| {
+                        catalog.complete = !has_more || options.is_empty();
+                        catalog.items.extend(options);
+                    });
+                }
             }
             View::History {
                 session,
@@ -298,6 +324,17 @@ impl Chat {
         let Some(s) = self.current.get_untracked() else {
             return;
         };
+        if !self.attachments.with_untracked(|files| !files.is_empty())
+            && self
+                .draft
+                .with_untracked(|text| crate::chat::skills::is_model_command(text))
+            && self.picked_skill.get_untracked().is_none()
+        {
+            self.clear_draft();
+            dismiss_keyboard();
+            self.sheet_open.set(true);
+            return;
+        }
         let can_queue = self.capabilities.with(|c| c.queue);
         let sendable = s.status == Status::Idle
             || (can_queue && matches!(s.status, Status::Running | Status::Approval));
@@ -329,6 +366,7 @@ impl Chat {
             Command::Send {
                 session: s.id,
                 text,
+                picked_skill: self.picked_skill.get_untracked(),
             }
         };
         if serde_json::to_vec(&Query {
@@ -346,6 +384,12 @@ impl Chat {
     pub(super) fn create_session(self) {
         let agent = self.new_agent.get_untracked();
         self.request(Command::New { agent });
+    }
+
+    pub(super) fn open_model_picker(self) {
+        self.clear_draft();
+        dismiss_keyboard();
+        self.sheet_open.set(true);
     }
 
     pub(super) fn set_model(self, model: ModelOption) {
@@ -513,6 +557,7 @@ impl Chat {
     }
 
     fn set_conversation_route(self, id: Option<u64>) {
+        self.skills.set(Default::default());
         self.previews.close();
         self.routes.update(|routes| {
             routes.retain(|route| !matches!(route, Route::Conversation(_)));

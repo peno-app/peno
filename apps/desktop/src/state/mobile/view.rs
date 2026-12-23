@@ -8,11 +8,84 @@ use super::{CAPABILITIES, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
 use relay_probe::app::{
-    AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, View,
-    Workspace,
+    AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls,
+    SlashGroup, SlashOption, View, Workspace,
 };
 
-use crate::state::{SessionModel, Store, WorkspaceId, WorkspaceModel};
+use crate::state::{ProviderKind, SessionModel, Store, WorkspaceId, WorkspaceModel, skills};
+
+/// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
+/// option, leaving room for the array, envelope and maximum-width numeric IDs.
+pub(super) fn slash_page(
+    session: u64,
+    provider: ProviderKind,
+    commands: Vec<crate::agent::events::SlashCommand>,
+    skills: Vec<skills::AgentSkill>,
+    offset: usize,
+) -> View {
+    let mut options = Vec::new();
+    for command in commands {
+        if crate::state::composer::LOCAL_COMMANDS
+            .iter()
+            .any(|local| local.name.eq_ignore_ascii_case(&command.name))
+        {
+            continue;
+        }
+        let description = if command.description.trim().is_empty() {
+            crate::i18n::tr("Agent command", "智能体命令").to_owned()
+        } else {
+            command.description.trim().to_owned()
+        };
+        options.push(SlashOption {
+            token: format!("/{}", command.name),
+            description,
+            group: SlashGroup::Agent,
+            local: false,
+        });
+    }
+    for skill in skills.into_iter().filter(|s| skills::token_safe(&s.name)) {
+        options.push(SlashOption {
+            token: skills::skill_token(provider, &skill.name),
+            description: if skill.description.is_empty() {
+                crate::i18n::tr("Skill", "技能").to_owned()
+            } else {
+                skill.description
+            },
+            group: SlashGroup::Skill,
+            local: false,
+        });
+    }
+    let local = crate::state::composer::LOCAL_COMMANDS.iter().map(|command| SlashOption {
+        token: format!("/{}", command.name),
+        description: command.description(),
+        group: SlashGroup::Local,
+        local: true,
+    });
+    let mut all = local.chain(options).collect::<Vec<_>>();
+    all.sort_by_key(|option| match option.group {
+        SlashGroup::Local => 0,
+        SlashGroup::Agent => 1,
+        SlashGroup::Skill => 2,
+    });
+
+    let mut remaining = MAX_FRAME_BYTES - 256;
+    let mut page = Vec::new();
+    let mut has_more = false;
+    for option in all.into_iter().skip(offset) {
+        let cost = serde_json::to_vec(&option).expect("serialize slash option").len() + 1;
+        if cost > remaining {
+            has_more = true;
+            break;
+        }
+        remaining -= cost;
+        page.push(option);
+    }
+    View::Skills {
+        session,
+        options: page,
+        has_more,
+    }
+}
 
 // Compact JSON, including a u64::MAX reply: reserve 1 KiB for the Update and
 // workspace header. Allow 152 bytes per row including the timestamp and

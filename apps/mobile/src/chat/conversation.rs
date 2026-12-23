@@ -448,6 +448,7 @@ impl Chat {
                         },
                     ))
                     .child(when(writable, move || {
+                        let picker = skills::Picker::new(self);
                         view()
                             .gap(px(6.))
                             .child(self.attachment_strip())
@@ -477,6 +478,7 @@ impl Chat {
                                     .text_color(MUTED)
                                 },
                             ))
+                            .child(picker.panel())
                             .child(
                                 view()
                                     .flex_row()
@@ -559,7 +561,26 @@ impl Chat {
                                                 }
                                             })
                                             .value(move || self.draft.get())
-                                            .on_change(move |s: &str| self.set_draft(s.into()))
+                                            .auto_capitalize(AutoCapitalize::None)
+                                            .auto_correct(false)
+                                            .element_ref(&picker.input)
+                                            .on_focus(move || picker.focused.set(true))
+                                            .on_blur(move || picker.focused.set(false))
+                                            .on_change(move |s: &str| picker.changed(s))
+                                            .on_selection_change(move |s: &Selection| {
+                                                picker.caret.set((s.start == s.end).then_some(s.end));
+                                            })
+                                            .on_composition_change(move |e: &Composition| {
+                                                picker.composing.set(e.composing);
+                                            })
+                                            .submit_behavior(move || {
+                                                if picker.has_matches() {
+                                                    SubmitBehavior::Submit
+                                                } else {
+                                                    SubmitBehavior::Newline
+                                                }
+                                            })
+                                            .on_submit(move |_: &str| picker.accept())
                                             .on_content_size_change(move |size: &Size<Points>| {
                                                 let height = (size.height.min(px(108.)) + px(20.))
                                                     .max(px(44.));

@@ -36,6 +36,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     controls: true,
     manage: true,
     attachments: true,
+    skills: true,
 };
 
 impl SharedWorkspace {

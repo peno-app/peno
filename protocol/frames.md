@@ -141,7 +141,7 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   mode are writable. Session IDs are scoped to the workspace shared at invitation creation.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
   changed snapshots. Session IDs are scoped to the shared workspace; the mobile client scopes multiple saved desktop pairings and drafts locally. Both session and conversation views carry `capabilities`
-  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`);
+  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`);
   the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
   non-archived rows (pinned first, then most recently active), and each row has `pinned`.
@@ -165,6 +165,19 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   never send local paths. Upgrade strict v1 clients before enabling a host that sends this field.
   Tool summaries are one-line host-formatted text
   and outputs are bounded by the frame budget.
+
+#### Slash suggestions
+
+When `capabilities.skills` is true, the phone may request `skills` for the open, writable
+`session` with a zero-based `offset` (start at zero). The `skills` reply contains `session`,
+`options` (an ordered array of `{token, description, group, local}`) and `has_more`. Options are
+grouped in desktop order: `local`, `agent`, then `skill`. Advance the offset by the number of
+returned entries to get the next page. Pages fit the 60 KiB limit and never replace conversation
+snapshots. Only complete invocation tokens and short descriptions are sent, not skill files or
+their paths. Filtering is local; choosing any option only edits the draft. The phone sends the
+final prompt as usual, and the desktop executes local commands using the same handler as its
+composer. An absent capability means unsupported. As with `thumbnails`, update strict v1 readers
+before deploying a host that advertises this field.
 
 #### Attachment uploads
 

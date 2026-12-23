@@ -243,7 +243,7 @@ fn collect_root(
     }
 }
 
-fn token_safe(name: &str) -> bool {
+pub(super) fn token_safe(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_NAME_CHARS
         && !name

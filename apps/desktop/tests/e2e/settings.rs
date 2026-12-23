@@ -74,16 +74,16 @@ fn mobile_test_with_ios_simulator() {
     assert!(!app.screen().texts().iter().any(|s| s.starts_with("test1:")));
 }
 
-#[test]
-#[ignore = "requires local relayd on 127.0.0.1:8080"]
-fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
+fn with_mobile_session(
+    tag: &str,
+    setup: impl FnOnce(&std::path::Path),
+    run: impl FnOnce(&mut Headless, &mut Headless),
+) {
     use nsh_app_native_agent_mobile::App as Phone;
-    use std::time::Duration;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let daemon_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-daemon-{}-{}",
+        "nsh-agent-daemon-{}-{tag}",
         std::process::id(),
-        "mobile-sessions"
     ));
     let _ = std::fs::remove_dir_all(&daemon_dir);
     let daemon =
@@ -92,7 +92,8 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
         std::env::set_var("NSH_AGENT_DAEMON_DIR", &daemon_dir);
         std::env::remove_var("NSH_DAEMON_BIN");
     }
-    let (mut desktop, _, _) = start_app("mobile-sessions");
+    let (mut desktop, project, _) = start_app(tag);
+    setup(&project);
     desktop.wait_for("Open Folder").unwrap();
     desktop.press("Open Folder").unwrap();
     desktop.wait_for("New Session").unwrap();
@@ -153,6 +154,53 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     desktop.press("id:share-allow").unwrap();
     phone.press("id:chat-confirm").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
+    run(&mut desktop, &mut phone);
+    drop(daemon);
+    unsafe {
+        std::env::remove_var("NSH_AGENT_DAEMON_DIR");
+    }
+    let _ = std::fs::remove_dir_all(&daemon_dir);
+}
+
+#[test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+fn mobile_sessions_share_workspace_skills_without_auto_sending() {
+    with_mobile_session(
+        "mobile-skills",
+        |project| {
+            let skill = project.join(".claude/skills/ship");
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                "---\nname: ship\ndescription: Deploy a release\n---\n",
+            )
+            .unwrap();
+        },
+        |desktop, phone| {
+            phone.press("id:chat-open-1").unwrap();
+            phone.wait_for("id:chat-input").unwrap();
+            phone.type_text("id:chat-input", "/dep").unwrap();
+            phone.wait_for("Deploy a release").unwrap();
+            assert_eq!(phone.screen().count("role:option").unwrap(), 1);
+            phone.press("role:option[/ship — Deploy a release]").unwrap();
+            phone.wait_for("/ship ").unwrap();
+            phone.type_text("id:chat-input", "staging").unwrap();
+            phone.press("id:chat-send").unwrap();
+            desktop.wait_for("Received: /ship staging").unwrap();
+            phone.wait_for("Received: /ship staging").unwrap();
+            desktop.press("id:share-disconnect").unwrap();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
+    with_mobile_session("mobile-sessions", |_| {}, exercise_mobile_session);
+}
+
+fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
+    use std::time::Duration;
     phone.press("id:chat-devices").unwrap();
     phone.wait_for("workspace-1").unwrap();
     phone.wait_for("(2)").unwrap();
@@ -251,11 +299,6 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
     assert!(!phone.screen().texts().contains(&"queued follow-up"));
-    drop(daemon);
-    unsafe {
-        std::env::remove_var("NSH_AGENT_DAEMON_DIR");
-    }
-    let _ = std::fs::remove_dir_all(&daemon_dir);
 }
 
 #[test]

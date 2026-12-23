@@ -9,7 +9,7 @@ use relay_probe::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, Vie
 
 use crate::state::{
     PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus,
-    Store, WorkspaceModel, provider,
+    Store, WorkspaceModel, composer, provider,
 };
 
 impl SharedWorkspace {
@@ -128,7 +128,11 @@ impl SharedWorkspace {
                     }
                 });
             }
-            Command::Send { session, text } => {
+            Command::Send {
+                session,
+                text,
+                picked_skill,
+            } => {
                 self.incoming.borrow_mut().clear();
                 let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
                 else {
@@ -138,6 +142,24 @@ impl SharedWorkspace {
                     return View::Error {
                         reason: Problem::InvalidPrompt,
                     };
+                }
+                let picked_skill_is_valid = picked_skill.as_deref().is_some_and(|token| {
+                    let provider = model.meta.with_untracked(|meta| meta.provider);
+                    let scanned = store.agent_skills(workspace, provider);
+                    let catalog = model.slash_commands.with_untracked(|reported| {
+                        crate::state::skills::build_catalog(provider, reported, &scanned)
+                    });
+                    catalog
+                        .skills
+                        .iter()
+                        .any(|skill| crate::state::skills::skill_token(provider, &skill.name) == token)
+                });
+                if !picked_skill_is_valid
+                    && let Some((name, _)) = composer::parse_leading_slash(text.trim())
+                    && store.handle_local_command(workspace, model, name)
+                {
+                    self.open = workspace.active.get_untracked();
+                    return self.snapshot(store);
                 }
                 let (status, writable) = access(store, model);
                 if !writable {
@@ -187,6 +209,29 @@ impl SharedWorkspace {
                     Decision::Deny => PermissionDecision::Deny,
                 };
                 store.respond_permission(model.id, decision);
+            }
+            Command::Skills { session, offset } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                if !access(store, model).1 {
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
+                let provider = model.meta.with_untracked(|meta| meta.provider);
+                let scanned = store.agent_skills(workspace, provider);
+                let catalog = model.slash_commands.with_untracked(|reported| {
+                    crate::state::skills::build_catalog(provider, reported, &scanned)
+                });
+                return super::view::slash_page(
+                    session,
+                    provider,
+                    catalog.commands,
+                    catalog.skills,
+                    offset,
+                );
             }
             Command::History { session, before } => {
                 let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))

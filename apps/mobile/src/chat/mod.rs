@@ -4,6 +4,7 @@ use crate::i18n::{
     delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
     resume_error, status_label, thinking_label, tool_status_label,
 };
+use crate::ui::{ICON_CLOSE, icon};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
@@ -35,6 +36,7 @@ mod pairing;
 mod preview;
 use preview::{AttachmentView, Previews};
 mod rows;
+mod skills;
 mod state;
 
 const LINK_KEY: &str = "session_link_v1";
@@ -207,6 +209,8 @@ pub(super) struct Chat {
     sending: Signal<bool>,
     error: Signal<String>,
     draft: Signal<String>,
+    picked_skill: Signal<Option<String>>,
+    skills: Signal<skills::Catalog>,
     drafts: Stored<HashMap<u64, String>>,
     previews: Previews,
     attachments: Signal<Vec<DraftAttachment>>,
@@ -302,6 +306,8 @@ impl Chat {
                 String::new()
             }),
             draft: signal(String::new()),
+            picked_skill: signal(None),
+            skills: signal(Default::default()),
             drafts: stored(drafts),
             devices: signal(devices),
             switching: stored(None),
@@ -700,15 +706,3 @@ const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;
-const ICON_CLOSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>"#;
-
-fn icon(
-    markup: &'static str,
-    size: f32,
-    color: impl IntoReactive<AdaptiveColor> + 'static,
-) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(markup))
-        .w(px(size))
-        .h(px(size))
-        .text_color(color)
-}

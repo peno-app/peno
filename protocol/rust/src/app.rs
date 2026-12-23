@@ -36,6 +36,8 @@ pub enum Command {
     Send {
         session: u64,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picked_skill: Option<String>,
     },
     SendAttachments {
         session: u64,
@@ -54,6 +56,10 @@ pub enum Command {
     History {
         session: u64,
         before: u64,
+    },
+    Skills {
+        session: u64,
+        offset: usize,
     },
     Rename {
         session: u64,
@@ -179,9 +185,32 @@ pub enum View {
         has_more: bool,
         truncated: bool,
     },
+    Skills {
+        session: u64,
+        options: Vec<SlashOption>,
+        has_more: bool,
+    },
     Error {
         reason: Problem,
     },
+}
+
+/// One slash candidate projected to the phone. It contains no skill path or file contents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlashOption {
+    pub token: String,
+    pub description: String,
+    pub group: SlashGroup,
+    pub local: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlashGroup {
+    Local,
+    Agent,
+    Skill,
 }
 
 /// Host capabilities the phone may rely on. Flags not set leave the matching
@@ -197,6 +226,8 @@ pub struct Capabilities {
     pub manage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attachments: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skills: bool,
 }
 
 /// A host-side prompt that the phone may resolve.

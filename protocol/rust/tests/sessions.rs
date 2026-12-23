@@ -49,6 +49,8 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
         r#"{"id":1,"command":{"type":"history","session":7}}"#,
         r#"{"id":1,"command":{"type":"history","session":7,"before":-1}}"#,
         r#"{"id":1,"command":{"type":"history","session":7,"before":3,"extra":true}}"#,
+        r#"{"id":1,"command":{"type":"skills","session":7,"offset":-1}}"#,
+        r#"{"id":1,"command":{"type":"skills","offset":0}}"#,
         r#"{"id":1,"command":{"type":"rename","session":7}}"#,
         r#"{"id":1,"command":{"type":"pin","session":7}}"#,
         r#"{"id":1,"command":{"type":"pin","session":7,"pinned":"yes"}}"#,
@@ -98,6 +100,7 @@ fn updates_reject_unexpected_fields_and_bad_views() {
         format!(
             r#"{{"reply":1,"view":{{"type":"conversation","session":{session},"messages":[{{"type":"notice","id":1,"text":"x","tone":"fatal"}}],"interaction":null,"queued":[],"controls":{controls},"has_more":false,"truncated":false,"capabilities":{caps}}}}}"#
         ),
+        r#"{"reply":1,"view":{"type":"skills","session":7,"skills":[{"token":"/ship","description":"","path":"secret"}],"has_more":false}}"#.to_owned(),
         r#"{"reply":1,"view":{"type":"history","session":7,"messages":[],"has_more":false}}"#.to_owned(),
         r#"{"reply":1,"view":{"type":"history","session":7,"messages":[],"has_more":false,"truncated":false,"extra":true}}"#.to_owned(),
         format!(

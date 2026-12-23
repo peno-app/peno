@@ -565,6 +565,14 @@ a one-line summary and a bounded output preview.
 
 ### Drafts and attachments
 
+The phone's `/` picker requests a bounded `skills` page for the open writable session on demand,
+not in streaming snapshots. The desktop merges local commands, provider commands and the shared
+workspace's cached skills with the session's reported skills, then formats each invocation token
+for the current agent. The phone filters names and descriptions locally and inserts the selected
+token into its own draft. Choosing a candidate does not run a turn; sending it uses the ordinary
+text or attachment path, and the desktop executes local commands using the same handler as its
+composer.
+
 Text drafts persist across app launches. Unsent photos and documents stay in memory per
 session, including while switching desktops. The system pickers return only selected files.
 The phone prepares photo-library images at up to 2048 pixels on the longest side. Document

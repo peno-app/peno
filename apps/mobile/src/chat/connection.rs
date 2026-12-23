@@ -562,6 +562,7 @@ impl Chat {
     ) -> ServeEnd {
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
+        self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));
         self.refresh.replace(true);
@@ -639,22 +640,25 @@ impl Chat {
                         }
                     };
                     let Update { reply, view } = update;
-                    let mut sent = false;
-                    if reply != 0 {
-                        if reply != id || pending.is_none() {
-                            self.commands.replace(None);
-                            self.pending.set(false);
-                            return ServeEnd::Failed(Failure::Protocol);
-                        }
-                        self.upload.set(None);
-                        self.sending.set(false);
-                        sent = pending.take() == Some(true) && !matches!(view, View::Error { .. });
+                    if reply != 0 && (reply != id || pending.is_none()) {
+                        self.commands.replace(None);
                         self.pending.set(false);
+                        return ServeEnd::Failed(Failure::Protocol);
                     }
-                    // Ignore a stale cached snapshot until the requested view arrives.
+                    // Publish the free command slot together with its reply. Otherwise a
+                    // waiting picker can request the same page before its items arrive.
                     if reply != 0 || !self.pending.get_untracked() {
-                        self.apply(view, sent);
-                        self.flush_navigation();
+                        batch(|| {
+                            let mut sent = false;
+                            if reply != 0 {
+                                self.upload.set(None);
+                                self.sending.set(false);
+                                sent = pending.take() == Some(true) && !matches!(view, View::Error { .. });
+                                self.pending.set(false);
+                            }
+                            self.apply(view, sent);
+                            self.flush_navigation();
+                        });
                     }
                 }
                 _ = tokio::time::sleep_until(deadline), if pending.is_some() || self.phase.get_untracked() != Phase::Online => {
