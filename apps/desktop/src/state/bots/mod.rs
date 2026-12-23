@@ -126,8 +126,181 @@ impl Store {
         Ok(name)
     }
 
+    /// All non-archived Home chats belonging to a bot.
+    fn bot_home_sessions(&self, bot_id: BotId) -> Vec<SessionModel> {
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| list.to_vec());
+        let mut sessions = Vec::new();
+        for workspace in workspaces {
+            for entry in workspace.sessions.with_untracked(|list| list.clone()) {
+                let is_home = entry.model.meta.with_untracked(|meta| {
+                    meta.bot_id == Some(bot_id) && meta.bot_home && !meta.archived
+                });
+                if is_home {
+                    sessions.push(entry.model);
+                }
+            }
+        }
+        sessions
+    }
+
+    /// Drop the session process so the next turn respawns with the new config.
+    fn reset_session_process(&self, session_id: SessionId) {
+        self.inner.with(|i| {
+            let generation = i.next_generation;
+            i.next_generation += 1;
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return;
+            };
+            rt.generation = generation;
+            rt.process = None;
+            rt.session_ready = false;
+            rt.spawned_effort = None;
+            rt.spawned_permission_mode = None;
+            rt.pending_model = None;
+            rt.current_turn_id = None;
+            super::permission::reset_permission_runtime(rt);
+        });
+    }
+
+    /// Keep every bot Home chat in step with the bot's saved defaults.
+    fn sync_home_chat_with_bot(&self, bot: &Bot, previous: Option<&Bot>) {
+        let Some(kind) = bot.provider_kind() else {
+            return;
+        };
+        let desired_permission = bot.permission();
+        let desired_effort = bot.effort.clone();
+        for model in self.bot_home_sessions(bot.id) {
+            let session_id = model.id;
+            let meta = model.meta.get_untracked();
+            if previous.is_some_and(|previous| previous.name != bot.name) {
+                model.meta.update(|m| {
+                    m.title = bot.name.clone();
+                    m.title_source = TitleSource::User;
+                    m.title_stage = TitleStage::Refined;
+                });
+            }
+            if meta.provider != kind {
+                let reset = self.inner.with(|i| {
+                    let generation = i.next_generation;
+                    i.next_generation += 1;
+                    let Some(rt) = i.runtime.get_mut(&session_id) else {
+                        return false;
+                    };
+                    rt.provider = provider::provider(kind);
+                    rt.process = None;
+                    rt.reducer = Reducer::new();
+                    rt.allowed_tools.clear();
+                    rt.pending_model = None;
+                    rt.pending_texts.clear();
+                    rt.current_turn_id = None;
+                    rt.session_ready = false;
+                    rt.spawned_effort = None;
+                    rt.spawned_permission_mode = None;
+                    super::permission::reset_permission_runtime(rt);
+                    rt.catalog_source = CatalogSource::None;
+                    rt.awaiting_default_model = true;
+                    rt.generation = generation;
+                    true
+                });
+                model.meta.update(|m| {
+                    m.provider = kind;
+                    m.model = bot.model.clone();
+                    m.permission_mode = desired_permission;
+                    m.session_id = None;
+                    m.context_tokens = None;
+                    m.context_window = None;
+                    m.context_ratio = None;
+                });
+                model.models.set(Vec::new());
+                model.models_loaded.set(false);
+                model
+                    .permission_modes
+                    .set(provider::provider(kind).permission_modes().to_vec());
+                model.permission.set(None);
+                let mut effort_state = provider::provider(kind).default_effort_state();
+                if let Some(effort) = desired_effort.clone()
+                    && (effort_state.options.is_empty() || effort_state.supports(&effort))
+                {
+                    effort_state.selected = Some(effort);
+                }
+                model.effort.set(effort_state);
+                if reset {
+                    self.seed_session_from_catalog(model, kind);
+                    self.ensure_agent_models_loaded(kind);
+                }
+                continue;
+            }
+            let model_changed = match (&meta.model, &bot.model) {
+                (None, None) => false,
+                (Some(current), Some(desired)) => !current.same_model(desired),
+                _ => true,
+            };
+            if model_changed {
+                if let Some(chosen) = bot.model.clone() {
+                    self.set_session_model(session_id, chosen);
+                } else {
+                    self.reset_session_process(session_id);
+                    model.meta.update(|m| {
+                        m.model = None;
+                        m.context_window = None;
+                    });
+                }
+            }
+            let current_effort = model.effort.get_untracked().selected;
+            if current_effort != desired_effort {
+                let state = model.effort.get_untracked();
+                let supported = match &desired_effort {
+                    Some(id) => state.options.is_empty() || state.supports(id),
+                    None => true,
+                };
+                let next = if supported { desired_effort.clone() } else { None };
+                let config_id = state.config_id.clone();
+                model.effort.update(|state| state.selected = next.clone());
+                if provider::provider(kind).effort_in_launch_args() || next.is_none() {
+                    self.reset_session_process(session_id);
+                } else if let Some(effort) = next.as_deref() {
+                    let send = self.inner.with(|i| {
+                        let rt = i.runtime.get(&session_id)?;
+                        let process = rt.process.clone()?;
+                        if rt.provider.defers_effort_until_session() && !rt.session_ready {
+                            return None;
+                        }
+                        let stored_id = rt
+                            .model
+                            .meta
+                            .get_untracked()
+                            .session_id
+                            .or_else(|| rt.reducer.session_id().map(str::to_owned));
+                        let line = rt.provider.set_reasoning_effort_line(
+                            stored_id.as_deref(),
+                            config_id.as_deref(),
+                            effort,
+                        )?;
+                        Some((process, line))
+                    });
+                    if let Some((process, line)) = send {
+                        process.send_line(line);
+                    }
+                }
+            }
+            let meta = model.meta.get_untracked();
+            if meta.permission_mode != desired_permission {
+                model.meta.update(|m| m.permission_mode = desired_permission);
+                if desired_permission == PermissionMode::FullAccess
+                    && model.permission.get_untracked().is_some()
+                {
+                    self.respond_permission(session_id, PermissionDecision::AllowOnce);
+                }
+                self.send_permission_mode_if_needed(session_id);
+            }
+        }
+    }
+
     /// Create (`id == None`) or update a bot and write its home Markdown files.
     pub fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
+        let previous = id.and_then(|id| self.bot(id));
         let name = self.validate_bot_input(input)?;
         let now = now_unix_millis();
         let workspace_path = input.workspace_path.trim().to_owned();
@@ -210,6 +383,9 @@ impl Store {
             }
         }
         self.sync_bot_workspace(bot_id);
+        if let Some(bot) = self.bot(bot_id) {
+            self.sync_home_chat_with_bot(&bot, previous.as_ref());
+        }
         self.save_bots();
         self.save_state();
         Ok(bot_id)

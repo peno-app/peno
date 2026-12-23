@@ -447,6 +447,98 @@ fn binding_a_workspace_retargets_the_single_home_chat() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+fn claude_launches(log: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|value| {
+            let argv = value.get("argv")?.as_array()?;
+            Some(
+                argv.iter()
+                    .filter_map(|arg| arg.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
+}
+
+fn bot_home_session(data_dir: &Path) -> serde_json::Value {
+    let state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data_dir.join("state.json")).unwrap()).unwrap();
+    state["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|workspace| workspace["bot_owner"] == 1)
+        .and_then(|workspace| workspace["sessions"].as_array())
+        .and_then(|sessions| sessions.iter().find(|session| session["bot_home"] == true))
+        .cloned()
+        .expect("bot home session saved")
+}
+
+#[test]
+fn editing_bot_defaults_and_name_updates_the_home_chat() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, log) = start_bot_app("defaults");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Scout").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    app.type_text(input_selector(), "hello before settings").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    wait_for_user_text(&mut app, &log, "hello before settings");
+    wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
+    assert_eq!(bot_home_session(&data_dir)["permission_mode"], "ask");
+
+    // Switching the bot's default permission mode must re-configure the
+    // existing Home chat and spawn its next process with the new mode.
+    app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.press("id:bot-permission").unwrap();
+    app.wait_for("id:bot-permission-option-full-access").unwrap();
+    app.press("id:bot-permission-option-full-access").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    wait_for_state(&mut app, &data_dir, "\"permission_mode\": \"full-access\"");
+    assert_eq!(
+        bot_home_session(&data_dir)["permission_mode"],
+        "full-access"
+    );
+
+    app.type_text(input_selector(), "hello after settings").unwrap();
+    app.submit(input_selector()).unwrap();
+    wait_for_user_text(&mut app, &log, "hello after settings");
+    let last = claude_launches(&log).pop().expect("claude launch logged");
+    let flag = last
+        .iter()
+        .position(|arg| arg == "--permission-mode")
+        .expect("--permission-mode in argv");
+    assert_eq!(last[flag + 1], "bypassPermissions", "{last:?}");
+
+    // Renaming the bot also renames its Home chat title.
+    app.press("id:bot-settings-1").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.clear("id:bot-name").unwrap();
+    app.type_text("id:bot-name", "Renamed").unwrap();
+    app.press("id:bot-save").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    wait_for_state(&mut app, &data_dir, "\"title\": \"Renamed\"");
+    assert_eq!(bot_home_session(&data_dir)["title"], "Renamed");
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 struct HomeGuard(Option<std::ffi::OsString>);
 
 impl Drop for HomeGuard {
