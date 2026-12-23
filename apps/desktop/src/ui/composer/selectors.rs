@@ -3,8 +3,9 @@
 use super::*;
 use crate::agent::events::PermissionMode;
 use crate::ui::controls::{
-    CHEVRON_DOWN_ICON, OptionRow, SelectSize, agent_icon_tile, app_select, control_icon,
-    select_trigger,
+    CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, SelectSize,
+    SelectTriggerTone, agent_icon_tile, app_select, control_icon, quiet_trigger_bg,
+    quiet_trigger_border, quiet_trigger_hover, select_trigger,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
 
@@ -68,26 +69,26 @@ pub(super) fn session_config_picker(
         .offset(Points(8.0))
         .margin(Points(8.0))
         .test_id("session-config-popover")
-        .trigger(session_config_trigger(session))
+        .trigger(session_config_trigger(session, open))
         .child(session_config_panel(store, session, open))
 }
 
-fn session_config_trigger(session: SessionModel) -> impl IntoElement {
+fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl IntoElement {
     view()
         .test_id("session-config-picker")
+        .h(px(QUIET_TRIGGER_HEIGHT))
         .min_w(px(0.0))
         .max_w(px(280.0))
         .flex_row()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(10.0))
+        .rounded(px(QUIET_TRIGGER_RADIUS))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.30))
-        .bg(move || theme().foreground.opacity(0.05))
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.10)))
+        .border_color(quiet_trigger_border(move || open.get()))
+        .bg(quiet_trigger_bg(move || open.get()))
+        .hover(quiet_trigger_hover(move || open.get()))
         .transition_colors()
         .active(|s| s.opacity(0.7))
         .cursor_pointer()
@@ -116,6 +117,7 @@ fn session_config_trigger(session: SessionModel) -> impl IntoElement {
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground)
                 .truncate(),
         )
@@ -446,6 +448,7 @@ pub(super) fn permission_select(
         select_trigger(
             "permission-select",
             SelectSize::Compact,
+            SelectTriggerTone::Quiet,
             false,
             move || open.get(),
             move || {

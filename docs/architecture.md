@@ -339,7 +339,9 @@ Shared interactive controls live in `apps/desktop/src/ui/controls.rs`: `app_sele
 `segmented_control`, provider icon tiles and field size tokens. Pill buttons use solid theme
 primary/secondary fills instead of translucent glass so light and dark modes stay high-contrast.
 Selects share popup, trigger, focus and row styling in Regular and Compact densities;
-rich rows compose icons, descriptions, badges and a selection check. Pages use these
+rich rows compose icons, descriptions, badges and a selection check. Composer action controls (the add,
+permission and agent/model pickers) use the shared quiet trigger chrome: no border or fill at rest, a
+border and subtle fill on hover, and the open state keeps the border with an accent tint. Pages use these
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 

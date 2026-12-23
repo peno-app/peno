@@ -10,7 +10,7 @@ use nsh_base::theme;
 use nsh_base::{
     SelectEntry, SelectEvent, SelectItem, SwitchElement, radio, radio_group, select, switch,
 };
-use nsh_core::element::{ImageSrc, svg};
+use nsh_core::element::{ImageSrc, StyleRefinement, svg};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
@@ -21,6 +21,57 @@ use crate::i18n::tr;
 pub(crate) const FIELD_HEIGHT: f32 = 40.0;
 pub(crate) const FIELD_RADIUS: f32 = 10.0;
 pub(crate) const FIELD_BORDER_OPACITY: f32 = 0.55;
+
+pub(crate) const QUIET_TRIGGER_HEIGHT: f32 = 32.0;
+pub(crate) const QUIET_TRIGGER_RADIUS: f32 = 9.0;
+const QUIET_TRIGGER_BORDER_OPACITY: f32 = 0.45;
+const QUIET_TRIGGER_HOVER_BG_OPACITY: f32 = 0.05;
+
+/// Quiet trigger chrome: no border or fill at rest, border and subtle fill on
+/// hover; the open state keeps the border and tints the fill.
+pub(crate) fn quiet_trigger_border<F>(open: F) -> impl Fn() -> AdaptiveColor + 'static
+where
+    F: Fn() -> bool + 'static,
+{
+    move || {
+        if open() {
+            theme().border.opacity(QUIET_TRIGGER_BORDER_OPACITY)
+        } else {
+            AdaptiveColor::TRANSPARENT
+        }
+    }
+}
+
+pub(crate) fn quiet_trigger_bg<F>(open: F) -> impl Fn() -> AdaptiveColor + 'static
+where
+    F: Fn() -> bool + 'static,
+{
+    move || {
+        if open() {
+            theme().accent
+        } else {
+            AdaptiveColor::TRANSPARENT
+        }
+    }
+}
+
+pub(crate) fn quiet_trigger_hover<F>(
+    open: F,
+) -> impl FnOnce(StyleRefinement) -> StyleRefinement + 'static
+where
+    F: Fn() -> bool + 'static,
+{
+    move |s| {
+        s.border_color(move || theme().border.opacity(QUIET_TRIGGER_BORDER_OPACITY))
+            .bg(move || {
+                if open() {
+                    theme().accent
+                } else {
+                    theme().foreground.opacity(QUIET_TRIGGER_HOVER_BG_OPACITY)
+                }
+            })
+    }
+}
 
 pub(crate) const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 const CHEVRON_UP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>"#;
@@ -219,14 +270,14 @@ impl SelectSize {
     fn height(self) -> f32 {
         match self {
             SelectSize::Regular => 40.0,
-            SelectSize::Compact => 32.0,
+            SelectSize::Compact => QUIET_TRIGGER_HEIGHT,
         }
     }
 
     fn radius(self) -> f32 {
         match self {
             SelectSize::Regular => 10.0,
-            SelectSize::Compact => 9.0,
+            SelectSize::Compact => QUIET_TRIGGER_RADIUS,
         }
     }
 
@@ -259,9 +310,16 @@ impl SelectSize {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectTriggerTone {
+    Outlined,
+    Quiet,
+}
+
 pub(crate) fn select_trigger<T, U, V>(
     test_id: &str,
     size: SelectSize,
+    tone: SelectTriggerTone,
     full_width: bool,
     open: T,
     label: U,
@@ -269,7 +327,7 @@ pub(crate) fn select_trigger<T, U, V>(
     label_color: V,
 ) -> impl IntoElement + use<T, U, V>
 where
-    T: Fn() -> bool + 'static,
+    T: Fn() -> bool + Clone + 'static,
     U: Fn() -> String + 'static,
     V: Fn() -> AdaptiveColor + 'static,
 {
@@ -284,15 +342,22 @@ where
         .rounded(px(size.radius()))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(size.border_opacity()))
-        .bg(move || match size {
-            SelectSize::Regular => theme().background.opacity(0.75),
-            SelectSize::Compact => theme().foreground.opacity(0.05),
-        })
-        .hover(move |s| s.bg(move || size.hover()))
         .transition_colors()
         .active(|s| s.opacity(0.75))
         .cursor_pointer();
+    trigger = match tone {
+        SelectTriggerTone::Outlined => trigger
+            .border_color(move || theme().border.opacity(size.border_opacity()))
+            .bg(move || match size {
+                SelectSize::Regular => theme().background.opacity(0.75),
+                SelectSize::Compact => theme().foreground.opacity(0.05),
+            })
+            .hover(move |s| s.bg(move || size.hover())),
+        SelectTriggerTone::Quiet => trigger
+            .border_color(quiet_trigger_border(open.clone()))
+            .bg(quiet_trigger_bg(open.clone()))
+            .hover(quiet_trigger_hover(open.clone())),
+    };
     if full_width {
         trigger = trigger.w_full();
     }

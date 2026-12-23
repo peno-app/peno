@@ -195,19 +195,18 @@ fn add_trigger(open: Signal<bool>) -> impl IntoElement {
         .test_id("composer-add")
         .accessibility_label(move || Some(SharedString::from(tr("Add to message", "添加到消息"))))
         .flex_none()
-        .w(px(26.0))
-        .h(px(26.0))
-        .rounded(px(7.0))
+        .w(px(QUIET_TRIGGER_HEIGHT))
+        .h(px(QUIET_TRIGGER_HEIGHT))
+        .rounded(px(QUIET_TRIGGER_RADIUS))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(quiet_trigger_border(move || open.get()))
+        .bg(quiet_trigger_bg(move || open.get()))
+        .hover(quiet_trigger_hover(move || open.get()))
+        .transition_colors()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .bg(move || {
-            if open.get() {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
         .active(|s| s.opacity(0.65))
         .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
         .child(

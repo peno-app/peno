@@ -8,8 +8,8 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::controls::{
     CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
-    SHIELD_ICON, SelectSize, agent_icon_tile, app_select, control_icon, compact_button,
-    icon_button, panel_button, provider_icon_view, select_trigger, switch_control,
+    SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, control_icon,
+    compact_button, icon_button, panel_button, provider_icon_view, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -690,6 +690,7 @@ fn workspace_select(
     let trigger = select_trigger(
         "bot-workspace",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -796,6 +797,7 @@ fn agent_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
     let trigger = select_trigger(
         "bot-agent",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -874,6 +876,7 @@ fn model_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
     let trigger = select_trigger(
         "bot-model",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -988,6 +991,7 @@ fn effort_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> imp
     let trigger = select_trigger(
         "bot-effort",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -1071,6 +1075,7 @@ fn permission_select(form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElem
     let trigger = select_trigger(
         "bot-permission",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || permission_label(&form.with(|form| form.permission_mode.clone())),

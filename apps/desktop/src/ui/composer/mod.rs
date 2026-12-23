@@ -42,6 +42,10 @@ use crate::state::{
     SessionStatus, Store, WorktreeStatus, WorkspaceModel, branch_choices,
     load_branch_environment, switch_branch,
 };
+use crate::ui::controls::{
+    QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, quiet_trigger_bg, quiet_trigger_border,
+    quiet_trigger_hover,
+};
 use crate::ui::sidebar::workspace_display_name;
 use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};
 
@@ -884,7 +888,7 @@ fn input_card(
                 .pb(px(12.0))
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(6.0))
                 .child(add_menu(store, session, notice, input_ref))
                 .child(when(
                     move || session.permission_modes.with(|modes| modes.len() > 1),

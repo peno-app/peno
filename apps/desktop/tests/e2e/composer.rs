@@ -30,6 +30,55 @@ fn composer_shows_git_branch_and_context_usage() {
 }
 
 #[test]
+fn composer_controls_show_border_only_on_hover() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app_with_os(
+        "composer-quiet-controls",
+        Some(nsh_core::platform::Os::MacOs),
+    );
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let border_alpha = |app: &Headless, selector: &str| {
+        app.screen()
+            .view_style(selector)
+            .unwrap_or_else(|error| panic!("style {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .border_colors[0]
+            & 0xff
+    };
+    let selectors = [
+        "id:composer-add",
+        "id:permission-select",
+        "id:session-config-picker",
+    ];
+    for selector in selectors {
+        assert_eq!(
+            border_alpha(&app, selector),
+            0,
+            "{selector} should have no visible border at rest"
+        );
+    }
+    for selector in selectors {
+        app.hover(selector).unwrap();
+        app.wait_until(
+            &format!("{selector} border revealed on hover"),
+            std::time::Duration::from_secs(2),
+            |screen| {
+                screen
+                    .view_style(selector)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|style| style.border_colors[0] & 0xff > 0)
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 fn composer_shows_workspace_name_left_of_branch() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _log) = start_app("composer-workspace");

@@ -8,8 +8,8 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::controls::{
     CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
-    SHIELD_ICON, SegmentedOption, SelectSize, agent_icon_tile, app_select, compact_button,
-    control_icon, icon_button, panel_button, provider_icon_view, segmented_control,
+    SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone, agent_icon_tile, app_select,
+    compact_button, control_icon, icon_button, panel_button, provider_icon_view, segmented_control,
     select_trigger, switch_control,
 };
 use super::labels::{
@@ -1273,6 +1273,7 @@ fn workspace_select(
     let trigger = select_trigger(
         "automation-workspace",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -1349,6 +1350,7 @@ fn agent_select(
     let trigger = select_trigger(
         "automation-agent",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -1431,6 +1433,7 @@ fn model_select(
     let trigger = select_trigger(
         "automation-model",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -1549,6 +1552,7 @@ fn effort_select(
     let trigger = select_trigger(
         "automation-effort",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || {
@@ -1642,6 +1646,7 @@ fn permission_select(
     let trigger = select_trigger(
         "automation-permission",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || permission_label(&form.with(|form| form.permission_mode.clone())),
@@ -1729,6 +1734,7 @@ fn weekday_select(form: Signal<AutomationForm>, open: Signal<bool>) -> impl Into
     let trigger = select_trigger(
         "automation-weekday",
         SelectSize::Regular,
+        SelectTriggerTone::Outlined,
         true,
         move || open.get(),
         move || weekday_label(form.with(|form| form.weekday)),

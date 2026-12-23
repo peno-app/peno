@@ -30,8 +30,9 @@ use crate::i18n::{LanguagePreference, tr};
 use crate::state::{AgentStatus, SettingsTab, Store, ThemePreference};
 
 pub(super) use super::controls::{
-    CompactButtonTone, OptionRow, SegmentedOption, SelectSize, agent_icon_tile, app_select,
-    compact_button_with_label, panel_button, segmented_control, select_trigger, switch_control,
+    CompactButtonTone, OptionRow, SegmentedOption, SelectSize, SelectTriggerTone, agent_icon_tile,
+    app_select, compact_button_with_label, panel_button, segmented_control, select_trigger,
+    switch_control,
 };
 
 const SLIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>"#;
