@@ -110,6 +110,7 @@ export type View =
       workspace_count: number;
       agent: string | null;
       agents: AgentOption[];
+      agent_icons?: Record<string, string>;
       sessions: Session[];
       truncated: boolean;
       capabilities: Capabilities;
@@ -184,6 +185,7 @@ export type Session = {
   id: number;
   title: string;
   agent: string;
+  agent_id?: string;
   status: Status;
   writable: boolean;
   pinned: boolean;

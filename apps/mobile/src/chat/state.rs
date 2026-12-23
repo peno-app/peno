@@ -24,6 +24,7 @@ impl Chat {
         self.set_conversation_route(None);
         self.current.set(None);
         self.sessions.set(Vec::new());
+        self.agent_icons.set(BTreeMap::new());
         self.messages.set(Vec::new());
         self.expanded.set(Default::default());
         self.interaction.set(None);
@@ -108,6 +109,7 @@ impl Chat {
                 workspace_count,
                 agent,
                 agents,
+                agent_icons,
                 sessions,
                 truncated,
                 capabilities,
@@ -128,6 +130,7 @@ impl Chat {
                 self.workspace_count.set(workspace_count);
                 self.agent.set(agent);
                 self.agents.set(agents);
+                self.agent_icons.set(agent_icons);
                 self.sessions.set(sessions);
                 self.capabilities.set(capabilities);
                 self.interaction.set(None);

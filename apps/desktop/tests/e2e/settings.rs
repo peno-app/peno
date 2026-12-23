@@ -153,7 +153,8 @@ fn with_mobile_session(
     assert!(phone.screen().texts().contains(&sas));
     desktop.press("id:share-allow").unwrap();
     phone.press("id:chat-confirm").unwrap();
-    phone.wait_for("id:chat-open-1").unwrap();
+    phone.wait_for("id:chat-open-1 >> text:Claude Code").unwrap();
+    phone.wait_for("id:chat-open-1 >> id:chat-agent-icon").unwrap();
     run(&mut desktop, &mut phone);
     drop(daemon);
     unsafe {

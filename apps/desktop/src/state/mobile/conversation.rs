@@ -1,37 +1,39 @@
 //! Phone conversation and history projection within the relay frame budget.
 
-use super::view::{controls, label, summary};
 use super::CAPABILITIES;
+use super::view::{controls, label, summary};
 
 use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
-use crate::state::{ItemData, SessionModel, Store, tool_action_summary};
-use relay_probe::app::{Interaction, Message, NoticeTone, ToolStatus, View, MAX_FRAME_BYTES};
+use crate::state::{ItemData, SessionModel, Store, tool_action_text};
+use relay_probe::app::{
+    Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, ToolStatus, Update, View,
+};
 
-// Structured message frames reserve metadata for each entry and a larger
-// conversation header (session, interaction, controls, queued prompts, envelope).
+// Fixed JSON fields, punctuation and the separator. Variable text is charged separately.
 pub(super) const MESSAGE_OVERHEAD: usize = 192;
-const CONVERSATION_HEADER: usize = 4096;
-const TEXT_BUDGET: usize = MAX_FRAME_BYTES - CONVERSATION_HEADER;
 
 // Walk from the streaming end, charging JSON escapes without allocating an
 // encoded copy. The remaining frame budget bounds one item's text.
 fn message_tail<'a>(text: &'a str, remaining: &mut usize) -> &'a str {
-    let mut budget = *remaining;
-    let mut start = text.len();
-    for ch in text.chars().rev() {
+    let size = take_text(text.chars().rev(), remaining);
+    &text[text.len() - size..]
+}
+
+fn take_text(chars: impl Iterator<Item = char>, remaining: &mut usize) -> usize {
+    let mut size = 0;
+    for ch in chars {
         let cost = match ch {
             '"' | '\\' | '\n' | '\r' | '\t' | '\u{08}' | '\u{0c}' => 2,
             '\0'..='\u{1f}' => 6,
             _ => ch.len_utf8(),
         };
-        if cost > budget {
+        if cost > *remaining {
             break;
         }
-        budget -= cost;
         *remaining -= cost;
-        start -= ch.len_utf8();
+        size += ch.len_utf8();
     }
-    &text[start..]
+    size
 }
 
 impl From<DesktopToolStatus> for ToolStatus {
@@ -135,17 +137,28 @@ pub(super) fn build_message(
             streaming: *streaming,
             duration_ms: *duration_ms,
         },
-        ItemData::Tool(tool) => Message::Tool {
-            id,
-            name: label(&tool.name, truncated),
-            summary: tool_action_summary(&tool.name, &tool.input),
-            status: tool.status.into(),
-            output: tool
-                .result
-                .as_deref()
-                .filter(|output| !output.trim().is_empty())
-                .map(|output| clipped(output, remaining, truncated)),
-        },
+        ItemData::Tool(tool) => {
+            let name = label(&tool.name, truncated);
+            if take_text(name.chars(), remaining) < name.len() {
+                return Built::Full;
+            }
+            let action = tool_action_text(&tool.name, &tool.input);
+            // The wire field predates expandable rows. Keep the command's start
+            // and the output's tail if this step alone exceeds a whole page.
+            let size = take_text(action.chars(), remaining);
+            *truncated |= size < action.len();
+            Message::Tool {
+                id,
+                name,
+                summary: action[..size].to_owned(),
+                status: tool.status.into(),
+                output: tool
+                    .result
+                    .as_deref()
+                    .filter(|output| !output.trim().is_empty())
+                    .map(|output| clipped(output, remaining, truncated)),
+            }
+        }
         ItemData::Notice { text, tone } => Message::Notice {
             id,
             text: clipped(text, remaining, truncated),
@@ -173,42 +186,76 @@ fn clipped(text: &str, remaining: &mut usize, truncated: &mut bool) -> String {
     tail.to_owned()
 }
 
-fn page(
-    model: SessionModel,
-    indices: impl Iterator<Item = usize>,
+// History is keyed by message ID. Only clip the first item on an otherwise
+// empty page; a partial older message would make the missing text unreachable.
+pub(super) fn page_message(
+    index: usize,
+    data: &ItemData,
     remaining: &mut usize,
     truncated: &mut bool,
-) -> (Vec<Message>, bool) {
-    let mut messages = Vec::new();
-    let mut has_more = false;
+    first: bool,
+) -> Built {
+    let mut clipped = false;
+    let built = build_message(index, data, remaining, &mut clipped);
+    if clipped && !first {
+        return Built::Full;
+    }
+    *truncated |= clipped;
+    built
+}
+
+// Charge the actual controls, queue and session header, not a fixed estimate.
+fn page(model: SessionModel, end: usize, header: View) -> View {
+    let mut update = Update {
+        reply: u64::MAX,
+        view: header,
+    };
+    let header_size = serde_json::to_vec(&update)
+        .expect("serialize page header")
+        .len();
+    let mut remaining = MAX_FRAME_BYTES.saturating_sub(header_size);
+    if remaining < MESSAGE_OVERHEAD {
+        return View::Error {
+            reason: Problem::Unavailable,
+        };
+    }
+    let (View::Conversation {
+        messages,
+        truncated,
+        has_more,
+        ..
+    }
+    | View::History {
+        messages,
+        truncated,
+        has_more,
+        ..
+    }) = &mut update.view
+    else {
+        unreachable!()
+    };
     model.items.with_untracked(|items| {
-        for index in indices {
-            let Some(slot) = items.get(index) else {
-                continue;
-            };
-            match slot
-                .data
-                .with_untracked(|data| build_message(index, data, remaining, truncated))
-            {
+        for (index, slot) in items.iter().take(end).enumerate().rev() {
+            let built = slot.data.with_untracked(|data| {
+                page_message(index, data, &mut remaining, truncated, messages.is_empty())
+            });
+            match built {
+                Built::Skip => continue,
                 Built::Message(message) => messages.push(message),
-                Built::Skip => {}
                 Built::Full => {
-                    has_more = true;
+                    *has_more = true;
                     break;
                 }
             }
         }
     });
     messages.reverse();
-    (messages, has_more)
+    update.view
 }
 
 pub(super) fn conversation(store: Store, model: SessionModel) -> View {
     let mut truncated = false;
     let session = summary(store, model, &mut truncated);
-    let count = model.items.with_untracked(Vec::len);
-    let mut remaining = TEXT_BUDGET;
-    let (messages, has_more) = page(model, (0..count).rev(), &mut remaining, &mut truncated);
     let interaction = model.permission.with_untracked(|pending| {
         pending.as_ref().map(|pending| Interaction::Approval {
             request_id: pending.request_id.clone(),
@@ -217,28 +264,25 @@ pub(super) fn conversation(store: Store, model: SessionModel) -> View {
         })
     });
     let queued = model.queued.with_untracked(|queue| queue.clone());
-    View::Conversation {
+    let header = View::Conversation {
         session,
-        messages,
+        messages: Vec::new(),
         interaction,
         queued,
         controls: controls(model),
-        has_more,
+        has_more: false,
         truncated,
         capabilities: CAPABILITIES,
-    }
+    };
+    page(model, usize::MAX, header)
 }
 
 pub(super) fn history(model: SessionModel, before: u64) -> View {
-    let count = model.items.with_untracked(Vec::len);
-    let end = (before.saturating_sub(1) as usize).min(count);
-    let mut truncated = false;
-    let mut remaining = TEXT_BUDGET;
-    let (messages, has_more) = page(model, (0..end).rev(), &mut remaining, &mut truncated);
-    View::History {
+    let header = View::History {
         session: model.id,
-        messages,
-        has_more,
-        truncated,
-    }
+        messages: Vec::new(),
+        has_more: false,
+        truncated: false,
+    };
+    page(model, before.saturating_sub(1) as usize, header)
 }

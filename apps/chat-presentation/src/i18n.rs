@@ -1,5 +1,21 @@
 use super::{ProcessStats, ToolAction, ToolStatus, tool_action};
 
+/// Bound only the label, never the selectable action in the expanded card.
+fn tool_header(action: &str) -> String {
+    let mut chars = action
+        .split_whitespace()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1);
+    let mut header: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        header.push('…');
+    }
+    match header.as_str() {
+        "{}" | "null" | "[]" => String::new(),
+        _ => header,
+    }
+}
+
 /// Each client resolves its own locale at the point of display.
 #[derive(Clone, Copy)]
 pub struct ProcessLabels {
@@ -44,11 +60,8 @@ impl ProcessLabels {
         }
     }
 
-    pub fn tool(self, name: &str, summary: &str, status: ToolStatus) -> String {
-        let summary = match summary.trim() {
-            "{}" | "null" | "[]" => "",
-            text => text,
-        };
+    pub fn tool(self, name: &str, action: &str, status: ToolStatus) -> String {
+        let summary = tool_header(action);
         let (base, done, running, zh) = match tool_action(name) {
             ToolAction::Run => ("run", "Ran", "Running", "运行"),
             ToolAction::Read => ("read", "Read", "Reading", "读取"),
@@ -61,7 +74,7 @@ impl ProcessLabels {
                 let mut label = name.trim().to_owned();
                 if !summary.is_empty() {
                     label.push_str(" · ");
-                    label.push_str(summary);
+                    label.push_str(&summary);
                 }
                 let prefix = match status {
                     ToolStatus::Done | ToolStatus::Running => return label,

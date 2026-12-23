@@ -109,6 +109,7 @@ fn sample_update() -> Update {
             workspace_count: 1,
             agent: None,
             agents: vec![],
+            agent_icons: Default::default(),
             sessions: vec![],
             truncated: false,
             capabilities: Capabilities {

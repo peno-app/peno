@@ -1,5 +1,12 @@
 # Mobile design notes
 
+## Home session rows
+
+The desktop supplies the agent name and optional monochrome SVG. Keep the mark and name together on the secondary line, before status and pin state. The title and activity time stay on the first line. The whole row remains one button for touch, keyboard and screen readers; its label includes the name once.
+
+- A new snapshot or search result updates each keyed row in place without an entrance animation. Update the icon and name together, or show only the name when no icon is available. Reduced motion uses the same immediate updates.
+- The mark sits on a compact rounded square using the desktop tile's muted surface and foreground tokens. The tile follows the phone's appearance immediately, without its own animation. It adds no action or focus stop; the row keeps its existing hover and press wash, keyboard focus outline and native navigation.
+
 ## Conversation waiting and composer controls
 
 **Primary task:** make turn startup visible without depending on provider thinking events, and keep the composer controls aligned.
@@ -21,6 +28,7 @@ The waiting row follows local send state and the session’s running state. It m
 
 - Press and pointer hover use the 120 ms ease-out wash, immediate with reduced motion. Keyboard focus outlines the row.
 - Groups and step details use the native Collapsible reveal. The chevron turns 90 degrees over 140 ms ease-out. Both changes are immediate with reduced motion.
+- Keep step headers to one line. In the expanded card, wrap selectable output and the original action text at the available width. Preserve embedded line breaks and spaces without animating individual lines.
 - Live groups open, settled groups fold, and a waiting approval forces the group open. A manually folded live group previews its two latest steps. Counts, status glyphs and streamed text update in place without entry animations.
 - Running tools and groups use the native spin; thinking uses the desktop 1.1 s three-dot opacity wave, staggered by 160 ms. With reduced motion the indicators stay still. The status text remains visible in either case.
 

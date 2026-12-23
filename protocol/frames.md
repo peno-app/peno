@@ -145,6 +145,13 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
   non-archived rows (pinned first, then most recently active), and each row has `pinned`.
+  A session's `agent` is the desktop display name. Its optional `agent_id` is the stable
+  provider ID. The optional `sessions.agent_icons` object maps those IDs to self-contained
+  monochrome SVG markup (`currentColor`), once per distinct agent in the list, including
+  read-only agents. It does not grant permission to create sessions. Icons are omitted before
+  dropping rows to fit the frame budget and never sent in conversation updates. Replace the
+  map on each snapshot; show the name alone when the ID or icon is absent. Upgrade strict
+  v1 clients and the desktop daemon before deploying a host that sends these fields.
   The optional `updated_at_ms` on a session is its last activity in Unix milliseconds;
   missing or zero means unknown. For older hosts, an absent `attachments` capability is false.
   `sessions` also carries `workspace_count`, the number of currently open desktop workspaces.
@@ -155,16 +162,18 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   pending `interaction` (currently `{"type":"approval","request_id","tool","summary"}` or
   null), `queued` phone prompts, `controls` (current/available model, effort options and
   permission modes), and `has_more`/`truncated` flags. The latest page is built from the tail within
-  the 60 KiB frame budget with no fixed item count; one long item may use the remaining
-  budget and is clipped with `truncated: true`. `history` returns an older page with its own
+  the 60 KiB frame budget with no fixed item count. An item that does not fit on an empty page is
+  clipped with `truncated: true`. `history` returns an older page with its own
   `has_more`/`truncated` flags and never replaces the host's latest window. Status is
   `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
   `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots exclude raw tool inputs and original attachment bytes. A replayed `user` message
   may include `thumbnails` (ordered standard-base64 JPEG previews, at most 8, each at most
   12 KiB encoded, one per trailing `[Image]` line). Omit the whole set if it does not fit;
   never send local paths. Upgrade strict v1 clients before enabling a host that sends this field.
-  Tool summaries are one-line host-formatted text
-  and outputs are bounded by the frame budget.
+  A tool's `summary` carries the selected action text (for example, a command or path),
+  including whitespace and line breaks. Only the row header shortens this text. The action
+  and output both count toward the frame budget. A step that does not fit after newer
+  messages moves intact to the next history page instead of losing its beginning.
 
 #### Slash suggestions
 

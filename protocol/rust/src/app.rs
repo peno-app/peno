@@ -165,6 +165,9 @@ pub enum View {
         workspace_count: usize,
         agent: Option<String>,
         agents: Vec<AgentOption>,
+        /// Inline SVG by provider ID, including agents not selectable for new sessions.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        agent_icons: std::collections::BTreeMap<String, String>,
         sessions: Vec<Session>,
         truncated: bool,
         capabilities: Capabilities,
@@ -269,6 +272,8 @@ pub struct Session {
     pub id: u64,
     pub title: String,
     pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub status: Status,
     pub writable: bool,
     pub pinned: bool,

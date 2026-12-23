@@ -140,7 +140,7 @@ fn builds_structured_tool_messages() {
 }
 
 #[test]
-fn phone_uses_the_same_one_line_action_summary_as_desktop() {
+fn phone_formats_command_arrays_without_unrelated_arguments() {
     let item = ItemData::Tool(ToolItem {
         tool_use_id: "tool_2".into(),
         name: "exec_command".into(),
@@ -155,7 +155,57 @@ fn phone_uses_the_same_one_line_action_summary_as_desktop() {
     else {
         panic!("tool message was skipped");
     };
-    assert_eq!(summary, "ls -la");
+    assert_eq!(summary, "ls -la\n");
+    assert_eq!(
+        chat_presentation::ProcessLabels { chinese: false }.tool(
+            "exec_command",
+            &summary,
+            ToolStatus::Done,
+        ),
+        "Ran ls -la"
+    );
+}
+
+#[test]
+fn phone_receives_the_full_command_and_output_but_not_other_input_fields() {
+    let command = format!("ls -la /{}\nprintf 'two  spaces'", "工作区/".repeat(50));
+    let output = "\"ok\"\n".repeat(1_000);
+    let item = ItemData::Tool(ToolItem {
+        tool_use_id: "tool_3".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({"command": command, "extra": "not for display"}),
+        status: DesktopToolStatus::Done,
+        result: Some(output.clone()),
+        images: Vec::new(),
+        is_error: false,
+    });
+    // A newer message has left room for only part of this action or output.
+    // Neither case should consume the tool's ID before the next history page.
+    let mut truncated = false;
+    for mut left in [MESSAGE_OVERHEAD + 80, 1_000] {
+        assert!(matches!(
+            conversation::page_message(2, &item, &mut left, &mut truncated, false),
+            Built::Full
+        ));
+        assert!(!truncated);
+    }
+    let mut remaining = 12_000;
+    let Built::Message(message) =
+        conversation::page_message(2, &item, &mut remaining, &mut truncated, true)
+    else {
+        panic!("tool message was skipped");
+    };
+    assert!(serde_json::to_vec(&message).unwrap().len() <= 12_000 - remaining);
+    let Message::Tool {
+        summary,
+        output: result,
+        ..
+    } = message else {
+        unreachable!()
+    };
+    assert_eq!(summary, command);
+    assert_eq!(result.as_deref(), Some(output.as_str()));
+    assert!(!truncated);
 }
 
 #[test]

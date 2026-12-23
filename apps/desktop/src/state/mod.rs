@@ -44,7 +44,7 @@ pub use helpers::{permission_summary, tool_input_summary};
 pub use store::*;
 pub use types::*;
 
-pub(crate) use helpers::tool_action_summary;
+pub(crate) use helpers::tool_action_text;
 use helpers::truncate_chars;
 
 use std::collections::{HashMap, HashSet};

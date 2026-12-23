@@ -559,6 +559,10 @@ shared workspace at a time using [foreground sessions v1](../protocol/frames.md#
 While connected, the workspace chooser lists workspaces open in the desktop app and can switch the
 active shared workspace without pairing again. The desktop supplies `updated_at_ms` from the
 same metadata used to order sessions; the phone formats relative times locally without polling.
+The desktop projects each session's provider ID and display name, plus a per-list map of the
+same inline SVGs used in desktop Settings. This includes read-only providers independently of
+new-session eligibility. The phone uses the current snapshot, not a bundled provider registry;
+when an icon is missing it shows the name alone.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
@@ -598,10 +602,11 @@ Snapshots now carry structured timeline entries (user, assistant, thinking, tool
 with Markdown rendering on the phone and older-page history loading instead of a fixed
 96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
 session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
-archive, delete or search sessions. Raw tool inputs stay on the desktop; the phone receives
-a one-line summary and a bounded output preview. Both clients use `apps/chat-presentation`
-for grouping adjacent thinking and tool steps, counting actions, and formatting localized
-labels. Fold choices are local to each client and independent of individual step details.
+archive, delete or search sessions. Raw tool input objects stay on the desktop. The phone
+receives the selected action text (such as the command or file path) and tool output. Both
+clients use `apps/chat-presentation` for grouping adjacent thinking and tool steps, counting
+actions, and formatting localized single-line headers. Expanded cards retain the action's
+whitespace and line breaks. Fold choices are local to each client and independent of individual step details.
 The phone shows per-thought durations when provided; group elapsed time needs desktop-only
 live timestamps.
 

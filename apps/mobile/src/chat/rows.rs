@@ -278,7 +278,8 @@ fn step_row(
                     _ => String::new(),
                 })
             });
-            let summary = computed(move || {
+            // Unlike the one-line header, the action keeps its original formatting.
+            let action = computed(move || {
                 row.with(|m| match m {
                     Some(Message::Tool { summary, .. }) => summary.clone(),
                     _ => String::new(),
@@ -305,9 +306,9 @@ fn step_row(
                     },
                 ))
                 .child(when(
-                    move || summary.with(|s| !s.trim().is_empty()),
+                    move || action.with(|s| !s.trim().is_empty()),
                     move || {
-                        text(move || summary.get())
+                        text(move || action.get())
                             .font_family("monospace")
                             .text_xs()
                             .line_height(px(18.))

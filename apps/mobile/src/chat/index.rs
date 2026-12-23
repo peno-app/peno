@@ -3,6 +3,7 @@ use super::*;
 
 fn session_row(
     row: ReadSignal<Session>,
+    agent_icons: Memo<BTreeMap<String, ImageSrc>>,
     clock: Signal<u64>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -93,11 +94,15 @@ fn session_row(
                         .items_center()
                         .flex_wrap()
                         .gap(px(6.))
-                        .child(
-                            text(move || row.with(|s| s.agent.clone()))
-                                .text_size(px(13.))
-                                .text_color(MUTED),
-                        )
+                        .child(crate::ui::session_agent(
+                            move || row.with(|s| s.agent.clone()),
+                            move || {
+                                row.with(|s| {
+                                    let id = s.agent_id.as_ref()?;
+                                    agent_icons.with(|icons| icons.get(id).cloned())
+                                })
+                            },
+                        ))
                         .child(
                             text(move || format!("· {}", status_label(status())))
                                 .text_size(px(13.))
@@ -121,6 +126,16 @@ impl Chat {
         let now_ms = || chrono::Utc::now().timestamp_millis() as u64;
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(60), move || clock.set(now_ms()));
+        // Decode once per provider when the desktop changes the catalog, not per row.
+        let agent_icons = computed(move || {
+            self.agent_icons.with(|icons| {
+                icons
+                    .iter()
+                    .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
+                    .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
+                    .collect::<BTreeMap<_, _>>()
+            })
+        });
         let filtered = computed(move || {
             let query = self.query.with(|query| query.trim().to_lowercase());
             self.sessions.with(|rows| {
@@ -264,7 +279,7 @@ impl Chat {
                                                     .bg(MUTED.opacity(0.12))
                                             },
                                         ))
-                                        .child(session_row(row, clock, move || {
+                                        .child(session_row(row, agent_icons, clock, move || {
                                             self.request(Command::Open { session: id })
                                         }))
                                 },
@@ -385,5 +400,88 @@ impl Chat {
                         .child(label(|| request_error(Problem::NoAgent)))
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{ColorScheme, EngineConfig};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn Fixture() -> impl IntoElement {
+        let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+        let snapshot = |id: &str| View::Sessions {
+            workspace: "Demo".into(),
+            workspace_count: 1,
+            agent: None,
+            agents: vec![],
+            agent_icons: BTreeMap::from([
+                ("future".into(), ICON_SEARCH.into()),
+                ("invalid".into(), "not an SVG".into()),
+            ]),
+            sessions: vec![Session {
+                id: 7,
+                title: "Review".into(),
+                agent: "Future Agent".into(),
+                agent_id: Some(id.into()),
+                status: Status::Idle,
+                writable: false,
+                pinned: true,
+                updated_at_ms: None,
+            }],
+            truncated: false,
+            capabilities: Capabilities::default(),
+        };
+        chat.apply(snapshot("future"), false);
+        view()
+            .flex_1()
+            .child(chat.index())
+            .child(button().child(text("Replace")).on_press(move || {
+                chat.apply(snapshot("invalid"), false);
+            }))
+    }
+
+    #[test]
+    fn session_agent_uses_the_desktop_icon_without_a_local_provider() -> Result<(), String> {
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
+            config.environment.color_scheme = scheme;
+            config.environment.reduce_motion = true;
+            config.viewport = Size::new(px(350.), px(844.));
+            let mut app = Headless::start(config).unwrap();
+            let icon = "id:chat-open-7 >> id:chat-agent-icon";
+            let name = "id:chat-open-7 >> text:Future Agent";
+            app.wait_for(icon)?;
+            let bounds = app.screen().layout(icon)?.unwrap().bounds;
+            let label = app.screen().layout(name)?.unwrap().bounds;
+            assert_eq!(label.origin.x - bounds.right(), px(4.));
+            assert_eq!(bounds.size, Size::new(px(24.), px(24.)));
+            let tile = app.screen().view_style(icon)?.unwrap();
+            let muted = nsh_base::Theme::default().muted.opacity(0.8);
+            let background = if scheme == ColorScheme::Dark {
+                muted.dark
+            } else {
+                muted.light
+            };
+            assert_eq!(
+                tile.background_color,
+                Some(nsh_core::Color::from(background).0)
+            );
+            assert_eq!(tile.corner_radii, [px(24. * 0.28); 4]);
+            let row = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
+            assert_eq!(row.name.matches("Future Agent").count(), 1);
+            app.type_text("id:chat-search", "future")?;
+            app.wait_for(icon)?;
+            app.press("Replace")?;
+            app.wait_for_gone(icon, Duration::from_secs(2))?;
+            app.wait_for(name)?;
+            assert_eq!(
+                app.screen().layout(name)?.unwrap().bounds.origin.x,
+                bounds.origin.x
+            );
+        }
+        Ok(())
     }
 }

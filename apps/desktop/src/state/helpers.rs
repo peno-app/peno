@@ -1,6 +1,7 @@
 //! Small pure helpers shared across state modules.
 
 use serde_json::Value;
+use std::borrow::Cow;
 
 /// Current Unix time in milliseconds.
 pub(super) fn now_unix_millis() -> u64 {
@@ -28,9 +29,9 @@ pub fn permission_summary(tool_name: &str, input: &Value, description: Option<&s
     tool_input_summary(tool_name, input)
 }
 
-/// Use the same bounded action summary for desktop rows and phone snapshots.
-/// Approval descriptions keep their own wording and fallback below.
-pub(crate) fn tool_action_summary(name: &str, input: &Value) -> String {
+/// Project just the action for the phone and desktop. Only the disclosure
+/// header should shorten it: whitespace can be significant in a command.
+pub(crate) fn tool_action_text<'a>(name: &str, input: &'a Value) -> Cow<'a, str> {
     use chat_presentation::{ToolAction, tool_action};
     let keys: &[&str] = match tool_action(name) {
         ToolAction::Run => &["command", "cmd", "script"],
@@ -40,27 +41,24 @@ pub(crate) fn tool_action_summary(name: &str, input: &Value) -> String {
         ToolAction::Search => &["pattern", "query", "path", "url"],
         ToolAction::Fetch => &["url", "query"],
         ToolAction::Delegate => &["description", "prompt", "task"],
-        ToolAction::Other => &[],
+        ToolAction::Other => &["skill", "description", "query", "title"],
     };
-    let raw = keys
-        .iter()
+    keys.iter()
         .find_map(|key| {
             let text = match input.get(*key)? {
-                Value::String(text) => text.clone(),
-                Value::Array(items) => items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                Value::String(text) => Cow::Borrowed(text.as_str()),
+                Value::Array(items) => Cow::Owned(
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
                 _ => return None,
             };
             (!text.trim().is_empty()).then_some(text)
         })
-        .unwrap_or_else(|| tool_input_summary(name, input));
-    match raw.trim() {
-        "" | "{}" | "null" | "[]" => String::new(),
-        text => truncate_chars(&text.split_whitespace().collect::<Vec<_>>().join(" "), 160),
-    }
+        .unwrap_or_default()
 }
 
 /// Pick the most informative field of a tool's input as a one-line summary.

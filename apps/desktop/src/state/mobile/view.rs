@@ -7,9 +7,11 @@ use super::conversation::conversation;
 use super::{CAPABILITIES, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
+use crate::agent::icons::provider_icon;
+use crate::agent::provider::ALL_PROVIDERS;
 use relay_probe::app::{
-    AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls,
-    SlashGroup, SlashOption, View, Workspace,
+    AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
+    SlashOption, Update, View, Workspace,
 };
 
 use crate::state::{ProviderKind, SessionModel, Store, WorkspaceId, WorkspaceModel, skills};
@@ -87,21 +89,11 @@ pub(super) fn slash_page(
     }
 }
 
-// Compact JSON, including a u64::MAX reply: reserve 1 KiB for the Update and
-// workspace header. Allow 152 bytes per row including the timestamp and
-// separator, and up to six bytes per escaped title scalar.
 const MAX_LABEL_CHARS: usize = 80;
 const MAX_SESSIONS: usize = 96;
-const HEADER_BYTES: usize = 1024;
-const MAX_ROW_BYTES: usize = 152;
-const MAX_TITLE_CHARS: usize = ((MAX_FRAME_BYTES - HEADER_BYTES) / MAX_SESSIONS - MAX_ROW_BYTES) / 6;
 
 pub(super) fn label(text: &str, truncated: &mut bool) -> String {
-    limited_label(text, MAX_LABEL_CHARS, truncated)
-}
-
-fn limited_label(text: &str, limit: usize, truncated: &mut bool) -> String {
-    let out: String = text.chars().take(limit).collect();
+    let out: String = text.chars().take(MAX_LABEL_CHARS).collect();
     *truncated |= out.len() < text.len();
     out
 }
@@ -110,8 +102,9 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
     let (status, writable) = access(store, model);
     model.meta.with_untracked(|meta| Session {
         id: model.id,
-        title: limited_label(&meta.title, MAX_TITLE_CHARS, truncated),
+        title: label(&meta.title, truncated),
         agent: meta.provider.display_name().to_owned(),
+        agent_id: Some(meta.provider.as_str().to_owned()),
         status,
         writable,
         pinned: meta.pinned,
@@ -187,15 +180,65 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
             name: kind.display_name().to_owned(),
         })
         .collect();
-    View::Sessions {
+    with_agent_icons(View::Sessions {
         workspace: label(name, &mut truncated),
         workspace_count: store.workspaces_signal().with_untracked(Vec::len),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         agents,
+        agent_icons: Default::default(),
         sessions,
         truncated,
         capabilities: CAPABILITIES,
+    })
+}
+
+fn with_agent_icons(view: View) -> View {
+    // Account for JSON escaping and the widest reply ID. Keep the most recent
+    // rows first; icons only get the space left after the list itself fits.
+    let mut update = Update {
+        reply: u64::MAX,
+        view,
+    };
+    let mut used = serde_json::to_vec(&update)
+        .expect("serialize session list")
+        .len();
+    let View::Sessions {
+        agent_icons,
+        sessions,
+        truncated,
+        ..
+    } = &mut update.view
+    else {
+        return update.view;
+    };
+    while used > MAX_FRAME_BYTES {
+        let Some(row) = sessions.pop() else {
+            return View::Error {
+                reason: relay_probe::app::Problem::Unavailable,
+            };
+        };
+        used -= serde_json::to_vec(&row).expect("serialize session").len();
+        *truncated = true;
     }
+
+    // Historical providers need not be eligible for new sessions. A serialized
+    // (id, svg) tuple conservatively covers an escaped map entry and its comma.
+    let mut remaining = MAX_FRAME_BYTES.saturating_sub(used + r#","agent_icons":{}"#.len());
+    for &kind in ALL_PROVIDERS {
+        let id = kind.as_str();
+        if !sessions.iter().any(|s| s.agent_id.as_deref() == Some(id)) {
+            continue;
+        }
+        let svg = provider_icon(kind);
+        let cost = serde_json::to_vec(&(id, svg))
+            .expect("serialize agent icon")
+            .len();
+        if cost <= remaining {
+            remaining -= cost;
+            agent_icons.insert(id.to_owned(), svg.to_owned());
+        }
+    }
+    update.view
 }
 
 impl SharedWorkspace {
@@ -264,5 +307,88 @@ pub(super) fn controls(model: SessionModel) -> SessionControls {
         permission_modes: model
             .permission_modes
             .with_untracked(|modes| modes.iter().map(|mode| mode.as_str().to_owned()).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use relay_probe::app::Status;
+
+    fn snapshot(providers: &[ProviderKind], title: &str) -> View {
+        let sessions = providers
+            .iter()
+            .cycle()
+            .take(MAX_SESSIONS)
+            .enumerate()
+            .map(|(index, kind)| Session {
+                id: u64::MAX - index as u64,
+                title: title.to_owned(),
+                agent: kind.display_name().to_owned(),
+                agent_id: Some(kind.as_str().to_owned()),
+                status: Status::Approval,
+                writable: false,
+                pinned: false,
+                updated_at_ms: Some(u64::MAX),
+            })
+            .collect();
+        let view = with_agent_icons(View::Sessions {
+            workspace: "Demo".into(),
+            workspace_count: 1,
+            agent: None,
+            agents: vec![],
+            agent_icons: Default::default(),
+            sessions,
+            truncated: false,
+            capabilities: CAPABILITIES,
+        });
+        let update = Update {
+            reply: u64::MAX,
+            view,
+        };
+        assert!(serde_json::to_vec(&update).unwrap().len() <= MAX_FRAME_BYTES);
+        update.view
+    }
+
+    #[test]
+    fn list_shares_desktop_icons_even_for_read_only_agents() {
+        let View::Sessions {
+            sessions,
+            agent_icons,
+            ..
+        } = snapshot(ALL_PROVIDERS, "Review")
+        else {
+            panic!()
+        };
+        assert_eq!(sessions.len(), MAX_SESSIONS);
+        assert_eq!(agent_icons.len(), ALL_PROVIDERS.len());
+        for &kind in ALL_PROVIDERS {
+            assert_eq!(agent_icons[kind.as_str()], provider_icon(kind));
+        }
+    }
+
+    #[test]
+    fn crowded_lists_prioritize_rows_over_icons_and_respect_json_escaping() {
+        let providers = &[ProviderKind::Qoder];
+        let View::Sessions {
+            sessions,
+            agent_icons,
+            truncated,
+            ..
+        } = snapshot(providers, &"\0".repeat(72))
+        else {
+            panic!()
+        };
+        assert_eq!(sessions.len(), MAX_SESSIONS);
+        assert!(agent_icons.is_empty());
+        assert!(!truncated);
+        let view = snapshot(providers, &"\0".repeat(MAX_LABEL_CHARS));
+        assert!(matches!(
+            view,
+            View::Sessions {
+                truncated: true,
+                ..
+            }
+        ));
     }
 }

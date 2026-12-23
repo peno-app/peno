@@ -134,6 +134,7 @@ mod tests {
             id: 7,
             title: String::new(),
             agent: "Fake".into(),
+            agent_id: None,
             status: Status::Idle,
             pinned: false,
             updated_at_ms: None,

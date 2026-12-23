@@ -73,6 +73,7 @@ fn Fixture() -> impl IntoElement {
         id: 3,
         title: "Example".into(),
         agent: "Fake".into(),
+        agent_id: None,
         status: Status::Idle,
         writable: true,
         pinned: false,
@@ -246,6 +247,54 @@ fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), Strin
     app.wait_for("运行失败：ls -la")?;
     app.press("id:done")?;
     app.wait_for("已运行 ls -la")?;
+    Ok(())
+}
+
+fn long_command() -> String {
+    format!("ls -la /{}\nprintf 'two  spaces'", "workspace/".repeat(20))
+}
+
+#[component]
+fn LongTool() -> impl IntoElement {
+    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    chat.messages.set(vec![
+        thought(1, "before"),
+        Message::Tool {
+            id: 2,
+            name: "Bash".into(),
+            summary: long_command(),
+            status: ToolStatus::Done,
+            output: Some("command output".into()),
+        },
+    ]);
+    let row = computed(move || chat.timeline_rows.with(|rows| rows.first().copied()));
+    timeline_row(chat, row)
+}
+
+#[test]
+fn expanded_tool_wraps_the_full_command_below_a_short_header() -> Result<(), String> {
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<LongTool>());
+        config.environment.color_scheme = scheme;
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(350.), px(844.));
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-process")?;
+        app.press("id:chat-process")?;
+        app.wait_for("id:chat-tool")?;
+        let command = long_command();
+        let title = format!("Ran {}…", command.chars().take(160).collect::<String>());
+        assert!(app.screen().texts().contains(&title.as_str()));
+        assert!(!app.shows(&command));
+        app.press("id:chat-tool")?;
+        app.wait_for("command output")?;
+        assert!(app.screen().texts().contains(&command.as_str()));
+        let detail = app.screen().layout("text:/^ls -la/")?.unwrap();
+        assert!(detail.bounds.size.height > px(2. * 18.));
+        app.press("id:chat-tool")?;
+        app.wait_for_gone("command output", Duration::from_secs(2))?;
+        assert!(!app.shows(&command));
+    }
     Ok(())
 }
 

@@ -222,6 +222,7 @@ mod tests {
             id: 7,
             title: "Demo".into(),
             agent: "Fake".into(),
+            agent_id: None,
             status: Status::Idle,
             writable: true,
             pinned: false,

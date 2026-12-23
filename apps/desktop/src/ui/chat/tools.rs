@@ -3,8 +3,14 @@
 use super::*;
 
 pub(super) fn tool_row_label(name: &str, input: &serde_json::Value, status: ToolStatus) -> String {
-    let summary = crate::state::tool_action_summary(name, input);
-    crate::i18n::process_labels().tool(name, &summary, status.into())
+    let action = crate::state::tool_action_text(name, input);
+    // The local header can fall back to a JSON preview; never send it to the phone.
+    let action = if action.is_empty() {
+        crate::state::tool_input_summary(name, input).into()
+    } else {
+        action
+    };
+    crate::i18n::process_labels().tool(name, &action, status.into())
 }
 
 fn tool_row_color(status: ToolStatus) -> AdaptiveColor {
@@ -78,8 +84,7 @@ fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
                                                 data.with(|item| match item {
                                                     ItemData::Tool(tool) => tool
                                                         .result
-                                                        .as_deref()
-                                                        .map(|result| clip_text(result, 4000))
+                                                        .clone()
                                                         .unwrap_or_default(),
                                                     _ => String::new(),
                                                 })
@@ -320,21 +325,19 @@ fn tool_image_view(store: Store, tool_image: crate::agent::events::ToolImage) ->
 }
 
 fn tool_input_detail(input: &serde_json::Value) -> String {
-    let pretty = serde_json::to_string_pretty(input).unwrap_or_default();
-    clip_text(&pretty, 4000)
-}
-
-fn clip_text(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        let mut clipped: String = text.chars().take(max).collect();
-        clipped.push('\n');
-        clipped.push_str(&tr("… (truncated)", "…（已截断）"));
-        clipped
-    }
+    serde_json::to_string_pretty(input).unwrap_or_default()
 }
 
 fn tool_status_label(status: ToolStatus) -> &'static str {
     crate::i18n::process_labels().tool_status(status.into())
+}
+
+#[test]
+fn only_the_tool_header_abbreviates_a_long_command() {
+    let command = format!("echo {}\nprintf 'two  spaces'", "x".repeat(4_100));
+    let input = serde_json::json!({"command": command});
+    let header = tool_row_label("Bash", &input, ToolStatus::Done);
+    assert!(header.ends_with('…'));
+    let detail: serde_json::Value = serde_json::from_str(&tool_input_detail(&input)).unwrap();
+    assert_eq!(detail, input);
 }
