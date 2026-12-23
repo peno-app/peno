@@ -36,6 +36,8 @@ FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
     if "codebuddy" in _BASENAME
     else "commandcode"
     if "command-code" in _BASENAME or "commandcode" in _BASENAME
+    else "opencode"
+    if "opencode" in _BASENAME
     else "qoder"
 )
 CURRENT_MODEL = (
@@ -45,6 +47,8 @@ CURRENT_MODEL = (
     if FLAVOR == "antigravity"
     else "fake-cc-two"
     if FLAVOR == "commandcode"
+    else "fake/model-two"
+    if FLAVOR == "opencode"
     else "fake-cb-model"
 )
 
@@ -69,6 +73,14 @@ def notify_session_update(session_id, update):
 
 
 def models_payload():
+    if FLAVOR == "opencode":
+        return {
+            "currentModelId": CURRENT_MODEL,
+            "availableModels": [
+                {"modelId": "fake/model-one", "name": "Fake Model One"},
+                {"modelId": "fake/model-two", "name": "Fake Model Two"},
+            ],
+        }
     if FLAVOR == "antigravity":
         return {
             "currentModelId": CURRENT_MODEL,
@@ -244,6 +256,8 @@ def write_tool_title():
 
 
 def auto_approves_edits():
+    if FLAVOR == "opencode":
+        return False
     if os.environ.get("NSH_FAKE_ACP_FORCE_PERMISSION"):
         return False
     mode = current_permission_mode()
@@ -259,6 +273,60 @@ def auto_approves_edits():
 
 
 def session_payload(session_id):
+    if FLAVOR == "opencode":
+        current_mode = CURRENT_CONFIG.get("mode", "build")
+        config_options = [
+            {
+                "type": "select",
+                "id": "mode",
+                "name": "Agent",
+                "category": "mode",
+                "currentValue": current_mode,
+                "options": [
+                    {"value": "build", "name": "Build", "description": "Default agent"},
+                    {"value": "plan", "name": "Plan", "description": "Read-only planning agent"},
+                ],
+            },
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": CURRENT_MODEL,
+                "options": [
+                    {"value": "fake/model-one", "name": "Fake Model One", "description": "Fast model"},
+                    {"value": "fake/model-two", "name": "Fake Model Two", "description": "Reasoning model"},
+                ],
+            },
+            {
+                "type": "select",
+                "id": "effort",
+                "name": "Effort",
+                "description": "Reasoning effort for the current model",
+                "category": "thought_level",
+                "currentValue": CURRENT_CONFIG.get("effort", "default"),
+                "options": [
+                    {"value": "default", "name": "Default"},
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            }
+            if CURRENT_MODEL == "fake/model-two"
+            else None,
+        ]
+        config_options = [option for option in config_options if option is not None]
+        return {
+            "sessionId": session_id,
+            "modes": {
+                "availableModes": [
+                    {"id": "build", "name": "Build", "description": "Default agent"},
+                    {"id": "plan", "name": "Plan", "description": "Read-only planning agent"},
+                ],
+                "currentModeId": current_mode,
+            },
+            "configOptions": config_options,
+        }
     current_mode = current_permission_mode()
     modes_list = available_modes()
     modes = {
@@ -451,6 +519,12 @@ def option_for(allow, always):
 
 
 def permission_options():
+    if FLAVOR == "opencode":
+        return [
+            {"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ]
     if FLAVOR == "commandcode":
         return [
             {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
@@ -479,23 +553,29 @@ def permission_options():
 
 class Agent:
     def send_prompt_result(self, prompt_id, stop_reason="end_turn"):
-        if FLAVOR == "commandcode":
+        if FLAVOR in ("commandcode", "opencode"):
+            opcode = FLAVOR == "opencode"
             notify_session_update(
                 self.session_id,
                 {
                     "sessionUpdate": "usage_update",
                     "used": 1234,
                     "size": 200000,
-                    "cost": {"amount": 0.01, "currency": "USD"},
+                    "cost": {"amount": 0.012 if opcode else 0.01, "currency": "USD"},
                 },
             )
+        usage = (
+            {"inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540}
+            if FLAVOR == "opencode"
+            else {"inputTokens": 4, "outputTokens": 2, "cachedReadTokens": 0, "cachedWriteTokens": 0}
+        )
         send(
             {
                 "jsonrpc": "2.0",
                 "id": prompt_id,
                 "result": {
                     "stopReason": stop_reason,
-                    "usage": {"inputTokens": 4, "outputTokens": 2, "cachedReadTokens": 0, "cachedWriteTokens": 0},
+                    "usage": usage,
                 },
             }
         )
@@ -510,6 +590,53 @@ class Agent:
 
     def start_permission_turn(self, prompt_id, text):
         tool_use_id = "call_fake_write_1"
+        if FLAVOR == "opencode":
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": tool_use_id,
+                    "status": "pending",
+                    "title": "write",
+                    "kind": "edit",
+                    "rawInput": {},
+                },
+            )
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "in_progress",
+                    "rawInput": {"filePath": "/example/project/note.txt", "content": "banana"},
+                },
+            )
+            request_id = f"perm-{self.next_request_id}"
+            self.next_request_id += 1
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": self.session_id,
+                        "options": permission_options(),
+                        "toolCall": {
+                            "toolCallId": tool_use_id,
+                            "title": "write",
+                            "kind": "edit",
+                            "status": "pending",
+                            "rawInput": {},
+                        },
+                    },
+                }
+            )
+            self.pending_permission = {
+                "request_id": request_id,
+                "prompt_id": prompt_id,
+                "tool_use_id": tool_use_id,
+            }
+            return
         meta = write_tool_meta()
         notify_session_update(
             self.session_id,
@@ -651,7 +778,7 @@ class Agent:
                 send_text(self.session_id, "Question declined.")
             self.send_prompt_result(state["prompt_id"])
             return
-        allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_always", "allow_session")
+        allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_always", "allow_session", "once", "always")
         tool_use_id = state["tool_use_id"]
         if allow:
             notify_session_update(
@@ -683,6 +810,16 @@ class Agent:
         blocks = msg.get("params", {}).get("prompt", [])
         text = " ".join(block.get("text", "") for block in blocks if isinstance(block, dict))
         lower = text.lower()
+        if FLAVOR == "opencode":
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "messageId": "child-msg",
+                    "content": {"type": "text", "text": "child session noise"},
+                    "_meta": {"opencode/child-session": {"sessionId": "child-session-1"}},
+                },
+            )
         send_thought(self.session_id, "thinking about the request")
         if "write" in lower and "noperm" not in lower:
             if auto_approves_edits():
@@ -711,6 +848,7 @@ class Agent:
                 "codebuddy": "Hello, I'm fake codebuddy.",
                 "antigravity": "Hello, I'm fake antigravity.",
                 "commandcode": "Hello, I'm fake command code.",
+                "opencode": "Hello, I'm fake opencode.",
             }.get(FLAVOR, "Hello, I'm fake codebuddy.")
         else:
             reply = f"Received: {text}"
@@ -730,10 +868,26 @@ class Agent:
                 if FLAVOR == "antigravity"
                 else "command-code 1.100.1"
                 if FLAVOR == "commandcode"
+                else "opencode 1.18.40"
+                if FLAVOR == "opencode"
                 else "codebuddy 3.4.5"
             )
             return
         log({"argv": sys.argv[1:], "cwd": os.getcwd(), "flavor": FLAVOR})
+        if FLAVOR == "opencode" and "run" in sys.argv[1:]:
+            if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+                sys.stderr.write("fake title failure\n")
+                sys.exit(2)
+            print(json.dumps({"type": "step_start", "part": {}}))
+            print(
+                json.dumps(
+                    {
+                        "type": "text",
+                        "part": {"id": "part-1", "text": "Refined fake opencode title"},
+                    }
+                )
+            )
+            return
         if "--print" in sys.argv[1:] or "-p" in sys.argv[1:]:
             if os.environ.get("NSH_FAKE_TITLE_FAIL"):
                 sys.stderr.write("fake title failure\n")
@@ -786,8 +940,13 @@ class Agent:
             elif method == "authenticate":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/new":
-                if FLAVOR == "commandcode" and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
-                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Not authenticated. Run `cmd login` in a terminal first."}})
+                if FLAVOR in ("commandcode", "opencode") and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
+                    message = (
+                        "Authentication required"
+                        if FLAVOR == "opencode"
+                        else "Not authenticated. Run `cmd login` in a terminal first."
+                    )
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": message}})
                     continue
                 if not self.initialized:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/new'"}})
@@ -852,6 +1011,9 @@ class Agent:
                         "id": req_id,
                         "result": {"modelId": CURRENT_MODEL, "configOptions": payload["configOptions"]},
                     })
+            elif method == "session/delete":
+                log({"control": "session/delete", "sessionId": params.get("sessionId")})
+                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/set_mode":
                 mode_id = params.get("modeId")
                 payload = session_payload(self.session_id)
@@ -901,6 +1063,39 @@ class Agent:
                             "data": {"configId": config_id},
                         },
                     })
+                    continue
+                if FLAVOR == "opencode" and config_id in ("model", "effort"):
+                    selected_option = next(
+                        option for option in payload["configOptions"] if option.get("id") == config_id
+                    )
+                    allowed_values = {
+                        option.get("value") for option in selected_option.get("options", [])
+                    }
+                    if value not in allowed_values:
+                        message = f"Invalid params: Unknown {config_id}: {value}"
+                        log({
+                            "control": "set_config_option_error",
+                            "configId": config_id,
+                            "value": value,
+                            "message": message,
+                        })
+                        send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": message}})
+                        continue
+                    if config_id == "model":
+                        CURRENT_MODEL = value
+                        CURRENT_CONFIG.pop("effort", None)
+                    CURRENT_CONFIG[config_id] = value
+                    log({
+                        "control": "set_config_option",
+                        "configId": config_id,
+                        "value": value,
+                    })
+                    payload = session_payload(self.session_id)
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": payload["configOptions"]}})
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                    )
                     continue
                 if config_id == "mode":
                     mode_option = next(

@@ -28,6 +28,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
@@ -123,6 +124,12 @@ fn manual_regenerate_title_works_for_every_provider() {
             "Idle",
             "Refined fake codebuddy title",
         ),
+        (
+            "opencode",
+            "Hello, I'm fake opencode.",
+            "Idle · $0.012",
+            "Refined fake opencode title",
+        ),
     ];
     for (tag, greeting, idle, refined) in cases {
         let (mut app, _project, _log) = start_app(&format!("title-{tag}"));
@@ -165,6 +172,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
@@ -296,6 +304,7 @@ fn session_rename_from_menu_persists() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");

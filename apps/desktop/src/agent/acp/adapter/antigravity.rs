@@ -8,7 +8,7 @@ use serde_json::Value;
 impl AcpAdapter {
     /// Provider-quirk tool extraction: Antigravity capitalizes raw command
     /// fields and uses the full command line as the title.
-    pub(super) fn tool_fields(&self, tool_call: &Value) -> (String, Value) {
+    pub(super) fn tool_fields_default(&self, tool_call: &Value) -> (String, Value) {
         if self.flavor == AcpFlavor::CommandCode {
             return super::command_code::tool_fields(tool_call);
         }

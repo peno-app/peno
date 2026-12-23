@@ -296,6 +296,7 @@ impl ClaudeAdapter {
             duration_ms: result.duration_ms,
             usage: result.usage,
             context_window: result.context_window,
+            context_tokens: None,
         }
     }
 }

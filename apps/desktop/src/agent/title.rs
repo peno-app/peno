@@ -518,6 +518,7 @@ pub async fn generate_title_once(
         }
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
+    let raw = provider.parse_title_output(&raw);
     normalize_model_title(&raw, TITLE_MAX_CHARS)
         .ok_or_else(|| "model returned no usable title".to_owned())
 }

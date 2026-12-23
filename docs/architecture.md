@@ -11,7 +11,7 @@
 ## Goals
 
 - Keep everything that works today: native desktop UI, six local agent CLIs (Claude Code, Pi,
-  Codex, Qoder, CodeBuddy, Antigravity, Command Code), streaming timelines, approvals, session resume,
+  Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode), streaming timelines, approvals, session resume,
   workspaces.
 - Let agents keep running when the desktop window is closed.
 - Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
@@ -164,7 +164,7 @@ full extraction and desktop cut-over below remain planned.
    preferences stay in the UI; migrate existing `state.json` (workspaces, sessions, titles,
    agent settings) into daemon persistence.
 4. Adapt e2e tests to run through the daemon; keep provider/golden-JSONL tests as daemon tests.
-5. Exit criteria: all seven providers pass e2e through the daemon; closing and reopening the
+5. Exit criteria: all eight providers pass e2e through the daemon; closing and reopening the
    desktop window does not interrupt a running turn; approvals still work; NSH kill-criteria
    benchmarks still pass. Relay is not involved yet.
 
@@ -211,12 +211,13 @@ desktop app is closed, and broader production operations remain planned.
 | CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options) | `~/.codebuddy/projects/...` |
 | Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
 | Command Code | `command-code acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.commandcode/projects/<slug>/<id>.jsonl` |
+| OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
 
-Qoder, CodeBuddy, Antigravity and Command Code share the ACP module. Any provider-specific behavior stays inside its adapter;
+Qoder, CodeBuddy, Antigravity, Command Code and OpenCode share the ACP module. Any provider-specific behavior stays inside its adapter;
 the session layer sees only normalized events (messages, tool calls, approval requests, file
 changes, usage, titles). Inline images are normalized too: tool results may carry base64 images
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
-images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code send image attachments as native image content blocks.
+images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode send image attachments as native image content blocks.
 
 Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
 Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
@@ -235,7 +236,8 @@ third-party wrapper detection; Antigravity sends ACP `gemini-api-key` authentica
 Model catalogs are cached per provider and shared by Settings, new sessions and restored sessions,
 instead of living only on each session process. A standalone probe lists the catalog without
 starting a session: Codex skips `thread/start`/`thread/resume`, and ACP providers use a throwaway
-`session/new` (never `session/load`, so history is not replayed). Listings reported by live session
+`session/new` (never `session/load`, so history is not replayed); providers that persist probe
+sessions (OpenCode) delete them afterwards with ACP `session/delete`. Listings reported by live session
 processes write back to the shared catalog. New and restored sessions seed from the catalog
 immediately; sessions that already listed their own live catalog keep it.
 
@@ -264,8 +266,9 @@ confirmation first.
 - **Auto:** the agent decides safe actions itself and asks only for riskier ones.
 - **Full access:** Claude launches with `--permission-mode bypassPermissions`; Codex uses
   `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder, CodeBuddy, Antigravity and Command Code keep
-  their ACP transport and resolve access through their native modes (with the host auto-answer
-  fallback if an agent does not advertise a full-access mode). Any pending request is
+  their ACP transport and resolve access through their native modes, while OpenCode keeps its ACP
+  transport and host-enforces Full access by auto-answering permission requests (with the host
+  auto-answer fallback if an agent does not advertise a full-access mode). Any pending request is
   auto-resolved when switching to Full access.
 
 ACP agents advertise native permission-mode catalogs parsed from `session/new`, `session/load`,
@@ -275,9 +278,15 @@ ACP agents advertise native permission-mode catalogs parsed from `session/new`, 
 `fullAccess`, Antigravity maps to `default` / `acceptEdits` / `auto` / `yolo` (with
 `bypassPermissions` accepted as a Full-access alias), and Command Code maps to `default` / `auto-accept` / `bypass` (with `plan` and `dont-ask` unoffered, and no mode
 config option: switching falls back to `session/set_mode`); `dontAsk`, `plan` and
-`bypassPermissions` are intentionally not offered as separate modes. Command Code also
+`bypassPermissions` are intentionally not offered as separate modes. OpenCode leaves its
+`build`/`plan` agent `mode` config option unmapped (it selects primary agents, not permission
+levels), so only Ask and Full access are offered and Full access is host-enforced. Command Code also
 reports its context window through `usage_update` and packages `ask_user_question` as
-an `allow_once`-only permission request, which stays out of Full-access auto-approval. Switching
+an `allow_once`-only permission request, which stays out of Full-access auto-approval. OpenCode
+reports `usage_update` (`used`/`size`/`cost`) as the turn's context usage, buffers tool calls whose
+`rawInput` arrives in a later `tool_call_update`, fills permission requests that omit `rawInput`,
+and drops child-session updates tagged with `_meta["opencode/child-session"]`. Its model switch
+writes the `model` config option, and titles are read from `opencode run --format json`. Switching
 sends one serialized `session/set_config_option` for the mode config id (falling back to
 `session/set_mode` when no config id is present). The desired mode persists immediately while the
 runtime tracks the agent-reported mode, the in-flight request and pending reports: prompts wait
@@ -294,7 +303,7 @@ edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, A
 `on-request` + `workspace-write` + `approvalsReviewer: auto_review`, and Full access to
 `never` + `danger-full-access`. Qoder, CodeBuddy and Antigravity advertise the four provider
 modes; Command Code advertises three (Ask, Accept edits, Full access), narrowed to what the
-agent's ACP catalog exposes. Pi has no native permission protocol:
+agent's ACP catalog exposes; OpenCode advertises two (Ask, Full access). Pi has no native permission protocol:
 its selector stays hidden and it runs with its tools until a permission-gate mechanism exists.
 
 ### Scheduled automations

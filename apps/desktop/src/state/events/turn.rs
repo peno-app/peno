@@ -22,7 +22,9 @@ impl Store {
         finished_metrics: Option<FinishedTurnMetrics>,
     ) -> bool {
         let cost = finished.total_cost_usd;
-        let context_tokens = finished.usage.context_tokens();
+        let context_tokens = finished
+            .context_tokens
+            .or_else(|| finished.usage.context_tokens());
         let turn_had_no_usage = context_tokens.is_none();
         let context_window = self.resolve_context_window(model, finished.context_window);
         if let Some(metrics) = finished_metrics.as_ref() {

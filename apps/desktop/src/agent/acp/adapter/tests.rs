@@ -560,3 +560,168 @@ fn command_code_auth_error_adds_login_hint() {
         AgentEvent::Notice { text, .. } if text.contains("Command Code") && text.contains("command-code login")
     )), "{events:#?}");
 }
+
+#[test]
+fn opencode_tool_call_waits_for_update_input_and_fills_permission_request() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let lines = [
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"write","kind":"edit","rawInput":{}}}}"#,
+    ];
+    let events = parse_all(&mut adapter, &lines);
+    assert!(events.is_empty(), "empty pending call must wait: {events:#?}");
+
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"in_progress","rawInput":{"filePath":"/example/project/note.txt","content":"banana"}}}}"#],
+    );
+    let Some(AgentEvent::ToolCall {
+        tool_use_id,
+        name,
+        input,
+    }) = events.first()
+    else {
+        panic!("expected merged tool call: {events:#?}");
+    };
+    assert_eq!(tool_use_id, "c1");
+    assert_eq!(name, "Write");
+    assert_eq!(input["file_path"], "/example/project/note.txt");
+    assert_eq!(input["content"], "banana");
+
+    // opencode#7370: the permission request repeats the call with rawInput {}.
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{"sessionId":"sid","options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"reject","name":"Reject","kind":"reject_once"}],"toolCall":{"toolCallId":"c1","title":"write","kind":"edit","status":"pending","rawInput":{}}}}"#],
+    );
+    let Some(AgentEvent::PermissionRequest {
+        tool_name,
+        input,
+        options,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected permission request: {events:#?}");
+    };
+    assert_eq!(tool_name, "Write");
+    assert_eq!(input["file_path"], "/example/project/note.txt");
+    assert_eq!(
+        crate::agent::acp::protocol::select_option(options, true, true).as_deref(),
+        Some("always")
+    );
+
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"File created successfully at: /example/project/note.txt"}}]}}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolResult { tool_use_id, content, is_error: false, .. }
+            if tool_use_id == "c1" && content.contains("File created")
+    )), "{events:#?}");
+}
+
+#[test]
+fn opencode_child_session_updates_stay_out_of_parent_timeline() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"child noise"},"_meta":{"opencode/child-session":{"sessionId":"ses_child"}}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"child-call","status":"pending","title":"bash","rawInput":{},"_meta":{"opencode/child-session":{"sessionId":"ses_child"}}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"parent reply"}}}}"#,
+        ],
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, AgentEvent::TextDelta { text, .. } if text.contains("child")))
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, AgentEvent::ToolCall { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TextDelta { text, .. } if text == "parent reply")),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn opencode_usage_update_sets_context_tokens_window_and_cost() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":1234,"size":200000,"cost":{"amount":0.012,"currency":"USD"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":1200,"outputTokens":340,"totalTokens":1540}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished(finished)
+            if finished.context_window == Some(200000)
+                && finished.context_tokens == Some(1234)
+                && finished.total_cost_usd == Some(0.012)
+                && finished.usage.input_tokens == 1200
+                && finished.usage.output_tokens == 340
+    )), "{events:#?}");
+    // The snapshot belongs to one turn; a later prompt without usage_update
+    // must not reuse it.
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-prompt-2","result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished(finished)
+            if finished.context_tokens.is_none() && finished.total_cost_usd.is_none()
+    )), "{events:#?}");
+}
+
+#[test]
+fn opencode_config_options_parse_models_and_effort_without_permission_modes() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-oc","modes":{"availableModes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}],"currentModeId":"build"},"configOptions":[{"type":"select","id":"model","category":"model","currentValue":"fake/model-two","options":[{"value":"fake/model-one","name":"Fake Model One"},{"value":"fake/model-two","name":"Fake Model Two"}]},{"type":"select","id":"effort","category":"thought_level","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"high","name":"High"}]},{"type":"select","id":"mode","category":"mode","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ModelsListed { models }
+            if models.len() == 2
+                && models.iter().any(|model| model.id == "fake/model-two" && model.is_default)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ReasoningEffortsListed { config_id, options, selected, .. }
+            if config_id.as_deref() == Some("effort")
+                && options.iter().any(|option| option.id == "high")
+                && selected.as_deref() == Some("default")
+    )), "{events:#?}");
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, AgentEvent::PermissionModesListed { .. })),
+        "build/plan are agents, not permission modes: {events:#?}"
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::SessionStarted { session_id: Some(id), model: Some(model), .. }
+            if id == "sid-oc" && model == "fake/model-two"
+    )), "{events:#?}");
+}
+
+#[test]
+fn opencode_auth_error_adds_login_hint() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-session-new","error":{"code":-32000,"message":"Authentication required"}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Notice { text, .. } if text.contains("OpenCode") && text.contains("opencode auth login")
+    )), "{events:#?}");
+}

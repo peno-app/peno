@@ -63,6 +63,7 @@ impl AcpAdapter {
                             duration_ms: None,
                             usage: Usage::default(),
                             context_window: None,
+                            context_tokens: None,
                         }),
                     ];
                 }
@@ -70,6 +71,7 @@ impl AcpAdapter {
                     self.started_text.clear();
                     self.started_thinking.clear();
                     self.block_epoch = self.block_epoch.wrapping_add(1);
+                    let _ = self.take_opencode_turn_usage();
                     return vec![AgentEvent::TurnFinished(TurnFinished {
                         subtype: "error".to_owned(),
                         is_error: true,
@@ -80,6 +82,7 @@ impl AcpAdapter {
                         duration_ms: None,
                         usage: Usage::default(),
                         context_window: None,
+                        context_tokens: None,
                     })];
                 }
                 if id == protocol::AUTH_ID {
@@ -183,6 +186,7 @@ impl AcpAdapter {
                     .unwrap_or("end_turn");
                 let cancelled = stop_reason == "cancelled";
                 let usage = parse_usage(result.get("usage"));
+                let turn_usage = self.take_opencode_turn_usage();
                 return vec![AgentEvent::TurnFinished(TurnFinished {
                     subtype: if cancelled {
                         "error_during_execution".to_owned()
@@ -196,11 +200,14 @@ impl AcpAdapter {
                         String::new()
                     },
                     session_id: None,
-                    total_cost_usd: None,
+                    total_cost_usd: turn_usage.and_then(|usage| usage.cost_usd),
                     num_turns: None,
                     duration_ms: None,
                     usage,
-                    context_window: self.context_window,
+                    context_window: turn_usage
+                        .and_then(|usage| usage.window)
+                        .or(self.context_window),
+                    context_tokens: turn_usage.and_then(|usage| usage.used),
                 })];
             }
             Vec::new()

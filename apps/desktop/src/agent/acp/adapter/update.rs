@@ -14,6 +14,11 @@ impl AcpAdapter {
             let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
                 return Vec::new();
             };
+            if self.flavor == AcpFlavor::OpenCode
+                && Self::is_child_session_update(params, update)
+            {
+                return Vec::new();
+            }
             // Command catalogs and the active mode are session metadata, not
             // replayed history; keep them even while session/load replays rows.
             if self.loading_history
@@ -33,6 +38,9 @@ impl AcpAdapter {
                     else {
                         return Vec::new();
                     };
+                    if self.flavor == AcpFlavor::OpenCode {
+                        return self.opencode_tool_call(update, tool_use_id);
+                    }
                     let status = update.get("status").and_then(Value::as_str).unwrap_or("");
                     let empty_input = update
                         .get("rawInput")
@@ -69,6 +77,9 @@ impl AcpAdapter {
                     else {
                         return Vec::new();
                     };
+                    if self.flavor == AcpFlavor::OpenCode {
+                        return self.opencode_tool_call_update(update, tool_use_id);
+                    }
                     let status = update.get("status").and_then(Value::as_str).unwrap_or("");
                     if status == "completed" || status == "failed" {
                         let normalized = self.normalized_update(update);
@@ -133,6 +144,9 @@ impl AcpAdapter {
                         .filter(|size| *size > 0)
                     {
                         self.context_window = Some(size);
+                    }
+                    if self.flavor == AcpFlavor::OpenCode {
+                        self.opencode_usage_update(update);
                     }
                     Vec::new()
                 }

@@ -10,6 +10,7 @@ pub mod commandcode;
 pub mod detect;
 pub mod events;
 pub mod icons;
+pub mod opencode;
 pub mod pi;
 pub mod provider;
 pub mod qoder;

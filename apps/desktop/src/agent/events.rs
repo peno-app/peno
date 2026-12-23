@@ -319,6 +319,9 @@ pub struct TurnFinished {
     /// Context window of the model that served the turn, when reported with
     /// the turn result (Claude's `modelUsage.*.contextWindow`).
     pub context_window: Option<u64>,
+    /// Context tokens reported separately from per-call usage (OpenCode's
+    /// `usage_update.used` covers the whole context, not just one request).
+    pub context_tokens: Option<u64>,
 }
 
 /// One selectable option on a tool permission request (ACP).

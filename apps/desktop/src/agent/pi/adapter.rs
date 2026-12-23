@@ -292,6 +292,7 @@ impl PiAdapter {
                     duration_ms: None,
                     usage: Usage::default(),
                     context_window: None,
+                    context_tokens: None,
                 })]
             }
             _ => Vec::new(),
@@ -651,6 +652,7 @@ impl PiAdapter {
             duration_ms: None,
             usage: turn.usage,
             context_window: None,
+            context_tokens: None,
         }
     }
 }

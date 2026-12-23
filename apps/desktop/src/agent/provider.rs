@@ -190,6 +190,7 @@ pub enum ProviderKind {
     CodeBuddy,
     Antigravity,
     CommandCode,
+    OpenCode,
 }
 
 /// Every provider the app knows about.
@@ -201,6 +202,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::CodeBuddy,
     ProviderKind::Antigravity,
     ProviderKind::CommandCode,
+    ProviderKind::OpenCode,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -216,6 +218,7 @@ impl ProviderKind {
             ProviderKind::CodeBuddy => "codebuddy",
             ProviderKind::Antigravity => "antigravity",
             ProviderKind::CommandCode => "commandcode",
+            ProviderKind::OpenCode => "opencode",
         }
     }
 
@@ -228,6 +231,7 @@ impl ProviderKind {
             ProviderKind::CodeBuddy => "CodeBuddy",
             ProviderKind::Antigravity => "Antigravity",
             ProviderKind::CommandCode => "Command Code",
+            ProviderKind::OpenCode => "OpenCode",
         }
     }
 
@@ -241,6 +245,7 @@ impl ProviderKind {
             ProviderKind::CodeBuddy => "codebuddy",
             ProviderKind::Antigravity => "agy",
             ProviderKind::CommandCode => "command-code",
+            ProviderKind::OpenCode => "opencode",
         }
     }
 
@@ -269,7 +274,7 @@ impl ProviderKind {
                 ..ProviderCapabilities::ACP
             },
             ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
-            ProviderKind::CommandCode => ProviderCapabilities {
+            ProviderKind::CommandCode | ProviderKind::OpenCode => ProviderCapabilities {
                 effort_tracks_model_config: true,
                 ..ProviderCapabilities::ACP
             },
@@ -629,6 +634,23 @@ pub trait Provider: Send + Sync {
         let _ = (cwd, session_id);
         None
     }
+
+    /// Wire line deleting a disposable session (catalog probes for providers
+    /// that persist every `session/new`).
+    fn dispose_session_line(&self, _session_id: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether catalog probes must wait for the session id and delete the
+    /// session they created.
+    fn disposes_probe_sessions(&self) -> bool {
+        false
+    }
+
+    /// Extract a title from a one-shot command's raw stdout.
+    fn parse_title_output(&self, output: &str) -> String {
+        output.to_owned()
+    }
 }
 
 /// Context usage recovered from a saved transcript.
@@ -658,6 +680,7 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::CodeBuddy => &super::codebuddy::INSTANCE,
         ProviderKind::Antigravity => &super::antigravity::INSTANCE,
         ProviderKind::CommandCode => &super::commandcode::INSTANCE,
+        ProviderKind::OpenCode => &super::opencode::INSTANCE,
     }
 }
 
@@ -688,7 +711,12 @@ pub fn resolve_launch(
         .map(|command| command.prefix_args)
         .unwrap_or_default();
     args.extend(provider.launch_args_for(resume, effort, permission_mode, launch));
-    args.extend(parse_launch_arguments(&launch.arguments).unwrap_or_default());
+    let mut extra = parse_launch_arguments(&launch.arguments).unwrap_or_default();
+    if provider.kind() == ProviderKind::OpenCode {
+        // OpenCode 2's terminal command carries `--standalone`, which `acp` refuses.
+        extra.retain(|arg| arg != "--standalone");
+    }
+    args.extend(extra);
     let mut env = provider.launch_env_for(launch);
     for (key, value) in launch.env_pairs() {
         env.retain(|(existing, _)| existing != &key);
@@ -805,6 +833,10 @@ mod tests {
             ),
             (
                 ProviderKind::CommandCode,
+                [true, false, true, false, true, true, true, true],
+            ),
+            (
+                ProviderKind::OpenCode,
                 [true, false, true, false, true, true, true, true],
             ),
         ];

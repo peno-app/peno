@@ -78,6 +78,7 @@ fn agent_key(kind: ProviderKind) -> &'static str {
         ProviderKind::CodeBuddy => "codebuddy",
         ProviderKind::Antigravity => "antigravity",
         ProviderKind::CommandCode => "commandcode",
+        ProviderKind::OpenCode => "opencode",
     }
 }
 
@@ -111,6 +112,7 @@ fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) ->
             ProviderKind::CodeBuddy => "agent-launch-codebuddy",
             ProviderKind::Antigravity => "agent-launch-antigravity",
             ProviderKind::CommandCode => "agent-launch-commandcode",
+            ProviderKind::OpenCode => "agent-launch-opencode",
         })
         .expanded(move || Some(open.get()))
         .accessibility_label(move || {
@@ -189,6 +191,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
             ProviderKind::CodeBuddy => "agent-row-codebuddy",
             ProviderKind::Antigravity => "agent-row-antigravity",
             ProviderKind::CommandCode => "agent-row-commandcode",
+            ProviderKind::OpenCode => "agent-row-opencode",
         })
         .w_full()
         .flex_col()
@@ -250,6 +253,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                                                 ProviderKind::CodeBuddy => "agent-version-codebuddy",
                                                 ProviderKind::Antigravity => "agent-version-antigravity",
                                                 ProviderKind::CommandCode => "agent-version-commandcode",
+                                                ProviderKind::OpenCode => "agent-version-opencode",
                                             })
                                             .px(px(6.0))
                                             .py(px(1.0))
@@ -699,6 +703,7 @@ fn toggle_button(
             ProviderKind::CodeBuddy => "agent-toggle-codebuddy",
             ProviderKind::Antigravity => "agent-toggle-antigravity",
             ProviderKind::CommandCode => "agent-toggle-commandcode",
+            ProviderKind::OpenCode => "agent-toggle-opencode",
         },
         enabled,
         move |next: &bool| {

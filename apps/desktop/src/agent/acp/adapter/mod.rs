@@ -1,6 +1,6 @@
 //! ACP stdout frames -> provider-neutral [`AgentEvent`]s.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ use crate::agent::provider::SessionAdapter;
 
 mod antigravity;
 mod command_code;
+mod opencode;
 mod permission;
 mod response;
 mod update;
@@ -23,6 +24,7 @@ pub enum AcpFlavor {
     CodeBuddy,
     Antigravity,
     CommandCode,
+    OpenCode,
 }
 
 impl AcpFlavor {
@@ -32,6 +34,7 @@ impl AcpFlavor {
             AcpFlavor::CodeBuddy => "CodeBuddy",
             AcpFlavor::Antigravity => "Antigravity",
             AcpFlavor::CommandCode => "Command Code",
+            AcpFlavor::OpenCode => "OpenCode",
         }
     }
 
@@ -41,6 +44,7 @@ impl AcpFlavor {
             AcpFlavor::CodeBuddy => "Run `codebuddy` in your terminal and sign in first",
             AcpFlavor::Antigravity => "Run `agy login` in your terminal first",
             AcpFlavor::CommandCode => "Run `command-code login` in your terminal first",
+            AcpFlavor::OpenCode => "Run `opencode auth login` in your terminal first",
         }
     }
 }
@@ -70,6 +74,14 @@ pub struct AcpAdapter {
     /// Latest context window size from `usage_update` (Command Code reports
     /// it there instead of the model catalog).
     context_window: Option<u64>,
+    /// OpenCode emits `tool_call` with empty `rawInput` and sends the real
+    /// arguments in a later `tool_call_update`; hold the call until then.
+    pending_tools: HashMap<String, Value>,
+    /// Latest non-empty raw input per tool call, used when a permission
+    /// request repeats the call without `rawInput`.
+    tool_inputs: HashMap<String, Value>,
+    /// Usage snapshot from `usage_update` for the running turn (OpenCode).
+    turn_usage: Option<opencode::TurnUsage>,
 }
 
 impl AcpAdapter {
@@ -84,6 +96,9 @@ impl AcpAdapter {
             auth_method: None,
             from_agent_mode: None,
             context_window: None,
+            pending_tools: HashMap::new(),
+            tool_inputs: HashMap::new(),
+            turn_usage: None,
         }
     }
 
@@ -99,6 +114,14 @@ impl AcpAdapter {
     pub fn with_auth(mut self, method: &str) -> Self {
         self.auth_method = Some(method.to_owned());
         self
+    }
+
+    /// Provider-quirk tool extraction and input normalization.
+    pub(super) fn tool_fields(&self, tool_call: &Value) -> (String, Value) {
+        match self.flavor {
+            AcpFlavor::OpenCode => opencode::tool_fields(tool_call),
+            _ => self.tool_fields_default(tool_call),
+        }
     }
 
     /// Map raw ACP permission-mode ids from the provider dialect into neutral

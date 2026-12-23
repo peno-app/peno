@@ -64,7 +64,6 @@ impl AcpAdapter {
                 })
                 .unwrap_or_default();
             let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
-            let (tool_name, input) = self.tool_fields(&tool_call);
             let description = tool_call
                 .get("title")
                 .and_then(Value::as_str)
@@ -73,6 +72,11 @@ impl AcpAdapter {
                 .get("toolCallId")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let (tool_name, input) = if self.flavor == AcpFlavor::OpenCode {
+                self.permission_tool_fields(&tool_call, tool_use_id.as_deref())
+            } else {
+                self.tool_fields(&tool_call)
+            };
             self.block_epoch = self.block_epoch.wrapping_add(1);
             vec![AgentEvent::PermissionRequest {
                 request_id,

@@ -15,6 +15,7 @@ pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
 pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
 pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "acp-set-permission-mode";
 pub const SET_CONFIG_ID_PREFIX: &str = "acp-set-config";
+pub const SESSION_DELETE_ID_PREFIX: &str = "acp-session-delete";
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -56,6 +57,16 @@ pub fn session_new_line(cwd: &Path) -> String {
         "id": SESSION_NEW_ID,
         "method": "session/new",
         "params": { "cwd": cwd.to_string_lossy(), "mcpServers": [] }
+    }))
+}
+
+/// Delete a session created only to probe capacities (`session/delete`).
+pub fn session_delete_line(session_id: &str) -> String {
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(SESSION_DELETE_ID_PREFIX),
+        "method": "session/delete",
+        "params": { "sessionId": session_id }
     }))
 }
 

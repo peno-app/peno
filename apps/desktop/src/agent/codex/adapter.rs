@@ -70,6 +70,7 @@ impl CodexAdapter {
                 duration_ms: None,
                 usage: Usage::default(),
                 context_window: None,
+                context_tokens: None,
             })];
         }
         let Some(result) = value.get("result") else {
@@ -611,6 +612,7 @@ fn turn_finished(turn: &Value) -> TurnFinished {
         duration_ms,
         usage: Usage::default(),
         context_window: None,
+        context_tokens: None,
     }
 }
 

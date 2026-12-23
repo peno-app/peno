@@ -45,6 +45,10 @@ pub(super) fn fake_command_code() -> PathBuf {
     fixture("fake-command-code.py")
 }
 
+pub(super) fn fake_opencode() -> PathBuf {
+    fixture("fake-opencode.py")
+}
+
 pub(super) fn fake_git() -> PathBuf {
     fixture("fake-git.py")
 }
@@ -72,6 +76,7 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_AGENT_IDE_HOME", &home);

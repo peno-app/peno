@@ -25,6 +25,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -146,6 +147,7 @@ fn workspace_more_menu_renames_and_collapses() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -209,6 +211,7 @@ fn sidebar_search_collapse_all_and_session_menu() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -410,6 +413,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");

@@ -51,6 +51,7 @@ fn mixes_skills_into_commands(provider: ProviderKind) -> bool {
             | ProviderKind::CodeBuddy
             | ProviderKind::Antigravity
             | ProviderKind::CommandCode
+            | ProviderKind::OpenCode
     )
 }
 
@@ -156,6 +157,11 @@ fn skill_roots(
                 roots.push((home.join(".commandcode/skills"), SkillOrigin::Home));
                 roots.extend(shared_home());
             }
+            ProviderKind::OpenCode => {
+                roots.push((home.join(".config/opencode/skills"), SkillOrigin::Home));
+                roots.push((home.join(".claude/skills"), SkillOrigin::Home));
+                roots.extend(shared_home());
+            }
         }
     }
     let shared_workspace = (workspace.join(".agents/skills"), SkillOrigin::Workspace);
@@ -183,6 +189,11 @@ fn skill_roots(
         }
         ProviderKind::CommandCode => {
             roots.push((workspace.join(".commandcode/skills"), SkillOrigin::Workspace));
+            roots.push(shared_workspace);
+        }
+        ProviderKind::OpenCode => {
+            roots.push((workspace.join(".opencode/skills"), SkillOrigin::Workspace));
+            roots.push((workspace.join(".claude/skills"), SkillOrigin::Workspace));
             roots.push(shared_workspace);
         }
     }
@@ -453,6 +464,7 @@ mod tests {
         assert_eq!(skill_token(ProviderKind::Pi, "review"), "/skill:review");
         assert_eq!(skill_token(ProviderKind::Qoder, "review"), "/review");
         assert_eq!(skill_token(ProviderKind::CommandCode, "review"), "/review");
+        assert_eq!(skill_token(ProviderKind::OpenCode, "review"), "/review");
     }
 
     #[test]
@@ -521,8 +533,49 @@ mod tests {
                 .any(|skill| skill.name == "deploy" && skill.description == "Deploy command")
         );
 
+        let mixed = build_catalog(ProviderKind::OpenCode, &reported_as_command, &scanned);
+        assert!(mixed.commands.is_empty());
+        assert!(
+            mixed
+                .skills
+                .iter()
+                .any(|skill| skill.name == "deploy" && skill.description == "Deploy command")
+        );
+
         // Non-mixed providers keep a same-name reported command beside the skill.
         let separate = build_catalog(ProviderKind::Claude, &reported_as_command, &scanned);
         assert_eq!(separate.commands.len(), 1);
+    }
+
+    #[test]
+    fn discovers_opencode_roots_and_shared_agents_skills() {
+        let base = temp_dir("opencode");
+        let home = base.join("home");
+        let workspace = base.join("project");
+        fs::create_dir_all(&workspace).unwrap();
+        write_skill(
+            &home.join(".config/opencode/skills"),
+            "home-skill",
+            "---\nname: home-skill\ndescription: Home\n---\n",
+        );
+        write_skill(
+            &workspace.join(".opencode/skills"),
+            "project-skill",
+            "---\nname: project-skill\ndescription: Project\n---\n",
+        );
+        write_skill(
+            &workspace.join(".agents/skills"),
+            "shared-skill",
+            "---\nname: shared-skill\ndescription: Shared\n---\n",
+        );
+        let names: Vec<String> = discover_skills_in(&workspace, Some(&home), ProviderKind::OpenCode)
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["home-skill", "project-skill", "shared-skill"]
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

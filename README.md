@@ -1,7 +1,7 @@
 # Native Agent IDE
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI, no Electron or WebView),
-inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity and Command Code — in
+inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code and OpenCode — in
 workspaces, with streaming Markdown, tool-call cards, approvals, attachments and session resume.
 
 ## Run and test
@@ -17,9 +17,10 @@ scripts/desktop nsh package --target macos   # package the app
 ```
 
 At least one supported CLI must be installed and signed in: `claude` (Claude Code), `pi`,
-`codex`, `qodercli`, `codebuddy` or `agy`. Tests never invoke the real CLIs: they use the fake CLIs in
-`apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`, `NSH_QODER_BIN`
-and `NSH_CODEBUDDY_BIN` override the executable paths.
+`codex`, `qodercli`, `codebuddy`, `agy`, `command-code` or `opencode`. Tests never invoke the real
+CLIs: they use the fake CLIs in `apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`, `NSH_PI_BIN`,
+`NSH_CODEX_BIN`, `NSH_QODER_BIN`, `NSH_CODEBUDDY_BIN`, `NSH_ANTIGRAVITY_BIN`,
+`NSH_COMMAND_CODE_BIN` and `NSH_OPENCODE_BIN` override the executable paths.
 
 ## Mobile app
 
@@ -157,7 +158,7 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 
 - **Workspaces** — open local folders; search, rename, collapse; built-in, uploaded or GitHub
   avatar icons; running/attention badges; per-workspace settings.
-- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code; agent selector for new sessions, model
+- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode; agent selector for new sessions, model
   switching (including mid-session), thinking-effort levels where supported.
 - **Mobile remote control** — see [Mobile app](#mobile-app) for pairing, desktop switching,
   conversation controls, attachments, notifications, tested limits and platform status.
@@ -179,7 +180,7 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 ```
 apps/desktop/src/lib.rs    Root component App (window, Store context)
 apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, process runtime;
-                           per-provider modules (claude, pi, codex, qoder, codebuddy, antigravity) + shared acp/
+                           per-provider modules (claude, pi, codex, qoder, codebuddy, antigravity, commandcode, opencode) + shared acp/
 apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)

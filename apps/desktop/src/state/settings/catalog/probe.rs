@@ -182,6 +182,19 @@ impl Store {
     }
 }
 
+/// Ask the provider to delete the disposable session created by a probe and
+/// give it a moment to process the request before stdin closes.
+async fn dispose_probe_session(
+    prov: &'static dyn Provider,
+    handle: &crate::agent::runtime::ChildHandle,
+    session_id: Option<&str>,
+) {
+    if let Some(line) = session_id.and_then(|id| prov.dispose_session_line(id)) {
+        handle.send_line(line);
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    }
+}
+
 async fn probe_model_efforts(
     kind: ProviderKind,
     prov: &'static dyn Provider,
@@ -192,6 +205,7 @@ async fn probe_model_efforts(
 ) -> Option<Vec<EffortOption>> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
     let mut switched = false;
+    let mut session_id: Option<String> = None;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -204,10 +218,16 @@ async fn probe_model_efforts(
                 }
             }
             Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
-                session_id,
+                session_id: started_session,
                 ..
             }))) if !switched => {
-                let Some(line) = prov.set_model_line(session_id.as_deref(), &model) else {
+                if started_session.is_some() {
+                    session_id = started_session;
+                }
+                let Some(id) = session_id.as_deref() else {
+                    continue;
+                };
+                let Some(line) = prov.set_model_line(Some(id), &model) else {
                     break;
                 };
                 handle.send_line(line);
@@ -217,6 +237,7 @@ async fn probe_model_efforts(
                 options,
                 ..
             }))) if switched => {
+                dispose_probe_session(prov, &handle, session_id.as_deref()).await;
                 drop(handle);
                 return Some(options);
             }
@@ -232,6 +253,7 @@ async fn probe_model_efforts(
             Ok(Some(_)) => {}
         }
     }
+    dispose_probe_session(prov, &handle, session_id.as_deref()).await;
     drop(handle);
     None
 }
@@ -249,7 +271,9 @@ async fn probe_catalog(
     let mut models = Vec::new();
     let mut efforts: Option<LiveEfforts> = None;
     let mut observed_model: Option<String> = None;
+    let mut session_id: Option<String> = None;
     let mut saw_models = false;
+    let cleanup = prov.disposes_probe_sessions();
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -285,18 +309,22 @@ async fn probe_catalog(
                     selected,
                     allow_default,
                 });
-                if saw_models {
+                if saw_models && (!cleanup || session_id.is_some()) {
                     break;
                 }
             }
             Ok(Some(RuntimeEvent::Agent(AgentEvent::SessionStarted {
+                session_id: started_session,
                 model,
                 ..
             }))) => {
+                if started_session.is_some() {
+                    session_id = started_session;
+                }
                 if let Some(model) = model {
                     observed_model = Some(model);
                 }
-                if saw_models {
+                if saw_models && (!cleanup || session_id.is_some()) {
                     break;
                 }
             }
@@ -317,6 +345,7 @@ async fn probe_catalog(
             Err(_) => break,
         }
     }
+    dispose_probe_session(prov, &handle, session_id.as_deref()).await;
     drop(handle);
     if !models.is_empty() && !models.iter().any(|model| model.is_default)
         && let Some(observed) = observed_model.as_deref()
