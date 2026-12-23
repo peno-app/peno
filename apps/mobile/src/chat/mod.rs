@@ -4,7 +4,7 @@ use crate::i18n::{
     delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
     resume_error, status_label,
 };
-use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon};
+use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
@@ -223,8 +223,8 @@ pub(super) struct Chat {
     agents: Signal<Vec<AgentOption>>,
     queued: Signal<Vec<String>>,
     controls: Signal<SessionControls>,
-    query: Signal<String>,
-    new_agent: Signal<Option<String>>,
+    // None browses the list; Some("") is an open, empty search field.
+    query: Signal<Option<String>>,
     sheet_open: Signal<bool>,
     attach_sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
@@ -331,8 +331,7 @@ impl Chat {
             agents: signal(Vec::new()),
             queued: signal(Vec::new()),
             controls: signal(empty_controls()),
-            query: signal(String::new()),
-            new_agent: signal(None),
+            query: signal(None),
             sheet_open: signal(false),
             attach_sheet_open: signal(false),
             composer_height: signal(px(44.)),
@@ -387,11 +386,6 @@ impl Chat {
 
     pub(super) fn open_workspaces(self) {
         if self.phase.get_untracked() != Phase::Online {
-            self.routes.update(|routes| {
-                if !routes.contains(&Route::Devices) {
-                    routes.push(Route::Devices);
-                }
-            });
             return;
         }
         self.routes.update(|routes| {
@@ -489,6 +483,10 @@ impl Chat {
                         },
                     ))
                     .child(when(
+                        move || self.has_devices(),
+                        move || self.devices_button(),
+                    ))
+                    .child(when(
                         move || self.pending.get() && self.workspaces.with(Vec::is_empty),
                         move || {
                             text(|| tr("Loading workspaces…", "正在加载工作区…"))
@@ -504,40 +502,54 @@ impl Chat {
     }
 
     pub(super) fn home_page(self, routes: Signal<Vec<Route>>) -> NavPage {
+        let online = move || self.phase.get() == Phase::Online;
         let title = move || {
-            if self.phase.get() == Phase::Online {
+            if online() {
                 tr("Sessions", "会话")
             } else {
                 tr("Connect desktop", "连接桌面")
             }
         };
-        header_style(nav_page().title(title).header_back_title(title)).child(
-            view()
-                .flex_1()
-                .w_full()
-                .items_center()
-                .pl_safe_area()
-                .pr_safe_area()
-                .child(when(
-                    move || self.phase.get() != Phase::Online,
-                    move || {
+        let searching = computed(move || self.query.with(Option::is_some));
+        nav_page()
+            .title(title)
+            .header_back_title(title)
+            .header_style_with(move |s| {
+                s.bg(if online() { PANEL } else { PAPER })
+                    .text_color(INK)
+                    .tint_color(BLUE)
+            })
+            .header_title(when(
+                move || online() && searching.get(),
+                move || self.session_search(),
+            ))
+            .header_right_items(move || self.session_header_items(searching.get()))
+            .header_right(when(online, move || self.session_actions(searching)))
+            .child(
+                view()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .pl_safe_area()
+                    .pr_safe_area()
+                    .bg(move || if online() { PANEL } else { PAPER })
+                    .child(
                         view()
                             .w_full()
                             .flex_1()
                             .max_w(px(620.))
                             .pb_keyboard()
-                            .pb_safe_area_plus(px(10.))
-                            .child(self.pairing(routes))
-                    },
-                ).otherwise(move || {
-                    view()
-                        .w_full()
-                        .flex_1()
-                        .max_w(px(620.))
-                        .pb_safe_area_plus(px(10.))
-                        .child(self.index())
-                })),
-        )
+                            .child(when(online, move || self.index(searching)).otherwise(
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .flex_1()
+                                        .pb_safe_area_plus(px(10.))
+                                        .child(self.pairing(routes))
+                                },
+                            )),
+                    ),
+            )
     }
 
     pub(super) fn conversation_page(self) -> NavPage {
@@ -705,8 +717,6 @@ const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>"#;
-const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
-const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;

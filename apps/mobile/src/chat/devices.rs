@@ -256,8 +256,6 @@ impl Chat {
         }
         self.reset_view();
         self.routes.set(vec![Route::Home]);
-        self.query.set(String::new());
-        self.new_agent.set(None);
         self.workspace.set(String::new());
         self.commands.replace(None);
         self.cancel.replace(None);
@@ -341,20 +339,7 @@ impl Chat {
     pub(super) fn devices_button(self) -> impl IntoElement {
         button()
             .test_id("chat-devices")
-            .accessibility_label(move || {
-                Some(SharedString::from(if self.workspace_count.get() > 1 {
-                    format!(
-                        "{} · {}{}",
-                        self.workspace.get(),
-                        self.workspace_count.get(),
-                        tr(" workspaces", " 个工作区")
-                    )
-                } else if self.workspace.get().is_empty() {
-                    tr("Workspaces", "工作区").to_owned()
-                } else {
-                    self.workspace.get()
-                }))
-            })
+            .accessibility_label(tr("My desktops", "我的电脑"))
             .w_full()
             .min_h_12()
             .flex_row()
@@ -368,7 +353,11 @@ impl Chat {
             .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
             .on_press(move || {
                 dismiss_keyboard();
-                self.open_workspaces();
+                self.routes.update(|routes| {
+                    if !routes.contains(&Route::Devices) {
+                        routes.push(Route::Devices);
+                    }
+                });
             })
             .child(
                 view()
@@ -376,40 +365,17 @@ impl Chat {
                     .min_w_0()
                     .gap_1()
                     .child(
-                        text(move || {
-                            let name = self.workspace.get();
-                            if name.is_empty() {
-                                tr("Workspaces", "工作区").to_owned()
-                            } else {
-                                name
-                            }
-                        })
-                        .truncate()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(INK),
+                        text(|| tr("My desktops", "我的电脑"))
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(INK),
                     )
                     .child(
-                        text(move || {
-                            if self.phase.get() == Phase::Online {
-                                tr("Connected · View workspaces", "已连接 · 查看工作区")
-                            } else {
-                                tr("Switch or add a desktop", "切换或添加电脑")
-                            }
-                        })
-                        .text_sm()
-                        .text_color(MUTED),
+                        text(|| tr("Switch or add a desktop", "切换或添加电脑"))
+                            .text_sm()
+                            .text_color(MUTED),
                     ),
             )
-            .child(when(
-                move || self.workspace_count.get() > 1,
-                move || {
-                    text(move || format!("({})", self.workspace_count.get()))
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(MUTED)
-                },
-            ))
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
     }
 

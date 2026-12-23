@@ -1,8 +1,17 @@
 # Mobile design notes
 
-## Home session rows
+## Home session list
 
-The desktop supplies the agent name and optional monochrome SVG. Keep the mark and name together on the secondary line, before status and pin state. The title and activity time stay on the first line. The whole row remains one button for touch, keyboard and screen readers; its label includes the name once.
+**Primary task:** find and reopen a session in the current workspace. The desktop owns the ordered snapshots, eligible agents and default. The phone owns search, focus and navigation. Use the system navigation bar for Search and New session, and a single full-width list with a compact workspace disclosure. Keep the pairing page separate. Use the same named actions for touch, keyboard and screen readers.
+
+### Motion inventory
+
+- Browsing shows the inline system title and trailing actions. Searching replaces the title with the native input in the same navigation bar, next to Cancel. The list keeps its viewport and scroll owner. Scrolling, releasing a drag, opening a workspace, desktop or session, and navigating back follow the platform, including its reduced-motion settings. No custom swipe or moving selection.
+- The system owns header button presses and the iOS agent menu. One available agent starts directly; multiple agents offer creation commands. The alternative toolbar uses 48 pt controls and an NSH menu sheet. Buttons and rows use a 120 ms ease-out hover/press wash and visible keyboard focus, immediate with reduced motion. Pending requests disable creation; no simulated progress.
+- Search replaces the title and browsing actions in one row. Use a 180 ms ease-out fade for the field, skipped with reduced motion. A quiet rounded search surface and caret indicate editing; reserve a focus outline for keyboard navigation. Show the clear button only for a non-empty query; clearing keeps focus. Cancel, Escape and Android back clear the filter and restore browsing. The keyboard follows system motion.
+- Filter, session status, age, pin, empty, loading, error and unavailable-agent messages update in place, without moving or animating recycled cells. No sound.
+
+The desktop supplies the agent name and optional monochrome SVG. Keep the mark and name together on the secondary line, before status and pin state. The title and activity time share a baseline at normal sizes. At larger text sizes, the time moves below the title, which can use two lines. The whole row remains one button for touch, keyboard and screen readers; its label includes the name once.
 
 - A new snapshot or search result updates each keyed row in place without an entrance animation. Update the icon and name together, or show only the name when no icon is available. Reduced motion uses the same immediate updates.
 - The mark sits on a compact rounded square using the desktop tile's muted surface and foreground tokens. The tile follows the phone's appearance immediately, without its own animation. It adds no action or focus stop; the row keeps its existing hover and press wash, keyboard focus outline and native navigation.

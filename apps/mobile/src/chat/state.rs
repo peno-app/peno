@@ -16,11 +16,10 @@ impl Chat {
         self.refresh.replace(false);
         self.relay_push.set(None);
         self.registered.set(false);
-        self.query.set(String::new());
+        self.query.set(None);
         self.workspace_count.set(0);
         self.workspaces.set(Vec::new());
         self.active_workspace.set(0);
-        self.new_agent.set(None);
         self.set_conversation_route(None);
         self.current.set(None);
         self.sessions.set(Vec::new());
@@ -125,6 +124,13 @@ impl Chat {
                 } else {
                     self.close_approval_notice();
                 }
+                // A refresh of this workspace must not erase an active search.
+                if self
+                    .workspace
+                    .with_untracked(|current| *current != workspace)
+                {
+                    self.query.set(None);
+                }
                 self.name_desktop(&workspace);
                 self.workspace.set(workspace);
                 self.workspace_count.set(workspace_count);
@@ -148,8 +154,6 @@ impl Chat {
                     self.draft.set(String::new());
                 }
                 self.current.set(None);
-                self.query.set(String::new());
-                self.new_agent.set(None);
                 self.attachments.set(Vec::new());
                 self.attach_sheet_open.set(false);
                 self.pending_pick.replace(None);
@@ -384,9 +388,16 @@ impl Chat {
         self.request(command);
     }
 
-    pub(super) fn create_session(self) {
-        let agent = self.new_agent.get_untracked();
-        self.request(Command::New { agent });
+    pub(super) fn create_session(self, id: &str) {
+        if self.phase.get_untracked() == Phase::Online
+            && self
+                .agents
+                .with_untracked(|agents| agents.iter().any(|agent| agent.id == id))
+        {
+            self.request(Command::New {
+                agent: Some(id.to_owned()),
+            });
+        }
     }
 
     pub(super) fn open_model_picker(self) {

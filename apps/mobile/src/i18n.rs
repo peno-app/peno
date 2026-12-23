@@ -223,6 +223,77 @@ pub fn resume_error(error: Failure) -> &'static str {
     }
 }
 
+pub fn connected() -> &'static str {
+    tr("Connected", "已连接")
+}
+
+pub fn workspace_label(name: &str, count: usize) -> String {
+    match (chinese(), count > 1) {
+        (true, true) => format!("{name}，共 {count} 个工作区，已连接"),
+        (true, false) => format!("工作区：{name}，已连接"),
+        (false, true) => format!("{name}, {count} workspaces, connected"),
+        (false, false) => format!("Workspace: {name}, connected"),
+    }
+}
+
+pub fn search_sessions() -> &'static str {
+    tr("Search sessions", "搜索会话")
+}
+
+pub fn clear_search() -> &'static str {
+    tr("Clear search", "清除搜索内容")
+}
+
+pub fn cancel() -> &'static str {
+    tr("Cancel", "取消")
+}
+
+pub fn new_session() -> &'static str {
+    tr("New session", "新建会话")
+}
+
+pub fn default_agent() -> &'static str {
+    tr("Default", "默认")
+}
+
+pub fn empty_session_list(
+    loading: bool,
+    filtering: bool,
+    can_create: bool,
+) -> (&'static str, &'static str) {
+    if loading {
+        (tr("Loading sessions…", "正在加载会话…"), "")
+    } else if filtering {
+        (
+            tr("No matching sessions", "没有匹配的会话"),
+            tr(
+                "Try a different title or agent name.",
+                "试试其他会话标题或智能体名称。",
+            ),
+        )
+    } else {
+        (
+            tr("No sessions yet", "还没有会话"),
+            if can_create {
+                tr(
+                    "Tap the plus button to start a session.",
+                    "轻点右上角的加号新建会话。",
+                )
+            } else {
+                request_error(Problem::NoAgent)
+            },
+        )
+    }
+}
+
+pub fn session_access(status: Status, writable: bool) -> &'static str {
+    if !writable && status == Status::Idle {
+        tr("Read-only", "只读")
+    } else {
+        status_label(status)
+    }
+}
+
 pub fn session_age(updated_at_ms: Option<u64>, now_ms: u64) -> String {
     format_age(updated_at_ms, now_ms, chinese())
 }

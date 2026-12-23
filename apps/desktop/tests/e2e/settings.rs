@@ -203,8 +203,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     use std::time::Duration;
     phone.press("id:chat-devices").unwrap();
-    phone.wait_for("workspace-1").unwrap();
-    phone.wait_for("(2)").unwrap();
+    phone.wait_for("id:workspace-1 >> text:Current workspace").unwrap();
     phone.press("id:workspace-1").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
     phone.press("id:chat-devices").unwrap();
@@ -257,8 +256,14 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .wait_for_gone("id:chat-input", Duration::from_secs(3))
         .unwrap();
     phone.back().unwrap();
-    phone.wait_for("id:chat-new").unwrap();
+    phone
+        .wait_until("session list refreshed", Duration::from_secs(5), |screen| {
+            screen.enabled("id:chat-new").unwrap_or(false)
+        })
+        .unwrap();
     phone.press("id:chat-new").unwrap();
+    phone.wait_for("id:chat-agent-claude").unwrap();
+    phone.press("id:chat-agent-claude").unwrap();
     phone.wait_for("id:chat-input").unwrap();
     phone
         .type_text(
@@ -293,7 +298,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-pick-files").unwrap();
     phone.wait_for("notes.txt").unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("notes.txt · 49 KB").unwrap();
+    phone
+        .wait_for("label:File details notes.txt >> text:49 KB")
+        .unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
     desktop.press("id:share-disconnect").unwrap();

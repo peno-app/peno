@@ -1,5 +1,6 @@
 //! Shared mobile controls and icons.
 pub(crate) mod process;
+pub(crate) mod sessions;
 use super::*;
 use nsh_base::{CommandEntry, CommandGroup, CommandItem, command};
 
@@ -54,7 +55,7 @@ pub(crate) fn session_agent(
                 .min_w_0()
                 .flex_shrink(1.)
                 .truncate()
-                .text_size(px(13.))
+                .text_sm()
                 .text_color(MUTED),
         )
 }
