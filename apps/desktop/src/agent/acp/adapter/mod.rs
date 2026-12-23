@@ -9,6 +9,7 @@ use crate::agent::events::{AgentEvent, PermissionMode};
 use crate::agent::provider::SessionAdapter;
 
 mod antigravity;
+mod command_code;
 mod permission;
 mod response;
 mod update;
@@ -21,6 +22,7 @@ pub enum AcpFlavor {
     Qoder,
     CodeBuddy,
     Antigravity,
+    CommandCode,
 }
 
 impl AcpFlavor {
@@ -29,6 +31,7 @@ impl AcpFlavor {
             AcpFlavor::Qoder => "Qoder",
             AcpFlavor::CodeBuddy => "CodeBuddy",
             AcpFlavor::Antigravity => "Antigravity",
+            AcpFlavor::CommandCode => "Command Code",
         }
     }
 
@@ -37,6 +40,7 @@ impl AcpFlavor {
             AcpFlavor::Qoder => "Run `qodercli login` in your terminal first",
             AcpFlavor::CodeBuddy => "Run `codebuddy` in your terminal and sign in first",
             AcpFlavor::Antigravity => "Run `agy login` in your terminal first",
+            AcpFlavor::CommandCode => "Run `command-code login` in your terminal first",
         }
     }
 }
@@ -63,6 +67,9 @@ pub struct AcpAdapter {
     auth_method: Option<String>,
     /// Provider dialect mapping raw ACP mode ids to neutral permission modes.
     from_agent_mode: Option<fn(&str) -> Option<PermissionMode>>,
+    /// Latest context window size from `usage_update` (Command Code reports
+    /// it there instead of the model catalog).
+    context_window: Option<u64>,
 }
 
 impl AcpAdapter {
@@ -76,6 +83,7 @@ impl AcpAdapter {
             block_epoch: 0,
             auth_method: None,
             from_agent_mode: None,
+            context_window: None,
         }
     }
 

@@ -189,6 +189,7 @@ pub enum ProviderKind {
     Qoder,
     CodeBuddy,
     Antigravity,
+    CommandCode,
 }
 
 /// Every provider the app knows about.
@@ -199,6 +200,7 @@ pub const ALL_PROVIDERS: &[ProviderKind] = &[
     ProviderKind::Qoder,
     ProviderKind::CodeBuddy,
     ProviderKind::Antigravity,
+    ProviderKind::CommandCode,
 ];
 
 /// The provider used for new sessions unless the user picks another.
@@ -213,6 +215,7 @@ impl ProviderKind {
             ProviderKind::Qoder => "qoder",
             ProviderKind::CodeBuddy => "codebuddy",
             ProviderKind::Antigravity => "antigravity",
+            ProviderKind::CommandCode => "commandcode",
         }
     }
 
@@ -224,6 +227,7 @@ impl ProviderKind {
             ProviderKind::Qoder => "Qoder",
             ProviderKind::CodeBuddy => "CodeBuddy",
             ProviderKind::Antigravity => "Antigravity",
+            ProviderKind::CommandCode => "Command Code",
         }
     }
 
@@ -236,6 +240,7 @@ impl ProviderKind {
             ProviderKind::Qoder => "qodercli",
             ProviderKind::CodeBuddy => "codebuddy",
             ProviderKind::Antigravity => "agy",
+            ProviderKind::CommandCode => "command-code",
         }
     }
 
@@ -264,6 +269,10 @@ impl ProviderKind {
                 ..ProviderCapabilities::ACP
             },
             ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
+            ProviderKind::CommandCode => ProviderCapabilities {
+                effort_tracks_model_config: true,
+                ..ProviderCapabilities::ACP
+            },
         }
     }
 }
@@ -648,6 +657,7 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
         ProviderKind::Qoder => &super::qoder::INSTANCE,
         ProviderKind::CodeBuddy => &super::codebuddy::INSTANCE,
         ProviderKind::Antigravity => &super::antigravity::INSTANCE,
+        ProviderKind::CommandCode => &super::commandcode::INSTANCE,
     }
 }
 
@@ -792,6 +802,10 @@ mod tests {
             (
                 ProviderKind::Antigravity,
                 [true, false, true, false, true, false, true, true],
+            ),
+            (
+                ProviderKind::CommandCode,
+                [true, false, true, false, true, true, true, true],
             ),
         ];
         for (kind, flags) in expected {

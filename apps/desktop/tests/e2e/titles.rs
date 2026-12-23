@@ -27,6 +27,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
@@ -163,6 +164,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
@@ -293,6 +295,7 @@ fn session_rename_from_menu_persists() {
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");

@@ -200,7 +200,7 @@ impl AcpAdapter {
                     num_turns: None,
                     duration_ms: None,
                     usage,
-                    context_window: None,
+                    context_window: self.context_window,
                 })];
             }
             Vec::new()

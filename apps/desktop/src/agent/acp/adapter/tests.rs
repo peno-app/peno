@@ -442,3 +442,121 @@ fn resumed_session_load_without_session_id_still_starts_session() {
         "session must become ready with the resumed id: {events:#?}"
     );
 }
+
+#[test]
+fn maps_command_code_modes_from_modes_state_only() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false)
+        .with_permission_modes(crate::agent::commandcode::permission_mode_from_agent);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-cc","modes":{"availableModes":[{"id":"default","name":"Standard"},{"id":"auto-accept","name":"Accept Edits"},{"id":"plan","name":"Plan"},{"id":"dont-ask","name":"Don't Ask"},{"id":"bypass","name":"Bypass Permissions"}],"currentModeId":"default"},"configOptions":[{"type":"select","id":"model","category":"model","currentValue":"m1","options":[{"value":"m1","name":"M1"}]}],"models":{"currentModelId":"m1","availableModels":[{"modelId":"m1","name":"M1"}]}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"auto-accept"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"bypass"}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModesListed { config_id, modes, current }
+            if config_id.is_none()
+                && modes == &vec![
+                    PermissionMode::Ask,
+                    PermissionMode::AcceptEdits,
+                    PermissionMode::FullAccess,
+                ]
+                && *current == Some(PermissionMode::Ask)
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModeChanged { mode: Some(PermissionMode::AcceptEdits) }
+    )), "{events:#?}");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionModeChanged { mode: Some(PermissionMode::FullAccess) }
+    )), "{events:#?}");
+}
+
+#[test]
+fn command_code_tool_titles_map_back_to_tool_names() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"Edit: /x/a.txt","kind":"edit","rawInput":{"file_path":"/x/a.txt","old_string":"a","new_string":"b"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c2","status":"pending","title":"Write: /x/b.txt","kind":"edit","rawInput":{"file_path":"/x/b.txt","content":"hi"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c3","status":"pending","title":"Shell: ls -la","kind":"execute","rawInput":{"command":"ls -la"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c4","status":"pending","title":"mcp__docs__search","kind":"other","rawInput":{"q":"acp"}}}}"#,
+        ],
+    );
+    let names: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCall { tool_use_id, name, .. } => {
+                Some((tool_use_id.clone(), name.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("c1".to_owned(), "Edit".to_owned()),
+            ("c2".to_owned(), "Write".to_owned()),
+            ("c3".to_owned(), "Bash".to_owned()),
+            ("c4".to_owned(), "mcp__docs__search".to_owned()),
+        ],
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn command_code_question_permission_requests_are_named() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{"sessionId":"sid","options":[{"optionId":"option_0","name":"React: UI library","kind":"allow_once"},{"optionId":"option_1","name":"Vue: UI library","kind":"allow_once"}],"toolCall":{"toolCallId":"q1","title":"Pick one","kind":"other","status":"pending","rawInput":{"question":"Which framework?","options":["React","Vue"]}}}}"#],
+    );
+    let Some(AgentEvent::PermissionRequest {
+        tool_name,
+        options,
+        input,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected permission request: {events:#?}");
+    };
+    assert_eq!(tool_name, "AskUserQuestion");
+    assert_eq!(options.len(), 2);
+    assert_eq!(input["question"], "Which framework?");
+}
+
+#[test]
+fn command_code_usage_update_sets_turn_context_window() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":1234,"size":200000,"cost":{"amount":0.01,"currency":"USD"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}"#,
+        ],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished(finished)
+            if finished.context_window == Some(200000)
+                && finished.usage.input_tokens == 10
+    )), "{events:#?}");
+}
+
+#[test]
+fn command_code_auth_error_adds_login_hint() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-session-new","error":{"code":-32000,"message":"Not authenticated. Run `cmd login` in a terminal first."}}"#],
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Notice { text, .. } if text.contains("Command Code") && text.contains("command-code login")
+    )), "{events:#?}");
+}

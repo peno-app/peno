@@ -72,6 +72,7 @@ pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
         "WebSearch" => "query",
         "Task" | "Agent" => "description",
         "Skill" => "skill",
+        "AskUserQuestion" => "question",
         _ => "",
     };
     if !field.is_empty()

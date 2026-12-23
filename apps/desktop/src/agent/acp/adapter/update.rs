@@ -126,6 +126,16 @@ impl AcpAdapter {
                         mode: from_agent(raw),
                     }]
                 }
+                "usage_update" => {
+                    if let Some(size) = update
+                        .get("size")
+                        .and_then(Value::as_u64)
+                        .filter(|size| *size > 0)
+                    {
+                        self.context_window = Some(size);
+                    }
+                    Vec::new()
+                }
                 "config_option_update" => {
                     let Some(options) = update.get("configOptions").and_then(Value::as_array) else {
                         return Vec::new();

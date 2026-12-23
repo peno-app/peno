@@ -28,6 +28,7 @@ fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::set_var("NSH_AGENT_IDE_HOME", &data_dir);

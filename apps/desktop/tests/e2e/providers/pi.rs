@@ -191,6 +191,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

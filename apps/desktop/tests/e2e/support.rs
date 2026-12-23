@@ -41,6 +41,10 @@ pub(super) fn fake_antigravity() -> PathBuf {
     fixture("fake-antigravity.py")
 }
 
+pub(super) fn fake_command_code() -> PathBuf {
+    fixture("fake-command-code.py")
+}
+
 pub(super) fn fake_git() -> PathBuf {
     fixture("fake-git.py")
 }
@@ -67,6 +71,7 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_QODER_BIN", fake_qoder());
         std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
         std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
         std::env::set_var("NSH_AGENT_IDE_HOME", &home);
@@ -77,6 +82,7 @@ pub(super) fn start_app_with_os(
         std::env::remove_var("NSH_FAKE_ACP_FORCE_PERMISSION");
         std::env::remove_var("NSH_FAKE_ACP_REJECT_MODE");
         std::env::remove_var("NSH_FAKE_ACP_BUSY_MODE");
+        std::env::remove_var("NSH_FAKE_ACP_AUTH_REQUIRED");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");

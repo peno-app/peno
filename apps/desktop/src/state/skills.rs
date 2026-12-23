@@ -47,7 +47,10 @@ pub fn skill_token(provider: ProviderKind, name: &str) -> String {
 fn mixes_skills_into_commands(provider: ProviderKind) -> bool {
     matches!(
         provider,
-        ProviderKind::Qoder | ProviderKind::CodeBuddy | ProviderKind::Antigravity
+        ProviderKind::Qoder
+            | ProviderKind::CodeBuddy
+            | ProviderKind::Antigravity
+            | ProviderKind::CommandCode
     )
 }
 
@@ -149,6 +152,10 @@ fn skill_roots(
                 roots.push((home.join(".gemini/antigravity-cli/skills"), SkillOrigin::Home));
                 roots.extend(shared_home());
             }
+            ProviderKind::CommandCode => {
+                roots.push((home.join(".commandcode/skills"), SkillOrigin::Home));
+                roots.extend(shared_home());
+            }
         }
     }
     let shared_workspace = (workspace.join(".agents/skills"), SkillOrigin::Workspace);
@@ -172,6 +179,10 @@ fn skill_roots(
             roots.push(shared_workspace);
         }
         ProviderKind::Antigravity => {
+            roots.push(shared_workspace);
+        }
+        ProviderKind::CommandCode => {
+            roots.push((workspace.join(".commandcode/skills"), SkillOrigin::Workspace));
             roots.push(shared_workspace);
         }
     }
@@ -441,6 +452,7 @@ mod tests {
         assert_eq!(skill_token(ProviderKind::Codex, "review"), "$review");
         assert_eq!(skill_token(ProviderKind::Pi, "review"), "/skill:review");
         assert_eq!(skill_token(ProviderKind::Qoder, "review"), "/review");
+        assert_eq!(skill_token(ProviderKind::CommandCode, "review"), "/review");
     }
 
     #[test]
@@ -499,6 +511,15 @@ mod tests {
             .find(|skill| skill.name == "deploy")
             .unwrap();
         assert_eq!(deploy.description, "Deploy command");
+
+        let mixed = build_catalog(ProviderKind::CommandCode, &reported_as_command, &scanned);
+        assert!(mixed.commands.is_empty());
+        assert!(
+            mixed
+                .skills
+                .iter()
+                .any(|skill| skill.name == "deploy" && skill.description == "Deploy command")
+        );
 
         // Non-mixed providers keep a same-name reported command beside the skill.
         let separate = build_catalog(ProviderKind::Claude, &reported_as_command, &scanned);

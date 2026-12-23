@@ -440,6 +440,7 @@ fn default_agent_option(store: Store, kind: ProviderKind) -> AnyElement {
         ProviderKind::Qoder => "default-agent-qoder",
         ProviderKind::CodeBuddy => "default-agent-codebuddy",
         ProviderKind::Antigravity => "default-agent-antigravity",
+        ProviderKind::CommandCode => "default-agent-commandcode",
     };
     OptionRow::new(test_id, kind.display_name())
         .leading(agent_icon_tile(kind, 24.0))

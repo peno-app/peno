@@ -1,7 +1,7 @@
 # Native Agent IDE
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI, no Electron or WebView),
-inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy and Antigravity — in
+inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity and Command Code — in
 workspaces, with streaming Markdown, tool-call cards, approvals, attachments and session resume.
 
 ## Run and test
@@ -157,7 +157,7 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 
 - **Workspaces** — open local folders; search, rename, collapse; built-in, uploaded or GitHub
   avatar icons; running/attention badges; per-workspace settings.
-- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity; agent selector for new sessions, model
+- **Agents** — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code; agent selector for new sessions, model
   switching (including mid-session), thinking-effort levels where supported.
 - **Mobile remote control** — see [Mobile app](#mobile-app) for pairing, desktop switching,
   conversation controls, attachments, notifications, tested limits and platform status.

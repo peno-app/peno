@@ -5,6 +5,7 @@ use std::path::PathBuf;
 mod antigravity;
 mod claude;
 mod codebuddy;
+mod commandcode;
 mod codex;
 mod pi;
 mod qoder;

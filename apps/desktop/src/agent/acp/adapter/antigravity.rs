@@ -9,6 +9,9 @@ impl AcpAdapter {
     /// Provider-quirk tool extraction: Antigravity capitalizes raw command
     /// fields and uses the full command line as the title.
     pub(super) fn tool_fields(&self, tool_call: &Value) -> (String, Value) {
+        if self.flavor == AcpFlavor::CommandCode {
+            return super::command_code::tool_fields(tool_call);
+        }
         let (mut name, input) = tool_name_and_input(tool_call);
         if self.flavor != AcpFlavor::Antigravity {
             return (name, input);

@@ -19,6 +19,13 @@ enum SwitchSucceeded {
     },
 }
 
+/// ACP agents that multiplex multiple-choice questions through
+/// `session/request_permission` (Command Code's `ask_user_question`) offer
+/// only `allow_once` options; normal approvals always include reject options.
+fn is_choice_prompt(options: &[crate::agent::events::PermissionOption]) -> bool {
+    !options.is_empty() && options.iter().all(|option| option.kind == "allow_once")
+}
+
 fn switch_succeeded(
     pending: Option<&(String, PermissionMode)>,
     report: Option<PermissionMode>,
@@ -200,7 +207,8 @@ impl Store {
             return;
         };
         let allow = !matches!(decision, PermissionDecision::Deny);
-        let always = decision == PermissionDecision::AllowAlways;
+        let always =
+            decision == PermissionDecision::AllowAlways && !is_choice_prompt(&pending.options);
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
@@ -341,7 +349,7 @@ impl Store {
             (confirmed, tool_allowed)
         });
         let full_access = permission_mode == PermissionMode::FullAccess && full_access_confirmed;
-        let auto_allow = full_access || tool_allowed;
+        let auto_allow = (full_access || tool_allowed) && !is_choice_prompt(options);
         if auto_allow {
             let always = full_access;
             self.inner.with(|i| {
@@ -675,6 +683,26 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choice_prompts_are_detected_by_allow_once_only_options() {
+        use crate::agent::events::PermissionOption;
+        let option = |id: &str, kind: &str| PermissionOption {
+            option_id: id.to_owned(),
+            name: id.to_owned(),
+            kind: kind.to_owned(),
+        };
+        assert!(is_choice_prompt(&[
+            option("option_0", "allow_once"),
+            option("option_1", "allow_once"),
+        ]));
+        assert!(!is_choice_prompt(&[
+            option("allow_once", "allow_once"),
+            option("allow_always", "allow_always"),
+            option("reject_once", "reject_once"),
+        ]));
+        assert!(!is_choice_prompt(&[]));
+    }
 
     #[test]
     fn succeeded_switch_only_reacts_to_matching_request() {

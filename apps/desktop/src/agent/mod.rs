@@ -6,6 +6,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod codebuddy;
 pub mod codex;
+pub mod commandcode;
 pub mod detect;
 pub mod events;
 pub mod icons;

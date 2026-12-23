@@ -30,10 +30,23 @@ CURRENT_CONFIG = {}
 MODEL_ONE = "fake-qoder-one"
 MODEL_TWO = "fake-qoder-two"
 
+_BASENAME = os.path.basename(sys.argv[0]).lower()
 FLAVOR = os.environ.get("NSH_FAKE_ACP_FLAVOR") or (
-    "codebuddy" if "codebuddy" in os.path.basename(sys.argv[0]).lower() else "qoder"
+    "codebuddy"
+    if "codebuddy" in _BASENAME
+    else "commandcode"
+    if "command-code" in _BASENAME or "commandcode" in _BASENAME
+    else "qoder"
 )
-CURRENT_MODEL = MODEL_TWO if FLAVOR == "qoder" else ("fake-agy-one" if FLAVOR == "antigravity" else "fake-cb-model")
+CURRENT_MODEL = (
+    MODEL_TWO
+    if FLAVOR == "qoder"
+    else "fake-agy-one"
+    if FLAVOR == "antigravity"
+    else "fake-cc-two"
+    if FLAVOR == "commandcode"
+    else "fake-cb-model"
+)
 
 LOG_PATH = os.environ.get("NSH_FAKE_ACP_LOG")
 _stdout_lock = threading.Lock()
@@ -63,6 +76,18 @@ def models_payload():
                 {"modelId": "fake-agy-one", "name": "Fake Agy One"},
                 {"modelId": "fake-agy-two", "name": "Fake Agy Two"},
             ]
+        }
+    if FLAVOR == "commandcode":
+        models = [
+            ("fake-cc-one", "Fake CC One", "Fast model"),
+            ("fake-cc-two", "Fake CC Two", "Reasoning model"),
+        ]
+        return {
+            "currentModelId": CURRENT_MODEL,
+            "availableModels": [
+                {"modelId": model_id, "name": name, "description": description}
+                for model_id, name, description in models
+            ],
         }
     if FLAVOR == "codebuddy":
         models = [
@@ -117,6 +142,13 @@ MODE_DEFS = {
         ("auto", "Auto", "Auto-approves"),
         ("yolo", "Bypass Permissions", "Auto-approves all tools"),
     ],
+    "commandcode": [
+        ("default", "Standard", "Ask before running tools that change anything."),
+        ("auto-accept", "Accept Edits", "Auto-accept file edits; still ask for riskier actions."),
+        ("plan", "Plan", "Research and plan only — no edits or commands."),
+        ("dont-ask", "Don't Ask", "Run without prompting, keeping the safety rails on."),
+        ("bypass", "Bypass Permissions", "Skip every permission check (use with care)."),
+    ],
 }
 
 MODE_ALIASES = {
@@ -139,6 +171,17 @@ MODE_ALIASES = {
         "bypass_permissions": "yolo",
         "bypassPermissions": "yolo",
         "yolo": "yolo",
+    },
+    "commandcode": {
+        "default": "default",
+        "auto-accept": "auto-accept",
+        "accept_edits": "auto-accept",
+        "plan": "plan",
+        "dont-ask": "dont-ask",
+        "dont_ask": "dont-ask",
+        "bypass": "bypass",
+        "bypass_permissions": "bypass",
+        "bypassPermissions": "bypass",
     },
     "codebuddy": {
         "default": "default",
@@ -191,9 +234,13 @@ def mode_rejection(value):
 def write_tool_meta():
     if FLAVOR == "qoder":
         return {"qoder": {"toolName": "Write"}}
-    if FLAVOR == "antigravity":
+    if FLAVOR in ("antigravity", "commandcode"):
         return {}
     return {"codebuddy.ai/toolName": "Write"}
+
+
+def write_tool_title():
+    return "Write: /example/project/note.txt" if FLAVOR == "commandcode" else "Write note.txt"
 
 
 def auto_approves_edits():
@@ -206,6 +253,8 @@ def auto_approves_edits():
         return mode in ("acceptEdits", "auto", "fullAccess", "bypassPermissions")
     if FLAVOR == "antigravity":
         return mode in ("acceptEdits", "auto", "yolo")
+    if FLAVOR == "commandcode":
+        return mode in ("auto-accept", "bypass")
     return False
 
 
@@ -216,20 +265,58 @@ def session_payload(session_id):
         "availableModes": modes_list,
         "currentModeId": current_mode,
     }
-    config_options = [
-        {
-            "type": "select",
-            "id": "mode",
-            "name": "Permission Mode" if FLAVOR == "codebuddy" else "Mode",
-            "category": "mode",
-            "currentValue": current_mode,
-            "options": [
-                {"value": item["id"], "name": item["name"], "description": item.get("description", "")}
-                for item in modes_list
-            ],
-        }
-    ]
-    if FLAVOR == "antigravity":
+    config_options = []
+    if FLAVOR != "commandcode":
+        config_options.append(
+            {
+                "type": "select",
+                "id": "mode",
+                "name": "Permission Mode" if FLAVOR == "codebuddy" else "Mode",
+                "category": "mode",
+                "currentValue": current_mode,
+                "options": [
+                    {"value": item["id"], "name": item["name"], "description": item.get("description", "")}
+                    for item in modes_list
+                ],
+            }
+        )
+    if FLAVOR == "commandcode":
+        config_options.append(
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": CURRENT_MODEL,
+                "options": [
+                    {
+                        "value": model["modelId"],
+                        "name": model["name"],
+                        "description": model.get("description", ""),
+                    }
+                    for model in models_payload()["availableModels"]
+                ],
+            }
+        )
+        if CURRENT_MODEL == "fake-cc-two":
+            effort = CURRENT_CONFIG.get("effort", "default")
+            config_options.append(
+                {
+                    "type": "select",
+                    "id": "effort",
+                    "name": "Effort",
+                    "description": "Reasoning effort for the current model",
+                    "category": "thought_level",
+                    "currentValue": effort,
+                    "options": [
+                        {"value": "default", "name": "Default"},
+                        {"value": "low", "name": "Low"},
+                        {"value": "medium", "name": "Medium"},
+                        {"value": "high", "name": "High"},
+                    ],
+                }
+            )
+    elif FLAVOR == "antigravity":
         config_options.append(
             {
                 "type": "select",
@@ -364,6 +451,13 @@ def option_for(allow, always):
 
 
 def permission_options():
+    if FLAVOR == "commandcode":
+        return [
+            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+            {"optionId": "reject_always", "name": "Always reject", "kind": "reject_always"},
+        ]
     if FLAVOR == "antigravity":
         return [
             {"optionId": "allow_always", "name": "Always Allow", "kind": "allow_always"},
@@ -384,6 +478,28 @@ def permission_options():
 
 
 class Agent:
+    def send_prompt_result(self, prompt_id, stop_reason="end_turn"):
+        if FLAVOR == "commandcode":
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "usage_update",
+                    "used": 1234,
+                    "size": 200000,
+                    "cost": {"amount": 0.01, "currency": "USD"},
+                },
+            )
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": prompt_id,
+                "result": {
+                    "stopReason": stop_reason,
+                    "usage": {"inputTokens": 4, "outputTokens": 2, "cachedReadTokens": 0, "cachedWriteTokens": 0},
+                },
+            }
+        )
+
     def __init__(self):
         self.session_id = SESSION_ID
         self.next_request_id = 100
@@ -401,7 +517,7 @@ class Agent:
                 "sessionUpdate": "tool_call",
                 "toolCallId": tool_use_id,
                 "status": "pending",
-                "title": "Write note.txt",
+                "title": write_tool_title(),
                 "kind": "edit",
                 "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
                 "_meta": meta,
@@ -420,7 +536,7 @@ class Agent:
                     "options": options,
                     "toolCall": {
                         "toolCallId": tool_use_id,
-                        "title": "Write note.txt",
+                        "title": write_tool_title(),
                         "kind": "edit",
                         "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
                         "_meta": meta,
@@ -443,7 +559,7 @@ class Agent:
                 "sessionUpdate": "tool_call",
                 "toolCallId": tool_use_id,
                 "status": "pending",
-                "title": "Write note.txt",
+                "title": write_tool_title(),
                 "kind": "edit",
                 "rawInput": {"file_path": "/example/project/note.txt", "content": "banana"},
                 "_meta": meta,
@@ -459,7 +575,45 @@ class Agent:
             },
         )
         send_text(self.session_id, "Created note.txt.")
-        send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
+        self.send_prompt_result(prompt_id)
+
+    def start_question_turn(self, prompt_id):
+        tool_use_id = "call_fake_question_1"
+        tool_call = {
+            "toolCallId": tool_use_id,
+            "title": "Which framework?",
+            "kind": "other",
+            "status": "pending",
+            "rawInput": {"question": "Which framework?", "options": ["React", "Vue"]},
+        }
+        notify_session_update(
+            self.session_id,
+            {"sessionUpdate": "tool_call", **tool_call},
+        )
+        request_id = f"perm-{self.next_request_id}"
+        self.next_request_id += 1
+        options = [
+            {"optionId": "option_0", "name": "React", "kind": "allow_once"},
+            {"optionId": "option_1", "name": "Vue", "kind": "allow_once"},
+        ]
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": self.session_id,
+                    "options": options,
+                    "toolCall": tool_call,
+                },
+            }
+        )
+        self.pending_permission = {
+            "request_id": request_id,
+            "prompt_id": prompt_id,
+            "tool_use_id": tool_use_id,
+            "kind": "question",
+        }
 
     def resolve_permission(self, msg):
         result = msg.get("result", {})
@@ -470,6 +624,33 @@ class Agent:
             return
         self.pending_permission = None
         log({"permission_option": option_id, "outcome": outcome})
+        if state.get("kind") == "question":
+            tool_use_id = state["tool_use_id"]
+            if option_id in ("option_0", "option_1"):
+                answer = "React" if option_id == "option_0" else "Vue"
+                notify_session_update(
+                    self.session_id,
+                    {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": tool_use_id,
+                        "status": "completed",
+                        "content": [{"type": "content", "content": {"type": "text", "text": f"User answered: {answer}"}}],
+                    },
+                )
+                send_text(self.session_id, f"Question answered: {answer}")
+            else:
+                notify_session_update(
+                    self.session_id,
+                    {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": tool_use_id,
+                        "status": "failed",
+                        "content": [{"type": "content", "content": {"type": "text", "text": "User declined to answer questions"}}],
+                    },
+                )
+                send_text(self.session_id, "Question declined.")
+            self.send_prompt_result(state["prompt_id"])
+            return
         allow = option_id in ("proceed_once", "proceed_always", "allow_once", "allow_always", "allow_session")
         tool_use_id = state["tool_use_id"]
         if allow:
@@ -495,7 +676,7 @@ class Agent:
             )
             text = "Okay, cancelled the write."
         send_text(self.session_id, text)
-        send({"jsonrpc": "2.0", "id": state["prompt_id"], "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
+        self.send_prompt_result(state["prompt_id"])
 
     def handle_prompt(self, msg):
         prompt_id = msg.get("id")
@@ -508,6 +689,9 @@ class Agent:
                 self.complete_write_without_request(prompt_id)
             else:
                 self.start_permission_turn(prompt_id, text)
+            return
+        if "ask a question" in lower:
+            self.start_question_turn(prompt_id)
             return
         if "slow" in lower:
             cancel_event = threading.Event()
@@ -526,11 +710,12 @@ class Agent:
                 "qoder": "Hello, I'm fake qoder.",
                 "codebuddy": "Hello, I'm fake codebuddy.",
                 "antigravity": "Hello, I'm fake antigravity.",
+                "commandcode": "Hello, I'm fake command code.",
             }.get(FLAVOR, "Hello, I'm fake codebuddy.")
         else:
             reply = f"Received: {text}"
         send_text(self.session_id, reply)
-        send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2}}})
+        self.send_prompt_result(prompt_id)
 
     def cancel(self):
         if self.cancel_event is not None:
@@ -543,6 +728,8 @@ class Agent:
                 if FLAVOR == "qoder"
                 else "1.6.2"
                 if FLAVOR == "antigravity"
+                else "command-code 1.100.1"
+                if FLAVOR == "commandcode"
                 else "codebuddy 3.4.5"
             )
             return
@@ -599,6 +786,9 @@ class Agent:
             elif method == "authenticate":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/new":
+                if FLAVOR == "commandcode" and os.environ.get("NSH_FAKE_ACP_AUTH_REQUIRED"):
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Not authenticated. Run `cmd login` in a terminal first."}})
+                    continue
                 if not self.initialized:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Invalid request: ACP connection must be initialized before 'session/new'"}})
                     continue
@@ -609,9 +799,16 @@ class Agent:
                     session_id,
                     {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
                 )
+                available_commands = [{"name": "init", "description": "init"}]
+                if FLAVOR == "commandcode":
+                    available_commands = [
+                        {"name": "compact", "description": "Summarize the conversation so far to free context", "input": {"hint": "arguments"}},
+                        {"name": "review", "description": "Review changes", "input": {"hint": "arguments"}},
+                        {"name": "init", "description": "init", "input": {"hint": "arguments"}},
+                    ]
                 notify_session_update(
                     session_id,
-                    {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "init", "description": "init"}]},
+                    {"sessionUpdate": "available_commands_update", "availableCommands": available_commands},
                 )
                 send({"jsonrpc": "2.0", "id": req_id, "result": payload})
             elif method == "session/load":
@@ -629,8 +826,8 @@ class Agent:
                     {"sessionUpdate": "agent_message_chunk", "messageId": "old-agent", "content": {"type": "text", "text": "replayed old reply"}},
                 )
                 payload = session_payload(session_id)
-                if FLAVOR == "qoder":
-                    # Real Qoder omits sessionId from the session/load response.
+                if FLAVOR in ("qoder", "commandcode"):
+                    # Real Qoder and Command Code omit sessionId from the session/load response.
                     payload.pop("sessionId", None)
                 send({"jsonrpc": "2.0", "id": req_id, "result": payload})
             elif method == "session/prompt":
@@ -647,11 +844,14 @@ class Agent:
                     self.session_id,
                     {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
                 )
-                send({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {"modelId": CURRENT_MODEL, "configOptions": payload["configOptions"]},
-                })
+                if FLAVOR == "commandcode":
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                else:
+                    send({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {"modelId": CURRENT_MODEL, "configOptions": payload["configOptions"]},
+                    })
             elif method == "session/set_mode":
                 mode_id = params.get("modeId")
                 payload = session_payload(self.session_id)
@@ -665,15 +865,22 @@ class Agent:
                 CURRENT_CONFIG["mode"] = mode_id
                 log({"control": "set_mode", "modeId": mode_id})
                 payload = session_payload(self.session_id)
-                send({"jsonrpc": "2.0", "id": req_id, "result": {"modeId": mode_id}})
-                notify_session_update(
-                    self.session_id,
-                    {"sessionUpdate": "current_mode_update", "currentModeId": payload["modes"]["currentModeId"]},
-                )
-                notify_session_update(
-                    self.session_id,
-                    {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
-                )
+                if FLAVOR == "commandcode":
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "current_mode_update", "currentModeId": payload["modes"]["currentModeId"]},
+                    )
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"modeId": mode_id}})
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "current_mode_update", "currentModeId": payload["modes"]["currentModeId"]},
+                    )
+                    notify_session_update(
+                        self.session_id,
+                        {"sessionUpdate": "config_option_update", "configOptions": payload["configOptions"]},
+                    )
             elif method == "session/set_config_option":
                 config_id = params.get("configId")
                 value = params.get("value")
