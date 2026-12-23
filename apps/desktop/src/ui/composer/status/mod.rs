@@ -7,6 +7,7 @@ mod speed;
 mod tooltip;
 
 use super::*;
+use crate::i18n::reveal_label_en_zh;
 use context::context_chip;
 use git::git_chip;
 use speed::speed_chip;
@@ -63,28 +64,47 @@ pub(super) fn status_strip(
         )
 }
 
-/// Bottom-left workspace chip showing which workspace the session belongs to.
+/// Bottom-left workspace chip showing which workspace the session belongs to;
+/// clicking reveals it in the system file manager.
 fn workspace_chip(workspace: WorkspaceModel) -> impl IntoElement {
-    view()
+    let hovered = signal(false);
+    let pressed = signal(false);
+    let chip_color = move || status_chip_color(false, hovered.get(), pressed.get());
+    let (reveal_en, reveal_zh) = reveal_label_en_zh(try_os());
+    button()
         .test_id("composer-workspace")
-        .accessible(true)
-        .role(AccessibilityRole::Status)
-        .label(move || {
-            format!(
-                "{}: {}",
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{}: {} — {}",
                 tr("Workspace", "工作区"),
-                workspace_display_name(&workspace)
-            )
+                workspace_display_name(&workspace),
+                tr(reveal_en, reveal_zh)
+            )))
         })
         .min_w(px(0.0))
         .max_w(px(200.0))
         .flex_row()
         .items_center()
         .gap(px(5.0))
+        .cursor_pointer()
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            hovered.set(false);
+            pressed.set(false);
+        })
+        .on_press_down(move || pressed.set(true))
+        .on_press_up(move || pressed.set(false))
+        .on_press(move || {
+            let path = workspace.path.get_untracked().to_string();
+            spawn(async move {
+                let _ = reveal_path(path).await;
+            });
+        })
         .child(
             view()
                 .flex_none()
-                .text_color(move || theme().muted_foreground)
+                .text_color(chip_color)
+                .transition_colors()
                 .child(
                     svg(ImageSrc::svg_markup(FOLDER_ICON))
                         .flex_none()
@@ -96,7 +116,8 @@ fn workspace_chip(workspace: WorkspaceModel) -> impl IntoElement {
             text(move || workspace_display_name(&workspace))
                 .min_w(px(0.0))
                 .text_size(px(11.0))
-                .text_color(move || theme().muted_foreground)
+                .text_color(chip_color)
+                .transition_colors()
                 .truncate(),
         )
 }
