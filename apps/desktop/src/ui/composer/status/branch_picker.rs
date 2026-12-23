@@ -316,7 +316,7 @@ fn search_box(
     state: PickerSignals,
     scroll_ref: ElementRef,
 ) -> impl IntoElement {
-    view().w_full().px(px(2.0)).pb(px(4.0)).child(
+    view().w_full().px(px(4.0)).pb(px(4.0)).child(
         view()
             .w_full()
             .h(px(30.0))
@@ -361,26 +361,28 @@ fn banner(
     message: impl Fn() -> String + 'static,
     destructive: bool,
 ) -> impl IntoElement {
-    view()
-        .test_id(test_id)
-        .w_full()
-        .px(px(8.0))
-        .py(px(6.0))
-        .mb(px(4.0))
-        .rounded(px(6.0))
-        .bg(move || theme().foreground.opacity(0.05))
-        .child(
-            text(message)
-                .w_full()
-                .text_size(px(11.0))
-                .text_color(move || {
-                    if destructive {
-                        theme().destructive
-                    } else {
-                        theme().muted_foreground
-                    }
-                }),
-        )
+    view().w_full().px(px(4.0)).child(
+        view()
+            .test_id(test_id)
+            .w_full()
+            .px(px(8.0))
+            .py(px(6.0))
+            .mb(px(4.0))
+            .rounded(px(6.0))
+            .bg(move || theme().foreground.opacity(0.05))
+            .child(
+                text(message)
+                    .w_full()
+                    .text_size(px(11.0))
+                    .text_color(move || {
+                        if destructive {
+                            theme().destructive
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+            ),
+    )
 }
 
 fn current_row(state: PickerSignals) -> impl IntoElement {
@@ -810,7 +812,7 @@ fn blocker_message(blocker: &BranchBlocker) -> String {
         BranchBlocker::Operation(operation) => {
             let label = operation_label(*operation);
             if chinese() {
-                format!("请先完成或中止进行中的 {label} 再切换分支。")
+                format!("请先完成或中止进行中的{label}，再切换分支。")
             } else {
                 format!("Finish or abort the {label} in progress before switching branches.")
             }
