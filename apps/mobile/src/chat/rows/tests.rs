@@ -233,6 +233,8 @@ fn live_preview_grows_and_approval_overrides_manual_fold() -> Result<(), String>
 fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
     config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
     config.environment.color_scheme = ColorScheme::Dark;
     config.environment.reduce_motion = true;
     let mut app = Headless::start(config).unwrap();

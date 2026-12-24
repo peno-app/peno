@@ -227,6 +227,77 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
 }
 
 #[tokio::test]
+async fn folder_previews_leave_the_link_selection_and_desktop_folds_unchanged() {
+    let dir = temp_dir("folder-previews");
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    for name in ["first", "second"] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        engine
+            .call("add_workspace".into(), json!({ "path": path }))
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+    }
+    let desktop = engine.latest().await.unwrap();
+    let first = &desktop.workspaces[0];
+    let second = &desktop.workspaces[1];
+    engine.bind_mobile(1, first.path.clone());
+    let preview = PhoneCommand::WorkspaceSessions {
+        workspace: second.id,
+    };
+    assert!(matches!(
+        engine.mobile_command(1, preview.clone()).await.unwrap().view,
+        View::Error { .. }
+    ));
+    engine
+        .call(
+            "set_workspace_collapsed".into(),
+            json!({"workspace": second.id, "collapsed": true}),
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    let directory = engine.mobile_command(1, PhoneCommand::Workspaces {}).await.unwrap();
+    let View::Workspaces { active, workspaces } = directory.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(active, first.id);
+    assert_eq!(workspaces[1].collapsed, Some(true));
+    engine.mobile_command(1, PhoneCommand::List {}).await.unwrap();
+    let reply = engine.mobile_command(1, preview).await.unwrap();
+    let View::Sessions { workspace, sessions, .. } = reply.view else {
+        panic!("expected the second workspace's preview");
+    };
+    assert_eq!(workspace, "second");
+    assert_eq!(reply.workspace.unwrap().0, first.path);
+    assert!(matches!(engine.mobile_snapshot(1).await.unwrap(), Some(View::Sessions { workspace, .. }) if workspace == "first"));
+    assert!(engine.latest().await.unwrap().workspaces[1].collapsed);
+
+    // Previewing a session does not authorize opening it in the selected workspace.
+    let session = sessions[0].id;
+    let open = || engine.mobile_command(1, PhoneCommand::Open { session });
+    assert!(matches!(
+        open().await.unwrap().view,
+        View::Error { reason: peno_protocol::app::Problem::Missing }
+    ));
+    engine.mobile_command(1, PhoneCommand::Workspaces {}).await.unwrap();
+    let selected = engine
+        .mobile_command(1, PhoneCommand::SelectWorkspace { workspace: second.id })
+        .await
+        .unwrap();
+    assert_eq!(selected.workspace.unwrap().0, second.path);
+    assert!(matches!(
+        open().await.unwrap().view,
+        View::Conversation { session: row, .. } if row.id == session
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let dir = temp_dir("mobile");
     let project = dir.join("project");

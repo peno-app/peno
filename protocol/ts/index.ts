@@ -82,6 +82,7 @@ export type Command =
   | { type: "list" }
   | { type: "workspaces" }
   | { type: "select_workspace"; workspace: number }
+  | { type: "workspace_sessions"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string; picked_skill?: string | null }
@@ -154,7 +155,7 @@ export type Capabilities = {
   skills?: boolean;
 };
 
-export type Workspace = { id: number; name: string };
+export type Workspace = { id: number; name: string; collapsed?: boolean };
 
 export type AgentOption = { id: string; name: string };
 

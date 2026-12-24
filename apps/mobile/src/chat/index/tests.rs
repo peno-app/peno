@@ -43,14 +43,17 @@ fn Fixture() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
     let chat = Chat::new(signal(String::new()), routes);
     chat.active_workspace.set(1);
+    chat.workspace_expanded.set(HashSet::from([1]));
     chat.workspaces.set(vec![
         Workspace {
             id: 1,
             name: "Demo".into(),
+            collapsed: Some(false),
         },
         Workspace {
             id: 2,
             name: "Studio".into(),
+            collapsed: Some(true),
         },
     ]);
     chat.apply(snapshot("future"), false);
@@ -62,7 +65,7 @@ fn Fixture() -> impl IntoElement {
             sent.set(match command {
                 Command::Open { session } => format!("Opened {session}"),
                 Command::New { agent: Some(agent) } => format!("Created {agent}"),
-                Command::Workspaces {} => "Opened workspaces".into(),
+                Command::WorkspaceSessions { workspace } => format!("Loading {workspace}"),
                 _ => panic!("unexpected command"),
             });
         }
@@ -86,14 +89,14 @@ fn Fixture() -> impl IntoElement {
                 .child(text("None"))
                 .on_press(move || chat.agents.set(vec![])),
         )
-        .child(
-            button()
-                .child(text("Empty"))
-                .on_press(move || chat.sessions.set(vec![])),
-        )
+        .child(button().child(text("Empty")).on_press(move || {
+            chat.workspace_sessions.update(|pages| {
+                pages.get_mut(&1).unwrap().sessions.clear();
+            });
+        }))
         .child(button().child(text("Update preview")).on_press(move || {
-            chat.sessions.update(|sessions| {
-                let row = &mut sessions[0];
+            chat.workspace_sessions.update(|pages| {
+                let row = &mut pages.get_mut(&1).unwrap().sessions[0];
                 row.last_message = match row.last_message.as_deref() {
                     Some("All tests passed.") => Some("A long reply with more details. ".repeat(3)),
                     _ => None,
@@ -114,15 +117,17 @@ fn Fixture() -> impl IntoElement {
                 chat.workspaces.set(vec![Workspace {
                     id: 1,
                     name: workspace.clone(),
+                    collapsed: Some(false),
                 }]);
                 *truncated = true;
             }
             chat.apply(next, false);
         }))
         .child(button().child(text("Many")).on_press(move || {
-            let sample = chat.sessions.get_untracked()[0].clone();
-            chat.sessions.set(
-                (1..=96)
+            chat.workspace_sessions.update(|pages| {
+                let rows = &mut pages.get_mut(&1).unwrap().sessions;
+                let sample = rows[0].clone();
+                *rows = (1..=96)
                     .map(|index| Session {
                         id: index,
                         title: format!("Session {index}"),
@@ -131,8 +136,8 @@ fn Fixture() -> impl IntoElement {
                         writable: true,
                         ..sample.clone()
                     })
-                    .collect(),
-            );
+                    .collect();
+            });
         }))
 }
 
@@ -208,6 +213,28 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
     Ok(())
 }
 
+fn workspace_snapshot(id: u64) -> View {
+    let mut reply = snapshot("future");
+    if let View::Sessions {
+        workspace_count,
+        sessions,
+        agent_icons,
+        agents,
+        ..
+    } = &mut reply
+    {
+        *workspace_count = 3;
+        if id != 1 {
+            agents.clear();
+            sessions[0].id = 6 + id;
+            sessions[0].title = format!("Workspace {id} reply");
+            sessions[0].agent_id = Some("other".into());
+            *agent_icons = BTreeMap::from([("other".into(), ui::ICON_SEARCH.into())]);
+        }
+    }
+    reply
+}
+
 #[component]
 fn WorkspaceFlow() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
@@ -221,32 +248,33 @@ fn WorkspaceFlow() -> impl IntoElement {
     spawn(async move {
         let mut active = 1;
         let mut first_attempt = true;
+        let mut first_directory = true;
         while let Some(command) = rx.recv().await {
             let reply = match command {
-                Command::Workspaces {} => View::Workspaces {
-                    active,
-                    workspaces: [1, 2]
-                        .map(|id| Workspace {
-                            id,
-                            name: "Demo".into(),
-                        })
-                        .to_vec(),
-                },
-                Command::List {} => snapshot("future"),
-                Command::SelectWorkspace { workspace: 2 } if first_attempt => {
+                Command::Workspaces {} => {
+                    let initial = std::mem::take(&mut first_directory);
+                    View::Workspaces {
+                        active,
+                        workspaces: [1, 2, 3]
+                            .map(|id| Workspace {
+                                id,
+                                name: "Demo".into(),
+                                collapsed: Some(if initial { id != 3 } else { id != 1 }),
+                            })
+                            .to_vec(),
+                    }
+                }
+                Command::List {} => workspace_snapshot(active),
+                Command::WorkspaceSessions { workspace: 2 } if first_attempt => {
                     first_attempt = false;
                     View::Error {
                         reason: Problem::Missing,
                     }
                 }
+                Command::WorkspaceSessions { workspace } => workspace_snapshot(workspace),
                 Command::SelectWorkspace { workspace: 2 } => {
                     active = 2;
-                    let mut reply = snapshot("future");
-                    if let View::Sessions { sessions, .. } = &mut reply {
-                        sessions[0].id = 8;
-                        sessions[0].title = "Second workspace".into();
-                    }
-                    reply
+                    workspace_snapshot(active)
                 }
                 Command::Open { session } => {
                     assert_eq!(active, 2);
@@ -266,10 +294,52 @@ fn WorkspaceFlow() -> impl IntoElement {
         .flex_1()
         .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
         .child(text(move || format!("Opened {}", opened.get())))
+        .child(button().child(text("Refresh")).on_press(move || {
+            chat.refresh.replace(true);
+            chat.flush_navigation();
+        }))
+        .child(button().child(text("Reconnect")).on_press(move || {
+            chat.reset_index();
+            chat.refresh.replace(true);
+            chat.flush_navigation();
+        }))
 }
 
 #[test]
-fn workspace_switch_retries_by_id_and_never_relabels_the_previous_sessions() -> Result<(), String> {
+fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> Result<(), String> {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<WorkspaceFlow>());
+    config.environment.color_scheme = ColorScheme::Dark;
+    config.environment.reduce_motion = true;
+    let mut app = Headless::start(config).unwrap();
+    // The current folder starts open despite its desktop fold. Folder 3 starts open too.
+    app.wait_for("id:chat-open-9 >> id:chat-agent-icon")?;
+    app.wait_for("id:chat-open-7 >> id:chat-agent-icon")?;
+    assert!(!app.screen().matches("id:chat-open-8")?);
+    assert!(app.screen().enabled("id:chat-new")?);
+    app.press("id:workspace-1")?;
+    app.wait_for_gone("id:chat-open-7", Duration::from_secs(2))?;
+    app.wait_for("id:chat-open-9")?;
+    for action in ["Refresh", "Reconnect"] {
+        app.press(action)?;
+        app.wait_for("id:chat-open-9")?;
+        app.wait_for("id:workspace-1 >> text:1 session")?;
+        assert!(!app.screen().matches("id:chat-open-7")?);
+        assert!(!app.screen().matches("id:chat-open-8")?);
+    }
+    app.press("id:chat-search-open")?;
+    app.wait_for("id:chat-open-7")?;
+    assert!(!app.screen().matches("id:chat-open-9")?);
+    app.press("id:chat-search-cancel")?;
+    app.wait_for("id:chat-open-9")?;
+    assert!(!app.screen().matches("id:chat-open-7")?);
+    app.press("id:workspace-3")?;
+    app.wait_for_gone("id:chat-open-9", Duration::from_secs(2))?;
+    app.press("id:workspace-1")?;
+    app.wait_for("id:chat-open-7")
+}
+
+#[test]
+fn workspace_preview_retries_by_id_and_selects_only_when_opening_a_row() -> Result<(), String> {
     let mut app = Headless::start(EngineConfig::new(
         nsh_testing::windowed_root::<WorkspaceFlow>(),
     ))
@@ -280,11 +350,19 @@ fn workspace_switch_retries_by_id_and_never_relabels_the_previous_sessions() -> 
     assert!(app.screen().selected("id:workspace-1")?);
     app.wait_for("id:chat-open-7")?;
     app.press("id:workspace-2")?;
-    app.wait_for("id:chat-open-8 >> text:Second workspace")?;
-    assert!(!app.shows("id:chat-error"));
-    assert!(!app.shows("id:chat-open-7"));
-    assert!(!app.screen().selected("id:workspace-1")?);
-    assert!(app.screen().selected("id:workspace-2")?);
+    app.wait_for("id:chat-open-8 >> text:Workspace 2 reply")?;
+    assert!(!app.screen().matches("id:chat-error")?);
+    for header in ["id:workspace-1", "id:workspace-2", "id:workspace-3"] {
+        assert_eq!(
+            app.screen().accessibility(Some(header))?.unwrap().expanded,
+            Some(true),
+            "{header}"
+        );
+    }
+    app.wait_for("id:chat-open-7")?;
+    app.wait_for("id:chat-open-9")?;
+    assert!(app.screen().selected("id:workspace-1")?);
+    assert!(!app.screen().selected("id:workspace-2")?);
     assert_eq!(app.screen().count("id:chat-open-8")?, 1);
     let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
     assert!(bounds("id:workspace-2").bottom() <= bounds("id:chat-open-8").origin.y);
@@ -311,13 +389,17 @@ fn LegacyList() -> impl IntoElement {
         view
     };
     chat.active_workspace.set(1);
+    chat.workspace_expanded.set(HashSet::from([1]));
     chat.workspaces.set(vec![Workspace {
         id: 1,
         name: "Demo".into(),
+        collapsed: Some(false),
     }]);
     chat.apply(list(1, "Demo"), false);
     let return_to_list = move || {
-        let session = chat.sessions.get_untracked()[0].clone();
+        let session = chat
+            .workspace_sessions
+            .with_untracked(|pages| pages[&1].sessions[0].clone());
         chat.apply(
             View::Conversation {
                 session,
@@ -483,7 +565,7 @@ fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), S
     app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
     app.wait_for(count)?;
-    assert!(!app.shows("id:chat-open-7"));
+    assert!(!app.screen().matches("id:chat-open-7")?);
     app.press("Replace")?;
     app.wait_for("id:workspace-1 >> text:1 session")
 }
@@ -538,13 +620,15 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     app.press_key("escape")?;
     app.wait_for("id:chat-search-open")?;
     app.press("id:workspace-2")?;
-    app.wait_for("Opened workspaces")
+    app.wait_for("Loading 2")
 }
 
 #[test]
 fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
     config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
     config.environment.color_scheme = ColorScheme::Dark;
     config.environment.reduce_motion = true;
     config.viewport = Size::new(px(320.), px(640.));

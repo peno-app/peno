@@ -595,10 +595,13 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
 shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
-The session index lists open workspaces as inline disclosures, with the selected workspace's
-sessions under its header. Folding the selected workspace is local. To expand another, the phone
-refreshes `workspaces`, checks the target ID, then sends `select_workspace` and waits for its
-session snapshot before moving the selection. Search and creation target the selected workspace.
+The session index lists open workspaces as independent inline disclosures and opens the selected
+workspace by default. At startup or pairing it also opens workspaces with `collapsed: false` in the
+first desktop directory. Later refreshes and transient reconnects preserve the phone's local choices.
+Neither client pushes disclosure changes. The phone caches pages by workspace ID and requests
+missing expanded groups one at a time with `workspace_sessions`, without changing the workspace
+used for search and creation. To open a row in another group it revalidates the ID with `workspaces`,
+then uses `select_workspace` and `open`. Older hosts require selection even to fetch a group.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.
 The desktop projects each session's provider ID and display name, plus a per-list map of the

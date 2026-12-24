@@ -1,7 +1,9 @@
 {"id":1,"command":{"type":"list"}}
 {"id":25,"command":{"type":"workspaces"}}
 {"id":26,"command":{"type":"select_workspace","workspace":2}}
-{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test"},{"id":2,"name":"kiroTest"}]}}
+{"id":27,"command":{"type":"workspace_sessions","workspace":1}}
+{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test","collapsed":false},{"id":2,"name":"kiroTest","collapsed":true}]}}
+{"reply":27,"view":{"type":"sessions","workspace":"Test","workspace_count":2,"agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}}
 {"reply":26,"view":{"type":"sessions","workspace":"kiroTest","workspace_count":2,"agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}}
 {"reply":1,"view":{"type":"sessions","workspace":"example","workspace_count":1,"agent":"claude","agents":[{"id":"claude","name":"Claude Code"},{"id":"codex","name":"Codex"}],"sessions":[{"id":7,"title":"Check tests","agent":"claude","status":"idle","writable":true,"pinned":true,"updated_at_ms":1798000000000,"last_message":"All tests passed."},{"id":8,"title":"Review changes","agent":"codex","status":"running","writable":false,"pinned":false},{"id":9,"title":"Update dependencies","agent":"qoder","status":"approval","writable":false,"pinned":false},{"id":10,"title":"Explore project","agent":"pi","status":"loading","writable":false,"pinned":false}],"truncated":true,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}}
 {"id":2,"command":{"type":"open","session":7}}

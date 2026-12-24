@@ -16,7 +16,7 @@ use peno_relay_probe::app::{
 
 use crate::compat::{blocking, spawn};
 use crate::state::{
-    ItemData, ProviderKind, SessionModel, Store, WorkspaceId, WorkspaceModel, skills,
+    ItemData, ProviderKind, SessionModel, Store, WorkspaceModel, skills,
 };
 
 /// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
@@ -182,8 +182,8 @@ fn last_message(store: Store, id: u64) -> Option<String> {
     })
 }
 
-pub(super) fn workspace_list(store: Store, active: WorkspaceId) -> View {
-    let workspaces = store.workspaces_signal().with_untracked(|entries| {
+pub(super) fn workspace_list(store: Store) -> Vec<Workspace> {
+    store.workspaces_signal().with_untracked(|entries| {
         entries
             .iter()
             .filter(|workspace| workspace.bot_owner.is_none())
@@ -203,11 +203,11 @@ pub(super) fn workspace_list(store: Store, active: WorkspaceId) -> View {
                 Workspace {
                     id: workspace.id,
                     name,
+                    collapsed: Some(workspace.collapsed.get_untracked()),
                 }
             })
             .collect()
-    });
-    View::Workspaces { active, workspaces }
+    })
 }
 
 pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {

@@ -6,5 +6,6 @@
   "rust": ".",
   "root": "App",
   "icon": "icon.png",
-  "schemes": ["peno"]
+  "schemes": ["peno"],
+  "locales": ["zh-CN"]
 }

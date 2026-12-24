@@ -28,6 +28,7 @@ pub(crate) struct SharedWorkspace {
     id: WorkspaceId,
     open: Option<SessionId>,
     listing_workspaces: bool,
+    listed_workspaces: std::collections::HashSet<WorkspaceId>,
     incoming: RefCell<IncomingAttachments>,
 }
 
@@ -56,6 +57,7 @@ impl SharedWorkspace {
             id,
             open: None,
             listing_workspaces: false,
+            listed_workspaces: Default::default(),
             incoming: RefCell::default(),
         }
     }

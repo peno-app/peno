@@ -36,6 +36,49 @@ stop_pid() {
     fi
 }
 
+is_mobile_test_process() {
+    pid=$1
+    process_name=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+    case "$process_name" in
+        */sh|sh) ;;
+        *) return 1 ;;
+    esac
+    lsof -a -p "$pid" -Fn 2>/dev/null \
+        | awk -v script="n$ROOT/scripts/mobile-test" '$0 == script { found = 1 } END { exit !found }'
+}
+
+stop_existing_instance() {
+    owner=$1
+    if ! kill -0 "$owner" 2>/dev/null || ! is_mobile_test_process "$owner"; then
+        fail "Lock owner PID $owner is not a live mobile-test script from this checkout; refusing to signal it. Check $LOCK_FILE."
+    fi
+
+    timeout=${NSH_STOP_TIMEOUT:-30}
+    case "$timeout" in
+        ''|*[!0-9]*) fail 'NSH_STOP_TIMEOUT must be a positive number of seconds.' ;;
+    esac
+    [ "$timeout" -gt 0 ] 2>/dev/null || fail 'NSH_STOP_TIMEOUT must be a positive number of seconds.'
+
+    printf 'Stopping the existing mobile-test process (PID %s)...\n' "$owner"
+    kill -TERM "$owner" 2>/dev/null \
+        || fail "Could not stop existing mobile-test process (PID $owner)."
+
+    attempt=0
+    while ! shlock -p "$$" -f "$LOCK_FILE"; do
+        current_owner=$(cat "$LOCK_FILE" 2>/dev/null || true)
+        if [ "$current_owner" != "$owner" ]; then
+            [ -n "$current_owner" ] || current_owner='unknown'
+            fail "Another mobile-test process acquired the lock (PID $current_owner); leaving it running."
+        fi
+        if [ "$attempt" -ge "$timeout" ]; then
+            fail "mobile-test process $owner did not release its lock within ${timeout}s. Logs: $STATE_DIR"
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    printf 'Previous mobile-test process stopped; starting a fresh run.\n'
+}
+
 cleanup() {
     trap - EXIT INT TERM
     if [ -n "$install_tmp" ]; then
@@ -57,7 +100,7 @@ command -v shlock >/dev/null 2>&1 || fail 'The macOS shlock utility is required.
 if ! shlock -p "$$" -f "$LOCK_FILE"; then
     owner=$(cat "$LOCK_FILE" 2>/dev/null || true)
     [ -n "$owner" ] || fail "Could not acquire $LOCK_FILE. Check directory permissions."
-    fail "mobile-test is already running (PID $owner). In the original terminal, run jobs -l and use fg %N with the matching job number. Press Ctrl+C to stop it before restarting. Logs: $STATE_DIR"
+    stop_existing_instance "$owner"
 fi
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -241,10 +284,11 @@ follow_log "$STATE_DIR/desktop.log"
 DESKTOP_LOG_PID=$FOLLOW_PID
 (
     cd "$ROOT/apps/desktop"
-    exec nsh run -v --target macos
+    exec nsh run -v --target macos --port 0
 ) >"$STATE_DIR/desktop.log" 2>&1 &
 DESKTOP_PID=$!
-if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ Running peno (Rust, no JS runtime)'; then
+# NSH inserts the display name from nsh.json after this success marker.
+if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ Running '; then
     exit 1
 fi
 attempt=0
@@ -271,7 +315,7 @@ MOBILE_LOG_PID=$FOLLOW_PID
 previous_mobile_pid=$(mobile_app_pid || true)
 (
     cd "$ROOT/apps/mobile"
-    exec nsh run -v --target ios --device "$device"
+    exec nsh run -v --target ios --device "$device" --port 0
 ) >"$STATE_DIR/mobile.log" 2>&1 &
 MOBILE_PID=$!
 attempt=0

@@ -41,6 +41,9 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
     for line in [
         r#"{"id":1,"command":{"type":"list"},"extra":true}"#,
         r#"{"id":1,"command":{"type":"list","session":7}}"#,
+        r#"{"id":1,"command":{"type":"workspace_sessions"}}"#,
+        r#"{"id":1,"command":{"type":"workspace_sessions","workspace":2,"collapsed":true}}"#,
+        r#"{"id":1,"command":{"type":"workspace_sessions","workspace":2,"session":7}}"#,
         r#"{"id":1,"command":{"type":"new","agent":5}}"#,
         r#"{"id":1,"command":{"type":"open","session":-1}}"#,
         r#"{"id":1,"command":{"type":"send","session":7}}"#,

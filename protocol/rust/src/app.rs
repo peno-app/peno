@@ -26,6 +26,9 @@ pub enum Command {
     SelectWorkspace {
         workspace: u64,
     },
+    WorkspaceSessions {
+        workspace: u64,
+    },
     Open {
         session: u64,
     },
@@ -264,6 +267,9 @@ pub struct AgentOption {
 pub struct Workspace {
     pub id: u64,
     pub name: String,
+    /// Absent on hosts without read-only workspace previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

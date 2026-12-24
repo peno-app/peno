@@ -19,10 +19,10 @@ Each session is one full-width button. A status dot leads the title. The second 
 
 ### Workspace groups
 
-The phone receives one workspace’s sessions at a time. Use a single scrolling accordion in desktop order, with the selected workspace expanded initially. `Chat` owns the selection, pending target and fold independently of recycled cells. A tap or Enter / Space on the selected header folds its sessions locally; activating another requests that workspace without a page change. The selected folder stays marked even when collapsed, so Search and New session have a clear scope.
+Use independent disclosures in one scrolling list in desktop order. At startup or pairing, open the selected workspace and those expanded on desktop. `Chat` keeps disclosure choices and session pages by workspace ID outside recycled cells. Tap or press Enter / Space to toggle only that group, even during a load. Search and New session still target the selected workspace. Opening a session in another group selects its workspace first.
 
 - Headers use the row’s 120 ms hover/press wash and keyboard ring. The disclosure chevron turns 90 degrees over 140 ms ease-out and the native `Collapsible` reveals the rows. Both are immediate with reduced motion.
-- Keep the previous selection and rows until the host confirms a switch. Loading, errors, folder mark and counts change in place. Do not animate refreshes or recycled rows. The session list uses the parent viewport; there is no nested scrolling.
+- Keep rows cached by workspace ID and update them when fresh snapshots arrive. Loading, errors, folder mark and counts change in place. Do not animate refreshes or recycled rows. The session list uses the parent viewport; there is no nested scrolling.
 - My desktops, session navigation and scroll release use platform transitions including system reduced motion. No custom gestures or sound.
 
 ## Conversation waiting and composer controls

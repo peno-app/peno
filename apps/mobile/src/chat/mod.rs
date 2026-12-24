@@ -177,6 +177,19 @@ enum Phase {
     Online,
 }
 
+#[derive(Clone, PartialEq, Default)]
+struct WorkspacePage {
+    sessions: Vec<Session>,
+    truncated: bool,
+    agent_icons: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy)]
+struct WorkspaceTarget {
+    workspace: u64,
+    session: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Chat {
     owner: Owner,
@@ -190,13 +203,12 @@ pub(super) struct Chat {
     workspace: Signal<String>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
     active_workspace: Signal<u64>,
-    workspace_collapsed: Signal<bool>,
-    workspace_target: Signal<Option<u64>>,
-    workspace_list: ElementRef,
+    workspace_expanded: Signal<HashSet<u64>>,
+    workspace_state_initialized: Stored<bool>,
+    workspace_sessions: Signal<HashMap<u64, WorkspacePage>>,
+    workspace_preview: Stored<Option<u64>>,
+    workspace_target: Stored<Option<WorkspaceTarget>>,
     agent: Signal<Option<String>>,
-    agent_icons: Signal<BTreeMap<String, String>>,
-    sessions: Signal<Vec<Session>>,
-    sessions_truncated: Signal<bool>,
     current: Signal<Option<Session>>,
     messages: Signal<Vec<Message>>,
     timeline_rows: Memo<Vec<rows::TimelineRow>>,
@@ -289,13 +301,12 @@ impl Chat {
             workspace: signal(String::new()),
             workspaces: signal(Vec::new()),
             active_workspace: signal(0),
-            workspace_collapsed: signal(false),
-            workspace_target: signal(None),
-            workspace_list: element_ref(),
+            workspace_expanded: signal(HashSet::new()),
+            workspace_state_initialized: stored(false),
+            workspace_sessions: signal(HashMap::new()),
+            workspace_preview: stored(None),
+            workspace_target: stored(None),
             agent: signal(None),
-            agent_icons: signal(BTreeMap::new()),
-            sessions: signal(vec![]),
-            sessions_truncated: signal(false),
             current,
             messages,
             timeline_rows: computed(move || messages.with(|items| rows::project(items))),

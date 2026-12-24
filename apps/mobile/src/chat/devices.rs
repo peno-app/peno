@@ -170,15 +170,20 @@ mod tests {
             .update(|d| d.add(credentials("token", "desktop")));
         chat.phase.set(Phase::Online);
         chat.active_workspace.set(1);
+        chat.workspace_expanded.set(HashSet::from([1]));
+        chat.workspace_sessions
+            .set(HashMap::from([(1, WorkspacePage::default())]));
         chat.workspace.set("Test".into());
         chat.workspaces.set(vec![
             probe::app::Workspace {
                 id: 1,
                 name: "Test".into(),
+                collapsed: Some(false),
             },
             probe::app::Workspace {
                 id: 2,
                 name: "kiroTest".into(),
+                collapsed: Some(true),
             },
         ]);
         let (tx, mut rx) = mpsc::channel(1);
@@ -187,18 +192,8 @@ mod tests {
         spawn(async move {
             while let Some(command) = rx.recv().await {
                 match command {
-                    Command::Workspaces {} => batch(|| {
-                        chat.pending.set(false);
-                        chat.apply(
-                            View::Workspaces {
-                                active: 1,
-                                workspaces: chat.workspaces.get_untracked(),
-                            },
-                            false,
-                        );
-                    }),
-                    Command::SelectWorkspace { workspace } => {
-                        sent.set(format!("Selected {workspace}"))
+                    Command::WorkspaceSessions { workspace } => {
+                        sent.set(format!("Loading {workspace}"))
                     }
                     _ => panic!("unexpected command"),
                 }
@@ -223,6 +218,7 @@ mod tests {
                         .map(|id| probe::app::Workspace {
                             id,
                             name: format!("Folder {id}"),
+                            collapsed: Some(true),
                         })
                         .collect(),
                 );
@@ -253,9 +249,12 @@ mod tests {
         assert!(!app.screen().selected("id:workspace-2")?);
         assert!(bounds("No sessions yet").bottom() < second.origin.y);
         app.press("role:button[kiroTest]")?;
-        app.wait_for("Selected 2")?;
-        assert!(!app.screen().enabled("id:workspace-1")?);
+        app.wait_for("Loading 2")?;
+        assert!(app.screen().enabled("id:workspace-1")?);
         assert!(app.screen().selected("id:workspace-1")?);
+        app.press("id:workspace-1")?;
+        app.wait_for_gone("No sessions yet", Duration::from_secs(2))?;
+        app.wait_for("Loading sessions…")?;
         app.press("Clear")?;
         app.wait_for("Open a folder in the desktop app to see it here.")?;
         app.press("role:button[My desktops]")?;
@@ -285,7 +284,7 @@ mod tests {
         app.press_key("tab")?;
         app.press_key("tab")?;
         app.press_key("enter")?;
-        app.wait_for("Selected 2")
+        app.wait_for("Loading 2")
     }
 
     #[test]
@@ -294,6 +293,8 @@ mod tests {
             nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
         config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
         config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        config.environment.locale_settings.languages =
+            nsh_core::platform::Languages::one(config.environment.locale);
         config.environment.reduce_motion = true;
         config.environment.font_scale = 1.6;
         config.viewport = Size::new(px(320.), px(640.));
@@ -309,7 +310,7 @@ mod tests {
         app.scroll("id:chat-sessions", px(10000.))?;
         app.wait_for("id:workspace-90 >> text:Folder 90")?;
         app.press("role:button[Folder 90]")?;
-        app.wait_for("Selected 90")
+        app.wait_for("Loading 90")
     }
 
     #[test]

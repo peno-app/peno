@@ -23,7 +23,6 @@ pub(crate) struct Group {
     pub selected: Memo<bool>,
     pub expanded: Memo<bool>,
     pub detail: Memo<Option<String>>,
-    pub pending: Signal<bool>,
 }
 
 pub(crate) fn workspace(
@@ -36,7 +35,6 @@ pub(crate) fn workspace(
         selected,
         expanded,
         detail,
-        pending,
     } = group;
     let name = move || item.with(|item| item.name.clone());
     let trigger = control(&format!("workspace-{}", item.with_untracked(|w| w.id)))
@@ -47,12 +45,10 @@ pub(crate) fn workspace(
         .bg(PAPER)
         .selected(selected)
         .expanded(move || Some(expanded.get()))
-        .disabled(pending)
-        .disabled_style(|s| s.opacity(0.7))
         .accessibility_label(move || {
             Some(i18n::workspace_label(&name(), detail.get().as_deref()).into())
         })
-        .accessibility_hint(move || (!selected.get()).then(|| i18n::switch_workspace().into()))
+        .accessibility_hint(move || Some(i18n::workspace_disclosure(expanded.get()).into()))
         .on_press(toggle)
         .child(
             view()

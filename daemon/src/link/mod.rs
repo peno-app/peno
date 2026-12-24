@@ -404,6 +404,8 @@ async fn connect_and_serve(
                                 break LinkEnd::Failed(Failure::Protocol);
                             }
                             last_phone_id = query.id;
+                            // A one-off folder preview is not the subscribed session list.
+                            let preview = matches!(query.command, peno_protocol::app::Command::WorkspaceSessions { .. });
                             let Ok(reply) = engine.mobile_command(MOBILE_LINK_ID, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
                             let update = Update { reply: query.id, view: reply.view.clone() };
                             if let Err(err) = link.send(&update).await {
@@ -414,7 +416,7 @@ async fn connect_and_serve(
                                     let _ = switch_saved_workspace(dir, saved, path, name);
                                 }
                             }
-                            if matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
+                            if !preview && matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
                                 last_view = Some(reply.view);
                             }
                         }

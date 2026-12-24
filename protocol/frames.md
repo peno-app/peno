@@ -127,10 +127,15 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
 - Phone sends `{id, command}` with positive increasing IDs per link and one outstanding
   request. [Attachment uploads](#attachment-uploads) use additional reliable frames.
   Repeated/out-of-order IDs close the link without dispatch. `workspaces` returns every workspace
-  currently open on the desktop and the workspace selected for the current mobile link.
-  `select_workspace` takes one of those numeric workspace ids and returns its sessions; session IDs
-  stay scoped to the selected workspace. Changing the selected workspace updates the saved pairing
-  selection used on desktop daemon reconnect.
+  currently open on the desktop and the workspace selected for the current mobile link. On startup
+  or pairing the phone expands the selected workspace and any others with `collapsed: false`.
+  Later directory refreshes do not synchronize disclosure changes in either direction.
+  The optional `collapsed` flag indicates support for `workspace_sessions` with a listed `workspace`
+  ID. It returns a one-off `sessions` reply without changing the selection or subscription. The
+  phone associates it with the outstanding request, never the display name. Older hosts omit the
+  flag and require selection to read another list. Upgrade strict readers before the host.
+  `select_workspace` after `workspaces` takes a listed numeric workspace ID and returns its sessions.
+  Changing selection updates the saved pairing selection used on desktop daemon reconnect.
   `list` returns to the selected workspace, `open` takes a numeric `session`, `new` creates one with
   an optional `agent` id from the advertised agents (default when omitted), and `send` takes the open
   `session` and nonblank `text` (up to 16 KiB). When the session is

@@ -60,6 +60,7 @@ impl Chat {
         }
         let session = self.pending_open.replace(None);
         if !self.refresh.replace(false) && session.is_none() {
+            self.load_expanded_workspace();
             return;
         }
         let target = session.or_else(|| {

@@ -234,11 +234,12 @@ pub fn loading_sessions() -> &'static str {
     tr("Loading sessions…", "正在加载会话…")
 }
 
-pub fn switch_workspace() -> &'static str {
-    tr(
-        "Switch to this workspace and show its sessions",
-        "切换到此工作区并显示会话",
-    )
+pub fn workspace_disclosure(expanded: bool) -> &'static str {
+    if expanded {
+        tr("Hide sessions", "收起会话")
+    } else {
+        tr("Show sessions", "展开会话")
+    }
 }
 
 pub fn workspace_unavailable() -> &'static str {
@@ -411,7 +412,48 @@ pub fn status_label(status: Status) -> &'static str {
 }
 
 fn chinese() -> bool {
-    locale().as_str().starts_with("zh")
+    prefers_chinese(locale_settings().languages.iter(), locale())
+}
+
+fn prefers_chinese(
+    languages: impl IntoIterator<Item = nsh_core::platform::Locale>,
+    fallback: nsh_core::platform::Locale,
+) -> bool {
+    languages
+        .into_iter()
+        .find(|language| matches!(language.language(), "zh" | "en"))
+        .map(|language| language.language() == "zh")
+        .unwrap_or_else(|| fallback.language() == "zh")
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::prefers_chinese;
+    use nsh_core::platform::{Languages, Locale};
+
+    #[test]
+    fn follows_the_first_supported_system_language() {
+        let chinese_first = Languages::parse(["zh-Hans-DE", "en-DE"]).unwrap();
+        let english_first = Languages::parse(["en-DE", "zh-Hans-DE"]).unwrap();
+        let region = Locale::parse("de-DE").unwrap();
+
+        assert!(prefers_chinese(chinese_first.iter(), region));
+        assert!(!prefers_chinese(english_first.iter(), region));
+    }
+
+    #[test]
+    fn falls_back_to_the_locale_when_no_supported_language_is_preferred() {
+        let only_german = Languages::parse(["de-DE"]).unwrap();
+
+        assert!(prefers_chinese(
+            only_german.iter(),
+            Locale::parse("zh-Hans-DE").unwrap()
+        ));
+        assert!(!prefers_chinese(
+            only_german.iter(),
+            Locale::parse("en-DE").unwrap()
+        ));
+    }
 }
 
 pub fn process_labels() -> peno_chat_presentation::ProcessLabels {
@@ -450,7 +492,7 @@ pub fn request_error(error: Problem) -> &'static str {
         Problem::Unavailable => tr("This option is no longer available.", "此选项已不可用。"),
     }
 }
-use nsh_core::prelude::locale;
+use nsh_core::prelude::{locale, locale_settings};
 
 pub fn tr(en: &'static str, zh: &'static str) -> &'static str {
     if chinese() { zh } else { en }

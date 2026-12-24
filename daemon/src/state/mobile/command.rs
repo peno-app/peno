@@ -2,7 +2,7 @@
 
 use super::attachments::stage_files;
 use super::conversation::history;
-use super::view::{sessions, workspace_list};
+use super::view::sessions;
 use super::{MISSING, SharedWorkspace};
 
 use peno_relay_probe::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, View};
@@ -18,10 +18,21 @@ impl SharedWorkspace {
             self.open = None;
             self.listing_workspaces = true;
             self.incoming.borrow_mut().clear();
-            return workspace_list(store, self.id);
+            let workspaces = super::view::workspace_list(store);
+            self.listed_workspaces = workspaces.iter().map(|w| w.id).collect();
+            return View::Workspaces {
+                active: self.id,
+                workspaces,
+            };
         }
-        if let Command::SelectWorkspace { workspace: id } = &command {
-            if !self.listing_workspaces {
+        if let Command::SelectWorkspace { workspace: id }
+        | Command::WorkspaceSessions { workspace: id } = &command
+        {
+            let preview = matches!(command, Command::WorkspaceSessions { .. });
+            if self.open.is_some()
+                || (!preview && !self.listing_workspaces)
+                || !self.listed_workspaces.contains(id)
+            {
                 return View::Error {
                     reason: Problem::Unavailable,
                 };
@@ -34,6 +45,9 @@ impl SharedWorkspace {
                     reason: Problem::Missing,
                 };
             };
+            if preview {
+                return sessions(store, target);
+            }
             self.id = target.id;
             self.open = None;
             self.listing_workspaces = false;
@@ -49,7 +63,9 @@ impl SharedWorkspace {
                 self.listing_workspaces = false;
                 self.incoming.borrow_mut().clear();
             }
-            Command::Workspaces {} | Command::SelectWorkspace { .. } => {
+            Command::Workspaces {}
+            | Command::SelectWorkspace { .. }
+            | Command::WorkspaceSessions { .. } => {
                 unreachable!("workspace commands are handled before session commands")
             }
             Command::New { agent } => {

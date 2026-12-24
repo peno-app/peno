@@ -118,9 +118,22 @@ impl Chat {
     }
 
     fn session_list_header(self, searching: Memo<bool>) -> impl IntoElement {
-        let limited_search = move || searching.get() && self.sessions_truncated.get();
-        let no_agent =
-            move || self.agents.with(Vec::is_empty) && !self.sessions.with(Vec::is_empty);
+        let limited_search = move || {
+            searching.get()
+                && self.workspace_sessions.with(|pages| {
+                    pages
+                        .get(&self.active_workspace.get())
+                        .is_some_and(|p| p.truncated)
+                })
+        };
+        let no_agent = move || {
+            self.agents.with(Vec::is_empty)
+                && self.workspace_sessions.with(|pages| {
+                    pages
+                        .get(&self.active_workspace.get())
+                        .is_some_and(|p| !p.sessions.is_empty())
+                })
+        };
         view()
             .w_full()
             .child(when(limited_search, || {
@@ -140,12 +153,23 @@ impl Chat {
             .child(when(move || limited_search() || no_agent(), ui::separator))
     }
 
-    fn empty_list(self) -> impl IntoElement {
+    fn empty_list(self, workspace: u64) -> impl IntoElement {
         let copy = computed(move || {
-            i18n::empty_session_list(
-                self.workspace.with(String::is_empty) && self.pending.get(),
+            let loading = self
+                .workspace_sessions
+                .with(|pages| !pages.contains_key(&workspace));
+            let (title, hint) = i18n::empty_session_list(
+                loading,
                 self.query.with(Option::is_some),
                 !self.agents.with(Vec::is_empty),
+            );
+            (
+                title,
+                if self.active_workspace.get() == workspace {
+                    hint
+                } else {
+                    ""
+                },
             )
         });
         view()
@@ -172,44 +196,60 @@ impl Chat {
         let now_ms = || chrono::Utc::now().timestamp_millis() as u64;
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(60), move || clock.set(now_ms()));
-        // Decode once per provider when the desktop changes the catalog, not per row.
-        let agent_icons = computed(move || {
-            self.agent_icons.with(|icons| {
-                icons
-                    .iter()
-                    .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
-                    .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
-                    .collect::<BTreeMap<_, _>>()
-            })
-        });
-        let filtered = computed(move || {
-            let query = self
-                .query
-                .with(|q| q.as_deref().unwrap_or_default().trim().to_lowercase());
-            self.sessions.with(|rows| {
-                rows.iter()
-                    .enumerate()
-                    .filter(|(_, session)| {
-                        query.is_empty()
-                            || session.title.to_lowercase().contains(&query)
-                            || session.agent.to_lowercase().contains(&query)
-                    })
-                    .map(|(index, session)| (index, session.id))
-                    .collect::<Vec<_>>()
-            })
-        });
-        let session_list = move || {
+        let session_list = move |workspace: u64| {
+            // Decode each workspace's provider catalog only when its markup changes.
+            let catalog = computed(move || {
+                self.workspace_sessions.with(|pages| {
+                    pages
+                        .get(&workspace)
+                        .map(|page| page.agent_icons.clone())
+                        .unwrap_or_default()
+                })
+            });
+            let agent_icons = computed(move || {
+                catalog.with(|icons| {
+                    icons
+                        .iter()
+                        .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
+                        .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
+                        .collect::<BTreeMap<_, _>>()
+                })
+            });
+            let filtered_sessions = computed(move || {
+                let query = self
+                    .query
+                    .with(|q| q.as_deref().unwrap_or_default().trim().to_lowercase());
+                self.workspace_sessions.with(|lists| {
+                    lists
+                        .get(&workspace)
+                        .into_iter()
+                        .flat_map(|page| page.sessions.iter())
+                        .enumerate()
+                        .filter(|(_, session)| {
+                            query.is_empty()
+                                || session.title.to_lowercase().contains(&query)
+                                || session.agent.to_lowercase().contains(&query)
+                        })
+                        .map(|(index, session)| (index, session.id))
+                        .collect::<Vec<_>>()
+                })
+            });
             list(
-                move || filtered.with(Vec::len),
+                move || filtered_sessions.with(Vec::len),
                 move |at| {
                     // A test id is static in NSH. Key the button inside the recycled
                     // cell so it follows its session, including after filtering.
                     each(
                         move || {
-                            filtered.with(|rows| {
-                                self.sessions.with(|sessions| {
-                                    rows.get(at.index())
-                                        .and_then(|&(index, _)| sessions.get(index))
+                            filtered_sessions.with(|filtered| {
+                                self.workspace_sessions.with(|lists| {
+                                    lists
+                                        .get(&workspace)
+                                        .and_then(|page| {
+                                            filtered
+                                                .get(at.index())
+                                                .and_then(|&(index, _)| page.sessions.get(index))
+                                        })
                                         .cloned()
                                         .into_iter()
                                         .collect::<Vec<_>>()
@@ -221,19 +261,26 @@ impl Chat {
                             let session = row.get_untracked().id;
                             session_row(row, agent_icons, clock, self.pending, move || {
                                 dismiss_keyboard();
-                                self.request(Command::Open { session });
+                                if self.active_workspace.get_untracked() == workspace {
+                                    self.request(Command::Open { session });
+                                } else {
+                                    self.select_workspace(workspace, Some(session));
+                                }
                             })
                         },
                     )
                 },
             )
             .viewport(ListViewport::Parent)
-            .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
+            .key_at(move |i| filtered_sessions.with(|rows| rows.get(i).map(|&(_, id)| id)))
             // The title and preview scale with Dynamic Type, but the row padding does not.
             .estimated_item_size(|| px(20. + 44. * font_scale().max(1.)))
             .separator(ui::session_separator)
-            .header(self.session_list_header(searching))
-            .empty(self.empty_list())
+            .header(when(
+                move || workspace == self.active_workspace.get(),
+                move || self.session_list_header(searching),
+            ))
+            .empty(self.empty_list(workspace))
             .w_full()
         };
         let groups = move || {
@@ -254,19 +301,15 @@ impl Chat {
                         move |item, _| {
                             let id = item.with_untracked(|w| w.id);
                             let selected = computed(move || self.active_workspace.get() == id);
-                            let expanded =
-                                computed(move || selected.get() && !self.workspace_collapsed.get());
+                            let expanded = computed(move || {
+                                self.workspace_expanded.with(|items| items.contains(&id))
+                            });
                             let detail = computed(move || {
-                                if self.workspace_target.get() == Some(id) {
-                                    return Some(i18n::loading_sessions().into());
-                                }
-                                if !selected.get() || self.workspace.with(String::is_empty) {
-                                    return None;
-                                }
-                                Some(i18n::session_count(
-                                    self.sessions.with(Vec::len),
-                                    self.sessions_truncated.get(),
-                                ))
+                                self.workspace_sessions.with(|pages| {
+                                    pages.get(&id).map(|page| {
+                                        i18n::session_count(page.sessions.len(), page.truncated)
+                                    })
+                                })
                             });
                             folders::workspace(
                                 item,
@@ -274,17 +317,15 @@ impl Chat {
                                     selected,
                                     expanded,
                                     detail,
-                                    pending: self.pending,
                                 },
                                 move || self.toggle_workspace(id),
-                                when(selected, session_list),
+                                when(expanded, move || session_list(id)),
                             )
                         },
                     )
                 },
             )
             .test_id("chat-folders")
-            .element_ref(&self.workspace_list)
             .key_at(move |i| self.workspaces.with(|items| items.get(i).map(|w| w.id)))
             .estimated_item_size(px(48.))
             .viewport(ListViewport::Parent)
@@ -317,10 +358,10 @@ impl Chat {
                     .flex_1()
                     .w_full()
                     .child(
-                        view()
-                            .w_full()
-                            .pb_safe_area()
-                            .child(when(searching, session_list).otherwise(groups)),
+                        view().w_full().pb_safe_area().child(
+                            when(searching, move || session_list(self.active_workspace.get()))
+                                .otherwise(groups),
+                        ),
                     ),
             )
             .child(when(
