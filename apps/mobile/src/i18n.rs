@@ -426,36 +426,6 @@ fn prefers_chinese(
         .unwrap_or_else(|| fallback.language() == "zh")
 }
 
-#[cfg(test)]
-mod language_tests {
-    use super::prefers_chinese;
-    use nsh_core::platform::{Languages, Locale};
-
-    #[test]
-    fn follows_the_first_supported_system_language() {
-        let chinese_first = Languages::parse(["zh-Hans-DE", "en-DE"]).unwrap();
-        let english_first = Languages::parse(["en-DE", "zh-Hans-DE"]).unwrap();
-        let region = Locale::parse("de-DE").unwrap();
-
-        assert!(prefers_chinese(chinese_first.iter(), region));
-        assert!(!prefers_chinese(english_first.iter(), region));
-    }
-
-    #[test]
-    fn falls_back_to_the_locale_when_no_supported_language_is_preferred() {
-        let only_german = Languages::parse(["de-DE"]).unwrap();
-
-        assert!(prefers_chinese(
-            only_german.iter(),
-            Locale::parse("zh-Hans-DE").unwrap()
-        ));
-        assert!(!prefers_chinese(
-            only_german.iter(),
-            Locale::parse("en-DE").unwrap()
-        ));
-    }
-}
-
 pub fn process_labels() -> peno_chat_presentation::ProcessLabels {
     peno_chat_presentation::ProcessLabels { chinese: chinese() }
 }
@@ -541,5 +511,35 @@ pub fn problem(failure: Failure) -> &'static str {
             "返回的数据与测试包不一致。",
         ),
         Failure::Cancelled => tr("Test cancelled", "测试已取消"),
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::prefers_chinese;
+    use nsh_core::platform::{Languages, Locale};
+
+    #[test]
+    fn follows_the_first_supported_system_language() {
+        let chinese_first = Languages::parse(["zh-Hans-DE", "en-DE"]).unwrap();
+        let english_first = Languages::parse(["en-DE", "zh-Hans-DE"]).unwrap();
+        let region = Locale::parse("de-DE").unwrap();
+
+        assert!(prefers_chinese(chinese_first.iter(), region));
+        assert!(!prefers_chinese(english_first.iter(), region));
+    }
+
+    #[test]
+    fn falls_back_to_the_locale_when_no_supported_language_is_preferred() {
+        let only_german = Languages::parse(["de-DE"]).unwrap();
+
+        assert!(prefers_chinese(
+            only_german.iter(),
+            Locale::parse("zh-Hans-DE").unwrap()
+        ));
+        assert!(!prefers_chinese(
+            only_german.iter(),
+            Locale::parse("en-DE").unwrap()
+        ));
     }
 }

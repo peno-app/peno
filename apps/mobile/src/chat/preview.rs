@@ -122,138 +122,6 @@ fn save_files(dir: &Path, entry: Sent, files: &[DraftAttachment]) -> std::io::Re
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
-    use nsh_testing::Headless;
-
-    #[component]
-    fn RestoreFixture() -> impl IntoElement {
-        let previews = Previews::new(signal(Some(Session {
-            id: 7,
-            title: String::new(),
-            agent: "Fake".into(),
-            agent_id: None,
-            last_message: None,
-            status: Status::Idle,
-            pinned: false,
-            updated_at_ms: None,
-            writable: true,
-        })));
-        previews.restore(Some("desktop-1".into()));
-        let save = move || {
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
-            let file = DraftAttachment::prepare(nsh_core::picker::PickedFile::new(
-                "shot.png",
-                "image/png",
-                nsh_core::ImageData::new(bytes),
-            ))
-            .unwrap();
-            let entry = Sent {
-                session: 7,
-                message: 61,
-                body_hash: Sha256::digest("Is that?\nshot.png · 68 B".as_bytes()).into(),
-                caption_len: "Is that?".len(),
-                files: vec![AttachmentView::from(&file)],
-            };
-            assert!(entry.matches_body("Is that?\nshot.png · 68 B"));
-            assert!(!entry.matches_body("Another?\n[Image]"));
-            assert!(!entry.matches_body("Is that?\n[Image]\n[Image]"));
-            previews.enqueue(CacheJob::Save("desktop-1".into(), entry, vec![file]));
-            previews.restore(Some("desktop-1".into()));
-        };
-        view()
-            .flex_1()
-            .child(button().test_id("save").child(text("Save")).on_press(save))
-            .child(
-                button()
-                    .test_id("switch")
-                    .child(text("Switch"))
-                    .on_press(move || {
-                        previews.clear();
-                        previews.restore(Some("desktop-2".into()));
-                        previews.forget("desktop-1");
-                    }),
-            )
-            .child(dynamic(move || {
-                previews.bubble(Some(Message::User {
-                    id: 61,
-                    text: "Is that?\n[Image]".into(),
-                    thumbnails: vec![],
-                }))
-            }))
-            .child(previews.overlay())
-    }
-
-    #[component]
-    fn EmptyCacheFixture() -> impl IntoElement {
-        let previews = Previews::new(signal(None));
-        view()
-            .flex_1()
-            .child(previews.bubble(Some(Message::User {
-                id: 1,
-                text: "Is this?\n[Image]".into(),
-                thumbnails: vec!["/9j/2Q==".into()],
-            })))
-            .child(previews.overlay())
-    }
-
-    #[test]
-    fn opens_replayed_preview_without_local_cache() {
-        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
-            EmptyCacheFixture,
-        >()))
-        .unwrap();
-        app.wait_for("id:sent-image").unwrap();
-        app.wait_for("Is this?").unwrap();
-        app.press("label:Preview image image-1.jpg").unwrap();
-        app.wait_for("id:preview-image").unwrap();
-    }
-
-    #[test]
-    fn sent_image_reopens_after_engine_restart() {
-        let dir = std::env::temp_dir().join(format!("mobile-preview-test-{}", std::process::id()));
-        let start = || {
-            let mut config = EngineConfig::new(nsh_testing::windowed_root::<RestoreFixture>());
-            config.cache = CacheOptions::at(CacheLocation::Dir(dir.clone()));
-            Headless::start(config).unwrap()
-        };
-        let mut first = start();
-        first.wait_for("id:save").unwrap();
-        first.press("id:save").unwrap();
-        first.wait_for("id:sent-image").unwrap();
-        let cache = fs::read_dir(&dir)
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path()
-            .join("sent-previews-v1/desktop-1");
-        let image = restore_files(&cache)[0].files[0].image.clone().unwrap();
-        assert_eq!(fs::read(image.as_ref() as &str).unwrap().len(), 68);
-        drop(first);
-        let mut second = start();
-        second.wait_for("id:sent-image").unwrap();
-        second.press("label:Preview image shot.png").unwrap();
-        second.wait_for("id:preview-image").unwrap();
-        second.press("id:preview-close").unwrap();
-        second.press("id:switch").unwrap();
-        second
-            .wait_for_gone("id:sent-image", Duration::from_secs(2))
-            .unwrap();
-        // Removing a directory emits no UI event for Headless to wait on.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while cache.exists() && std::time::Instant::now() < deadline {
-            second.wait(Duration::from_millis(10)).unwrap();
-        }
-        assert!(!cache.exists());
-        drop(second);
-        fs::remove_dir_all(dir).unwrap();
-    }
-}
-
 fn replayed_images(body: String, thumbnails: Vec<String>) -> (String, Vec<AttachmentView>) {
     if thumbnails.is_empty() || thumbnails.len() > MAX_ATTACHMENTS {
         return (body, vec![]);
@@ -691,7 +559,7 @@ impl Previews {
                                             "copy-file-name",
                                             || tr("Copy filename", "复制文件名"),
                                             move || {
-                                                let _ = set_clipboard_text(file.name.clone());
+                                                drop(set_clipboard_text(file.name.clone()));
                                                 close();
                                             },
                                         ))
@@ -702,5 +570,137 @@ impl Previews {
                 )
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn RestoreFixture() -> impl IntoElement {
+        let previews = Previews::new(signal(Some(Session {
+            id: 7,
+            title: String::new(),
+            agent: "Fake".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Idle,
+            pinned: false,
+            updated_at_ms: None,
+            writable: true,
+        })));
+        previews.restore(Some("desktop-1".into()));
+        let save = move || {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+            let file = DraftAttachment::prepare(nsh_core::picker::PickedFile::new(
+                "shot.png",
+                "image/png",
+                nsh_core::ImageData::new(bytes),
+            ))
+            .unwrap();
+            let entry = Sent {
+                session: 7,
+                message: 61,
+                body_hash: Sha256::digest("Is that?\nshot.png · 68 B".as_bytes()).into(),
+                caption_len: "Is that?".len(),
+                files: vec![AttachmentView::from(&file)],
+            };
+            assert!(entry.matches_body("Is that?\nshot.png · 68 B"));
+            assert!(!entry.matches_body("Another?\n[Image]"));
+            assert!(!entry.matches_body("Is that?\n[Image]\n[Image]"));
+            previews.enqueue(CacheJob::Save("desktop-1".into(), entry, vec![file]));
+            previews.restore(Some("desktop-1".into()));
+        };
+        view()
+            .flex_1()
+            .child(button().test_id("save").child(text("Save")).on_press(save))
+            .child(
+                button()
+                    .test_id("switch")
+                    .child(text("Switch"))
+                    .on_press(move || {
+                        previews.clear();
+                        previews.restore(Some("desktop-2".into()));
+                        previews.forget("desktop-1");
+                    }),
+            )
+            .child(dynamic(move || {
+                previews.bubble(Some(Message::User {
+                    id: 61,
+                    text: "Is that?\n[Image]".into(),
+                    thumbnails: vec![],
+                }))
+            }))
+            .child(previews.overlay())
+    }
+
+    #[component]
+    fn EmptyCacheFixture() -> impl IntoElement {
+        let previews = Previews::new(signal(None));
+        view()
+            .flex_1()
+            .child(previews.bubble(Some(Message::User {
+                id: 1,
+                text: "Is this?\n[Image]".into(),
+                thumbnails: vec!["/9j/2Q==".into()],
+            })))
+            .child(previews.overlay())
+    }
+
+    #[test]
+    fn opens_replayed_preview_without_local_cache() {
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+            EmptyCacheFixture,
+        >()))
+        .unwrap();
+        app.wait_for("id:sent-image").unwrap();
+        app.wait_for("Is this?").unwrap();
+        app.press("label:Preview image image-1.jpg").unwrap();
+        app.wait_for("id:preview-image").unwrap();
+    }
+
+    #[test]
+    fn sent_image_reopens_after_engine_restart() {
+        let dir = std::env::temp_dir().join(format!("mobile-preview-test-{}", std::process::id()));
+        let start = || {
+            let mut config = EngineConfig::new(nsh_testing::windowed_root::<RestoreFixture>());
+            config.cache = CacheOptions::at(CacheLocation::Dir(dir.clone()));
+            Headless::start(config).unwrap()
+        };
+        let mut first = start();
+        first.wait_for("id:save").unwrap();
+        first.press("id:save").unwrap();
+        first.wait_for("id:sent-image").unwrap();
+        let cache = fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("sent-previews-v1/desktop-1");
+        let image = restore_files(&cache)[0].files[0].image.clone().unwrap();
+        assert_eq!(fs::read(image.as_ref() as &str).unwrap().len(), 68);
+        drop(first);
+        let mut second = start();
+        second.wait_for("id:sent-image").unwrap();
+        second.press("label:Preview image shot.png").unwrap();
+        second.wait_for("id:preview-image").unwrap();
+        second.press("id:preview-close").unwrap();
+        second.press("id:switch").unwrap();
+        second
+            .wait_for_gone("id:sent-image", Duration::from_secs(2))
+            .unwrap();
+        // Removing a directory emits no UI event for Headless to wait on.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while cache.exists() && std::time::Instant::now() < deadline {
+            second.wait(Duration::from_millis(10)).unwrap();
+        }
+        assert!(!cache.exists());
+        drop(second);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

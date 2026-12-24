@@ -234,7 +234,7 @@ impl Chat {
             return;
         }
         let text = format!("Relay: {relay}\n{}", lines.join("\n"));
-        let _ = set_clipboard_text(text);
+        drop(set_clipboard_text(text));
         self.diag_copied.set(true);
     }
 

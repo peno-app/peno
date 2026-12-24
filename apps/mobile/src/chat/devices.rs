@@ -144,191 +144,6 @@ impl Devices {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn credentials(token: &str, peer_id: &str) -> Credentials {
-        Credentials {
-            url: "wss://relay.example/v1/ws".into(),
-            device_id: "phone-1".into(),
-            token: token.into(),
-            private_key: "private".into(),
-            public_key: "public".into(),
-            pairing_id: "pair-1".into(),
-            peer_id: peer_id.into(),
-            peer_key: "peer-key".into(),
-            secret: "secret".into(),
-        }
-    }
-
-    #[component]
-    fn FolderPicker() -> impl IntoElement {
-        let routes = signal(vec![Route::Home]);
-        let chat = Chat::new(signal(String::new()), routes);
-        chat.devices
-            .update(|d| d.add(credentials("token", "desktop")));
-        chat.phase.set(Phase::Online);
-        chat.active_workspace.set(1);
-        chat.workspace_expanded.set(HashSet::from([1]));
-        chat.workspace_sessions
-            .set(HashMap::from([(1, WorkspacePage::default())]));
-        chat.workspace.set("Test".into());
-        chat.workspaces.set(vec![
-            probe::app::Workspace {
-                id: 1,
-                name: "Test".into(),
-                collapsed: Some(false),
-            },
-            probe::app::Workspace {
-                id: 2,
-                name: "kiroTest".into(),
-                collapsed: Some(true),
-            },
-        ]);
-        let (tx, mut rx) = mpsc::channel(1);
-        chat.commands.replace(Some(tx));
-        let sent = signal(String::new());
-        spawn(async move {
-            while let Some(command) = rx.recv().await {
-                match command {
-                    Command::WorkspaceSessions { workspace } => {
-                        sent.set(format!("Loading {workspace}"))
-                    }
-                    _ => panic!("unexpected command"),
-                }
-            }
-        });
-        view()
-            .flex_1()
-            .child(
-                nav_stack()
-                    .flex_1()
-                    .w_full()
-                    .child(chat.home_page(routes))
-                    .child(when(
-                        move || routes.with(|r| r.contains(&Route::Devices)),
-                        move || chat.devices_page(),
-                    )),
-            )
-            .child(text(move || sent.get()))
-            .child(button().child(text("Many")).on_press(move || {
-                chat.workspaces.set(
-                    (1..=90)
-                        .map(|id| probe::app::Workspace {
-                            id,
-                            name: format!("Folder {id}"),
-                            collapsed: Some(true),
-                        })
-                        .collect(),
-                );
-            }))
-            .child(button().child(text("Clear")).on_press(move || {
-                chat.workspaces.set(vec![]);
-                chat.pending.set(false);
-            }))
-    }
-
-    #[test]
-    fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<(), String> {
-        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
-            nsh_testing::windowed_root::<FolderPicker>(),
-        ))
-        .unwrap();
-        app.wait_for("role:button[Test, 0 sessions]")?;
-        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
-        let first = bounds("id:workspace-1 >> text:Test");
-        let second = bounds("id:workspace-2 >> text:kiroTest");
-        assert_eq!(first.origin.x, second.origin.x);
-        assert!(bounds("id:workspace-2").size.height >= px(48.));
-        let desktops = bounds("id:chat-devices");
-        let search = bounds("id:chat-search-open");
-        assert_eq!(desktops.center().y, search.center().y);
-        assert!(desktops.right() <= search.origin.x && desktops.size.width >= px(44.));
-        assert!(app.screen().selected("id:workspace-1")?);
-        assert!(!app.screen().selected("id:workspace-2")?);
-        assert!(bounds("No sessions yet").bottom() < second.origin.y);
-        app.press("role:button[kiroTest]")?;
-        app.wait_for("Loading 2")?;
-        assert!(app.screen().enabled("id:workspace-1")?);
-        assert!(app.screen().selected("id:workspace-1")?);
-        app.press("id:workspace-1")?;
-        app.wait_for_gone("No sessions yet", Duration::from_secs(2))?;
-        app.wait_for("Loading sessions…")?;
-        app.press("Clear")?;
-        app.wait_for("Open a folder in the desktop app to see it here.")?;
-        app.press("role:button[My desktops]")?;
-        app.wait_for("id:desktop-add")
-    }
-
-    #[test]
-    fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
-        let mut config =
-            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
-        // The headless driver tabs through buttons in the desktop idiom.
-        config.environment.os = nsh_core::platform::Os::MacOs;
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-        config.environment.reduce_motion = true;
-        let mut app = nsh_testing::Headless::start(config).unwrap();
-        app.wait_for("role:button[kiroTest]")?;
-        let background = |app: &nsh_testing::Headless| {
-            app.screen()
-                .view_style("id:workspace-2")
-                .unwrap()
-                .unwrap()
-                .background_color
-        };
-        let rest = background(&app);
-        app.hover("id:workspace-2")?;
-        assert_ne!(background(&app), rest);
-        app.press_key("tab")?;
-        app.press_key("tab")?;
-        app.press_key("enter")?;
-        app.wait_for("Loading 2")
-    }
-
-    #[test]
-    fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
-        let mut config =
-            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
-        config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
-        config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
-        config.environment.locale_settings.languages =
-            nsh_core::platform::Languages::one(config.environment.locale);
-        config.environment.reduce_motion = true;
-        config.environment.font_scale = 1.6;
-        config.viewport = Size::new(px(320.), px(640.));
-        let mut app = nsh_testing::Headless::start(config).unwrap();
-        app.wait_for("id:workspace-1 >> text:0 个会话")?;
-        assert!(
-            !app.screen()
-                .layout("role:button[我的电脑]")?
-                .unwrap()
-                .clipped
-        );
-        app.press("Many")?;
-        app.scroll("id:chat-sessions", px(10000.))?;
-        app.wait_for("id:workspace-90 >> text:Folder 90")?;
-        app.press("role:button[Folder 90]")?;
-        app.wait_for("Loading 90")
-    }
-
-    #[test]
-    fn resumed_pairing_keeps_its_preview_cache_identity() {
-        let mut devices = Devices::default();
-        devices.add(credentials("old-token", "desktop-1"));
-        let old_key = devices.draft_key();
-        devices.add(credentials("rotated-token", "desktop-1"));
-        assert_eq!(devices.entries.len(), 1);
-        assert_eq!(devices.draft_key(), old_key);
-        assert_eq!(devices.current().unwrap().token, "rotated-token");
-
-        devices.add(credentials("other-peer-token", "desktop-2"));
-        assert_eq!(devices.entries.len(), 2);
-        assert_ne!(devices.draft_key(), old_key);
-    }
-}
-
 impl Chat {
     pub(super) fn remember(self, credentials: Credentials) {
         self.saved.replace(Some(credentials.clone()));
@@ -689,5 +504,190 @@ impl Chat {
                     .child(self.error_view()),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn credentials(token: &str, peer_id: &str) -> Credentials {
+        Credentials {
+            url: "wss://relay.example/v1/ws".into(),
+            device_id: "phone-1".into(),
+            token: token.into(),
+            private_key: "private".into(),
+            public_key: "public".into(),
+            pairing_id: "pair-1".into(),
+            peer_id: peer_id.into(),
+            peer_key: "peer-key".into(),
+            secret: "secret".into(),
+        }
+    }
+
+    #[component]
+    fn FolderPicker() -> impl IntoElement {
+        let routes = signal(vec![Route::Home]);
+        let chat = Chat::new(signal(String::new()), routes);
+        chat.devices
+            .update(|d| d.add(credentials("token", "desktop")));
+        chat.phase.set(Phase::Online);
+        chat.active_workspace.set(1);
+        chat.workspace_expanded.set(HashSet::from([1]));
+        chat.workspace_sessions
+            .set(HashMap::from([(1, WorkspacePage::default())]));
+        chat.workspace.set("Test".into());
+        chat.workspaces.set(vec![
+            probe::app::Workspace {
+                id: 1,
+                name: "Test".into(),
+                collapsed: Some(false),
+            },
+            probe::app::Workspace {
+                id: 2,
+                name: "kiroTest".into(),
+                collapsed: Some(true),
+            },
+        ]);
+        let (tx, mut rx) = mpsc::channel(1);
+        chat.commands.replace(Some(tx));
+        let sent = signal(String::new());
+        spawn(async move {
+            while let Some(command) = rx.recv().await {
+                match command {
+                    Command::WorkspaceSessions { workspace } => {
+                        sent.set(format!("Loading {workspace}"))
+                    }
+                    _ => panic!("unexpected command"),
+                }
+            }
+        });
+        view()
+            .flex_1()
+            .child(
+                nav_stack()
+                    .flex_1()
+                    .w_full()
+                    .child(chat.home_page(routes))
+                    .child(when(
+                        move || routes.with(|r| r.contains(&Route::Devices)),
+                        move || chat.devices_page(),
+                    )),
+            )
+            .child(text(move || sent.get()))
+            .child(button().child(text("Many")).on_press(move || {
+                chat.workspaces.set(
+                    (1..=90)
+                        .map(|id| probe::app::Workspace {
+                            id,
+                            name: format!("Folder {id}"),
+                            collapsed: Some(true),
+                        })
+                        .collect(),
+                );
+            }))
+            .child(button().child(text("Clear")).on_press(move || {
+                chat.workspaces.set(vec![]);
+                chat.pending.set(false);
+            }))
+    }
+
+    #[test]
+    fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<(), String> {
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
+            nsh_testing::windowed_root::<FolderPicker>(),
+        ))
+        .unwrap();
+        app.wait_for("role:button[Test, 0 sessions]")?;
+        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+        let first = bounds("id:workspace-1 >> text:Test");
+        let second = bounds("id:workspace-2 >> text:kiroTest");
+        assert_eq!(first.origin.x, second.origin.x);
+        assert!(bounds("id:workspace-2").size.height >= px(48.));
+        let desktops = bounds("id:chat-devices");
+        let search = bounds("id:chat-search-open");
+        assert_eq!(desktops.center().y, search.center().y);
+        assert!(desktops.right() <= search.origin.x && desktops.size.width >= px(44.));
+        assert!(app.screen().selected("id:workspace-1")?);
+        assert!(!app.screen().selected("id:workspace-2")?);
+        assert!(bounds("No sessions yet").bottom() < second.origin.y);
+        app.press("role:button[kiroTest]")?;
+        app.wait_for("Loading 2")?;
+        assert!(app.screen().enabled("id:workspace-1")?);
+        assert!(app.screen().selected("id:workspace-1")?);
+        app.press("id:workspace-1")?;
+        app.wait_for_gone("No sessions yet", Duration::from_secs(2))?;
+        app.wait_for("Loading sessions…")?;
+        app.press("Clear")?;
+        app.wait_for("Open a folder in the desktop app to see it here.")?;
+        app.press("role:button[My desktops]")?;
+        app.wait_for("id:desktop-add")
+    }
+
+    #[test]
+    fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+        // The headless driver tabs through buttons in the desktop idiom.
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        config.environment.reduce_motion = true;
+        let mut app = nsh_testing::Headless::start(config).unwrap();
+        app.wait_for("role:button[kiroTest]")?;
+        let background = |app: &nsh_testing::Headless| {
+            app.screen()
+                .view_style("id:workspace-2")
+                .unwrap()
+                .unwrap()
+                .background_color
+        };
+        let rest = background(&app);
+        app.hover("id:workspace-2")?;
+        assert_ne!(background(&app), rest);
+        app.press_key("tab")?;
+        app.press_key("tab")?;
+        app.press_key("enter")?;
+        app.wait_for("Loading 2")
+    }
+
+    #[test]
+    fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+        config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
+        config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        config.environment.locale_settings.languages =
+            nsh_core::platform::Languages::one(config.environment.locale);
+        config.environment.reduce_motion = true;
+        config.environment.font_scale = 1.6;
+        config.viewport = Size::new(px(320.), px(640.));
+        let mut app = nsh_testing::Headless::start(config).unwrap();
+        app.wait_for("id:workspace-1 >> text:0 个会话")?;
+        assert!(
+            !app.screen()
+                .layout("role:button[我的电脑]")?
+                .unwrap()
+                .clipped
+        );
+        app.press("Many")?;
+        app.scroll("id:chat-sessions", px(10000.))?;
+        app.wait_for("id:workspace-90 >> text:Folder 90")?;
+        app.press("role:button[Folder 90]")?;
+        app.wait_for("Loading 90")
+    }
+
+    #[test]
+    fn resumed_pairing_keeps_its_preview_cache_identity() {
+        let mut devices = Devices::default();
+        devices.add(credentials("old-token", "desktop-1"));
+        let old_key = devices.draft_key();
+        devices.add(credentials("rotated-token", "desktop-1"));
+        assert_eq!(devices.entries.len(), 1);
+        assert_eq!(devices.draft_key(), old_key);
+        assert_eq!(devices.current().unwrap().token, "rotated-token");
+
+        devices.add(credentials("other-peer-token", "desktop-2"));
+        assert_eq!(devices.entries.len(), 2);
+        assert_ne!(devices.draft_key(), old_key);
     }
 }

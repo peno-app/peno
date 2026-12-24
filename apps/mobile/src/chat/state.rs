@@ -100,7 +100,7 @@ impl Chat {
 
     pub(super) fn set_draft(self, text: String) {
         self.picked_skill.update(|picked| {
-            if picked.as_deref() != Some(text.trim().split_whitespace().next().unwrap_or("")) {
+            if picked.as_deref() != Some(text.split_whitespace().next().unwrap_or("")) {
                 *picked = None;
             }
         });
