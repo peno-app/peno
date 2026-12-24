@@ -188,6 +188,15 @@ pub fn parse_version_output(output: &str) -> Option<String> {
 
 /// Directories searched for bare provider commands.
 pub fn search_paths() -> Vec<PathBuf> {
+    let base: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    search_paths_with(&base)
+}
+
+/// Search directories with `base` entries first, then the common user/tool
+/// install locations.
+pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push = |dir: PathBuf| {
         if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
@@ -195,10 +204,8 @@ pub fn search_paths() -> Vec<PathBuf> {
         }
     };
 
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            push(dir);
-        }
+    for dir in base {
+        push(dir.clone());
     }
 
     // GUI apps on macOS/Linux often launch with a minimal PATH; check the
@@ -232,6 +239,22 @@ pub fn search_paths() -> Vec<PathBuf> {
         push(PathBuf::from(absolute));
     }
     dirs
+}
+
+/// `PATH` for provider children: search directories joined with the platform
+/// separator. Script-based CLIs (`#!/usr/bin/env node`) resolve their
+/// interpreter through this even when the daemon itself was started by a
+/// GUI app with a minimal PATH.
+pub fn child_path() -> std::ffi::OsString {
+    std::env::join_paths(search_paths())
+        .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// `PATH` built from explicit base entries plus the search directories.
+pub fn child_path_with(base: &[PathBuf]) -> std::ffi::OsString {
+    std::env::join_paths(search_paths_with(base))
+        .or_else(|_| std::env::join_paths(base))
+        .unwrap_or_default()
 }
 
 fn expand_tilde(program: &str) -> String {
@@ -346,6 +369,28 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_path_appends_search_dirs_without_duplicates() {
+        let base = vec![
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+        ];
+        let path = child_path_with(&base);
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(entries[0], PathBuf::from("/usr/bin"));
+        assert_eq!(entries[1], PathBuf::from("/bin"));
+        assert!(entries.contains(&PathBuf::from("/usr/local/bin")));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| *entry == &PathBuf::from("/opt/homebrew/bin"))
+                .count(),
+            1
+        );
     }
 
     #[cfg(unix)]

@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use super::detect;
 use super::events::AgentEvent;
 use super::provider::SessionAdapter;
 
@@ -71,6 +72,7 @@ async fn supervise(
     events_tx: UnboundedSender<RuntimeEvent>,
     mut lines_rx: UnboundedReceiver<String>,
 ) {
+    let child_path = child_path_env(&env, &env_unset);
     log::info!("spawning {program} {args:?} in {}", cwd.display());
     let mut command = Command::new(&program);
     command
@@ -83,6 +85,9 @@ async fn supervise(
         .kill_on_drop(true);
     for key in &env_unset {
         command.env_remove(key);
+    }
+    if let Some(path) = child_path {
+        command.env("PATH", path);
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -173,10 +178,28 @@ async fn supervise(
     let _ = events_tx.send(RuntimeEvent::Exited(code));
 }
 
+fn child_path_env(env: &[(String, String)], env_unset: &[String]) -> Option<std::ffi::OsString> {
+    let overridden = env.iter().any(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        || env_unset.iter().any(|key| key.eq_ignore_ascii_case("PATH"));
+    (!overridden).then(detect::child_path)
+}
+
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
     } else {
         text.chars().take(max).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_path_env_skips_overridden_or_unset_path() {
+        assert!(child_path_env(&[], &[]).is_some());
+        assert!(child_path_env(&[("PATH".to_owned(), "/custom/bin".to_owned())], &[]).is_none());
+        assert!(child_path_env(&[], &["PATH".to_owned()]).is_none());
     }
 }

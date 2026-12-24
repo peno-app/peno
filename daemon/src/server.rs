@@ -147,10 +147,11 @@ async fn handle_connection(
                             let _ = out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() });
                         }
                     }
-                    Ok(DesktopMessage::Environment { vars }) => {
+                    Ok(DesktopMessage::Environment { mut vars }) => {
                         // Keep the daemon's child-process environment aligned with
                         // the desktop (launch overrides and test fixtures can
                         // change after the daemon starts).
+                        sync_environment_path(&mut vars);
                         unsafe {
                             for (key, value) in &vars {
                                 std::env::set_var(key, value);
@@ -225,3 +226,50 @@ async fn handle_connection(
 // Keep the legacy View type referenced for old frame decoding.
 #[allow(dead_code)]
 fn _legacy_view(_: View) {}
+
+/// A GUI-launched desktop app syncs a minimal PATH (`/usr/bin:/bin` on
+/// macOS) to the daemon. Keep the daemon's own PATH entries and the common
+/// install directories so provider CLIs and their interpreters stay runnable.
+fn sync_environment_path(vars: &mut std::collections::HashMap<String, String>) {
+    let Some(key) = vars
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case("PATH"))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(incoming) = vars.get(&key) else {
+        return;
+    };
+    let mut base: Vec<PathBuf> = std::env::split_paths(std::ffi::OsStr::new(incoming)).collect();
+    if let Some(current) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&current) {
+            if !dir.as_os_str().is_empty() && !base.contains(&dir) {
+                base.push(dir);
+            }
+        }
+    }
+    let path = crate::agent::detect::child_path_with(&base);
+    vars.insert(key, path.to_string_lossy().into_owned());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn environment_sync_keeps_search_dirs_on_minimal_gui_path() {
+        let mut vars =
+            std::collections::HashMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        sync_environment_path(&mut vars);
+        let path = vars.get("PATH").expect("PATH preserved");
+        let entries: Vec<PathBuf> = std::env::split_paths(std::ffi::OsStr::new(path)).collect();
+        assert_eq!(entries.first(), Some(&PathBuf::from("/usr/bin")));
+        assert!(
+            entries.contains(&PathBuf::from("/opt/homebrew/bin")),
+            "{path}"
+        );
+        assert!(entries.contains(&PathBuf::from("/usr/local/bin")), "{path}");
+    }
+}
