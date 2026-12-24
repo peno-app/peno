@@ -69,6 +69,23 @@ pub(super) fn start_app_with_os(
     tag: &str,
     os: Option<nsh_core::platform::Os>,
 ) -> (Headless, PathBuf, PathBuf) {
+    start_app_with_root(tag, os, nsh_testing::windowed_root::<App>())
+}
+
+/// Mounts `App` directly as `main.rs` does, without `windowed_root`'s extra
+/// wrapper window, so the app's own window lifecycle is the one under test.
+pub(super) fn start_app_direct(
+    tag: &str,
+    os: Option<nsh_core::platform::Os>,
+) -> (Headless, PathBuf, PathBuf) {
+    start_app_with_root(tag, os, nsh_core::element::Root::of::<App>())
+}
+
+fn start_app_with_root(
+    tag: &str,
+    os: Option<nsh_core::platform::Os>,
+    root: nsh_core::element::Root,
+) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     let home =
@@ -112,7 +129,7 @@ pub(super) fn start_app_with_os(
         std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(&project).unwrap();
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = EngineConfig::new(root);
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

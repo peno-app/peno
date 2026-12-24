@@ -7,7 +7,7 @@ pub mod state;
 pub mod ui;
 
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
-use nsh_core::element::desktop::window as app_window;
+use nsh_core::element::desktop::{on_reopen, window as app_window};
 use nsh_core::prelude::*;
 
 /// The app's UI set (`nsh.json` `"rust"`): what a TSX entry may import from
@@ -22,6 +22,8 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     let store = state::Store::new();
     provide_context(store);
+    let open = signal(true);
+    on_reopen(move || open.set(true));
     let size = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -39,6 +41,8 @@ pub fn App() -> impl IntoElement {
     app_window()
         .id("main")
         .title("Peno")
+        .open(open.clone())
+        .on_open_change(move |event| open.set(event.open))
         .default_size(size)
         .restore_bounds(true)
         .attributes(attributes)

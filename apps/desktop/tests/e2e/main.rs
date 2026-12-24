@@ -374,6 +374,32 @@ fn persists_workspace_and_resumes_with_resume_flag() {
 
 // --- Pi provider -----------------------------------------------------------
 
+// --- Main window close and Dock reopen -------------------------------------
+
+#[test]
+fn dock_reopen_restores_the_main_window_after_close() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_direct("window-reopen", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    assert_eq!(app.window_ids().unwrap(), ["main"], "the main window opens");
+
+    app.press_window_close("main").unwrap();
+    app.wait_for_gone("Open Folder", std::time::Duration::from_secs(2))
+        .unwrap();
+    assert!(app.window_ids().unwrap().is_empty(), "the main window closed");
+    assert!(!app.quit(), "macOS keeps the app running in the Dock");
+
+    app.reopen().unwrap();
+    app.wait_for("Open Folder").unwrap();
+    assert_eq!(
+        app.window_ids().unwrap(),
+        ["main"],
+        "the Dock reopen opens the main window again"
+    );
+}
+
 // --- Codex provider ---------------------------------------------------------
 
 // --- Application menu shortcuts --------------------------------------------
