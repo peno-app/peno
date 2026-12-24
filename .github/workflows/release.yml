@@ -1,0 +1,350 @@
+# Builds the macOS desktop app and the Android APK for a `vX.Y.Z` tag, then
+# publishes the release with the signed NSH update manifest (`latest.json`).
+# Run `workflow_dispatch` on a tag ref (`gh workflow run release.yml --ref v1.2.3`).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate tag and open draft release
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" != "tag" || ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release runs on a non-prerelease tag like v1.2.3. For workflow_dispatch, run it on a tag ref (gh workflow run release.yml --ref v1.2.3)."
+            exit 1
+          fi
+          version="${TAG#v}"
+          IFS=. read -r major minor patch <<< "$version"
+          build=$(( 10#$major * 1000000 + 10#$minor * 1000 + 10#$patch ))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          state=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
+          if [[ "$state" == "false" ]]; then
+            echo "::error::$TAG is already published. Create a new tag for another release."
+            exit 1
+          fi
+          if [[ "$state" == "none" ]]; then
+            gh release create "$TAG" --draft --verify-tag \
+              --title "Peno $version" --generate-notes
+          fi
+
+  macos:
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Stamp desktop metadata
+        run: |
+          python3 - "$VERSION" "$BUILD" <<'PY'
+          import json, sys
+          path = "apps/desktop/nsh.json"
+          with open(path) as file:
+              data = json.load(file)
+          data["version"], data["build"] = sys.argv[1], int(sys.argv[2])
+          with open(path, "w") as file:
+              json.dump(data, file, indent=2)
+              file.write("\n")
+          PY
+      - name: Build daemon
+        run: cargo build --manifest-path daemon/Cargo.toml --locked --release --bin peno-daemon
+      - name: Package macOS app
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          scripts/desktop nsh package --target macos --arch arm64 --sign - \
+            --app-version "$VERSION" --build "$BUILD" -o "$out"
+          app="$out/Peno.app"
+          test -d "$app"
+          python3 - "$app/Contents/Resources/nsh/assets/nsh-updater.json" <<'PY'
+          import json, os, sys
+          cfg = json.load(open(sys.argv[1]))
+          assert cfg["version"] == os.environ["VERSION"], cfg
+          assert cfg["github"] == "peno-app/peno", cfg
+          assert cfg.get("publicKey"), cfg
+          PY
+          cp daemon/target/release/peno-daemon "$app/Contents/MacOS/peno-daemon"
+          chmod +x "$app/Contents/MacOS/peno-daemon"
+          codesign --force --sign - --timestamp=none "$app/Contents/MacOS/peno-daemon"
+          codesign --force --sign - --timestamp=none --preserve-metadata=entitlements,flags "$app"
+          codesign --verify --deep --strict "$app"
+          /bin/rm -f "$out/Peno-${VERSION}-macos-"*.tar.gz
+          archive="$out/Peno-${VERSION}-macos-aarch64.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$out" Peno.app
+          mkdir -p "$RUNNER_TEMP/unpack"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/unpack"
+          codesign --verify --deep --strict "$RUNNER_TEMP/unpack/Peno.app"
+          test -x "$RUNNER_TEMP/unpack/Peno.app/Contents/MacOS/peno-daemon"
+          ditto -c -k --keepParent "$app" "$out/Peno-${VERSION}-macos-arm64.zip"
+          ls -lh "$archive" "$out/Peno-${VERSION}-macos-arm64.zip"
+      - name: Upload macOS assets to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          gh release upload "$TAG" \
+            "$out/Peno-${VERSION}-macos-aarch64.tar.gz" \
+            "$out/Peno-${VERSION}-macos-arm64.zip" \
+            --clobber
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          android_home="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$android_home" >> "$GITHUB_ENV"
+          sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(find "$android_home/cmdline-tools" "$android_home/tools" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android sdkmanager not found in $android_home"
+            exit 1
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$android_home/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - name: Stamp mobile metadata
+        run: |
+          python3 - "$VERSION" "$BUILD" <<'PY'
+          import json, sys
+          path = "apps/mobile/nsh.json"
+          with open(path) as file:
+              data = json.load(file)
+          data["version"], data["build"] = sys.argv[1], int(sys.argv[2])
+          with open(path, "w") as file:
+              json.dump(data, file, indent=2)
+              file.write("\n")
+          PY
+      - name: Package Android APK
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          args=(--target android --app-version "$VERSION" --build "$BUILD" -o "$out")
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            if [[ -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+              echo "::error::Set ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD together with ANDROID_KEYSTORE_BASE64."
+              exit 1
+            fi
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            args+=(--keystore "$RUNNER_TEMP/release.jks" --key-alias "$ANDROID_KEY_ALIAS")
+            echo "NSH_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No Android release keystore is configured; the APK is signed with a debug key. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD to ship upgradeable builds."
+          fi
+          (cd apps/mobile && nsh package "${args[@]}")
+          shopt -s nullglob
+          apks=("$out"/*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Expected one packaged APK in $out, found ${#apks[@]}"
+            ls -la "$out"
+            exit 1
+          fi
+          apk="${apks[0]}"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          cp "$apk" "$out/peno-mobile-${VERSION}-android.apk"
+          ls -lh "$out/peno-mobile-${VERSION}-android.apk"
+      - name: Upload Android asset to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP/out/peno-mobile-${VERSION}-android.apk" --clobber
+
+  publish:
+    needs: [prepare, macos, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+      GH_TOKEN: ${{ github.token }}
+      NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Stamp desktop metadata for the manifest
+        run: |
+          python3 - "$VERSION" "$BUILD" <<'PY'
+          import json, sys
+          path = "apps/desktop/nsh.json"
+          with open(path) as file:
+              data = json.load(file)
+          data["version"], data["build"] = sys.argv[1], int(sys.argv[2])
+          with open(path, "w") as file:
+              json.dump(data, file, indent=2)
+              file.write("\n")
+          PY
+      - name: Download release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" \
+            --pattern "Peno-${VERSION}-macos-aarch64.tar.gz" \
+            --pattern "Peno-${VERSION}-macos-arm64.zip" \
+            --pattern "peno-mobile-${VERSION}-android.apk" \
+            --dir dist
+          ls -lh dist
+      - name: Write signed update manifest
+        run: |
+          set -euo pipefail
+          if [[ -z "$NSH_UPDATE_KEY" ]]; then
+            echo "::error::Set the NSH_UPDATE_KEY repository secret to keys/update.secret (matching apps/desktop/nsh.json updater.publicKey)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update.secret"
+          printf '%s' "$NSH_UPDATE_KEY" | tr -d '\r\n' > "$key"
+          chmod 600 "$key"
+          trap 'rm -f "$key"' EXIT
+          notes="$RUNNER_TEMP/notes.md"
+          gh release view "$TAG" --json body --jq '.body // ""' > "$notes"
+          notes_args=()
+          if [[ -s "$notes" ]]; then
+            notes_args=(--notes "$notes")
+          fi
+          nsh update-manifest "$PWD/dist/Peno-${VERSION}-macos-aarch64.tar.gz" \
+            --entry apps/desktop \
+            --key "$key" \
+            "${notes_args[@]}" \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/$TAG" \
+            -o "$PWD/dist"
+          test -s dist/latest.json
+          test -s dist/latest.json.sig
+          python3 - "$VERSION" <<'PY'
+          import json, os, sys
+          manifest = json.load(open("dist/latest.json"))
+          assert manifest["version"] == os.environ["VERSION"] == sys.argv[1], manifest
+          asset = manifest["platforms"]["macos-aarch64"]
+          assert asset["sha256"], asset
+          assert os.environ["TAG"] in asset["url"], asset
+          PY
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum \
+            "Peno-${VERSION}-macos-aarch64.tar.gz" \
+            "Peno-${VERSION}-macos-arm64.zip" \
+            "peno-mobile-${VERSION}-android.apk" \
+            latest.json latest.json.sig > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload manifest and checksums
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/latest.json dist/latest.json.sig dist/SHA256SUMS --clobber
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for expected in \
+            "Peno-${VERSION}-macos-aarch64.tar.gz" \
+            "Peno-${VERSION}-macos-arm64.zip" \
+            "peno-mobile-${VERSION}-android.apk" \
+            latest.json latest.json.sig SHA256SUMS; do
+            if ! grep -qxF "$expected" <<< "$assets"; then
+              echo "::error::Missing release asset: $expected"
+              exit 1
+            fi
+          done
+          gh release edit "$TAG" --draft=false --latest

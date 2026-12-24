@@ -23,6 +23,7 @@ use crate::agent::provider::{self, DEFAULT_PROVIDER, LaunchConfig, ProviderKind}
 use crate::agent::reducer::ToolStatus;
 use crate::agent::title::{TITLE_MAX_CHARS, seed_title};
 use crate::i18n::{LanguagePreference, apply_language, tr};
+use crate::update::{UpdateInfo, UpdatePhase, UpdateProgress, UpdateTarget};
 
 use super::automations::{Automation, AutomationInput, AutomationRun};
 use super::bots::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
@@ -268,6 +269,11 @@ pub(crate) struct StoreInner {
     pub revision: Signal<u64>,
     pub data_dir: Option<PathBuf>,
     pub daemon_dir: PathBuf,
+    pub update_phase: Signal<UpdatePhase>,
+    pub update_info: Signal<Option<UpdateInfo>>,
+    pub update_target: Option<UpdateTarget>,
+    pub update_can_install: bool,
+    pub current_version: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -303,6 +309,15 @@ impl Store {
             .or_else(|| app_dir.clone())
             .unwrap_or_else(peno_daemon::local::state_dir);
         let clock = signal(Instant::now());
+        let update_target = UpdateTarget::discover();
+        let update_supported = update_target.is_some();
+        let update_can_install = update_target
+            .as_ref()
+            .is_some_and(UpdateTarget::can_install);
+        let current_version = update_target
+            .as_ref()
+            .map(|target| target.version().to_owned())
+            .or_else(|| nsh_core::element::app_info().and_then(|info| info.version));
         let store = Store {
             owner,
             inner: stored(StoreInner {
@@ -335,9 +350,21 @@ impl Store {
                 revision: signal(0),
                 data_dir: if no_state { None } else { app_dir },
                 daemon_dir,
+                update_phase: signal(if update_supported {
+                    UpdatePhase::Idle
+                } else {
+                    UpdatePhase::Unsupported
+                }),
+                update_info: signal(None),
+                update_target,
+                update_can_install,
+                current_version,
             }),
         };
         if let Err(error) = store.connect_initial() { eprintln!("peno desktop: cannot connect daemon: {error}"); }
+        if update_supported {
+            store.check_updates(true);
+        }
         set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
         store
     }
@@ -695,6 +722,144 @@ impl Store {
 
     pub fn daemon_dir(&self) -> PathBuf {
         self.inner.with(|inner| inner.daemon_dir.clone())
+    }
+
+    pub fn update_phase_signal(&self) -> Signal<UpdatePhase> {
+        self.inner.with(|inner| inner.update_phase)
+    }
+
+    pub fn update_info_signal(&self) -> Signal<Option<UpdateInfo>> {
+        self.inner.with(|inner| inner.update_info)
+    }
+
+    pub fn current_version(&self) -> Option<String> {
+        self.inner.with(|inner| inner.current_version.clone())
+    }
+
+    pub fn update_can_install(&self) -> bool {
+        self.inner.with(|inner| inner.update_can_install)
+    }
+
+    pub fn has_running_sessions(&self) -> bool {
+        self.workspaces_signal().with(|workspaces| {
+            workspaces.iter().any(|workspace| {
+                workspace.sessions.with(|sessions| {
+                    sessions.iter().any(|entry| {
+                        entry.model.meta.with(|meta| meta.status != SessionStatus::Idle)
+                    })
+                })
+            })
+        })
+    }
+
+    pub fn check_for_updates(&self) {
+        self.check_updates(false);
+    }
+
+    fn check_updates(&self, quiet: bool) {
+        let Some(target) = self.inner.with(|inner| inner.update_target.clone()) else {
+            return;
+        };
+        let phase = self.update_phase_signal();
+        if phase.get().is_busy() {
+            return;
+        }
+        let info = self.update_info_signal();
+        phase.set(UpdatePhase::Checking);
+        let owner = self.owner;
+        owner.run(|| {
+            spawn(async move {
+                let result = tokio::task::spawn_blocking(move || target.check()).await;
+                let outcome = match result {
+                    Ok(result) => result,
+                    Err(error) => Err(format!("update task failed: {error}")),
+                };
+                match outcome {
+                    Ok(Some(available)) => {
+                        info.set(Some(available));
+                        phase.set(UpdatePhase::Available);
+                    }
+                    Ok(None) => {
+                        info.set(None);
+                        phase.set(UpdatePhase::UpToDate);
+                    }
+                    Err(error) => {
+                        if quiet {
+                            eprintln!("peno desktop: update check failed: {error}");
+                            phase.set(UpdatePhase::Idle);
+                        } else {
+                            phase.set(UpdatePhase::Failed(error));
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn install_update(&self) {
+        if self.has_running_sessions() {
+            return;
+        }
+        let phase = self.update_phase_signal();
+        if !matches!(phase.get(), UpdatePhase::Available) {
+            return;
+        }
+        let Some(info) = self.update_info_signal().get() else {
+            return;
+        };
+        let Some(target) = self.inner.with(|inner| inner.update_target.clone()) else {
+            return;
+        };
+        if !self.update_can_install() {
+            phase.set(UpdatePhase::Failed(
+                "the app's location is not writable".to_owned(),
+            ));
+            return;
+        }
+        phase.set(UpdatePhase::Downloading {
+            received: 0,
+            total: info.size,
+        });
+        let owner = self.owner;
+        let daemon_dir = self.daemon_dir();
+        owner.run(|| {
+            spawn(async move {
+                let (sender, mut receiver) =
+                    tokio::sync::mpsc::unbounded_channel::<UpdateProgress>();
+                let task_target = target.clone();
+                let task_info = info.clone();
+                let task = tokio::task::spawn_blocking(move || {
+                    task_target.install(&task_info, |progress| {
+                        let _ = sender.send(progress);
+                    })
+                });
+                while let Some(progress) = receiver.recv().await {
+                    match progress {
+                        UpdateProgress::Download { received, total } => {
+                            phase.set(UpdatePhase::Downloading { received, total });
+                        }
+                        UpdateProgress::Installing => {
+                            phase.set(UpdatePhase::Installing);
+                        }
+                    }
+                }
+                let result = match task.await {
+                    Ok(result) => result,
+                    Err(error) => Err(format!("update task failed: {error}")),
+                };
+                match result {
+                    Ok(()) => {
+                        phase.set(UpdatePhase::Restarting);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            peno_daemon::local::shutdown_blocking(&daemon_dir);
+                        })
+                        .await;
+                        nsh_core::element::desktop::restart();
+                    }
+                    Err(error) => phase.set(UpdatePhase::Failed(error)),
+                }
+            });
+        });
     }
 
     pub fn revision_signal(&self) -> Signal<u64> {

@@ -24,6 +24,7 @@ pub use bots::{
     default_bot_soul, strip_bot_preamble,
 };
 pub use client::{Store, clamp_sidebar_width};
+pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
     GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,

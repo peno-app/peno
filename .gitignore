@@ -11,3 +11,4 @@ target/
 /run.sh
 __pycache__/
 *.pyc
+/keys/

@@ -7,6 +7,22 @@ use nsh_testing::{DialogAnswer, Headless};
 use nsh_app_peno::App;
 
 #[test]
+fn general_settings_show_updates_card_in_development_builds() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("updates-dev");
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-nav-general").unwrap();
+    app.wait_for("Updates").unwrap();
+    app.wait_for("Update checks are available in packaged builds.")
+        .unwrap();
+    assert!(
+        !app.screen().enabled("id:update-action").unwrap(),
+        "development builds cannot check for packaged updates"
+    );
+}
+
+#[test]
 fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _, _) = start_app("mobile-test");

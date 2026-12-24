@@ -32,6 +32,26 @@ The desktop connects to `peno-daemon` at `NSH_PENO_DAEMON_DIR` (or the app data 
 starts `daemon/target/debug/peno-daemon` automatically when needed; `NSH_DAEMON_BIN` overrides
 the binary path.
 
+## Releases
+
+The `Release` workflow builds the macOS app (ad-hoc signed) and the Android APK on a non-prerelease
+`vX.Y.Z` tag, then publishes a GitHub Release with `latest.json` and `latest.json.sig` for the
+desktop updater. Run it by pushing a tag, or with `gh workflow run release.yml --ref v1.2.3`.
+
+Before the first release, add the desktop update signing key to repository secrets:
+
+```sh
+gh secret set NSH_UPDATE_KEY < keys/update.secret
+```
+
+`keys/update.secret` is generated with `nsh keygen keys/update` (the `keys/` directory is ignored);
+its public half is committed in `apps/desktop/nsh.json` under `updater.publicKey`. Keep the secret
+private and never commit it.
+
+Android APKs use a debug signing key unless `ANDROID_KEYSTORE_BASE64` (base64 of a release
+keystore), `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` are set as repository secrets.
+Releases signed with different keys cannot upgrade one another.
+
 ## Run on the iOS simulator
 
 From the repository root on macOS, run:

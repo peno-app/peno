@@ -5,6 +5,7 @@ pub use peno_daemon::agent;
 pub mod i18n;
 pub mod state;
 pub mod ui;
+pub mod update;
 
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{on_reopen, window as app_window};
