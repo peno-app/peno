@@ -52,6 +52,22 @@ Android APKs use a debug signing key unless `ANDROID_KEYSTORE_BASE64` (base64 of
 keystore), `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` are set as repository secrets.
 Releases signed with different keys cannot upgrade one another.
 
+Verify a published release (macOS arm64 and Android) after the workflow finishes:
+
+```sh
+scripts/verify-release v1.2.3
+```
+
+When GitHub's macOS runners are unavailable, the macOS assets can be built locally and used to
+complete an existing draft Release whose Android APK is already uploaded:
+
+```sh
+scripts/release-macos-local v1.2.3 --key keys/update.secret
+```
+
+Both local scripts are project tooling; `scripts/package-macos-release` is the shared macOS
+packaging step used by CI and the local fallback. Never print or commit secret values.
+
 ## Run on the iOS simulator
 
 From the repository root on macOS, run:

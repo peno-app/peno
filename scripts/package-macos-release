@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Build and package a macOS arm64 release into OUT.
+# Usage: scripts/package-macos-release <version> <build> <out>
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+if [[ $# -ne 3 ]]; then
+    echo "usage: scripts/package-macos-release <version> <build> <out>" >&2
+    exit 2
+fi
+
+version=$1
+build=$2
+out_arg=$3
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z (got: $version)"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
+[[ "$(uname -s)" == "Darwin" ]] || fail "this script packages macOS releases on macOS only"
+for tool in cargo nsh python3 codesign ditto tar; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$out_arg"
+out=$(unset CDPATH; cd -- "$out_arg" && pwd)
+app="$out/Peno.app"
+archive="$out/Peno-${version}-macos-aarch64.tar.gz"
+zip="$out/Peno-${version}-macos-arm64.zip"
+
+echo "Building peno-daemon (release)..."
+cargo build --manifest-path "$root/daemon/Cargo.toml" --locked --release --bin peno-daemon
+
+echo "Packaging Peno.app ${version} (${build})..."
+"$root/scripts/desktop" nsh package --target macos --arch arm64 --sign - \
+    --app-version "$version" --build "$build" -o "$out"
+[[ -d "$app" ]] || fail "nsh package did not create $app"
+
+python3 - "$app/Contents/Resources/nsh/assets/nsh-updater.json" "$version" "$build" <<'PY'
+import json, sys
+path, version, build = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cfg = json.load(open(path))
+assert cfg["version"] == version, cfg
+assert int(cfg["build"]) == build, cfg
+assert cfg["github"] == "peno-app/peno", cfg
+assert cfg.get("publicKey"), cfg
+PY
+
+echo "Injecting peno-daemon and signing Peno.app..."
+cp "$root/daemon/target/release/peno-daemon" "$app/Contents/MacOS/peno-daemon"
+chmod +x "$app/Contents/MacOS/peno-daemon"
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/peno-daemon"
+codesign --force --sign - --timestamp=none --preserve-metadata=entitlements,flags "$app"
+codesign --verify --deep --strict "$app"
+
+for file in "$out"/Peno-"${version}"-macos-*.tar.gz; do
+    if [[ -e "$file" ]]; then
+        rm -f "$file"
+    fi
+done
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$out" Peno.app
+
+unpack=$(mktemp -d "${TMPDIR:-/tmp}/peno-package.XXXXXX")
+trap 'rm -rf "$unpack"' EXIT INT TERM
+tar -xzf "$archive" -C "$unpack"
+codesign --verify --deep --strict "$unpack/Peno.app"
+[[ -x "$unpack/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from update archive"
+rm -rf "$unpack"
+trap - EXIT INT TERM
+
+ditto -c -k --keepParent "$app" "$zip"
+ls -lh "$archive" "$zip"

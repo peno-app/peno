@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Verify published macOS arm64 and Android release assets for a vX.Y.Z tag.
+# Usage: scripts/verify-release <tag> [--apk-cert-sha256 <sha256>]
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    echo "usage: scripts/verify-release <tag> [--apk-cert-sha256 <sha256>]" >&2
+    exit 2
+}
+
+tag=
+expected_cert=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --apk-cert-sha256)
+            [[ $# -ge 2 ]] || usage
+            expected_cert=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            [[ -z "$tag" ]] || fail "unexpected argument: $1"
+            tag=$1
+            shift
+            ;;
+    esac
+done
+
+[[ -n "$tag" ]] || usage
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like vX.Y.Z (got: $tag)"
+version=${tag#v}
+if [[ -n "$expected_cert" ]]; then
+    expected_cert=$(printf '%s' "$expected_cert" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+    [[ "$expected_cert" =~ ^[0-9a-f]{64}$ ]] || fail "--apk-cert-sha256 must be a 64-digit hex SHA-256 fingerprint"
+fi
+
+for tool in gh python3 node; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"') \
+    || fail "release $tag not found"
+[[ "$state" == "false false" ]] || fail "release $tag must be published and not a prerelease (got: $state)"
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || fail "cannot determine GitHub repository"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/peno-verify.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+dist="$work/dist"
+mkdir -p "$dist"
+
+archive="Peno-${version}-macos-aarch64.tar.gz"
+zip="Peno-${version}-macos-arm64.zip"
+apk="peno-mobile-${version}-android.apk"
+gh release download "$tag" \
+    --pattern "$archive" \
+    --pattern "$zip" \
+    --pattern "$apk" \
+    --pattern latest.json \
+    --pattern latest.json.sig \
+    --pattern SHA256SUMS \
+    --dir "$dist" || fail "cannot download release assets for $tag"
+
+python3 - "$dist" "$version" "$apk" <<'PY'
+import hashlib, pathlib, sys
+dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+expected = [
+    f"Peno-{version}-macos-aarch64.tar.gz",
+    f"Peno-{version}-macos-arm64.zip",
+    apk,
+    "latest.json",
+    "latest.json.sig",
+]
+entries = {}
+for line in (dist / "SHA256SUMS").read_text().splitlines():
+    if not line.strip():
+        continue
+    digest, sep, name = line.partition("  ")
+    assert sep, f"malformed SHA256SUMS line: {line}"
+    entries[name] = digest
+for name in expected:
+    assert name in entries, f"missing {name} in SHA256SUMS"
+    actual = hashlib.sha256((dist / name).read_bytes()).hexdigest()
+    assert entries[name].lower() == actual, f"checksum mismatch for {name}"
+print("checksums-ok")
+PY
+
+python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" <<'PY'
+import hashlib, json, pathlib, sys
+manifest_path, version, tag, repo, archive_path = sys.argv[1:]
+manifest = json.load(open(manifest_path))
+assert manifest["id"] == "app.peno.desktop", manifest
+assert manifest["version"] == version, manifest
+asset = manifest["platforms"]["macos-aarch64"]
+expected_url = f"https://github.com/{repo}/releases/download/{tag}/Peno-{version}-macos-aarch64.tar.gz"
+assert asset["url"] == expected_url, asset
+data = pathlib.Path(archive_path).read_bytes()
+assert asset["size"] == len(data), asset
+assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
+print("manifest-ok")
+PY
+
+node - "$root/apps/desktop/nsh.json" "$dist/latest.json" "$dist/latest.json.sig" <<'JS'
+const fs = require('fs');
+const crypto = require('crypto');
+const [configPath, manifestPath, signaturePath] = process.argv.slice(2);
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const raw = Buffer.from(config.updater.publicKey, 'base64');
+const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]);
+const publicKey = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+const manifest = fs.readFileSync(manifestPath);
+const signature = Buffer.from(fs.readFileSync(signaturePath, 'utf8').trim(), 'base64');
+const framed = Buffer.concat([Buffer.from('nsh-updater-manifest\0'), manifest]);
+if (signature.length !== 64 || !crypto.verify(null, framed, publicKey, signature)) {
+    console.error('error: manifest signature does not match apps/desktop/nsh.json updater.publicKey');
+    process.exit(1);
+}
+console.log('manifest-signature-ok');
+JS
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    mkdir -p "$work/tar" "$work/zip"
+    tar -xzf "$dist/$archive" -C "$work/tar"
+    codesign --verify --deep --strict "$work/tar/Peno.app"
+    [[ -x "$work/tar/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $archive"
+    ditto -x -k "$dist/$zip" "$work/zip"
+    codesign --verify --deep --strict "$work/zip/Peno.app"
+    [[ -x "$work/zip/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $zip"
+    python3 - \
+        "$work/tar/Peno.app/Contents/Resources/nsh/assets/nsh-updater.json" \
+        "$work/zip/Peno.app/Contents/Resources/nsh/assets/nsh-updater.json" \
+        "$root/apps/desktop/nsh.json" \
+        "$version" <<'PY'
+import json, sys
+tar_path, zip_path, nsh_json, version = sys.argv[1:]
+public_key = json.load(open(nsh_json))["updater"]["publicKey"]
+for path in (tar_path, zip_path):
+    cfg = json.load(open(path))
+    assert cfg["id"] == "app.peno.desktop", cfg
+    assert cfg["version"] == version, cfg
+    assert cfg["github"] == "peno-app/peno", cfg
+    assert cfg["publicKey"] == public_key, cfg
+print("macos-config-ok")
+PY
+    echo "macos-artifacts-ok"
+else
+    echo "note: skipping macOS codesign verification (requires macOS)"
+fi
+
+apksigner_path="${APKSIGNER:-}"
+if [[ -n "$apksigner_path" ]]; then
+    [[ -x "$apksigner_path" ]] || fail "APKSIGNER is not executable: $apksigner_path"
+elif command -v apksigner >/dev/null 2>&1; then
+    apksigner_path=$(command -v apksigner)
+else
+    for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}"; do
+        [[ -n "$sdk" ]] || continue
+        for candidate in "$sdk"/build-tools/*/apksigner; do
+            if [[ -x "$candidate" ]]; then
+                apksigner_path=$candidate
+            fi
+        done
+        [[ -n "$apksigner_path" ]] && break
+    done
+fi
+
+if [[ -n "$apksigner_path" ]]; then
+    output=$("$apksigner_path" verify --print-certs "$dist/$apk" 2>&1) || {
+        printf '%s\n' "$output" >&2
+        fail "APK signature verification failed"
+    }
+    dn=$(awk '/certificate DN: / { sub(/^.*certificate DN: /, ""); print; exit }' <<< "$output")
+    digest=$(awk '/certificate SHA-256 digest: / { sub(/^.*certificate SHA-256 digest: /, ""); print; exit }' <<< "$output")
+    [[ -n "$dn" && -n "$digest" ]] || fail "could not read APK signer certificate"
+    [[ "$dn" != *"Android Debug"* ]] || fail "APK is signed with the Android debug key ($dn)"
+    if [[ -n "$expected_cert" ]]; then
+        actual=$(printf '%s' "$digest" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+        [[ "$actual" == "$expected_cert" ]] || fail "APK certificate SHA-256 mismatch (expected $expected_cert, got $actual)"
+    fi
+    echo "apk-certificate-ok ($dn, SHA-256 $digest)"
+else
+    echo "warning: apksigner not found; skipping APK certificate verification (set ANDROID_HOME or add build-tools to PATH)"
+fi
+
+echo "release verification passed for $tag"
