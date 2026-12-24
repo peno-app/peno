@@ -173,7 +173,7 @@ impl SessionStats {
     /// Average generation speed across completed turns (output tokens per second).
     pub fn average_speed_tps(&self) -> Option<f64> {
         (self.generation_ms > 0 && self.output_tokens > 0)
-            .then(|| self.output_tokens as f64 / (self.generation_ms as f64 / 1000.0))
+            .then_some(self.output_tokens as f64 / (self.generation_ms as f64 / 1000.0))
     }
 
     /// All tokens billed/tracked for the session (input, output, cache).

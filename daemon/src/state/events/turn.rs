@@ -203,7 +203,7 @@ impl Store {
             metrics.last_delta_at = Some(now);
             metrics.streamed_chars = metrics.streamed_chars.saturating_add(chars);
             let tokens = ((metrics.streamed_chars as f64) / 4.0).max(1.0);
-            let tps = (metrics.active_ms >= 50.0).then(|| tokens / (metrics.active_ms / 1000.0));
+            let tps = (metrics.active_ms >= 50.0).then_some(tokens / (metrics.active_ms / 1000.0));
             Some((tokens.round() as u64, metrics.active_ms.round() as u64, tps))
         });
         if let Some((tokens, active_ms, tps)) = live {
@@ -243,7 +243,7 @@ impl Store {
             fallback_ms
         };
         let speed_tps = (generation_ms > 0 && output_tokens > 0)
-            .then(|| output_tokens as f64 / (generation_ms as f64 / 1000.0));
+            .then_some(output_tokens as f64 / (generation_ms as f64 / 1000.0));
         Some(FinishedTurnMetrics {
             output_tokens,
             generation_ms,
