@@ -121,3 +121,37 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
     let _ = server.await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn second_daemon_for_same_dir_leaves_the_endpoint_alone() {
+    let dir = temp_dir("single-instance");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let first = tokio::spawn(peno_daemon::server::serve_until(
+        dir.clone(),
+        async move {
+            let _ = shutdown_rx.await;
+        },
+    ));
+    let mut endpoint = None;
+    for _ in 0..100 {
+        if let Some(found) = read_endpoint(&dir) {
+            endpoint = Some(found);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let endpoint = endpoint.expect("endpoint file");
+
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        peno_daemon::server::serve_until(dir.clone(), std::future::pending::<()>()),
+    )
+    .await
+    .expect("second daemon exits")
+    .expect("second daemon returns cleanly");
+    assert_eq!(read_endpoint(&dir), Some(endpoint));
+
+    let _ = shutdown_tx.send(());
+    let _ = first.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

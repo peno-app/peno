@@ -312,15 +312,20 @@ pub async fn connect_or_spawn_in(dir: PathBuf) -> Result<(TcpStream, String), St
     }
     let mut child = spawn_daemon_process(&dir)?;
     let deadline = Instant::now() + Duration::from_secs(5);
+    let mut exited = false;
     loop {
         if let Some(found) = connect_endpoint(&dir).await {
             return Ok(found);
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            return Err("peno-daemon exited during startup".to_owned());
+        if !exited && let Ok(Some(_)) = child.try_wait() {
+            exited = true;
         }
         if Instant::now() >= deadline {
-            return Err("peno-daemon did not start in time".to_owned());
+            return Err(if exited {
+                "peno-daemon exited during startup".to_owned()
+            } else {
+                "peno-daemon did not start in time".to_owned()
+            });
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
@@ -351,15 +356,20 @@ pub fn connect_or_spawn_blocking(dir: &Path) -> Result<(std::net::TcpStream, Str
     }
     let mut child = spawn_daemon_process(dir)?;
     let deadline = Instant::now() + Duration::from_secs(5);
+    let mut exited = false;
     loop {
         if let Some(found) = connect_endpoint_blocking(dir) {
             return Ok(found);
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            return Err("peno-daemon exited during startup".to_owned());
+        if !exited && let Ok(Some(_)) = child.try_wait() {
+            exited = true;
         }
         if Instant::now() >= deadline {
-            return Err("peno-daemon did not start in time".to_owned());
+            return Err(if exited {
+                "peno-daemon exited during startup".to_owned()
+            } else {
+                "peno-daemon did not start in time".to_owned()
+            });
         }
         std::thread::sleep(Duration::from_millis(40));
     }
@@ -393,9 +403,18 @@ fn daemon_binary() -> Option<PathBuf> {
     }
     #[cfg(debug_assertions)]
     {
-        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/peno-daemon");
-        if dev.is_file() {
-            return Some(dev);
+        // Cargo integration tests live under target/*/deps and must use the
+        // in-process daemon fallback instead of leaking a detached daemon per test.
+        let under_test_runner = std::env::current_exe().ok().is_some_and(|exe| {
+            exe.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "deps")
+        });
+        if !under_test_runner {
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/peno-daemon");
+            if dev.is_file() {
+                return Some(dev);
+            }
         }
     }
     None

@@ -36,6 +36,9 @@ pub async fn serve(dir: PathBuf) -> std::io::Result<()> {
 
 pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
+    let Some(_instance_lock) = acquire_instance_lock(&dir).await? else {
+        return Ok(());
+    };
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     let token = random_token().map_err(std::io::Error::other)?;
@@ -94,6 +97,28 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     link_task.abort();
     let _ = std::fs::remove_file(endpoint_path(&dir));
     Ok(())
+}
+
+/// Serialize daemon startup for one state directory: a second instance waits
+/// briefly for a shutting-down predecessor, then exits without touching the
+/// endpoint file.
+async fn acquire_instance_lock(dir: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("daemon.lock"))?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
 }
 
 async fn handle_connection(
