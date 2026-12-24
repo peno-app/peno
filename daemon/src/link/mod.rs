@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use peno_protocol::app::{Interaction, Status as LinkStatus, Update, View};
-use relay_probe::{
+use peno_relay_probe::{
     Failure,
     sessions::{self, Credentials, Host},
 };

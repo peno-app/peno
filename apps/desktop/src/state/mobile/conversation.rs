@@ -5,7 +5,7 @@ use super::view::{controls, label, summary};
 
 use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
 use crate::state::{ItemData, SessionModel, Store, tool_action_text};
-use relay_probe::app::{
+use peno_relay_probe::app::{
     Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, ToolStatus, Update, View,
 };
 

@@ -5,7 +5,7 @@ use super::conversation::history;
 use super::view::{sessions, workspace_list};
 use super::{MISSING, SharedWorkspace};
 
-use relay_probe::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, View};
+use peno_relay_probe::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, View};
 
 use crate::state::{
     PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus,

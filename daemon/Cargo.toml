@@ -5,12 +5,12 @@ edition = "2024"
 publish = false
 
 [[bin]]
-name = "daemond"
+name = "peno-daemon"
 path = "src/main.rs"
 
 [dependencies]
 peno-protocol = { path = "../protocol/rust" }
-relay-probe = { path = "../apps/relay-probe" }
+peno-relay-probe = { path = "../apps/relay-probe" }
 base64 = "0.22"
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }

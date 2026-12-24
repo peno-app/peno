@@ -177,9 +177,9 @@ printf 'Using relay: %s\n' "$NSH_RELAY_URL"
 # Keep the paired desktop identity and its phone-side attachment cache across launches.
 mkdir -p "$STATE_DIR/daemon"
 printf 'Building the local daemon...\n'
-cargo build --manifest-path "$ROOT/daemon/Cargo.toml" --bin daemond
-export NSH_DAEMON_BIN="$ROOT/daemon/target/debug/daemond"
-export NSH_AGENT_DAEMON_DIR="$STATE_DIR/daemon"
+cargo build --manifest-path "$ROOT/daemon/Cargo.toml" --bin peno-daemon
+export NSH_DAEMON_BIN="$ROOT/daemon/target/debug/peno-daemon"
+export NSH_PENO_DAEMON_DIR="$STATE_DIR/daemon"
 
 # Use the same device for the visible window and the NSH runner.
 device=$(xcrun simctl list devices available -j | python3 -c '
@@ -209,12 +209,12 @@ print(chosen["udid"])
 xcrun simctl bootstatus "$device" -b
 
 mobile_app_pid() {
-    xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$1 ~ /^[1-9][0-9]*$/ && $3 ~ /UIKitApplication:com[.]isaced[.]penomobile/ { print $1; exit }'
+    xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$1 ~ /^[1-9][0-9]*$/ && $3 ~ /UIKitApplication:app[.]peno[.]mobile/ { print $1; exit }'
 }
 
 # Restart the previous test daemon in place: retain its pairing state but run
 # the just-built protocol before the desktop connects to the iOS bridge.
-previous_daemon=$(python3 -c 'import json, pathlib, sys; p=pathlib.Path(sys.argv[1]); print(json.loads(p.read_text()).get("pid", "")) if p.exists() else print("")' "$NSH_AGENT_DAEMON_DIR/endpoint.json")
+previous_daemon=$(python3 -c 'import json, pathlib, sys; p=pathlib.Path(sys.argv[1]); print(json.loads(p.read_text()).get("pid", "")) if p.exists() else print("")' "$NSH_PENO_DAEMON_DIR/endpoint.json")
 case "$previous_daemon" in
     ''|*[!0-9]*) ;;
     *)
@@ -224,7 +224,7 @@ case "$previous_daemon" in
         esac
         ;;
 esac
-rm -f "$NSH_AGENT_DAEMON_DIR/endpoint.json"
+rm -f "$NSH_PENO_DAEMON_DIR/endpoint.json"
 if [ -n "${previous_binary:-}" ] && [ "$previous_binary" = "$NSH_DAEMON_BIN" ]; then
     attempt=0
     while kill -0 "$previous_daemon" 2>/dev/null && [ "$attempt" -lt 50 ]; do
@@ -232,7 +232,7 @@ if [ -n "${previous_binary:-}" ] && [ "$previous_binary" = "$NSH_DAEMON_BIN" ]; 
         sleep 0.1
     done
 fi
-"$NSH_DAEMON_BIN" --dir "$NSH_AGENT_DAEMON_DIR" >"$STATE_DIR/daemon.log" 2>&1 &
+"$NSH_DAEMON_BIN" --dir "$NSH_PENO_DAEMON_DIR" >"$STATE_DIR/daemon.log" 2>&1 &
 DAEMON_PID=$!
 printf 'Building and starting the desktop app; details: %s/desktop.log\n' "$STATE_DIR"
 : >"$STATE_DIR/desktop.log"
@@ -248,7 +248,7 @@ if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ 
 fi
 attempt=0
 timeout=${NSH_STARTUP_TIMEOUT:-1800}
-while [ ! -f "$NSH_AGENT_DAEMON_DIR/endpoint.json" ]; do
+while [ ! -f "$NSH_PENO_DAEMON_DIR/endpoint.json" ]; do
     if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
         printf 'Local daemon exited before startup. See %s/daemon.log\n' "$STATE_DIR" >&2
         cat "$STATE_DIR/daemon.log" >&2
@@ -307,7 +307,7 @@ if [ -d "$hub" ]; then
 else
     open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
 fi
-xcrun simctl launch "$device" com.isaced.penomobile
+xcrun simctl launch "$device" app.peno.mobile
 printf '\nDesktop and iOS app processes are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
 printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'

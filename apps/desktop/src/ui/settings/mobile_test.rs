@@ -1,7 +1,7 @@
 //! Disposable host for the phone's relay check. No workspace or agent access.
 use nsh_base::theme;
 use nsh_core::{element::input, prelude::*};
-use relay_probe::Failure;
+use peno_relay_probe::Failure;
 use tokio::sync::oneshot;
 
 use super::{panel_button, qr, section_description, settings_card};
@@ -77,7 +77,7 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                 // Only the transport outlives tab teardown, to revoke its test identity.
                 let (ready, invitation) = oneshot::channel();
                 let task = tokio::spawn(async move {
-                    relay_probe::host(
+                    peno_relay_probe::host(
                         &url,
                         |value| {
                             let _ = ready.send(value);

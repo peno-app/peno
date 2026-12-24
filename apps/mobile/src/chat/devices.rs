@@ -5,7 +5,7 @@ const KEY: &str = "desktops_v2";
 #[cfg(target_os = "ios")]
 const ACCOUNT: &str = "desktop_keychain_account";
 #[cfg(target_os = "ios")]
-const SERVICE: &str = "com.isaced.penomobile.pairings";
+const SERVICE: &str = "app.peno.mobile.pairings";
 
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 pub(super) struct Devices {

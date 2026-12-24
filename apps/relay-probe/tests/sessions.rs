@@ -1,4 +1,4 @@
-use relay_probe::{
+use peno_relay_probe::{
     Failure, LOCAL_URL,
     app::{Capabilities, Command, Query, Update, View},
     sessions::{self, Credentials, Host, Phone},
@@ -134,7 +134,7 @@ async fn session_link_requires_both_confirmations_and_exchanges_frames() {
     mobile.send(&query).await.unwrap();
     assert_eq!(
         desktop.recv().await.unwrap(),
-        relay_probe::app::HostFrame::Query(query)
+        peno_relay_probe::app::HostFrame::Query(query)
     );
     let update = sample_update();
     desktop.send(&update).await.unwrap();
@@ -163,7 +163,7 @@ async fn persisted_credentials_resume_without_an_invitation() {
     mobile.send(&query).await.unwrap();
     assert_eq!(
         desktop.recv().await.unwrap(),
-        relay_probe::app::HostFrame::Query(query)
+        peno_relay_probe::app::HostFrame::Query(query)
     );
     let update = sample_update();
     desktop.send(&update).await.unwrap();
@@ -184,7 +184,7 @@ async fn push_registration_error_does_not_break_the_session_link() {
     mobile.send(&query).await.unwrap();
     assert_eq!(
         desktop.recv().await.unwrap(),
-        relay_probe::app::HostFrame::Query(query)
+        peno_relay_probe::app::HostFrame::Query(query)
     );
     let update = sample_update();
     desktop.send(&update).await.unwrap();

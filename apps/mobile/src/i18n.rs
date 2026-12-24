@@ -399,8 +399,8 @@ fn chinese() -> bool {
     locale().as_str().starts_with("zh")
 }
 
-pub fn process_labels() -> chat_presentation::ProcessLabels {
-    chat_presentation::ProcessLabels { chinese: chinese() }
+pub fn process_labels() -> peno_chat_presentation::ProcessLabels {
+    peno_chat_presentation::ProcessLabels { chinese: chinese() }
 }
 
 pub fn tool_description(name: &str, label: &str, status: ToolStatus) -> String {

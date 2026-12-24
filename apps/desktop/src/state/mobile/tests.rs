@@ -5,13 +5,13 @@ use super::conversation::{build_message, Built, MESSAGE_OVERHEAD};
 use super::*;
 use crate::agent::reducer::{ToolItem, ToolStatus as DesktopToolStatus};
 use crate::state::ItemData;
-use relay_probe::app::{Message, ToolStatus};
+use peno_relay_probe::app::{Message, ToolStatus};
 
 #[test]
 fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
     use crate::agent::events::SlashCommand;
     use crate::state::{ProviderKind, skills::{AgentSkill, SkillOrigin}};
-    use relay_probe::app::{MAX_FRAME_BYTES, SlashGroup, Update};
+    use peno_relay_probe::app::{MAX_FRAME_BYTES, SlashGroup, Update};
 
     let catalog: Vec<_> = (0..200)
         .map(|n| AgentSkill {
@@ -49,7 +49,7 @@ fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
 
 #[test]
 fn uploads_are_ordered_verified_and_consumed_once() {
-    use relay_probe::app::{AttachmentMeta, PhoneFrame};
+    use peno_relay_probe::app::{AttachmentMeta, PhoneFrame};
     let mut host = SharedWorkspace::new(1);
     host.open = Some(7);
     let meta = AttachmentMeta {
@@ -157,7 +157,7 @@ fn phone_formats_command_arrays_without_unrelated_arguments() {
     };
     assert_eq!(summary, "ls -la\n");
     assert_eq!(
-        chat_presentation::ProcessLabels { chinese: false }.tool(
+        peno_chat_presentation::ProcessLabels { chinese: false }.tool(
             "exec_command",
             &summary,
             ToolStatus::Done,

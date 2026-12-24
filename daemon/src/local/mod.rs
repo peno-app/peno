@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use peno_protocol::app::{Command as SessionCommand, View};
-use relay_probe::Failure;
+use peno_relay_probe::Failure;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -153,7 +153,7 @@ pub enum ServerMessage {
 }
 
 pub fn state_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("NSH_AGENT_DAEMON_DIR")
+    if let Some(dir) = std::env::var_os("NSH_PENO_DAEMON_DIR")
         && !dir.is_empty()
     {
         return PathBuf::from(dir);
@@ -245,13 +245,13 @@ pub async fn read_line<R: tokio::io::AsyncRead + Unpin, T: for<'de> Deserialize<
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
-/// Connect to a running daemon, or spawn `daemond` for this state directory.
+/// Connect to a running daemon, or spawn `peno-daemon` for this state directory.
 pub async fn connect_or_spawn() -> Result<(TcpStream, String), String> {
     let dir = state_dir();
     if let Some(found) = connect_endpoint(&dir).await {
         return Ok(found);
     }
-    let binary = daemon_binary().ok_or_else(|| "daemond binary not found".to_owned())?;
+    let binary = daemon_binary().ok_or_else(|| "peno-daemon binary not found".to_owned())?;
     let mut command = Command::new(&binary);
     command.arg("--dir").arg(&dir);
     command
@@ -272,10 +272,10 @@ pub async fn connect_or_spawn() -> Result<(TcpStream, String), String> {
             return Ok(found);
         }
         if let Ok(Some(_)) = child.try_wait() {
-            return Err("daemond exited during startup".to_owned());
+            return Err("peno-daemon exited during startup".to_owned());
         }
         if Instant::now() >= deadline {
-            return Err("daemond did not start in time".to_owned());
+            return Err("peno-daemon did not start in time".to_owned());
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
@@ -291,7 +291,7 @@ fn daemon_binary() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for name in ["daemond", "daemond.exe"] {
+        for name in ["peno-daemon", "peno-daemon.exe"] {
             let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -300,7 +300,7 @@ fn daemon_binary() -> Option<PathBuf> {
     }
     #[cfg(debug_assertions)]
     {
-        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/daemond");
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/peno-daemon");
         if dev.is_file() {
             return Some(dev);
         }

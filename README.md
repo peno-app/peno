@@ -37,7 +37,7 @@ For a local development setup, see [Run on the iOS simulator](#run-on-the-ios-si
 2. In **Connect desktop** on the phone, scan the QR code shown on the desktop with the system
    camera so the app opens automatically, or paste the invitation and tap **Connect**, within
    five minutes. Check that the codes on both screens match before confirming on both devices.
-   The pairing is saved on both sides (the desktop pairing lives in `daemond`); network drops
+   The pairing is saved on both sides (the desktop pairing lives in `peno-daemon`); network drops
    reconnect automatically without a new invitation, and reopening the desktop app resumes a
    saved pairing when its workspace is still open.
 3. Open a session or choose an agent and tap **New session**. To send messages, the agent
@@ -97,7 +97,7 @@ From the repository root on macOS, run:
 scripts/mobile-test
 ```
 
-The script builds `daemond`, then starts and verifies the desktop app before building and
+The script builds `peno-daemon`, then starts and verifies the desktop app before building and
 starting the iPhone simulator app. It prints the pairing steps only after both app runners report
 ready. It uses `wss://agent-relay.isaced.com/v1/ws` by default and does not start a local relay.
 It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for
@@ -115,9 +115,9 @@ Keep the terminal open; press `Ctrl+C` to stop both app runners.
 The script skips iPhone Duo simulators, even if already booted. To choose a different simulator
 by name or UDID, run `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test`.
 For manual startup, build the background daemon with
-`cargo build --manifest-path daemon/Cargo.toml --bin daemond`, then run `nsh run --target macos`
+`cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon`, then run `nsh run --target macos`
 from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The desktop spawns
-`daemon/target/debug/daemond` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
+`daemon/target/debug/peno-daemon` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
 the relay host, saved pairing and reconnect loop, while the desktop window connects to it over
 local loopback IPC. Desktop and phone apps default to the official relay
 (`wss://agent-relay.isaced.com/v1/ws`); override it in the Relay address field or with

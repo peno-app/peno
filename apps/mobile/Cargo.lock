@@ -499,13 +499,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chat-presentation"
-version = "0.1.0"
-dependencies = [
- "peno-protocol",
-]
-
-[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2055,14 +2048,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "peno-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ndk-context"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2116,7 +2101,6 @@ name = "nsh-app-peno-mobile"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chat-presentation",
  "chrono",
  "getrandom 0.4.4",
  "nsh-base",
@@ -2124,7 +2108,8 @@ dependencies = [
  "nsh-engine",
  "nsh-extra",
  "nsh-testing",
- "relay-probe",
+ "peno-chat-presentation",
+ "peno-relay-probe",
  "security-framework",
  "serde",
  "serde_json",
@@ -2709,6 +2694,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "peno-chat-presentation"
+version = "0.1.0"
+dependencies = [
+ "peno-protocol",
+]
+
+[[package]]
+name = "peno-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "peno-relay-probe"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.4.4",
+ "peno-protocol",
+ "rustls",
+ "serde",
+ "serde_json",
+ "snow",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3238,23 +3255,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "relay-probe"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "futures-util",
- "getrandom 0.4.4",
- "peno-protocol",
- "rustls",
- "serde",
- "serde_json",
- "snow",
- "tokio",
- "tokio-tungstenite",
- "url",
 ]
 
 [[package]]

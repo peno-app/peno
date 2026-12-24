@@ -1,6 +1,6 @@
 {
   "name": "peno",
-  "id": "com.isaced.peno",
+  "id": "app.peno.desktop",
   "version": "1.0.0",
   "build": 1,
   "rust": ".",

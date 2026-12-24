@@ -1,4 +1,4 @@
-//! Mobile sharing UI. The relay host and saved pairing live in `daemond`;
+//! Mobile sharing UI. The relay host and saved pairing live in `peno-daemon`;
 //! this window connects over local IPC and bridges workspace commands.
 use super::{panel_button, qr, settings_card};
 use crate::{
@@ -11,7 +11,7 @@ use peno_daemon::local::{
 };
 use nsh_base::theme;
 use nsh_core::prelude::*;
-use relay_probe::{
+use peno_relay_probe::{
     Failure,
     app::{Problem, View},
 };
@@ -74,7 +74,7 @@ impl Share {
             owner: Owner::current(),
             phase: signal(Phase::Off),
             workspace: signal(String::new()),
-            address: signal(relay_probe::default_url()),
+            address: signal(peno_relay_probe::default_url()),
             ticket: stored(String::new()),
             bridge: stored(None),
             started: stored(false),
@@ -335,7 +335,7 @@ impl Share {
                         }
                         Ok(ServerMessage::AttachmentStart { meta, total }) => {
                             if let Some(attached) = &attached {
-                                let frame = relay_probe::app::PhoneFrame::AttachmentStart { meta, total };
+                                let frame = peno_relay_probe::app::PhoneFrame::AttachmentStart { meta, total };
                                 if attached.shared.receive_phone_frame(frame).is_err() {
                                     attached.shared.clear_incoming_attachments();
                                 }
@@ -343,14 +343,14 @@ impl Share {
                         }
                         Ok(ServerMessage::AttachmentChunk { id, index, total, data }) => {
                             if let Some(attached) = &attached {
-                                let frame = relay_probe::app::PhoneFrame::AttachmentChunk { id, index, total, data };
+                                let frame = peno_relay_probe::app::PhoneFrame::AttachmentChunk { id, index, total, data };
                                 if attached.shared.receive_phone_frame(frame).is_err() {
                                     attached.shared.clear_incoming_attachments();
                                 }
                             }
                         }
                         Ok(ServerMessage::Request { id, command }) => {
-                            if let relay_probe::app::Command::SelectWorkspace { workspace } = &command {
+                            if let peno_relay_probe::app::Command::SelectWorkspace { workspace } = &command {
                                 let view = match store.workspace_by_id(*workspace) {
                                     Some(target) => {
                                         let workspace_path = target.path.get_untracked().to_string();

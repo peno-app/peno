@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{process_labels, tool_description};
 use crate::ui::process::{self, Header, Indicator};
-use chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Disclosures {

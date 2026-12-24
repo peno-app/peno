@@ -2,7 +2,7 @@
 
 use super::SharedWorkspace;
 
-use relay_probe::app::Problem;
+use peno_relay_probe::app::Problem;
 
 #[derive(Default)]
 pub(super) struct IncomingAttachments {
@@ -30,22 +30,22 @@ struct IncomingFile {
 impl SharedWorkspace {
     pub(crate) fn receive_phone_frame(
         &self,
-        frame: relay_probe::app::PhoneFrame,
+        frame: peno_relay_probe::app::PhoneFrame,
     ) -> Result<(), Problem> {
         use base64::Engine;
-        if let relay_probe::app::PhoneFrame::AttachmentStart { meta, total } = frame {
+        if let peno_relay_probe::app::PhoneFrame::AttachmentStart { meta, total } = frame {
             if !meta.valid()
                 || self.open.is_none()
                 || total as usize
-                    != (meta.size as usize).div_ceil(relay_probe::app::ATTACHMENT_CHUNK_BYTES)
+                    != (meta.size as usize).div_ceil(peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES)
             {
                 return Err(Problem::InvalidPrompt);
             }
             let mut incoming = self.incoming.borrow_mut();
             if incoming.files.contains_key(&meta.id)
-                || incoming.files.len() >= relay_probe::app::MAX_ATTACHMENTS
+                || incoming.files.len() >= peno_relay_probe::app::MAX_ATTACHMENTS
                 || incoming.total_bytes + meta.size as usize
-                    > relay_probe::app::MAX_ATTACHMENTS * relay_probe::app::MAX_ATTACHMENT_BYTES
+                    > peno_relay_probe::app::MAX_ATTACHMENTS * peno_relay_probe::app::MAX_ATTACHMENT_BYTES
             {
                 return Err(Problem::InvalidPrompt);
             }
@@ -65,7 +65,7 @@ impl SharedWorkspace {
             );
             return Ok(());
         }
-        let relay_probe::app::PhoneFrame::AttachmentChunk {
+        let peno_relay_probe::app::PhoneFrame::AttachmentChunk {
             id,
             index,
             total,
@@ -76,14 +76,14 @@ impl SharedWorkspace {
         };
         if total == 0
             || index >= total
-            || data.len() > relay_probe::app::ATTACHMENT_CHUNK_BYTES.div_ceil(3) * 4
+            || data.len() > peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES.div_ceil(3) * 4
         {
             return Err(Problem::InvalidPrompt);
         }
         let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(data)
             .map_err(|_| Problem::InvalidPrompt)?;
-        if bytes.is_empty() || bytes.len() > relay_probe::app::ATTACHMENT_CHUNK_BYTES {
+        if bytes.is_empty() || bytes.len() > peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES {
             return Err(Problem::InvalidPrompt);
         }
         let mut incoming = self.incoming.borrow_mut();
@@ -93,7 +93,7 @@ impl SharedWorkspace {
         if file.total != total
             || file.next != index
             || bytes.len()
-                != (file.expected - file.data.len()).min(relay_probe::app::ATTACHMENT_CHUNK_BYTES)
+                != (file.expected - file.data.len()).min(peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES)
         {
             return Err(Problem::InvalidPrompt);
         }
@@ -108,12 +108,12 @@ impl SharedWorkspace {
 
     pub(super) fn take_attachments(
         &self,
-        metadata: &[relay_probe::app::AttachmentMeta],
+        metadata: &[peno_relay_probe::app::AttachmentMeta],
     ) -> Result<Vec<crate::agent::events::InputAttachment>, Problem> {
         use sha2::{Digest, Sha256};
         let mut incoming = self.incoming.take();
         if metadata.is_empty()
-            || metadata.len() > relay_probe::app::MAX_ATTACHMENTS
+            || metadata.len() > peno_relay_probe::app::MAX_ATTACHMENTS
             || metadata.len() != incoming.expected_count
         {
             return Err(Problem::InvalidPrompt);

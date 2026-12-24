@@ -2,7 +2,7 @@
 
 > Status: current implementation and target architecture, 2026-12-22.
 > The desktop UI still runs as an NSH Rust app and owns workspace/agent state. A background
-> `daemond` process now owns the relay session host, saved pairing credentials, reconnect loop
+> `peno-daemon` process now owns the relay session host, saved pairing credentials, reconnect loop
 > and push wake requests; the desktop connects to it over loopback IPC and bridges session
 > commands/snapshots. The standalone [Go relay](../relay/README.md) and
 > [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
@@ -624,7 +624,7 @@ refresh or notification navigation until the reply arrives. It does not replay m
 
 ### Session ownership and synchronization
 
-The background `daemond` process owns the relay
+The background `peno-daemon` process owns the relay
 host link, saved pairing credentials, reconnect loop and push wake requests; the desktop UI
 connects to it over local loopback IPC and acts as the workspace bridge for session commands
 and snapshots in this stage (agent processes and session state still live in the desktop

@@ -9,7 +9,7 @@ use super::{CAPABILITIES, MISSING, SharedWorkspace};
 use crate::agent::events::ModelInfo;
 use crate::agent::icons::provider_icon;
 use crate::agent::provider::ALL_PROVIDERS;
-use relay_probe::app::{
+use peno_relay_probe::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
     SlashOption, Update, View, Workspace,
 };
@@ -218,7 +218,7 @@ fn with_agent_icons(view: View) -> View {
     while used > MAX_FRAME_BYTES {
         let Some(row) = sessions.pop() else {
             return View::Error {
-                reason: relay_probe::app::Problem::Unavailable,
+                reason: peno_relay_probe::app::Problem::Unavailable,
             };
         };
         used -= serde_json::to_vec(&row).expect("serialize session").len();
@@ -317,7 +317,7 @@ pub(super) fn controls(model: SessionModel) -> SessionControls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use relay_probe::app::Status;
+    use peno_relay_probe::app::Status;
 
     fn snapshot(providers: &[ProviderKind], title: &str) -> View {
         let sessions = providers

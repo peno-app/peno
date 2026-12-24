@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use relay_probe::sessions::Credentials;
+use peno_relay_probe::sessions::Credentials;
 use serde::{Deserialize, Serialize};
 
 pub const STATE_FILE: &str = "state.json";

@@ -32,7 +32,7 @@ pub fn permission_summary(tool_name: &str, input: &Value, description: Option<&s
 /// Project just the action for the phone and desktop. Only the disclosure
 /// header should shorten it: whitespace can be significant in a command.
 pub(crate) fn tool_action_text<'a>(name: &str, input: &'a Value) -> Cow<'a, str> {
-    use chat_presentation::{ToolAction, tool_action};
+    use peno_chat_presentation::{ToolAction, tool_action};
     let keys: &[&str] = match tool_action(name) {
         ToolAction::Run => &["command", "cmd", "script"],
         ToolAction::Read | ToolAction::Write | ToolAction::Edit => &[

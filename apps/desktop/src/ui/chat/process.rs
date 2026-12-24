@@ -6,7 +6,7 @@ use super::thinking::thinking_view;
 use super::tools::{tool_row_label, tool_view};
 use super::*;
 use crate::i18n::process_labels;
-use chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
 
 /// A run of adjacent thinking/tool steps. The first member owns the reader's
 /// explicit fold choice so it survives virtual-list row recycling and session switches.

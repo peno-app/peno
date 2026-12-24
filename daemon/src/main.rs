@@ -1,4 +1,4 @@
-//! `daemond`: background host for paired mobile sessions.
+//! `peno-daemon`: background host for paired mobile sessions.
 
 use std::path::PathBuf;
 
@@ -18,12 +18,12 @@ fn main() {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("daemond: cannot start runtime: {error}");
+            eprintln!("peno-daemon: cannot start runtime: {error}");
             std::process::exit(1);
         }
     };
     if let Err(error) = runtime.block_on(peno_daemon::server::serve(dir)) {
-        eprintln!("daemond: {error}");
+        eprintln!("peno-daemon: {error}");
         std::process::exit(1);
     }
 }

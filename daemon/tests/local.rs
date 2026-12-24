@@ -5,7 +5,7 @@ use peno_daemon::local::{
     DesktopMessage, ServerMessage, read_endpoint, send_line,
 };
 use peno_daemon::state::{SavedLink, load_saved_link, save_saved_link};
-use relay_probe::sessions::Credentials;
+use peno_relay_probe::sessions::Credentials;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;

@@ -47,8 +47,8 @@ pub fn chinese() -> bool {
     locale().as_str().starts_with("zh")
 }
 
-pub(crate) fn process_labels() -> chat_presentation::ProcessLabels {
-    chat_presentation::ProcessLabels { chinese: chinese() }
+pub(crate) fn process_labels() -> peno_chat_presentation::ProcessLabels {
+    peno_chat_presentation::ProcessLabels { chinese: chinese() }
 }
 
 /// The text in the active interface language.

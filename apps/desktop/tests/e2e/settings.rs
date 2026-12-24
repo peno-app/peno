@@ -53,7 +53,7 @@ fn mobile_test_with_ios_simulator() {
             "launch",
             "--terminate-running-process",
             &udid,
-            "com.isaced.penomobile",
+            "app.peno.mobile",
             "-AppleLanguages",
             "(zh-Hans)",
             "-AppleLocale",
@@ -89,7 +89,7 @@ fn with_mobile_session(
     let daemon =
         peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
     unsafe {
-        std::env::set_var("NSH_AGENT_DAEMON_DIR", &daemon_dir);
+        std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
         std::env::remove_var("NSH_DAEMON_BIN");
     }
     let (mut desktop, project, _) = start_app(tag);
@@ -158,7 +158,7 @@ fn with_mobile_session(
     run(&mut desktop, &mut phone);
     drop(daemon);
     unsafe {
-        std::env::remove_var("NSH_AGENT_DAEMON_DIR");
+        std::env::remove_var("NSH_PENO_DAEMON_DIR");
     }
     let _ = std::fs::remove_dir_all(&daemon_dir);
 }
