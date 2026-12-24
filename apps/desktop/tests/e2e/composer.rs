@@ -293,7 +293,8 @@ fn assistant_markdown_code_blocks_render_with_header() {
 #[test]
 fn token_speed_is_shown_for_completed_turns() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, _log) = start_app("token-speed");
+    let (mut app, _project, _log) =
+        start_app_with_os("token-speed", Some(nsh_core::platform::Os::MacOs));
 
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -313,6 +314,54 @@ fn token_speed_is_shown_for_completed_turns() {
         "turn output token count: {texts:?}"
     );
     assert!(texts.contains(&"2000 tok/s"), "speed chip: {texts:?}");
+
+    // Turn usage lives on the reply footer row beside Copy, not on a separate line.
+    let copy_bounds = app
+        .screen()
+        .layout("label:Copy reply")
+        .unwrap()
+        .expect("reply copy action is laid out")
+        .bounds;
+    let stats_bounds = app
+        .screen()
+        .layout("id:message-stats-2")
+        .unwrap()
+        .expect("turn stats are laid out in the reply footer")
+        .bounds;
+    let copy_center_y = copy_bounds.origin.y.0 + copy_bounds.size.height.0 / 2.0;
+    let stats_center_y = stats_bounds.origin.y.0 + stats_bounds.size.height.0 / 2.0;
+    assert!(
+        (copy_center_y - stats_center_y).abs() <= 2.0,
+        "stats should share the copy row: copy={copy_bounds:?} stats={stats_bounds:?}"
+    );
+    assert!(
+        stats_bounds.origin.x.0 >= copy_bounds.origin.x.0 + copy_bounds.size.width.0,
+        "stats should sit to the right of copy: copy={copy_bounds:?} stats={stats_bounds:?}"
+    );
+    let stats_opacity = |app: &nsh_testing::Headless| {
+        app.screen()
+            .view_style("id:message-stats-2")
+            .unwrap()
+            .unwrap_or_else(|| panic!("message-stats-2 is laid out"))
+            .effective_opacity as f64
+    };
+    assert!(
+        stats_opacity(&app) <= 0.01,
+        "stats stay hidden with the rest of the footer until hover"
+    );
+    app.hover("id:message-2").unwrap();
+    app.wait_until(
+        "stats revealed with the reply footer on hover",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:message-stats-2")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.effective_opacity >= 0.99)
+        },
+    )
+    .unwrap();
 }
 
 #[test]

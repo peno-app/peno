@@ -24,6 +24,8 @@ pub(super) enum TimelineRow {
         slot: ItemSlot,
         /// The last assistant prose of its turn, which owns the reply copy action.
         final_answer: bool,
+        /// Completed-turn usage shown in the final answer's footer row.
+        turn_result: Option<ItemSlot>,
     },
     Process(ProcessGroup),
 }
@@ -35,12 +37,14 @@ impl PartialEq for TimelineRow {
                 TimelineRow::Item {
                     slot: a,
                     final_answer: fa,
+                    turn_result: ra,
                 },
                 TimelineRow::Item {
                     slot: b,
                     final_answer: fb,
+                    turn_result: rb,
                 },
-            ) => a.key == b.key && fa == fb,
+            ) => a.key == b.key && fa == fb && ra.map(|slot| slot.key) == rb.map(|slot| slot.key),
             (TimelineRow::Process(a), TimelineRow::Process(b)) => {
                 a.key == b.key
                     && a.members.len() == b.members.len()
@@ -85,12 +89,59 @@ pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<Ti
                 TimelineRow::Item {
                     slot: items[start],
                     final_answer: false,
+                    turn_result: None,
                 }
             }
         })
         .collect();
     mark_final_answers(&mut rows, trailing_settled);
+    absorb_turn_results(&mut rows);
     rows
+}
+
+/// A completed turn's usage belongs to the reply footer; error and note rows
+/// stay standalone so a failure message keeps its own line.
+fn absorb_turn_results(rows: &mut Vec<TimelineRow>) {
+    let mut index = 1;
+    while index < rows.len() {
+        let turn_slot = match &rows[index] {
+            TimelineRow::Item { slot, .. } if absorbable_turn_result(*slot) => Some(*slot),
+            _ => None,
+        };
+        let Some(turn_slot) = turn_slot else {
+            index += 1;
+            continue;
+        };
+        let attached = match &mut rows[index - 1] {
+            TimelineRow::Item {
+                final_answer: true,
+                turn_result,
+                ..
+            } if turn_result.is_none() => {
+                *turn_result = Some(turn_slot);
+                true
+            }
+            _ => false,
+        };
+        if attached {
+            rows.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn absorbable_turn_result(slot: ItemSlot) -> bool {
+    slot.data.with_untracked(|data| match data {
+        ItemData::TurnResult(summary) => {
+            !summary.is_error
+                && summary
+                    .note
+                    .as_deref()
+                    .is_none_or(|note| note.trim().is_empty())
+        }
+        _ => false,
+    })
 }
 
 fn slot_is_role(slot: ItemSlot, role: fn(&ItemData) -> bool) -> bool {

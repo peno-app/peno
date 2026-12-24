@@ -194,6 +194,7 @@ fn item_view(
     store: Store,
     workspace: PathBuf,
     final_answer: bool,
+    turn_result: Option<ItemSlot>,
 ) -> impl IntoElement {
     // An item's kind never changes (each item owns one signal; only content/status is updated).
     let kind = slot.data.with_untracked(|data| match data {
@@ -206,7 +207,9 @@ fn item_view(
     });
     match kind {
         0 => user_view(slot, store).into_element(),
-        1 => assistant_view(slot, store, workspace, final_answer).into_element(),
+        1 => {
+            assistant_view(slot, store, workspace, final_answer, turn_result).into_element()
+        }
         2 => thinking_view(slot).into_element(),
         3 => tool_view(slot, store).into_element(),
         4 => notice_view(slot).into_element(),
@@ -216,9 +219,11 @@ fn item_view(
 
 fn row_view(row: TimelineRow, store: Store, workspace: PathBuf) -> impl IntoElement {
     match row {
-        TimelineRow::Item { slot, final_answer } => {
-            item_view(slot, store, workspace, final_answer).into_element()
-        }
+        TimelineRow::Item {
+            slot,
+            final_answer,
+            turn_result,
+        } => item_view(slot, store, workspace, final_answer, turn_result).into_element(),
         TimelineRow::Process(group) => process::process_view(group, store).into_element(),
     }
 }
@@ -479,10 +484,21 @@ fn assistant_view(
     store: Store,
     workspace: PathBuf,
     final_answer: bool,
+    turn_result: Option<ItemSlot>,
 ) -> impl IntoElement {
     let data = slot.data;
     let hovered = signal(false);
     let has_time = slot.created_at_ms.is_some_and(|ms| ms > 0);
+    let stats = computed(move || {
+        turn_result
+            .map(|slot| {
+                slot.data.with(|data| match data {
+                    ItemData::TurnResult(summary) => turn_stats_line(summary),
+                    _ => String::new(),
+                })
+            })
+            .unwrap_or_default()
+    });
     let streaming = computed(move || {
         data.with(|item| {
             matches!(
@@ -562,6 +578,37 @@ fn assistant_view(
                     .child(when(
                         move || has_time,
                         move || message_time_view(slot, store, hovered),
+                    ))
+                    .child(when(
+                        move || !stats.get().is_empty(),
+                        move || {
+                            let stats_test_id = format!("message-stats-{}", slot.key);
+                            view()
+                                .test_id(&stats_test_id)
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .ml(px(2.0))
+                                .min_w(px(0.0))
+                                .child(when(
+                                    move || has_time,
+                                    move || {
+                                        view()
+                                            .flex_none()
+                                            .w(px(2.5))
+                                            .h(px(2.5))
+                                            .rounded(px(1.25))
+                                            .bg(move || theme().muted_foreground.opacity(0.6))
+                                    },
+                                ))
+                                .child(
+                                    text(move || stats.get())
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                        },
                     ))
             },
         ))
@@ -845,6 +892,10 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
     if let Some(note) = &summary.note {
         return note.clone();
     }
+    turn_stats_line(summary)
+}
+
+fn turn_stats_line(summary: &TurnSummary) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(duration) = summary.duration_ms {
         parts.push(format!("{:.1}s", duration as f64 / 1000.0));
@@ -866,11 +917,7 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
     }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        parts.join(" · ")
-    }
+    parts.join(" · ")
 }
 
 #[cfg(test)]
