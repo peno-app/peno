@@ -23,6 +23,7 @@ impl Chat {
         self.set_conversation_route(None);
         self.current.set(None);
         self.sessions.set(Vec::new());
+        self.sessions_truncated.set(false);
         self.agent_icons.set(BTreeMap::new());
         self.messages.set(Vec::new());
         self.expanded.set(Default::default());
@@ -161,7 +162,7 @@ impl Chat {
                 self.messages.set(Vec::new());
                 self.expanded.set(Default::default());
                 self.has_more.set(false);
-                self.truncated.set(truncated);
+                self.sessions_truncated.set(truncated);
                 self.phase.set(Phase::Online);
                 self.set_conversation_route(None);
                 self.routes
@@ -300,6 +301,7 @@ impl Chat {
                     self.interaction.set(None);
                     self.draft.set(String::new());
                     self.sessions.set(Vec::new());
+                    self.sessions_truncated.set(false);
                     self.set_conversation_route(None);
                     self.request(Command::List {});
                 }

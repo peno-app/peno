@@ -227,13 +227,67 @@ pub fn connected() -> &'static str {
     tr("Connected", "已连接")
 }
 
-pub fn workspace_label(name: &str, count: usize) -> String {
-    match (chinese(), count > 1) {
-        (true, true) => format!("{name}，共 {count} 个工作区，已连接"),
-        (true, false) => format!("工作区：{name}，已连接"),
-        (false, true) => format!("{name}, {count} workspaces, connected"),
-        (false, false) => format!("Workspace: {name}, connected"),
+pub fn folders() -> &'static str {
+    tr("Folders", "文件夹")
+}
+
+pub fn current_folder() -> &'static str {
+    tr("Current folder", "当前文件夹")
+}
+
+pub fn view_folders() -> &'static str {
+    tr("View folders", "查看文件夹")
+}
+
+pub fn switch_folder() -> &'static str {
+    tr("Switch to this folder", "切换到此文件夹")
+}
+
+pub fn loading_folders() -> &'static str {
+    tr("Loading folders…", "正在加载文件夹…")
+}
+
+pub fn empty_folders() -> &'static str {
+    tr(
+        "Open a folder in the desktop app to see it here.",
+        "在电脑端打开文件夹后，就能在这里看到它。",
+    )
+}
+
+pub fn my_desktops() -> &'static str {
+    tr("My desktops", "我的电脑")
+}
+
+pub fn switch_desktop() -> &'static str {
+    tr("Switch or add a desktop", "切换或添加电脑")
+}
+
+pub fn folder_count(count: usize) -> String {
+    match (chinese(), count) {
+        (_, 0) => folders().into(), // Older desktops omit the count.
+        (true, _) => format!("{count} 个文件夹"),
+        (false, 1) => "1 folder".into(),
+        (false, _) => format!("{count} folders"),
     }
+}
+
+pub fn session_count(count: usize, truncated: bool) -> String {
+    match (chinese(), truncated, count) {
+        (true, true, _) => format!("已显示 {count} 个会话"),
+        (true, false, _) => format!("{count} 个会话"),
+        (false, true, 1) => "Showing 1 session".into(),
+        (false, true, _) => format!("Showing {count} sessions"),
+        (false, false, 1) => "1 session".into(),
+        (false, false, _) => format!("{count} sessions"),
+    }
+}
+
+pub fn workspace_label(name: &str, sessions: Option<&str>, folders: &str) -> String {
+    [Some(name), sessions, Some(connected()), Some(folders)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(tr(", ", "，"))
 }
 
 pub fn search_sessions() -> &'static str {

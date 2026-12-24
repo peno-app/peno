@@ -5,13 +5,13 @@ use probe::app::AgentOption;
 
 pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
 pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
-const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/></svg>"#;
+pub(super) const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/></svg>"#;
 
 fn feedback() -> f32 {
     if reduce_motion() { 0. } else { INSTANT_MS }
 }
 
-fn control(id: &str) -> ButtonElement {
+pub(super) fn control(id: &str) -> ButtonElement {
     button()
         .test_id(id)
         .min_h_12()
@@ -40,50 +40,86 @@ pub(crate) fn separator() -> impl IntoElement {
 pub(crate) fn workspace(
     name: Signal<String>,
     count: Signal<usize>,
+    sessions: Memo<Option<String>>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
     let title = move || {
         let title = name.get();
         if title.is_empty() {
-            tr("Workspaces", "工作区").to_owned()
+            i18n::current_folder().to_owned()
         } else {
             title
         }
     };
+    let folders = computed(move || i18n::folder_count(count.get()));
+    let large = move || font_scale() > 1.3;
     row("chat-devices")
-        .accessibility_label(move || Some(i18n::workspace_label(&title(), count.get()).into()))
-        .accessibility_hint(tr("View workspaces", "查看工作区"))
+        .bg(PAPER)
+        .accessibility_label(move || {
+            Some(i18n::workspace_label(&title(), sessions.get().as_deref(), &folders.get()).into())
+        })
+        .accessibility_hint(i18n::view_folders())
         .on_press(open)
-        .child(icon(FOLDER, 20., BLUE))
+        .child(
+            view()
+                .flex_none()
+                .size_10()
+                .rounded_xl()
+                .bg(BLUE.opacity(0.10))
+                .items_center()
+                .justify_center()
+                .me_1()
+                .child(icon(FOLDER, 24., BLUE)),
+        )
         .child(
             view()
                 .flex_1()
                 .min_w_0()
                 .flex_row()
-                .items_baseline()
-                .gap_1()
+                .items_center()
+                .gap_2()
+                .style_when(large, |s| s.flex_col().items_start().gap_1())
                 .child(
-                    text(title)
-                        .flex_shrink(1.)
+                    view()
+                        .flex_auto()
                         .min_w_0()
-                        .truncate()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(INK),
+                        .style_when(large, |s| s.flex_none().w_full())
+                        .child(
+                            text(title)
+                                .truncate()
+                                .style_when(large, |s| s.number_of_lines(2))
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(INK),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_x_3()
+                                .child(when(
+                                    move || sessions.with(Option::is_some),
+                                    move || {
+                                        text(move || sessions.get().unwrap_or_default())
+                                            .tabular_nums()
+                                            .text_sm()
+                                            .text_color(MUTED)
+                                    },
+                                ))
+                                .child(text(i18n::connected).text_sm().text_color(GREEN)),
+                        ),
                 )
-                .child(when(
-                    move || count.get() > 1,
-                    move || {
-                        text(move || format!("({})", count.get()))
-                            .flex_none()
-                            .text_sm()
-                            .tabular_nums()
-                            .text_color(MUTED)
-                    },
-                )),
+                .child(
+                    text(move || folders.get())
+                        .flex_none()
+                        .tabular_nums()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(BLUE),
+                ),
         )
-        .child(text(i18n::connected).text_sm().text_color(GREEN))
-        .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED))
+        .child(icon(ICON_CHEVRON_RIGHT, 16., BLUE))
 }
 
 fn icon_button(id: &str, label: &'static str, glyph: &'static str) -> ButtonElement {

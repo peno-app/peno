@@ -183,40 +183,44 @@ impl Chat {
     }
 
     fn session_list_header(self, searching: Memo<bool>) -> impl IntoElement {
+        let session_count = computed(move || {
+            let count = self.sessions.with(Vec::len);
+            if count == 0 && self.pending.get() {
+                return None;
+            }
+            Some(i18n::session_count(count, self.sessions_truncated.get()))
+        });
+        let limited_search = move || searching.get() && self.sessions_truncated.get();
+        let no_agent =
+            move || self.agents.with(Vec::is_empty) && !self.sessions.with(Vec::is_empty);
         view()
             .w_full()
             .child(when(
                 move || !searching.get(),
                 move || {
-                    ui::workspace(self.workspace, self.workspace_count, move || {
-                        self.open_workspaces()
-                    })
+                    ui::workspace(
+                        self.workspace,
+                        self.workspace_count,
+                        session_count,
+                        move || self.open_workspaces(),
+                    )
                 },
             ))
-            .child(when(
-                move || self.truncated.get(),
-                || {
-                    text(|| tr("Recent sessions only", "仅显示最近会话"))
-                        .px_5()
-                        .py_2()
-                        .text_sm()
-                        .text_color(MUTED)
-                },
-            ))
-            .child(when(
-                move || self.agents.with(Vec::is_empty) && !self.sessions.with(Vec::is_empty),
-                || {
-                    text(|| request_error(Problem::NoAgent))
-                        .px_5()
-                        .py_2()
-                        .text_sm()
-                        .text_color(MUTED)
-                },
-            ))
-            .child(when(
-                move || !searching.get() || self.truncated.get(),
-                ui::separator,
-            ))
+            .child(when(limited_search, || {
+                text(|| tr("Recent sessions only", "仅显示最近会话"))
+                    .px_5()
+                    .py_2()
+                    .text_sm()
+                    .text_color(MUTED)
+            }))
+            .child(when(no_agent, || {
+                text(|| request_error(Problem::NoAgent))
+                    .px_5()
+                    .py_2()
+                    .text_sm()
+                    .text_color(MUTED)
+            }))
+            .child(when(move || limited_search() || no_agent(), ui::separator))
     }
 
     fn empty_list(self) -> impl IntoElement {

@@ -162,6 +162,141 @@ mod tests {
         }
     }
 
+    #[component]
+    fn FolderPicker() -> impl IntoElement {
+        let routes = signal(vec![Route::Workspaces]);
+        let chat = Chat::new(signal(String::new()), routes);
+        chat.devices
+            .update(|d| d.add(credentials("token", "desktop")));
+        chat.apply(
+            View::Workspaces {
+                active: 1,
+                workspaces: vec![
+                    probe::app::Workspace {
+                        id: 1,
+                        name: "Test".into(),
+                    },
+                    probe::app::Workspace {
+                        id: 2,
+                        name: "kiroTest".into(),
+                    },
+                ],
+            },
+            false,
+        );
+        let (tx, mut rx) = mpsc::channel(1);
+        chat.commands.replace(Some(tx));
+        let sent = signal(String::new());
+        spawn(async move {
+            if let Some(Command::SelectWorkspace { workspace }) = rx.recv().await {
+                sent.set(format!("Selected {workspace}"));
+            }
+        });
+        view()
+            .flex_1()
+            .child(
+                nav_stack()
+                    .flex_1()
+                    .w_full()
+                    .child(chat.workspaces_page())
+                    .child(when(
+                        move || routes.with(|r| r.contains(&Route::Devices)),
+                        move || chat.devices_page(),
+                    )),
+            )
+            .child(text(move || sent.get()))
+            .child(button().child(text("Many")).on_press(move || {
+                chat.workspaces.set(
+                    (1..=90)
+                        .map(|id| probe::app::Workspace {
+                            id,
+                            name: format!("Folder {id}"),
+                        })
+                        .collect(),
+                );
+            }))
+            .child(button().child(text("Clear")).on_press(move || {
+                chat.workspaces.set(vec![]);
+                chat.pending.set(false);
+            }))
+    }
+
+    #[test]
+    fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<(), String> {
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
+            nsh_testing::windowed_root::<FolderPicker>(),
+        ))
+        .unwrap();
+        app.wait_for("role:button[Test]")?;
+        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+        let first = bounds("id:workspace-1 >> text:Test");
+        let second = bounds("id:workspace-2 >> text:kiroTest");
+        assert_eq!(first.origin.x, second.origin.x);
+        assert_eq!(
+            first.origin.x,
+            bounds("id:chat-devices >> text:My desktops").origin.x
+        );
+        assert!(bounds("id:workspace-2").size.height >= px(48.));
+        assert!(bounds("id:chat-devices").origin.y > bounds("id:workspace-2").bottom());
+        assert!(app.screen().selected("id:workspace-1")?);
+        assert!(!app.screen().selected("id:workspace-2")?);
+        assert_eq!(app.screen().count("text:Current folder")?, 1);
+        assert!(!app.shows("text:Switch to this folder"));
+        app.press("role:button[kiroTest]")?;
+        app.wait_for("Selected 2")?;
+        assert!(!app.screen().enabled("id:workspace-1")?);
+        assert!(app.screen().selected("id:workspace-1")?);
+        app.press("Clear")?;
+        app.wait_for("Open a folder in the desktop app to see it here.")?;
+        app.press("role:button[My desktops]")?;
+        app.wait_for("id:desktop-add")
+    }
+
+    #[test]
+    fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+        // The headless driver tabs through buttons in the desktop idiom.
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        config.environment.reduce_motion = true;
+        let mut app = nsh_testing::Headless::start(config).unwrap();
+        app.wait_for("role:button[kiroTest]")?;
+        let background = |app: &nsh_testing::Headless| {
+            app.screen()
+                .view_style("id:workspace-2")
+                .unwrap()
+                .unwrap()
+                .background_color
+        };
+        let rest = background(&app);
+        app.hover("id:workspace-2")?;
+        assert_ne!(background(&app), rest);
+        app.press_key("tab")?;
+        app.press_key("tab")?;
+        app.press_key("enter")?;
+        app.wait_for("Selected 2")
+    }
+
+    #[test]
+    fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+        config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
+        config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        config.environment.reduce_motion = true;
+        config.environment.font_scale = 1.6;
+        config.viewport = Size::new(px(320.), px(640.));
+        let mut app = nsh_testing::Headless::start(config).unwrap();
+        app.wait_for("id:workspace-1 >> text:当前文件夹")?;
+        assert!(!app.screen().layout("text:切换或添加电脑")?.unwrap().clipped);
+        app.press("Many")?;
+        app.scroll("id:chat-folders", px(10000.))?;
+        app.wait_for("id:workspace-90 >> text:Folder 90")?;
+        app.press("role:button[Folder 90]")?;
+        app.wait_for("Selected 90")
+    }
+
     #[test]
     fn resumed_pairing_keeps_its_preview_cache_identity() {
         let mut devices = Devices::default();
@@ -336,10 +471,19 @@ impl Chat {
         )
     }
 
+    pub(super) fn open_devices(self) {
+        dismiss_keyboard();
+        self.routes.update(|routes| {
+            if !routes.contains(&Route::Devices) {
+                routes.push(Route::Devices);
+            }
+        });
+    }
+
     pub(super) fn devices_button(self) -> impl IntoElement {
         button()
             .test_id("chat-devices")
-            .accessibility_label(tr("My desktops", "我的电脑"))
+            .accessibility_label(i18n::my_desktops())
             .w_full()
             .min_h_12()
             .flex_row()
@@ -351,30 +495,19 @@ impl Chat {
             .bg(PANEL)
             .active(|s| s.opacity(0.7))
             .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
-            .on_press(move || {
-                dismiss_keyboard();
-                self.routes.update(|routes| {
-                    if !routes.contains(&Route::Devices) {
-                        routes.push(Route::Devices);
-                    }
-                });
-            })
+            .on_press(move || self.open_devices())
             .child(
                 view()
                     .flex_1()
                     .min_w_0()
                     .gap_1()
                     .child(
-                        text(|| tr("My desktops", "我的电脑"))
+                        text(i18n::my_desktops)
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(INK),
                     )
-                    .child(
-                        text(|| tr("Switch or add a desktop", "切换或添加电脑"))
-                            .text_sm()
-                            .text_color(MUTED),
-                    ),
+                    .child(text(i18n::switch_desktop).text_sm().text_color(MUTED)),
             )
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
     }
@@ -386,7 +519,7 @@ impl Chat {
     pub(crate) fn devices_page(self) -> NavPage {
         header_style(
             nav_page()
-                .title(|| tr("My desktops", "我的电脑"))
+                .title(i18n::my_desktops)
                 .on_dismiss(move || self.routes.update(|r| r.retain(|v| *v != Route::Devices))),
         )
         .child(

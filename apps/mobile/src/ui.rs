@@ -1,4 +1,5 @@
 //! Shared mobile controls and icons.
+pub(crate) mod folders;
 pub(crate) mod process;
 pub(crate) mod sessions;
 use super::*;

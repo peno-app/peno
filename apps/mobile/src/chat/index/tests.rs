@@ -79,6 +79,21 @@ fn Fixture() -> impl IntoElement {
                 .child(text("Empty"))
                 .on_press(move || chat.sessions.set(vec![])),
         )
+        .child(button().child(text("Switch")).on_press(move || {
+            let mut next = snapshot("future");
+            if let View::Sessions {
+                workspace,
+                workspace_count,
+                truncated,
+                ..
+            } = &mut next
+            {
+                *workspace = "A very long folder name for a narrow phone".into();
+                *workspace_count = 1;
+                *truncated = true;
+            }
+            chat.apply(next, false);
+        }))
         .child(button().child(text("Many")).on_press(move || {
             let sample = chat.sessions.get_untracked()[0].clone();
             chat.sessions.set(
@@ -148,6 +163,51 @@ fn session_agent_uses_the_desktop_icon_without_a_local_provider() -> Result<(), 
 }
 
 #[test]
+fn folder_switcher_separates_the_current_sessions_from_open_folders() -> Result<(), String> {
+    let mut app = start(ColorScheme::Light, 1.);
+    app.wait_for("role:button[Demo, 1 session, Connected, 2 folders]")?;
+    let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let name = bounds("id:chat-devices >> text:Demo");
+    let sessions = bounds("id:chat-devices >> text:1 session");
+    let folders = bounds("id:chat-devices >> text:2 folders");
+    assert_eq!(sessions.origin.x, name.origin.x);
+    assert!(sessions.origin.y >= name.bottom());
+    assert!(folders.origin.x > sessions.right());
+    assert!(folders.origin.x >= name.right());
+    app.press("Many")?;
+    app.wait_for("id:chat-devices >> text:96 sessions")?;
+    app.wait_for("id:chat-devices >> text:2 folders")?;
+    app.press("Empty")?;
+    app.wait_for("id:chat-devices >> text:0 sessions")?;
+    app.wait_for("No sessions yet")
+}
+
+#[test]
+fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), String> {
+    let mut app = start(ColorScheme::Dark, 1.5);
+    app.press("Switch")?;
+    app.wait_for("id:chat-devices >> text:Showing 1 session")?;
+    let folders = app
+        .screen()
+        .layout("id:chat-devices >> text:1 folder")?
+        .unwrap();
+    let sessions = app
+        .screen()
+        .layout("id:chat-devices >> text:Showing 1 session")?
+        .unwrap();
+    assert!(!folders.clipped && !sessions.clipped);
+    let button = app.screen().layout("id:chat-devices")?.unwrap().bounds;
+    assert!(folders.bounds.origin.y >= sessions.bounds.bottom());
+    assert!(folders.bounds.bottom() <= button.bottom());
+    app.press("id:chat-search-open")?;
+    app.wait_for("Recent sessions only")?;
+    app.press("id:chat-search-cancel")?;
+    app.wait_for("id:chat-devices >> text:Showing 1 session")?;
+    app.press("Replace")?;
+    app.wait_for("role:button[Demo, 1 session, Connected, 2 folders]")
+}
+
+#[test]
 fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
     app.wait_for("id:chat-open-7")?;
@@ -158,8 +218,9 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     assert!(search.right() <= add.origin.x && search.origin.x > px(175.));
     assert_eq!(list.size.width, px(350.));
     assert!(add.origin.y < list.origin.y && add.size.height >= px(44.));
-    app.wait_for("id:chat-devices >> text:(2)")?;
+    app.wait_for("id:chat-devices >> text:2 folders")?;
     app.press("role:button[Search sessions]")?;
+    assert!(!app.shows("id:chat-devices"));
     let bar = app.screen().layout("id:chat-search-bar")?.unwrap().bounds;
     let cancel = app
         .screen()
@@ -207,7 +268,9 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     config.environment.reduce_motion = true;
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("role:button[Demo，共 2 个工作区，已连接]")?;
+    app.wait_for("role:button[Demo，1 个会话，已连接，2 个文件夹]")?;
+    app.wait_for("id:chat-devices >> text:1 个会话")?;
+    app.wait_for("id:chat-devices >> text:2 个文件夹")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索会话]")?;
     app.type_text("id:chat-search", "不存在")?;

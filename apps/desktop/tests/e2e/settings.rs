@@ -203,7 +203,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     use std::time::Duration;
     phone.press("id:chat-devices").unwrap();
-    phone.wait_for("id:workspace-1 >> text:Current workspace").unwrap();
+    phone.wait_for("id:workspace-1 >> text:Current folder").unwrap();
     phone.press("id:workspace-1").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
     phone.press("id:chat-devices").unwrap();
