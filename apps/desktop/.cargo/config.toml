@@ -1,0 +1,3 @@
+# Override nsh's generated `[profile.dev.package."nsh-app-peno"] debug = true`.
+[profile.dev.package.nsh-app-peno]
+debug = "line-tables-only"
