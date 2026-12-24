@@ -81,11 +81,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ${{ matrix.crate }} -> target
       - name: Test
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
+      - name: Clippy
+        run: cargo clippy --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }} --all-targets -- -D warnings
 
   desktop-check:
     name: Desktop type check (Linux)
@@ -142,6 +145,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop -> target
@@ -163,6 +167,35 @@ jobs:
       # 4-core runners do not starve them.
       - name: Test
         run: scripts/desktop cargo nextest run --locked --all-targets --test-threads 3
+      - name: Clippy
+        run: scripts/desktop cargo clippy --locked --all-targets -- -D warnings
+
+  rustfmt:
+    name: Rust formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: Check formatting
+        run: |
+          set -euo pipefail
+          for manifest in \
+            protocol/rust/Cargo.toml \
+            apps/peno-chat-presentation/Cargo.toml \
+            apps/peno-relay-probe/Cargo.toml \
+            daemon/Cargo.toml \
+            apps/mobile/Cargo.toml \
+            apps/desktop/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" -- --check
+          done
 
   relay:
     name: Relay (Go)
@@ -245,7 +278,7 @@ jobs:
 
   check:
     name: CI gate
-    needs: [changes, rust, desktop-check, desktop, relay, protocol-ts, ci-meta]
+    needs: [changes, rust, desktop-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -257,6 +290,7 @@ jobs:
           RUST: ${{ needs.rust.result }}
           DESKTOP_CHECK: ${{ needs.desktop-check.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          RUSTFMT: ${{ needs.rustfmt.result }}
           RELAY: ${{ needs.relay.result }}
           PROTOCOL_TS: ${{ needs.protocol-ts.result }}
           META: ${{ needs.ci-meta.result }}
@@ -271,11 +305,12 @@ jobs:
             echo "| \`rust\` | \`$RUST\` |"
             echo "| \`desktop-check\` | \`$DESKTOP_CHECK\` |"
             echo "| \`desktop\` | \`$DESKTOP\` |"
+            echo "| \`rustfmt\` | \`$RUSTFMT\` |"
             echo "| \`relay\` | \`$RELAY\` |"
             echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
             echo "| \`ci-meta\` | \`$META\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$DESKTOP" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
+          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
             echo "::error::One or more CI jobs did not pass."
             exit 1
           fi

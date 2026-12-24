@@ -15,6 +15,10 @@ scripts/desktop nsh check                    # cargo check + TypeScript type che
 scripts/desktop nsh package --target macos   # package the app
 ```
 
+CI also enforces `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` for every
+Rust crate (`--locked` where a lockfile is committed). Run them locally from the crate directory or
+with `scripts/desktop` for the desktop app before pushing.
+
 Run daemon tests separately:
 
 ```sh
