@@ -538,6 +538,11 @@ fn images_open_in_full_window_viewer() {
     app.wait_for_gone("id:image-viewer", std::time::Duration::from_secs(5))
         .unwrap();
 
+    // Delay the tool result so the tool card is created before its image arrives.
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY", "0.5");
+    }
+
     // The sent user bubble keeps a clickable thumbnail.
     app.type_text(input_selector(), "please show a screenshot")
         .unwrap();
