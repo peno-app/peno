@@ -89,7 +89,8 @@ jobs:
 
   desktop:
     name: Desktop (Linux)
-    # Headless NSH tests run on Linux; nsh-platform-linux builds against GTK 4.
+    # nsh check type-checks TSX; cargo nextest runs the Rust suites in parallel.
+    # nsh-platform-linux builds against GTK 4.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -122,10 +123,23 @@ jobs:
         uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: ${{ steps.nsh-version.outputs.version }}
+      - name: Install cargo-nextest
+        run: |
+          set -euo pipefail
+          version=0.9.154
+          asset="cargo-nextest-${version}-x86_64-unknown-linux-gnu.tar.gz"
+          url="https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${version}"
+          dir="$RUNNER_TEMP/nextest"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 "$url/$asset" -o "$dir/$asset"
+          curl -fsSL --retry 3 "$url/${asset%.tar.gz}.sha256" -o "$dir/${asset%.tar.gz}.sha256"
+          (cd "$dir" && sha256sum -c "${asset%.tar.gz}.sha256")
+          tar -xzf "$dir/$asset" -C "$dir"
+          echo "$dir" >> "$GITHUB_PATH"
       - name: Type check
         run: scripts/desktop nsh check
       - name: Test
-        run: scripts/desktop nsh test
+        run: scripts/desktop cargo nextest run --locked --all-targets
 
   relay:
     name: Relay (Go)
