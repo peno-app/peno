@@ -87,12 +87,11 @@ impl Disposable {
 
 impl Drop for Disposable {
     fn drop(&mut self) {
-        if self.revoke_on_drop {
-            if let (Some(mut ws), Ok(runtime)) =
+        if self.revoke_on_drop
+            && let (Some(mut ws), Ok(runtime)) =
                 (self.socket.take(), tokio::runtime::Handle::try_current())
-            {
-                runtime.spawn(async move { revoke(&mut ws).await });
-            }
+        {
+            runtime.spawn(async move { revoke(&mut ws).await });
         }
     }
 }
@@ -451,7 +450,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
                 welcome.device_id,
                 public,
                 code,
-                B64.encode(&secret)
+                B64.encode(secret)
             );
             Invite::parse(&ticket)?;
             publish(ticket);
@@ -516,7 +515,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
         pairing_id: peer.pairing_id.clone(),
         peer_id: peer.peer_id.clone(),
         peer_key: peer.public_key.clone(),
-        secret: B64.encode(&secret),
+        secret: B64.encode(secret),
     };
     let pair_id = peer.pairing_id.clone();
     let link = timeout(SETUP, async {
