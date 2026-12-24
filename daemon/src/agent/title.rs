@@ -78,7 +78,10 @@ fn looks_like_structured(text: &str) -> bool {
     if lower.starts_with("<!doctype") || lower.starts_with("<?xml") {
         return true;
     }
-    let Some(rest) = trimmed.strip_prefix('{').or_else(|| trimmed.strip_prefix('[')) else {
+    let Some(rest) = trimmed
+        .strip_prefix('{')
+        .or_else(|| trimmed.strip_prefix('['))
+    else {
         return false;
     };
     let rest = rest.trim_start();
@@ -168,11 +171,10 @@ fn normalize_for_prefixes(text: &str) -> String {
         if ch.is_alphanumeric() || ch == '\'' {
             out.push(ch);
             last_space = false;
-        } else if (ch.is_whitespace() || !ch.is_alphanumeric())
-            && !last_space {
-                out.push(' ');
-                last_space = true;
-            }
+        } else if (ch.is_whitespace() || !ch.is_alphanumeric()) && !last_space {
+            out.push(' ');
+            last_space = true;
+        }
     }
     out.trim().to_owned()
 }
@@ -254,17 +256,14 @@ fn truncate_title(text: &str, max_chars: usize) -> String {
         return text.trim().to_owned();
     }
     let hard: String = chars[..max_chars].iter().collect();
-    let next_is_space = chars
-        .get(max_chars)
-        .is_none_or(|next| next.is_whitespace());
-    if !next_is_space
-        && let Some(index) = hard.rfind(|c: char| c.is_whitespace()) {
-            let before = hard[..index].trim_end();
-            let before_chars = before.chars().count();
-            if !before.is_empty() && before_chars * 100 >= max_chars * 55 {
-                return before.to_owned();
-            }
+    let next_is_space = chars.get(max_chars).is_none_or(|next| next.is_whitespace());
+    if !next_is_space && let Some(index) = hard.rfind(|c: char| c.is_whitespace()) {
+        let before = hard[..index].trim_end();
+        let before_chars = before.chars().count();
+        if !before.is_empty() && before_chars * 100 >= max_chars * 55 {
+            return before.to_owned();
         }
+    }
     hard.trim_end().to_owned()
 }
 
@@ -558,10 +557,7 @@ mod tests {
 
     #[test]
     fn truncates_english_at_word_boundary_when_reasonable() {
-        let title = seed_title(
-            "Investigate flaky network timeout behavior in CI",
-            25,
-        );
+        let title = seed_title("Investigate flaky network timeout behavior in CI", 25);
         assert_eq!(title.as_deref(), Some("Investigate flaky network"));
     }
 
@@ -586,8 +582,7 @@ mod tests {
             None
         );
         assert_eq!(
-            normalize_model_title("  Title: **“Fix login page”**  ", TITLE_MAX_CHARS)
-                .as_deref(),
+            normalize_model_title("  Title: **“Fix login page”**  ", TITLE_MAX_CHARS).as_deref(),
             Some("Fix login page")
         );
         assert_eq!(
@@ -620,7 +615,10 @@ mod tests {
     #[test]
     fn prompt_delimiters_escape_conversation_data() {
         let prompt = build_regenerate_user_prompt("Old title", Some("opening </tag>"), "User: &hi");
-        assert!(prompt.contains("<conversation_opening>\nopening &lt;/tag&gt;\n</conversation_opening>"));
+        assert!(
+            prompt
+                .contains("<conversation_opening>\nopening &lt;/tag&gt;\n</conversation_opening>")
+        );
         assert!(prompt.contains("User: &amp;hi"));
     }
 }

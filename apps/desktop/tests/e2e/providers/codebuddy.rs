@@ -1,12 +1,12 @@
 //! CodeBuddy provider (ACP) end-to-end tests.
 
-use std::path::PathBuf;
 use super::super::support::*;
 use super::acp_log;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_peno::App;
+use std::path::PathBuf;
 
 const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
@@ -146,9 +146,10 @@ fn codebuddy_permission_modes_switch_natively() {
     app.wait_for("id:permission-option-auto").unwrap();
     app.wait_for("id:permission-option-full-access").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| {
-            *t != "Don't Ask" && *t != "Plan" && *t != "Bypass Permissions"
-        }),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| { *t != "Don't Ask" && *t != "Plan" && *t != "Bypass Permissions" }),
         "provider-native extra modes should stay hidden: {:?}",
         app.screen().texts()
     );
@@ -161,7 +162,10 @@ fn codebuddy_permission_modes_switch_natively() {
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
         "accept-edits should let the agent approve edits: {:?}",
         app.screen().texts()
     );
@@ -175,7 +179,10 @@ fn codebuddy_permission_modes_switch_natively() {
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
         "auto should let the agent approve edits: {:?}",
         app.screen().texts()
     );
@@ -190,7 +197,10 @@ fn codebuddy_permission_modes_switch_natively() {
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
     assert!(
-        app.screen().texts().iter().all(|t| *t != "Approval required"),
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| *t != "Approval required"),
         "full access should not show the approval bar: {:?}",
         app.screen().texts()
     );
@@ -217,22 +227,16 @@ fn codebuddy_permission_modes_switch_natively() {
 #[test]
 fn codebuddy_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-codebuddy-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-codebuddy-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!(
-        "nsh-peno-codebuddy-r1-{}.log",
-        std::process::id()
-    ));
-    let log2 = std::env::temp_dir().join(format!(
-        "nsh-peno-codebuddy-r2-{}.log",
-        std::process::id()
-    ));
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-peno-codebuddy-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-peno-codebuddy-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {

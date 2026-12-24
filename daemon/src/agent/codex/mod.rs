@@ -71,11 +71,7 @@ fn initialize_lines() -> Vec<String> {
     vec![encode(&initialize), encode(&initialized)]
 }
 
-fn params_with_model(
-    mut params: Value,
-    model: Option<&ModelInfo>,
-    effort: Option<&str>,
-) -> Value {
+fn params_with_model(mut params: Value, model: Option<&ModelInfo>, effort: Option<&str>) -> Value {
     if let Some(model) = model {
         params["model"] = json!(model.id);
     }
@@ -251,11 +247,7 @@ impl Provider for CodexProvider {
         })))
     }
 
-    fn interrupt_line(
-        &self,
-        session_id: Option<&str>,
-        turn_id: Option<&str>,
-    ) -> Option<String> {
+    fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String> {
         let (thread_id, turn_id) = (session_id?, turn_id?);
         Some(encode(&json!({
             "jsonrpc": "2.0",
@@ -325,7 +317,11 @@ impl Provider for CodexProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -424,7 +420,11 @@ mod tests {
 
     #[test]
     fn turn_start_waits_for_thread_and_carries_model() {
-        assert!(INSTANCE.user_message_line("hello", None, None, None).is_none());
+        assert!(
+            INSTANCE
+                .user_message_line("hello", None, None, None)
+                .is_none()
+        );
 
         let model = ModelInfo {
             id: "gpt-y".to_owned(),
@@ -455,27 +455,15 @@ mod tests {
     #[test]
     fn approvals_and_interrupt_are_jsonrpc_requests() {
         let raw_id = json!(0);
-        let allow = parse(
-            &INSTANCE
-                .allow_line("0", Some(&raw_id), &json!({}))
-                .unwrap(),
-        );
+        let allow = parse(&INSTANCE.allow_line("0", Some(&raw_id), &json!({})).unwrap());
         assert_eq!(allow["id"], 0);
         assert_eq!(allow["result"]["decision"], "accept");
 
-        let deny = parse(
-            &INSTANCE
-                .deny_line("0", Some(&raw_id), "no")
-                .unwrap(),
-        );
+        let deny = parse(&INSTANCE.deny_line("0", Some(&raw_id), "no").unwrap());
         assert_eq!(deny["result"]["decision"], "decline");
 
         assert!(INSTANCE.interrupt_line(Some("th-1"), None).is_none());
-        let interrupt = parse(
-            &INSTANCE
-                .interrupt_line(Some("th-1"), Some("tu-1"))
-                .unwrap(),
-        );
+        let interrupt = parse(&INSTANCE.interrupt_line(Some("th-1"), Some("tu-1")).unwrap());
         assert_eq!(interrupt["method"], "turn/interrupt");
         assert_eq!(interrupt["params"]["threadId"], "th-1");
         assert_eq!(interrupt["params"]["turnId"], "tu-1");
@@ -496,16 +484,27 @@ mod title_tests {
             .title_invocation("system prompt", "user prompt", Some(&model), "/tmp/out.txt")
             .expect("codex title invocation");
         assert_eq!(invocation.args.first().map(String::as_str), Some("exec"));
-        for flag in ["--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"] {
+        for flag in [
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+        ] {
             assert!(invocation.args.contains(&flag.to_owned()), "{flag}");
         }
-        assert!(invocation.args.contains(&"--output-last-message".to_owned()));
+        assert!(
+            invocation
+                .args
+                .contains(&"--output-last-message".to_owned())
+        );
         assert!(invocation.args.contains(&"/tmp/out.txt".to_owned()));
         assert!(invocation.args.contains(&"gpt-mini".to_owned()));
-        assert!(invocation
-            .stdin
-            .as_deref()
-            .is_some_and(|text| text.contains("system prompt") && text.contains("user prompt")));
+        assert!(
+            invocation
+                .stdin
+                .as_deref()
+                .is_some_and(|text| text.contains("system prompt") && text.contains("user prompt"))
+        );
         assert!(invocation.read_output_file);
     }
 }

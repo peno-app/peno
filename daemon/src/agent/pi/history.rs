@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent, Usage};
+use crate::agent::events::{AgentEvent, Usage, image_attachment, tool_image_of, tool_images_of};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 use crate::agent::timestamps;
@@ -18,7 +18,13 @@ pub fn encode_session_dir(cwd: &Path) -> String {
     let trimmed = text.trim_start_matches(['/', '\\']);
     let encoded: String = trimmed
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     format!("--{encoded}--")
 }
@@ -33,7 +39,12 @@ pub fn sessions_root() -> Option<PathBuf> {
         return Some(PathBuf::from(dir).join("sessions"));
     }
     let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".pi").join("agent").join("sessions"))
+    Some(
+        PathBuf::from(home)
+            .join(".pi")
+            .join("agent")
+            .join("sessions"),
+    )
 }
 
 /// The sessions directory for one workspace.
@@ -94,7 +105,10 @@ fn id_from_filename(path: &Path) -> Option<String> {
 /// List session ids that have a saved transcript for this workspace
 /// (newest first, by file mtime).
 pub fn list_sessions(cwd: &Path) -> Vec<String> {
-    session_files(cwd).into_iter().map(|(_, id, _)| id).collect()
+    session_files(cwd)
+        .into_iter()
+        .map(|(_, id, _)| id)
+        .collect()
 }
 
 /// Decode a Pi session transcript (JSONL) into provider-neutral events.
@@ -126,10 +140,7 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
             Some("session") => {
                 if let Some(cwd) = value.get("cwd").and_then(Value::as_str) {
                     record_events.push(AgentEvent::SessionStarted {
-                        session_id: value
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                        session_id: value.get("id").and_then(Value::as_str).map(str::to_owned),
                         model: None,
                         cwd: Some(cwd.to_owned()),
                     });
@@ -156,7 +167,9 @@ fn message_events(message: &Value, events: &mut Vec<AgentEvent>) {
                 Some(Value::Array(blocks)) => blocks
                     .iter()
                     .filter_map(|block| match block {
-                        Value::Object(_) if block.get("type").and_then(Value::as_str) == Some("text") => {
+                        Value::Object(_)
+                            if block.get("type").and_then(Value::as_str) == Some("text") =>
+                        {
                             block.get("text").and_then(Value::as_str)
                         }
                         Value::String(text) => Some(text.as_str()),
@@ -365,8 +378,8 @@ mod tests {
 
     #[test]
     fn folds_pi_session_rows_into_the_timeline() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/pi-session.jsonl");
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pi-session.jsonl");
         let text = std::fs::read_to_string(path).expect("fixture");
         let items = parse_transcript(&text);
         assert_eq!(items.len(), 5, "{items:#?}");

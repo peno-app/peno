@@ -12,9 +12,7 @@ use serde_json::Value;
 use super::protocol::{
     self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
 };
-use crate::agent::events::{
-    AgentEvent, ModelInfo, SlashCommand, SlashCommandKind, TurnFinished,
-};
+use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, SlashCommandKind, TurnFinished};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -91,10 +89,7 @@ impl ClaudeAdapter {
                 events
             }
             Event::Status { .. } | Event::SystemOther { .. } => Vec::new(),
-            Event::PermissionDenied {
-                tool_name,
-                message,
-            } => {
+            Event::PermissionDenied { tool_name, message } => {
                 let name = tool_name.unwrap_or_else(|| "tool".to_owned());
                 let text = match message {
                     Some(message) if !message.is_empty() => {
@@ -109,9 +104,7 @@ impl ClaudeAdapter {
             }
             Event::Stream(stream) => self.parse_stream(stream),
             Event::Assistant {
-                message_id,
-                blocks,
-                ..
+                message_id, blocks, ..
             } => self.parse_assistant(message_id, blocks),
             Event::ToolResult {
                 tool_use_id,
@@ -162,8 +155,7 @@ impl ClaudeAdapter {
                 }
                 ContentBlock::Thinking { .. } => {
                     let key = self.next_key("k", index);
-                    self.blocks
-                        .insert(index, BlockRef::Thinking(key.clone()));
+                    self.blocks.insert(index, BlockRef::Thinking(key.clone()));
                     self.open_thinking = Some(OpenBlock {
                         key: key.clone(),
                         finalized: false,
@@ -235,7 +227,10 @@ impl ClaudeAdapter {
                 }
                 ContentBlock::Thinking { thinking } => {
                     let key = self.take_open_block(true);
-                    events.push(AgentEvent::ThinkingComplete { key, text: thinking });
+                    events.push(AgentEvent::ThinkingComplete {
+                        key,
+                        text: thinking,
+                    });
                 }
                 ContentBlock::ToolUse { id, name, input } => events.push(AgentEvent::ToolCall {
                     tool_use_id: id,

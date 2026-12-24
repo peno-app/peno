@@ -165,15 +165,11 @@ fn session_rename_button(
         .active(|s| s.opacity(0.6))
         .cursor_pointer()
         .on_press(on_press)
-        .child(
-            text(glyph)
-                .text_size(px(12.0))
-                .text_color(move || {
-                    if primary {
-                        theme().primary_foreground
-                    } else {
-                        theme().muted_foreground
-                    }
-                }),
-        )
+        .child(text(glyph).text_size(px(12.0)).text_color(move || {
+            if primary {
+                theme().primary_foreground
+            } else {
+                theme().muted_foreground
+            }
+        }))
 }

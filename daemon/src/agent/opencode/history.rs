@@ -59,12 +59,8 @@ fn open_db(path: &Path) -> Option<Connection> {
 }
 
 fn table_columns(conn: &Connection, table: &str) -> Option<HashSet<String>> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .ok()?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .ok()?;
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).ok()?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1)).ok()?;
     Some(rows.flatten().collect())
 }
 
@@ -129,7 +125,9 @@ fn time_value_ms(value: Option<&Value>) -> Option<u64> {
 }
 
 fn row_directory_matches(directory: Option<String>, cwd: &Path) -> bool {
-    directory.as_deref().is_some_and(|dir| same_directory(dir, cwd))
+    directory
+        .as_deref()
+        .is_some_and(|dir| same_directory(dir, cwd))
 }
 
 /// Session rows from one SQLite session table: `(id, updated_ms)`.
@@ -237,7 +235,11 @@ fn legacy_session_rows(storage: &Path, cwd: &Path) -> Vec<(String, i64)> {
             let Some(record) = read_json(&path) else {
                 continue;
             };
-            if record.get("parentID").or_else(|| record.get("parent_id")).is_some_and(|value| !value.is_null()) {
+            if record
+                .get("parentID")
+                .or_else(|| record.get("parent_id"))
+                .is_some_and(|value| !value.is_null())
+            {
                 continue;
             }
             let directory = record
@@ -273,7 +275,11 @@ fn legacy_session_rows(storage: &Path, cwd: &Path) -> Vec<(String, i64)> {
     rows
 }
 
-fn describe_directory_candidates(db_path: Option<&Path>, storage: Option<&Path>, cwd: &Path) -> Vec<(String, i64)> {
+fn describe_directory_candidates(
+    db_path: Option<&Path>,
+    storage: Option<&Path>,
+    cwd: &Path,
+) -> Vec<(String, i64)> {
     let mut rows = Vec::new();
     if let Some(conn) = db_path.and_then(open_db) {
         rows.extend(db_session_rows(&conn, cwd));
@@ -297,11 +303,7 @@ fn merged_session_ids(rows: Vec<(String, i64)>) -> Vec<String> {
     entries.into_iter().map(|(id, _)| id).collect()
 }
 
-fn list_sessions_from(
-    db_path: Option<&Path>,
-    storage: Option<&Path>,
-    cwd: &Path,
-) -> Vec<String> {
+fn list_sessions_from(db_path: Option<&Path>, storage: Option<&Path>, cwd: &Path) -> Vec<String> {
     merged_session_ids(describe_directory_candidates(db_path, storage, cwd))
 }
 
@@ -582,13 +584,15 @@ fn session_parts_for(conn: &Connection, session_id: &str, message_id: &str) -> V
     } else {
         "rowid ASC"
     };
-    let sql =
-        format!("SELECT data FROM session_part WHERE session_id = ?1 AND message_id = ?2 ORDER BY {order}");
+    let sql = format!(
+        "SELECT data FROM session_part WHERE session_id = ?1 AND message_id = ?2 ORDER BY {order}"
+    );
     let Ok(mut stmt) = conn.prepare(&sql) else {
         return Vec::new();
     };
-    let Ok(rows) = stmt.query_map(params![session_id, message_id], |row| row.get::<_, String>(0))
-    else {
+    let Ok(rows) = stmt.query_map(params![session_id, message_id], |row| {
+        row.get::<_, String>(0)
+    }) else {
         return Vec::new();
     };
     rows.flatten()
@@ -684,7 +688,8 @@ fn load_v2(conn: &Connection, session_id: &str) -> Option<SessionData> {
         );
     }
     let usage = HistoryUsage {
-        context_tokens: usage_tokens.or_else(|| session_table_tokens(conn, "session_v2", session_id)),
+        context_tokens: usage_tokens
+            .or_else(|| session_table_tokens(conn, "session_v2", session_id)),
         ..HistoryUsage::default()
     };
     Some(SessionData { events, usage })
@@ -937,10 +942,8 @@ mod tests {
     use crate::agent::reducer::{Item, ToolStatus};
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-opencode-history-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-opencode-history-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1013,7 +1016,12 @@ mod tests {
             .unwrap();
         }
         let parts: [(&str, &str, u64, &str); 5] = [
-            ("m1", "p1", 1001, r#"{"type":"text","text":"Create note.txt"}"#),
+            (
+                "m1",
+                "p1",
+                1001,
+                r#"{"type":"text","text":"Create note.txt"}"#,
+            ),
             ("m2", "p2", 2001, r#"{"type":"reasoning","text":"let me"}"#),
             (
                 "m2",
@@ -1156,17 +1164,32 @@ mod tests {
         assert_eq!(sessions, vec!["ses_v2".to_owned()], "v1 copy is deduped");
         let loaded = replay_from(load_session_data_from(Some(&db), None, "ses_v2").unwrap());
         let items = loaded.items;
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "What is in note.txt?"), "{items:#?}");
-        assert!(matches!(&items[1], Item::Thinking { text, .. } if text == "Looking."), "{items:#?}");
-        assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "It says hi."), "{items:#?}");
-        assert!(matches!(
-            &items[3],
-            Item::Tool { tool, .. }
-                if tool.name == "Read"
-                    && tool.status == ToolStatus::Done
-                    && tool.result.as_deref() == Some("hello world")
-        ), "{items:#?}");
-        assert!(matches!(&items[4], Item::Assistant { text, .. } if text == "Done in parts."), "{items:#?}");
+        assert!(
+            matches!(&items[0], Item::User { text, .. } if text == "What is in note.txt?"),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[1], Item::Thinking { text, .. } if text == "Looking."),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[2], Item::Assistant { text, .. } if text == "It says hi."),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(
+                &items[3],
+                Item::Tool { tool, .. }
+                    if tool.name == "Read"
+                        && tool.status == ToolStatus::Done
+                        && tool.result.as_deref() == Some("hello world")
+            ),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[4], Item::Assistant { text, .. } if text == "Done in parts."),
+            "{items:#?}"
+        );
         assert_eq!(loaded.usage.context_tokens, Some(90));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1223,16 +1246,29 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(list_sessions_from(None, Some(&storage), &cwd), vec!["ses_legacy".to_owned()]);
-        let loaded = replay_from(load_session_data_from(None, Some(&storage), "ses_legacy").unwrap());
+        assert_eq!(
+            list_sessions_from(None, Some(&storage), &cwd),
+            vec!["ses_legacy".to_owned()]
+        );
+        let loaded =
+            replay_from(load_session_data_from(None, Some(&storage), "ses_legacy").unwrap());
         let items = loaded.items;
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "Hello legacy"), "{items:#?}");
-        assert!(matches!(
-            &items[1],
-            Item::Tool { tool, .. }
-                if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.result.as_deref() == Some("boom")
-        ), "{items:#?}");
-        assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "Legacy done."), "{items:#?}");
+        assert!(
+            matches!(&items[0], Item::User { text, .. } if text == "Hello legacy"),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(
+                &items[1],
+                Item::Tool { tool, .. }
+                    if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.result.as_deref() == Some("boom")
+            ),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[2], Item::Assistant { text, .. } if text == "Legacy done."),
+            "{items:#?}"
+        );
         assert_eq!(loaded.usage.context_tokens, Some(40));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -38,8 +38,8 @@ use crate::state::skills;
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
     GitOperation, PendingPermission, PermissionDecision, SessionMeta, SessionModel, SessionStats,
-    SessionStatus, Store, WorktreeStatus, WorkspaceModel, branch_choices,
-    load_branch_environment, switch_branch,
+    SessionStatus, Store, WorkspaceModel, WorktreeStatus, branch_choices, load_branch_environment,
+    switch_branch,
 };
 use crate::ui::sidebar::workspace_display_name;
 use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};

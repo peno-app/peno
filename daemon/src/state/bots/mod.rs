@@ -116,7 +116,10 @@ impl Store {
             ));
         }
         let Some(permission) = PermissionMode::from_name(&input.permission_mode) else {
-            return Err(tr("Pick a valid permission mode.", "请选择有效的权限模式。"));
+            return Err(tr(
+                "Pick a valid permission mode.",
+                "请选择有效的权限模式。",
+            ));
         };
         let modes = provider::provider(kind).permission_modes();
         if !modes.is_empty() && !modes.contains(&permission) {
@@ -283,7 +286,11 @@ impl Store {
                     Some(id) => state.options.is_empty() || state.supports(id),
                     None => true,
                 };
-                let next = if supported { desired_effort.clone() } else { None };
+                let next = if supported {
+                    desired_effort.clone()
+                } else {
+                    None
+                };
                 let config_id = state.config_id.clone();
                 model.effort.update(|state| state.selected = next.clone());
                 if provider::provider(kind).effort_in_launch_args() || next.is_none() {
@@ -315,7 +322,9 @@ impl Store {
             }
             let meta = model.meta.get_untracked();
             if meta.permission_mode != desired_permission {
-                model.meta.update(|m| m.permission_mode = desired_permission);
+                model
+                    .meta
+                    .update(|m| m.permission_mode = desired_permission);
                 if desired_permission == PermissionMode::FullAccess
                     && model.permission.get_untracked().is_some()
                 {
@@ -417,8 +426,8 @@ impl Store {
         self.sync_bot_workspace(bot_id);
         if let Some(bot) = self.bot(bot_id) {
             self.sync_home_chat_with_bot(&bot, previous.as_ref());
-            let disabled = previous.as_ref().is_some_and(|previous| previous.enabled)
-                && !bot.enabled;
+            let disabled =
+                previous.as_ref().is_some_and(|previous| previous.enabled) && !bot.enabled;
             if disabled {
                 self.stop_bot_sessions(bot_id);
             }
@@ -461,9 +470,7 @@ impl Store {
         if let Some(workspace) = self.bot_workspace(bot_id) {
             let current = workspace.path.with_untracked(|path| path.to_string());
             if current != target_text {
-                workspace
-                    .path
-                    .set(SharedString::from(target_text));
+                workspace.path.set(SharedString::from(target_text));
                 self.refresh_git_checkout(workspace);
                 let entries = workspace.sessions.with_untracked(|list| list.clone());
                 for entry in entries {
@@ -484,7 +491,9 @@ impl Store {
                 .name
                 .with_untracked(|name| name.as_deref() != Some(bot.name.as_str()));
             if name_changed {
-                workspace.name.set(Some(SharedString::from(bot.name.clone())));
+                workspace
+                    .name
+                    .set(Some(SharedString::from(bot.name.clone())));
             }
             return Some(workspace);
         }
@@ -519,7 +528,8 @@ impl Store {
         if let Some(active_index) = active.get_untracked() {
             if active_index == index {
                 let next = self.workspaces_signal().with_untracked(|list| {
-                    list.iter().position(|candidate| candidate.bot_owner.is_none())
+                    list.iter()
+                        .position(|candidate| candidate.bot_owner.is_none())
                 });
                 active.set(next);
             } else if active_index > index {
@@ -539,14 +549,16 @@ impl Store {
         ) {
             self.close_bot_settings();
         }
-        self.bots_signal().update(|list| list.retain(|bot| bot.id != id));
-        let workspaces = self
-            .workspaces_signal()
-            .with_untracked(|list| list.clone());
+        self.bots_signal()
+            .update(|list| list.retain(|bot| bot.id != id));
+        let workspaces = self.workspaces_signal().with_untracked(|list| list.clone());
         let mut removed_active = false;
         for workspace in workspaces {
             if workspace.bot_owner == Some(id) {
-                if self.active_workspace().is_some_and(|active| active.id == workspace.id) {
+                if self
+                    .active_workspace()
+                    .is_some_and(|active| active.id == workspace.id)
+                {
                     removed_active = true;
                 }
                 self.remove_bot_workspace(workspace);

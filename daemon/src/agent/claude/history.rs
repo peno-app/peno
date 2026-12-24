@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::adapter::ClaudeAdapter;
 use super::protocol::{self, Event};
-use crate::agent::events::{image_attachment, tool_image_of, AgentEvent, MessageAttachment};
+use crate::agent::events::{AgentEvent, MessageAttachment, image_attachment, tool_image_of};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 use crate::agent::timestamps;
@@ -182,7 +182,9 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
         }
         match value.get("type").and_then(Value::as_str).unwrap_or("") {
             "assistant" => {
-                let raw = value.get("message").and_then(|message| message.get("usage"));
+                let raw = value
+                    .get("message")
+                    .and_then(|message| message.get("usage"));
                 if let Some(tokens) = protocol::parse_usage(raw).context_tokens() {
                     usage.context_tokens = Some(tokens);
                 }
@@ -215,12 +217,13 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
     // Qoder records a context ratio rather than token counts; derive tokens
     // from the window its runtime-config reported when both are present.
     if usage.context_tokens.is_none()
-        && let (Some(ratio), Some(window)) = (ratio, usage.context_window) {
-            let tokens = (ratio * window as f64).round() as u64;
-            if tokens > 0 {
-                usage.context_tokens = Some(tokens);
-            }
+        && let (Some(ratio), Some(window)) = (ratio, usage.context_window)
+    {
+        let tokens = (ratio * window as f64).round() as u64;
+        if tokens > 0 {
+            usage.context_tokens = Some(tokens);
         }
+    }
     usage
 }
 
@@ -268,7 +271,9 @@ mod tests {
         let items = parse_transcript(&lines);
         assert_eq!(items.len(), 2, "{items:#?}");
         match &items[0] {
-            Item::User { text, attachments, .. } => {
+            Item::User {
+                text, attachments, ..
+            } => {
                 assert_eq!(text, "what is this");
                 assert_eq!(attachments.len(), 1);
                 assert_eq!(attachments[0].name, "image-1.png");
@@ -302,9 +307,15 @@ mod tests {
         let items = parse_transcript(&lines);
         assert_eq!(items.len(), 4, "{items:#?}");
         assert!(matches!(&items[0], Item::User { text, .. } if text == "Create note.txt"));
-        assert!(matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me"));
-        assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == crate::agent::reducer::ToolStatus::Done && tool.result.as_deref() == Some("ok")));
-        assert!(matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done."));
+        assert!(
+            matches!(&items[1], Item::Thinking { text, streaming: false, .. } if text == "let me")
+        );
+        assert!(
+            matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == crate::agent::reducer::ToolStatus::Done && tool.result.as_deref() == Some("ok"))
+        );
+        assert!(
+            matches!(&items[3], Item::Assistant { text, streaming: false, .. } if text == "Done.")
+        );
     }
 
     #[test]

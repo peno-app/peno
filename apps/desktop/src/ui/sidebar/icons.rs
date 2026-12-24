@@ -1,6 +1,5 @@
 //! Sidebar icons and workspace icon lookup.
 
-
 use nsh_base::theme;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;

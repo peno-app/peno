@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::agent::claude::adapter::ClaudeAdapter;
-use crate::agent::claude::protocol::{parse_line, Event};
+use crate::agent::claude::protocol::{Event, parse_line};
 use std::fs;
 use std::path::PathBuf;
 
@@ -115,7 +115,9 @@ fn permission_flow_creates_tool_card_and_updates_status() {
     assert_eq!(tool.status, ToolStatus::Running);
 
     // tool_result arrives -> Done
-    let ev = parse_line(r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_000000000000000000000000","content":"File created successfully at: /example/project/note3.txt"}]}}"#);
+    let ev = parse_line(
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_000000000000000000000000","content":"File created successfully at: /example/project/note3.txt"}]}}"#,
+    );
     feed_claude(&mut reducer, &mut timeline, &mut adapter, ev);
     let tool = timeline
         .items

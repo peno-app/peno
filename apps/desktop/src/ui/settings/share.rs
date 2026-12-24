@@ -202,7 +202,10 @@ impl Share {
             self.bridge_failed();
             return;
         };
-        if let Some(name) = saved_workspace_name.as_ref().filter(|name| !name.is_empty()) {
+        if let Some(name) = saved_workspace_name
+            .as_ref()
+            .filter(|name| !name.is_empty())
+        {
             self.workspace.set(name.clone());
         }
         if let Some(address) = saved_address {

@@ -42,9 +42,7 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
         })
         .selectable(true)
         .classes(TextViewClasses {
-            code_block: Some(SharedString::from(
-                "border-0 rounded-none bg-transparent",
-            )),
+            code_block: Some(SharedString::from("border-0 rounded-none bg-transparent")),
             code_block_scroll: Some(SharedString::from("bg-transparent")),
             ..TextViewClasses::default()
         });
@@ -80,7 +78,9 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
                     .font_family("monospace")
                     .text_color(move || theme().muted_foreground),
                 )
-                .child(copy_action("Copy code", "复制代码", move || code_text.clone())),
+                .child(copy_action("Copy code", "复制代码", move || {
+                    code_text.clone()
+                })),
         )
         .child(body)
 }
@@ -104,14 +104,13 @@ pub(super) fn assistant_text(
         .options(markdown_options(streaming))
         .selectable(true)
         .links(TextViewLinks::Open)
-        .render_image(move |InContext(image, _): &InContext<TextViewImage, TextViewImageContext>| {
-            markdown_image_view(render_workspace.clone(), image.clone())
-        })
+        .render_image(
+            move |InContext(image, _): &InContext<TextViewImage, TextViewImageContext>| {
+                markdown_image_view(render_workspace.clone(), image.clone())
+            },
+        )
         .on_image_press(move |image: &TextViewImage| {
-            store.open_image_preview(
-                resolve_image_src(&image.src, &workspace),
-                image.alt.clone(),
-            );
+            store.open_image_preview(resolve_image_src(&image.src, &workspace), image.alt.clone());
         });
     if streaming {
         // While streaming, use the built-in incremental code blocks (and
@@ -151,13 +150,15 @@ fn resolve_image_src(src: &str, workspace: &Path) -> String {
         let bytes = rest.as_bytes();
         let mut index = 0;
         while index < bytes.len() {
-            if bytes[index] == b'%' && index + 2 < bytes.len()
+            if bytes[index] == b'%'
+                && index + 2 < bytes.len()
                 && let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3])
-                    && let Ok(value) = u8::from_str_radix(hex, 16) {
-                        out.push(value);
-                        index += 3;
-                        continue;
-                    }
+                && let Ok(value) = u8::from_str_radix(hex, 16)
+            {
+                out.push(value);
+                index += 3;
+                continue;
+            }
             out.push(bytes[index]);
             index += 1;
         }

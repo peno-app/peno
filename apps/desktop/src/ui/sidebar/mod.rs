@@ -8,9 +8,9 @@ mod rename;
 mod session;
 mod workspace;
 
-pub(crate) use icons::{builtin_icon_info, icon_sized};
 use empty::{collapse_all_icon, sidebar_hint, sidebar_search_empty};
 use icons::{CLOCK_ICON, PLUS_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
+pub(crate) use icons::{builtin_icon_info, icon_sized};
 use workspace::workspace_block;
 
 use nsh_base::theme;
@@ -136,7 +136,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     .border_curve(BorderCurve::Continuous)
                                     .items_center()
                                     .justify_center()
-                                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                                    .hover(|s| {
+                                        s.bg(move || theme().sidebar_foreground.opacity(0.06))
+                                    })
                                     .transition_colors()
                                     .active(|s| s.opacity(0.6))
                                     .cursor_pointer()
@@ -171,9 +173,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .transition_colors()
                                 .active(|s| s.opacity(0.6))
                                 .cursor_pointer()
-                                .tooltip(tooltip().child(icon_tooltip(move || {
-                                    tr("Settings", "设置")
-                                })))
+                                .tooltip(
+                                    tooltip().child(icon_tooltip(move || tr("Settings", "设置"))),
+                                )
                                 .on_press(move || store.toggle_settings())
                                 .child(
                                     view()
@@ -218,12 +220,20 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Search)
                                 .label(move || {
-                                    tr("Search bots, workspaces and sessions", "搜索 Bot、工作区或会话")
+                                    tr(
+                                        "Search bots, workspaces and sessions",
+                                        "搜索 Bot、工作区或会话",
+                                    )
                                 })
                                 .placeholder(move || {
-                                    tr("Search bots, workspaces or sessions…", "搜索 Bot、工作区或会话…")
+                                    tr(
+                                        "Search bots, workspaces or sessions…",
+                                        "搜索 Bot、工作区或会话…",
+                                    )
                                 })
-                                .placeholder_color(move || nsh_core::element::color(theme().muted_foreground))
+                                .placeholder_color(move || {
+                                    nsh_core::element::color(theme().muted_foreground)
+                                })
                                 .value(move || query.get())
                                 .auto_capitalize(AutoCapitalize::None)
                                 .auto_correct(false)
@@ -252,7 +262,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     .rounded(px(6.0))
                                     .items_center()
                                     .justify_center()
-                                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                                    .hover(|s| {
+                                        s.bg(move || theme().sidebar_foreground.opacity(0.06))
+                                    })
                                     .cursor_pointer()
                                     .on_press(move || query.set(String::new()))
                                     .child(
@@ -265,79 +277,75 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 ),
         )
         .child(
-            view()
-                .flex_none()
-                .px(px(12.0))
-                .pb(px(8.0))
-                .child(
-                    button()
-                        .test_id("automations-open")
-                        .accessibility_label(move || {
-                            Some(SharedString::from(tr("Automations", "定时任务")))
-                        })
-                        .w_full()
-                        .h(px(34.0))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(9.0))
-                        .px(px(11.0))
-                        .rounded(px(11.0))
-                        .border_curve(BorderCurve::Continuous)
-                        .selected(move || store.automations_open_signal().get())
-                        .bg(move || {
-                            if store.automations_open_signal().get() {
-                                theme().sidebar_foreground.opacity(0.09)
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                        .active(|s| s.opacity(0.65))
-                        .transition_colors()
-                        .cursor_pointer()
-                        .on_press(move || store.open_automations())
-                        .child(
-                            view()
-                                .text_color(move || {
-                                    if store.automations_open_signal().get() {
-                                        theme().sidebar_foreground
-                                    } else {
-                                        theme().muted_foreground
-                                    }
-                                })
-                                .child(icon_sized(CLOCK_ICON, 15.0)),
-                        )
-                        .child(
-                            text(move || tr("Automations", "定时任务"))
-                                .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || {
-                                    if store.automations_open_signal().get() {
-                                        theme().sidebar_foreground
-                                    } else {
-                                        theme().sidebar_foreground.opacity(0.82)
-                                    }
-                                }),
-                        )
-                        .child(
-                            text(move || {
-                                let count = store
-                                    .automations_signal()
-                                    .get()
-                                    .into_iter()
-                                    .filter(|automation| automation.enabled)
-                                    .count();
-                                if count == 0 {
-                                    String::new()
+            view().flex_none().px(px(12.0)).pb(px(8.0)).child(
+                button()
+                    .test_id("automations-open")
+                    .accessibility_label(move || {
+                        Some(SharedString::from(tr("Automations", "定时任务")))
+                    })
+                    .w_full()
+                    .h(px(34.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(9.0))
+                    .px(px(11.0))
+                    .rounded(px(11.0))
+                    .border_curve(BorderCurve::Continuous)
+                    .selected(move || store.automations_open_signal().get())
+                    .bg(move || {
+                        if store.automations_open_signal().get() {
+                            theme().sidebar_foreground.opacity(0.09)
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        }
+                    })
+                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                    .active(|s| s.opacity(0.65))
+                    .transition_colors()
+                    .cursor_pointer()
+                    .on_press(move || store.open_automations())
+                    .child(
+                        view()
+                            .text_color(move || {
+                                if store.automations_open_signal().get() {
+                                    theme().sidebar_foreground
                                 } else {
-                                    count.to_string()
+                                    theme().muted_foreground
                                 }
                             })
-                            .text_size(px(11.0))
-                            .text_color(move || theme().muted_foreground),
-                        ),
-                ),
+                            .child(icon_sized(CLOCK_ICON, 15.0)),
+                    )
+                    .child(
+                        text(move || tr("Automations", "定时任务"))
+                            .flex_1()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if store.automations_open_signal().get() {
+                                    theme().sidebar_foreground
+                                } else {
+                                    theme().sidebar_foreground.opacity(0.82)
+                                }
+                            }),
+                    )
+                    .child(
+                        text(move || {
+                            let count = store
+                                .automations_signal()
+                                .get()
+                                .into_iter()
+                                .filter(|automation| automation.enabled)
+                                .count();
+                            if count == 0 {
+                                String::new()
+                            } else {
+                                count.to_string()
+                            }
+                        })
+                        .text_size(px(11.0))
+                        .text_color(move || theme().muted_foreground),
+                    ),
+            ),
         )
         .child(
             scroll()
@@ -359,10 +367,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 move || store.open_folder_dialog(),
                             ),
                         ))
-                        .child(when(
-                            move || !has_visible_workspaces.get(),
-                            sidebar_hint,
-                        ))
+                        .child(when(move || !has_visible_workspaces.get(), sidebar_hint))
                         .child(each(
                             filtered,
                             |(workspace, _)| workspace.id,
@@ -381,10 +386,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .bots_signal()
                                 .get()
                                 .iter()
-                                .any(|bot| {
-                                    q.is_empty()
-                                        || bots::bot_matches_query(store, bot, &q)
-                                })
+                                .any(|bot| q.is_empty() || bots::bot_matches_query(store, bot, &q))
                     },
                     move || sidebar_search_empty(query),
                 )),
@@ -405,9 +407,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                     )));
                 })
                 .on_drag_end(move |offset: &Points| {
-                    let next = clamp_sidebar_width(
-                        drag_start.get_untracked() + offset.0,
-                    );
+                    let next = clamp_sidebar_width(drag_start.get_untracked() + offset.0);
                     drag_width.set(None);
                     store.set_sidebar_width(next);
                 })
@@ -490,7 +490,9 @@ pub(crate) fn workspace_display_name(workspace: &WorkspaceModel) -> String {
 }
 
 fn workspace_matches_query(workspace: &WorkspaceModel, query: &str) -> bool {
-    workspace_display_name(workspace).to_lowercase().contains(query)
+    workspace_display_name(workspace)
+        .to_lowercase()
+        .contains(query)
         || workspace
             .path
             .get()

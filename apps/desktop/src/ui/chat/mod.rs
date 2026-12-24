@@ -20,14 +20,14 @@ use nsh_base::text_view::{
 };
 use nsh_base::theme;
 use nsh_base::{button, collapsible, tooltip};
+use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
 
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::{chinese, tr};
-use crate::ui::format_speed;
 use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
+use crate::ui::format_speed;
 
 // Stroke icons (lucide-style, `currentColor` follows the theme).
 const CIRCLE_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;
@@ -62,9 +62,8 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     // out, so opening a session jumps to the latest message instead of
     // animating the transcript filling in.
     let follow_animated = signal(false);
-    let pending = computed(move || {
-        status.get() == SessionStatus::Running && !session.active_output.get()
-    });
+    let pending =
+        computed(move || status.get() == SessionStatus::Running && !session.active_output.get());
     const FOLLOW_THRESHOLD: f32 = 120.0;
     view()
         .flex_1()
@@ -76,36 +75,33 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                 move || rows.with(Vec::len) + usize::from(pending.get()),
                 move |at| {
                     let row_workspace = workspace.clone();
-                    view()
-                        .w_full()
-                        .px(px(28.0))
-                        .child(dynamic(move || {
-                            let index = at.index();
-                            let row_count = rows.with(Vec::len);
-                            if index >= row_count {
-                                return if pending.get() {
-                                    pending_assistant_view(session).into_element()
-                                } else {
-                                    view().into_element()
-                                };
+                    view().w_full().px(px(28.0)).child(dynamic(move || {
+                        let index = at.index();
+                        let row_count = rows.with(Vec::len);
+                        if index >= row_count {
+                            return if pending.get() {
+                                pending_assistant_view(session).into_element()
+                            } else {
+                                view().into_element()
+                            };
+                        }
+                        match rows.with_untracked(|list| list.get(index).cloned()) {
+                            Some(row) => {
+                                let previous_is_process = index > 0
+                                    && rows.with_untracked(|list| {
+                                        list.get(index - 1).is_some_and(TimelineRow::is_process)
+                                    });
+                                let (top, bottom) = row_padding(previous_is_process, &row);
+                                view()
+                                    .w_full()
+                                    .pt(px(top))
+                                    .pb(px(bottom))
+                                    .child(row_view(row, store, row_workspace.clone()))
+                                    .into_element()
                             }
-                            match rows.with_untracked(|list| list.get(index).cloned()) {
-                                Some(row) => {
-                                    let previous_is_process = index > 0
-                                        && rows.with_untracked(|list| {
-                                            list.get(index - 1).is_some_and(TimelineRow::is_process)
-                                        });
-                                    let (top, bottom) = row_padding(previous_is_process, &row);
-                                    view()
-                                        .w_full()
-                                        .pt(px(top))
-                                        .pb(px(bottom))
-                                        .child(row_view(row, store, row_workspace.clone()))
-                                        .into_element()
-                                }
-                                None => view().into_element(),
-                            }
-                        }))
+                            None => view().into_element(),
+                        }
+                    }))
                 },
             )
             .estimated_item_size(px(56.0))
@@ -127,16 +123,21 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                 }
             })
             .empty(
-                view().w_full().pt(px(96.0)).flex_col().items_center().child(
-                    text(move || {
-                        tr(
-                            "Send a message below to start the conversation.",
-                            "在下方发送消息以开始对话。",
-                        )
-                    })
+                view()
+                    .w_full()
+                    .pt(px(96.0))
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        text(move || {
+                            tr(
+                                "Send a message below to start the conversation.",
+                                "在下方发送消息以开始对话。",
+                            )
+                        })
                         .text_size(px(13.0))
                         .text_color(move || theme().muted_foreground),
-                ),
+                    ),
             )
             .flex_1()
             .w_full()
@@ -207,9 +208,7 @@ fn item_view(
     });
     match kind {
         0 => user_view(slot, store).into_element(),
-        1 => {
-            assistant_view(slot, store, workspace, final_answer, turn_result).into_element()
-        }
+        1 => assistant_view(slot, store, workspace, final_answer, turn_result).into_element(),
         2 => thinking_view(slot).into_element(),
         3 => tool_view(slot, store).into_element(),
         4 => notice_view(slot).into_element(),
@@ -385,9 +384,7 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                                         attachment.name, attachment.size, attachment.mime
                                     )
                                 },
-                                move |attachment, _| {
-                                    user_attachment_view(store, attachment.get())
-                                },
+                                move |attachment, _| user_attachment_view(store, attachment.get()),
                             ))
                     },
                 ))
@@ -428,36 +425,37 @@ fn user_attachment_view(
 ) -> impl IntoElement {
     use crate::agent::events::AttachmentKind;
     if attachment.kind == AttachmentKind::Image
-        && let Some(preview) = attachment.preview.clone() {
-            let src = preview.clone();
-            let alt = attachment.name.clone();
-            let alt_for_press = alt.clone();
-            let accessibility = format!("{} {}", tr("View image", "查看图片"), attachment.name);
-            return button()
-                .test_id("message-image")
-                .accessibility_label(move || Some(SharedString::from(accessibility.clone())))
-                .flex_none()
-                .w(px(160.0))
-                .h(px(160.0))
-                .rounded(px(10.0))
-                .overflow_hidden()
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().muted)
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.9))
-                .active(|s| s.opacity(0.75))
-                .on_press(move || store.open_image_preview(preview.clone(), alt_for_press.clone()))
-                .child(
-                    image(src)
-                        .w_full()
-                        .h_full()
-                        .object_fit(ResizeMode::Cover)
-                        .accessible(true)
-                        .label(alt),
-                )
-                .into_element();
-        }
+        && let Some(preview) = attachment.preview.clone()
+    {
+        let src = preview.clone();
+        let alt = attachment.name.clone();
+        let alt_for_press = alt.clone();
+        let accessibility = format!("{} {}", tr("View image", "查看图片"), attachment.name);
+        return button()
+            .test_id("message-image")
+            .accessibility_label(move || Some(SharedString::from(accessibility.clone())))
+            .flex_none()
+            .w(px(160.0))
+            .h(px(160.0))
+            .rounded(px(10.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(move || theme().muted)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+            .active(|s| s.opacity(0.75))
+            .on_press(move || store.open_image_preview(preview.clone(), alt_for_press.clone()))
+            .child(
+                image(src)
+                    .w_full()
+                    .h_full()
+                    .object_fit(ResizeMode::Cover)
+                    .accessible(true)
+                    .label(alt),
+            )
+            .into_element();
+    }
     let label = format!(
         "{} · {}",
         attachment.name,
@@ -519,9 +517,8 @@ fn assistant_view(
     // Mirrors the competitors: only the turn's final reply gets Copy, never
     // commentary between tool calls, and never while it is still streaming.
     let show_copy = computed(move || final_answer && !streaming.get() && has_text.get());
-    let show_footer = computed(move || {
-        !streaming.get() && has_text.get() && (final_answer || has_time)
-    });
+    let show_footer =
+        computed(move || !streaming.get() && has_text.get() && (final_answer || has_time));
     let caret = motion();
     effect(move || {
         if streaming.get() && !reduce_motion() {
@@ -614,11 +611,7 @@ fn assistant_view(
         ))
 }
 
-fn message_time_view(
-    slot: ItemSlot,
-    store: Store,
-    hovered: Signal<bool>,
-) -> impl IntoElement {
+fn message_time_view(slot: ItemSlot, store: Store, hovered: Signal<bool>) -> impl IntoElement {
     let Some(created_at_ms) = slot.created_at_ms.filter(|ms| *ms > 0) else {
         return view().into_element();
     };
@@ -724,11 +717,7 @@ fn copy_button(
     let action = button()
         .accessibility_label(move || {
             Some(SharedString::from(if copied.get() {
-                format!(
-                    "{} — {}",
-                    tr(label_en, label_zh),
-                    tr("copied", "已复制")
-                )
+                format!("{} — {}", tr(label_en, label_zh), tr("copied", "已复制"))
             } else {
                 tr(label_en, label_zh)
             }))
@@ -911,9 +900,10 @@ fn turn_stats_line(summary: &TurnSummary) -> String {
         parts.push(format!("${cost:.3}"));
     }
     if let Some(tokens) = summary.output_tokens
-        && tokens > 0 {
-            parts.push(format!("{} {tokens} tokens", tr("Output", "输出")));
-        }
+        && tokens > 0
+    {
+        parts.push(format!("{} {tokens} tokens", tr("Output", "输出")));
+    }
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
     }
@@ -929,7 +919,11 @@ mod tests {
     #[test]
     fn tool_rows_use_verb_phrases_across_providers() {
         assert_eq!(
-            tool_row_label("Bash", &json!({"command": "pnpm --version"}), ToolStatus::Done),
+            tool_row_label(
+                "Bash",
+                &json!({"command": "pnpm --version"}),
+                ToolStatus::Done
+            ),
             "Ran pnpm --version"
         );
         assert_eq!(
@@ -941,7 +935,11 @@ mod tests {
             "Failed to run pnpm install --frozen-lockfile"
         );
         assert_eq!(
-            tool_row_label("Read", &json!({"file_path": "src/lib.rs"}), ToolStatus::Done),
+            tool_row_label(
+                "Read",
+                &json!({"file_path": "src/lib.rs"}),
+                ToolStatus::Done
+            ),
             "Read src/lib.rs"
         );
         assert_eq!(
@@ -989,7 +987,11 @@ mod tests {
             "Fetched https://example.com"
         );
         assert_eq!(
-            tool_row_label("apply_patch", &json!({"file_path": "a.rs"}), ToolStatus::Done),
+            tool_row_label(
+                "apply_patch",
+                &json!({"file_path": "a.rs"}),
+                ToolStatus::Done
+            ),
             "Edited a.rs"
         );
     }

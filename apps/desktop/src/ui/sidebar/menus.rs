@@ -105,56 +105,58 @@ pub(super) fn workspace_menu_items(
         .w_full()
         .flex_col()
         .gap(px(2.0))
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("workspace-menu-new-session-{index}"))
-                    .on_select(move || {
-                        menu_open.set(false);
-                        store.new_session_in_workspace(workspace);
-                    })
-                    .child(menu_item_label(PLUS_ICON, "New session", "新建会话", false)),
-            ),
-        )
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("workspace-menu-new-session-{index}"))
+                .on_select(move || {
+                    menu_open.set(false);
+                    store.new_session_in_workspace(workspace);
+                })
+                .child(menu_item_label(PLUS_ICON, "New session", "新建会话", false)),
+        ))
         .child(menu_divider())
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("workspace-menu-rename-{index}"))
-                    .on_select(move || {
-                        menu_open.set(false);
-                        rename_draft.set(workspace_display_name(&workspace));
-                        renaming.set(true);
-                    })
-                    .child(menu_item_label(PENCIL_ICON, "Rename", "重命名", false)),
-            ),
-        )
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("workspace-menu-settings-{index}"))
-                    .on_select(move || {
-                        menu_open.set(false);
-                        store.open_workspace_settings(workspace.id);
-                    })
-                    .child(menu_item_label(SETTINGS_ICON, "Workspace settings", "工作区设置", false)),
-            ),
-        )
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("workspace-menu-rename-{index}"))
+                .on_select(move || {
+                    menu_open.set(false);
+                    rename_draft.set(workspace_display_name(&workspace));
+                    renaming.set(true);
+                })
+                .child(menu_item_label(PENCIL_ICON, "Rename", "重命名", false)),
+        ))
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("workspace-menu-settings-{index}"))
+                .on_select(move || {
+                    menu_open.set(false);
+                    store.open_workspace_settings(workspace.id);
+                })
+                .child(menu_item_label(
+                    SETTINGS_ICON,
+                    "Workspace settings",
+                    "工作区设置",
+                    false,
+                )),
+        ))
         .child(menu_divider())
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("workspace-menu-reveal-{index}"))
-                    .on_select(move || {
-                        menu_open.set(false);
-                        let path = workspace.path.get_untracked().to_string();
-                        spawn(async move {
-                            let _ = reveal_path(path).await;
-                        });
-                    })
-                    .child(menu_item_label(FOLDER_OPEN_ICON, reveal_en, reveal_zh, false)),
-            ),
-        )
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("workspace-menu-reveal-{index}"))
+                .on_select(move || {
+                    menu_open.set(false);
+                    let path = workspace.path.get_untracked().to_string();
+                    spawn(async move {
+                        let _ = reveal_path(path).await;
+                    });
+                })
+                .child(menu_item_label(
+                    FOLDER_OPEN_ICON,
+                    reveal_en,
+                    reveal_zh,
+                    false,
+                )),
+        ))
 }
 
 fn menu_divider() -> impl IntoElement {
@@ -331,47 +333,54 @@ pub(super) fn session_menu_items(
         .w_full()
         .flex_col()
         .gap(px(2.0))
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("session-menu-rename-{}", entry.id))
-                    .on_select(move || {
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("session-menu-rename-{}", entry.id))
+                .on_select(move || {
+                    menu_open.set(false);
+                    rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
+                    renaming.set(true);
+                })
+                .child(menu_item_label(
+                    PENCIL_ICON,
+                    "Rename session",
+                    "重命名会话",
+                    false,
+                )),
+        ))
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("session-menu-regenerate-{}", entry.id))
+                .close_on_select(false)
+                .disabled(move || model.title_pending.get())
+                .opacity(move || {
+                    if model.title_pending.get() {
+                        0.55_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
+                .on_select(move || {
+                    if model.title_pending.get_untracked() {
+                        return;
+                    }
+                    if !store.regenerate_session_title(workspace, entry.id) {
                         menu_open.set(false);
-                        rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
-                        renaming.set(true);
-                    })
-                    .child(menu_item_label(PENCIL_ICON, "Rename session", "重命名会话", false)),
-            ),
-        )
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("session-menu-regenerate-{}", entry.id))
-                    .close_on_select(false)
-                    .disabled(move || model.title_pending.get())
-                    .opacity(move || if model.title_pending.get() { 0.55_f32 } else { 1.0_f32 })
-                    .on_select(move || {
-                        if model.title_pending.get_untracked() {
-                            return;
+                    }
+                })
+                .child(menu_item_content(
+                    REFRESH_ICON,
+                    move || {
+                        if model.title_pending.get() {
+                            tr("Generating title…", "正在生成标题…")
+                        } else {
+                            tr("Regenerate title", "重新生成标题")
                         }
-                        if !store.regenerate_session_title(workspace, entry.id) {
-                            menu_open.set(false);
-                        }
-                    })
-                    .child(menu_item_content(
-                        REFRESH_ICON,
-                        move || {
-                            if model.title_pending.get() {
-                                tr("Generating title…", "正在生成标题…")
-                            } else {
-                                tr("Regenerate title", "重新生成标题")
-                            }
-                        },
-                        false,
-                        Some(spin),
-                    )),
-            ),
-        )
+                    },
+                    false,
+                    Some(spin),
+                )),
+        ))
         .child(when(
             move || model.meta.with(|meta| meta.session_id.is_some()),
             move || {
@@ -386,20 +395,28 @@ pub(super) fn session_menu_items(
                                 drop(set_clipboard_text(id));
                             }
                         })
-                        .child(menu_item_label(COPY_ICON, "Copy session ID", "复制会话 ID", false)),
+                        .child(menu_item_label(
+                            COPY_ICON,
+                            "Copy session ID",
+                            "复制会话 ID",
+                            false,
+                        )),
                 )
             },
         ))
-        .child(
-            style_menu_item(
-                menu_item()
-                    .test_id(&format!("session-menu-delete-{}", entry.id))
-                    .destructive(true)
-                    .on_select(move || {
-                        menu_open.set(false);
-                        store.delete_session_in(workspace, entry.id);
-                    })
-                    .child(menu_item_label(TRASH_ICON, "Delete session", "删除会话", true)),
-            ),
-        )
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("session-menu-delete-{}", entry.id))
+                .destructive(true)
+                .on_select(move || {
+                    menu_open.set(false);
+                    store.delete_session_in(workspace, entry.id);
+                })
+                .child(menu_item_label(
+                    TRASH_ICON,
+                    "Delete session",
+                    "删除会话",
+                    true,
+                )),
+        ))
 }

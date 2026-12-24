@@ -111,11 +111,7 @@ fn tool_result_text(result: &Value) -> String {
         .to_owned()
 }
 
-fn push_tool_call(
-    events: &mut Vec<AgentEvent>,
-    seen_tool_ids: &mut HashSet<String>,
-    call: &Value,
-) {
+fn push_tool_call(events: &mut Vec<AgentEvent>, seen_tool_ids: &mut HashSet<String>, call: &Value) {
     let Some(id) = call
         .get("id")
         .and_then(Value::as_str)
@@ -258,7 +254,6 @@ pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistor
     )?;
     parse_session_detail(&value)
 }
-
 
 #[cfg(test)]
 mod tests {

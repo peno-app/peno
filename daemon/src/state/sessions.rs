@@ -1,7 +1,7 @@
 //! Session lifecycle: creating, selecting, loading history and deleting sessions.
 
-use super::titles::{items_title, session_title};
 use super::helpers::now_unix_millis;
+use super::titles::{items_title, session_title};
 use super::*;
 
 impl Store {
@@ -42,15 +42,20 @@ impl Store {
         self.save_state();
     }
 
-    pub(super) fn new_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
+    pub(super) fn new_session_in(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+    ) -> SessionEntry {
         // One draft per workspace: reuse a draft that already has composer
         // content, refresh an untouched empty draft to current defaults.
         let existing = workspace.sessions.with_untracked(|list| {
-            list.iter()
-                .copied()
-                .find(|entry| {
-                    entry.model.meta.with_untracked(|meta| meta.draft && !meta.archived)
-                })
+            list.iter().copied().find(|entry| {
+                entry
+                    .model
+                    .meta
+                    .with_untracked(|meta| meta.draft && !meta.archived)
+            })
         });
         let mut active_was_draft = false;
         if let Some(entry) = existing {
@@ -67,7 +72,11 @@ impl Store {
         entry
     }
 
-    fn create_draft_session_in(&self, workspace: WorkspaceModel, kind: ProviderKind) -> SessionEntry {
+    fn create_draft_session_in(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+    ) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
         let default_model = self
             .default_models_signal()
@@ -130,7 +139,9 @@ impl Store {
             .map(|title| title.trim().to_owned())
             .filter(|title| !title.is_empty());
         let (title, title_source, title_stage) = match saved_title {
-            Some(title) if title_source != TitleSource::Default => (title, title_source, title_stage),
+            Some(title) if title_source != TitleSource::Default => {
+                (title, title_source, title_stage)
+            }
             _ => (default_title, TitleSource::Default, TitleStage::Seed),
         };
         let started = session_id.is_some();
@@ -152,16 +163,12 @@ impl Store {
         }
         // Observed Pi models carry no provider, and Pi's set_model needs one;
         // the resumed Pi session keeps its model, and the catalog refreshes it.
-        let pending_model = saved_model.clone().filter(|model| {
-            kind != ProviderKind::Pi || model.provider.is_some()
-        });
+        let pending_model = saved_model
+            .clone()
+            .filter(|model| kind != ProviderKind::Pi || model.provider.is_some());
         let context_window = saved_context_window
             .filter(|window| *window > 0)
-            .or_else(|| {
-                saved_model
-                    .as_ref()
-                    .and_then(|model| model.context_window)
-            });
+            .or_else(|| saved_model.as_ref().and_then(|model| model.context_window));
         let awaiting_default_model = session_id.is_none() && saved_model.is_none();
         let provider_modes = provider::provider(kind).permission_modes();
         let supported_modes = provider_modes;
@@ -352,15 +359,13 @@ impl Store {
         let Some(model) = self.session_model(session_id) else {
             return;
         };
-        let eligible = model.meta.with_untracked(|meta| {
-            meta.draft && meta.title_source == TitleSource::Default
-        });
+        let eligible = model
+            .meta
+            .with_untracked(|meta| meta.draft && meta.title_source == TitleSource::Default);
         if !eligible {
             return;
         }
-        let preview = model
-            .draft
-            .with_untracked(draft_preview_title);
+        let preview = model.draft.with_untracked(draft_preview_title);
         let changed = model.meta.with_untracked(|meta| meta.title != preview);
         if changed {
             model.meta.update(|meta| meta.title = preview);
@@ -443,9 +448,7 @@ impl Store {
         spawn(async move {
             let cwd_for_load = cwd;
             let id_for_load = stored_id.clone();
-            let handle = background(async move {
-                prov.load_history(&cwd_for_load, &id_for_load)
-            });
+            let handle = background(async move { prov.load_history(&cwd_for_load, &id_for_load) });
             let loaded = handle.await.ok().flatten();
             store.apply_loaded_history(id, stored_id, loaded);
         });
@@ -540,13 +543,14 @@ impl Store {
             model.items.set(slots);
             if meta.title_source == TitleSource::Default
                 && (meta.title == default_title || meta.title.is_empty())
-                && let Some(history_title) = history_title.clone() {
-                    model.meta.update(|m| {
-                        m.title = history_title;
-                        m.title_source = TitleSource::Auto;
-                        m.title_stage = TitleStage::Seed;
-                    });
-                }
+                && let Some(history_title) = history_title.clone()
+            {
+                model.meta.update(|m| {
+                    m.title = history_title;
+                    m.title_source = TitleSource::Auto;
+                    m.title_stage = TitleStage::Seed;
+                });
+            }
         } else {
             // A live message arrived while the transcript was loading: keep
             // the live reducer state and put history before it.
@@ -565,13 +569,14 @@ impl Store {
                     || meta.title.is_empty()
                     || meta.title == "New Session"
                     || meta.title == "新建会话")
-                && let Some(history_title) = history_title {
-                    model.meta.update(|m| {
-                        m.title = history_title;
-                        m.title_source = TitleSource::Auto;
-                        m.title_stage = TitleStage::Seed;
-                    });
-                }
+                && let Some(history_title) = history_title
+            {
+                model.meta.update(|m| {
+                    m.title = history_title;
+                    m.title_source = TitleSource::Auto;
+                    m.title_stage = TitleStage::Seed;
+                });
+            }
         }
         let resolved_window = self.resolve_context_window(model, usage.context_window);
         let mut context_changed = false;
@@ -736,8 +741,7 @@ impl Store {
             let next = workspace.sessions.with_untracked(|list| {
                 list.iter()
                     .find(|candidate| {
-                        candidate.id != id
-                            && !candidate.model.meta.get_untracked().archived
+                        candidate.id != id && !candidate.model.meta.get_untracked().archived
                     })
                     .map(|candidate| candidate.id)
             });

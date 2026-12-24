@@ -8,12 +8,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider,
-    ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
 };
 
 pub static INSTANCE: OpenCodeProvider = OpenCodeProvider;
@@ -83,7 +80,10 @@ impl Provider for OpenCodeProvider {
     fn launch_env(&self) -> Vec<(String, String)> {
         vec![
             ("OPENCODE_CLIENT".to_owned(), "acp".to_owned()),
-            ("OPENCODE_ENABLE_QUESTION_TOOL".to_owned(), "false".to_owned()),
+            (
+                "OPENCODE_ENABLE_QUESTION_TOOL".to_owned(),
+                "false".to_owned(),
+            ),
         ]
     }
 
@@ -183,7 +183,11 @@ impl Provider for OpenCodeProvider {
     }
 
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
-        Some(protocol::set_config_option_line(session_id?, "model", &model.id))
+        Some(protocol::set_config_option_line(
+            session_id?,
+            "model",
+            &model.id,
+        ))
     }
 
     fn set_reasoning_effort_line(
@@ -266,15 +270,25 @@ mod tests {
             INSTANCE.launch_env(),
             vec![
                 ("OPENCODE_CLIENT".to_owned(), "acp".to_owned()),
-                ("OPENCODE_ENABLE_QUESTION_TOOL".to_owned(), "false".to_owned()),
+                (
+                    "OPENCODE_ENABLE_QUESTION_TOOL".to_owned(),
+                    "false".to_owned()
+                ),
             ]
         );
     }
 
     #[test]
     fn permission_modes_are_ask_and_host_enforced_full_access() {
-        assert_eq!(PERMISSION_MODES, &[PermissionMode::Ask, PermissionMode::FullAccess]);
-        assert!(INSTANCE.set_permission_mode_line(Some("s1"), None, PermissionMode::FullAccess).is_none());
+        assert_eq!(
+            PERMISSION_MODES,
+            &[PermissionMode::Ask, PermissionMode::FullAccess]
+        );
+        assert!(
+            INSTANCE
+                .set_permission_mode_line(Some("s1"), None, PermissionMode::FullAccess)
+                .is_none()
+        );
     }
 
     #[test]
@@ -310,11 +324,26 @@ mod tests {
         assert_eq!(parse_title_output(&output), "Refined title");
         assert_eq!(parse_title_output("  plain title  "), "plain title");
         let invocation = INSTANCE
-            .title_invocation("system", "user", Some(&ModelInfo::from_observed("fake/model-two")), "/tmp/out")
+            .title_invocation(
+                "system",
+                "user",
+                Some(&ModelInfo::from_observed("fake/model-two")),
+                "/tmp/out",
+            )
             .unwrap();
         assert_eq!(invocation.args[0], "run");
-        assert!(invocation.args.windows(2).any(|pair| pair == ["--format", "json"]));
-        assert!(invocation.args.windows(2).any(|pair| pair == ["--model", "fake/model-two"]));
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--format", "json"])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--model", "fake/model-two"])
+        );
         assert!(invocation.stdin.as_deref().unwrap().contains("user"));
         assert!(!invocation.read_output_file);
     }

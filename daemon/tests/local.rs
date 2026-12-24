@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use peno_daemon::local::{
-    DesktopMessage, ServerMessage, read_endpoint, send_line,
-};
+use peno_daemon::local::{DesktopMessage, ServerMessage, read_endpoint, send_line};
 use peno_daemon::state::{SavedLink, load_saved_link, save_saved_link};
 use peno_relay_probe::sessions::Credentials;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -49,12 +47,9 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
     let dir = temp_dir("bridge");
     save_saved_link(&dir, Some(&sample_link())).unwrap();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server = tokio::spawn(peno_daemon::server::serve_until(
-        dir.clone(),
-        async move {
-            let _ = shutdown_rx.await;
-        },
-    ));
+    let server = tokio::spawn(peno_daemon::server::serve_until(dir.clone(), async move {
+        let _ = shutdown_rx.await;
+    }));
     let mut endpoint = None;
     for _ in 0..100 {
         if let Some(found) = read_endpoint(&dir) {
@@ -68,9 +63,14 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
 
     let stream = TcpStream::connect(address).await.unwrap();
     let (reader, mut writer) = stream.into_split();
-    send_line(&mut writer, &DesktopMessage::Hello { token: "wrong".into() })
-        .await
-        .unwrap();
+    send_line(
+        &mut writer,
+        &DesktopMessage::Hello {
+            token: "wrong".into(),
+        },
+    )
+    .await
+    .unwrap();
     let mut lines = BufReader::new(reader).lines();
     assert!(lines.next_line().await.unwrap().is_none());
 
@@ -100,7 +100,9 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
         }
     );
 
-    send_line(&mut writer, &DesktopMessage::Forget).await.unwrap();
+    send_line(&mut writer, &DesktopMessage::Forget)
+        .await
+        .unwrap();
     let line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
         .await
         .unwrap()
@@ -126,12 +128,9 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
 async fn second_daemon_for_same_dir_leaves_the_endpoint_alone() {
     let dir = temp_dir("single-instance");
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let first = tokio::spawn(peno_daemon::server::serve_until(
-        dir.clone(),
-        async move {
-            let _ = shutdown_rx.await;
-        },
-    ));
+    let first = tokio::spawn(peno_daemon::server::serve_until(dir.clone(), async move {
+        let _ = shutdown_rx.await;
+    }));
     let mut endpoint = None;
     for _ in 0..100 {
         if let Some(found) = read_endpoint(&dir) {

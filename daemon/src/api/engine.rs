@@ -12,9 +12,9 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::api;
+use crate::state::Store;
 use crate::state::mobile::SharedWorkspace;
 use crate::state::snapshot::StateSnapshot;
-use crate::state::Store;
 
 pub struct CallReply {
     pub result: Result<Value, String>,
@@ -151,7 +151,11 @@ impl EngineHandle {
     }
 
     pub fn bind_mobile(&self, link: u64, workspace: String) {
-        let _ = self.tx.send(EngineCommand::MobileBind { link, workspace, reply: none() });
+        let _ = self.tx.send(EngineCommand::MobileBind {
+            link,
+            workspace,
+            reply: none(),
+        });
     }
 
     pub fn mobile_command(
@@ -168,7 +172,11 @@ impl EngineHandle {
         rx
     }
 
-    pub fn mobile_frame(&self, link: u64, frame: PhoneFrame) -> oneshot::Receiver<Result<(), String>> {
+    pub fn mobile_frame(
+        &self,
+        link: u64,
+        frame: PhoneFrame,
+    ) -> oneshot::Receiver<Result<(), String>> {
         let (tx, rx) = oneshot::channel();
         let _ = self.tx.send(EngineCommand::MobileFrame {
             link,
@@ -180,7 +188,9 @@ impl EngineHandle {
 
     pub fn mobile_snapshot(&self, link: u64) -> oneshot::Receiver<Option<View>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(EngineCommand::MobileSnapshot { link, reply: tx });
+        let _ = self
+            .tx
+            .send(EngineCommand::MobileSnapshot { link, reply: tx });
         rx
     }
 
@@ -195,7 +205,10 @@ fn none<T>() -> oneshot::Sender<T> {
     tx
 }
 
-fn publish(store: &Store, snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>) -> Arc<StateSnapshot> {
+fn publish(
+    store: &Store,
+    snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
+) -> Arc<StateSnapshot> {
     crate::compat::mark_dirty();
     let snapshot = Arc::new(store.snapshot());
     let _ = snap_tx.send(Some(snapshot.clone()));
@@ -240,31 +253,37 @@ fn handle_command(
             command,
             reply,
         } => {
-            let entry = mobile.entry(link).or_insert_with(|| SharedWorkspace::new(0));
+            let entry = mobile
+                .entry(link)
+                .or_insert_with(|| SharedWorkspace::new(0));
             let view = entry.dispatch(*store, command);
-            let workspace = store.workspace_by_id(entry.workspace_id()).map(|workspace| {
-                let path = workspace.path.get_untracked().to_string();
-                let name = workspace
-                    .name
-                    .get_untracked()
-                    .filter(|name| !name.is_empty())
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|| {
-                        std::path::Path::new(&path)
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("/")
-                            .to_owned()
-                    });
-                (path, name)
-            });
+            let workspace = store
+                .workspace_by_id(entry.workspace_id())
+                .map(|workspace| {
+                    let path = workspace.path.get_untracked().to_string();
+                    let name = workspace
+                        .name
+                        .get_untracked()
+                        .filter(|name| !name.is_empty())
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| {
+                            std::path::Path::new(&path)
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("/")
+                                .to_owned()
+                        });
+                    (path, name)
+                });
             if !matches!(view, View::Error { .. }) {
                 publish(store, snap_tx);
             }
             let _ = reply.send(MobileReply { view, workspace });
         }
         EngineCommand::MobileFrame { link, frame, reply } => {
-            let entry = mobile.entry(link).or_insert_with(|| SharedWorkspace::new(0));
+            let entry = mobile
+                .entry(link)
+                .or_insert_with(|| SharedWorkspace::new(0));
             let result = match entry.receive_phone_frame(frame) {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -275,9 +294,7 @@ fn handle_command(
             let _ = reply.send(result);
         }
         EngineCommand::MobileSnapshot { link, reply } => {
-            let view = mobile
-                .get(&link)
-                .map(|entry| entry.snapshot(*store));
+            let view = mobile.get(&link).map(|entry| entry.snapshot(*store));
             let _ = reply.send(view);
         }
         EngineCommand::MobileClear { link } => {

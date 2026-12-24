@@ -218,7 +218,13 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                 theme().muted.opacity(0.35)
             }
         })
-        .opacity(move || if status.get().enabled { 1.0_f32 } else { 0.55_f32 })
+        .opacity(move || {
+            if status.get().enabled {
+                1.0_f32
+            } else {
+                0.55_f32
+            }
+        })
         .transition_colors()
         .child(
             view()
@@ -256,9 +262,15 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                                                 ProviderKind::Pi => "agent-version-pi",
                                                 ProviderKind::Codex => "agent-version-codex",
                                                 ProviderKind::Qoder => "agent-version-qoder",
-                                                ProviderKind::CodeBuddy => "agent-version-codebuddy",
-                                                ProviderKind::Antigravity => "agent-version-antigravity",
-                                                ProviderKind::CommandCode => "agent-version-commandcode",
+                                                ProviderKind::CodeBuddy => {
+                                                    "agent-version-codebuddy"
+                                                }
+                                                ProviderKind::Antigravity => {
+                                                    "agent-version-antigravity"
+                                                }
+                                                ProviderKind::CommandCode => {
+                                                    "agent-version-commandcode"
+                                                }
                                                 ProviderKind::OpenCode => "agent-version-opencode",
                                                 ProviderKind::Dsh => "agent-version-dsh",
                                                 ProviderKind::Fx => "agent-version-fx",
@@ -278,11 +290,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                         .child(
                             text(move || {
                                 let snapshot = status.get();
-                                let config = launches
-                                    .get()
-                                    .get(&kind)
-                                    .cloned()
-                                    .unwrap_or_default();
+                                let config = launches.get().get(&kind).cloned().unwrap_or_default();
                                 let mut summary = if !config.command.trim().is_empty() {
                                     config.command.trim().to_owned()
                                 } else if let Some(path) = snapshot.path {
@@ -323,12 +331,13 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                     }),
                 )
                 .child(
-                    when(available, move || toggle_button(store, kind, status))
-                        .otherwise(move || {
+                    when(available, move || toggle_button(store, kind, status)).otherwise(
+                        move || {
                             text(move || tr("Unavailable", "不可用"))
                                 .text_size(px(12.0))
                                 .text_color(move || theme().muted_foreground)
-                        }),
+                        },
+                    ),
                 )
                 .child(launch_toggle_button(store, kind, open)),
         )
@@ -338,7 +347,11 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
         ))
 }
 
-fn launch_panel(store: Store, status: ReadSignal<AgentStatus>, kind: ProviderKind) -> impl IntoElement {
+fn launch_panel(
+    store: Store,
+    status: ReadSignal<AgentStatus>,
+    kind: ProviderKind,
+) -> impl IntoElement {
     let launches = store.agent_launch_signal();
     let has_command = move || {
         launches
@@ -609,67 +622,68 @@ fn effort_field(
     };
     let overridden = move || !current().trim().is_empty();
     let trigger_test_id = format!("agent-launch-effort-{}", agent_key(kind));
-    let picker = app_select(
-        open,
-        true,
-        move || {
-            let mut items = vec![SelectItem::new(
-                LAUNCH_EFFORT_DEFAULT,
-                tr("Default", "默认"),
-            )];
-            items.extend(options().into_iter().map(|option| {
-                SelectItem::new(option.id.clone(), effort_label(&option.id, None))
-            }));
-            items
-        },
-        move || Some(SharedString::from(selected())),
-        move |value: &Option<SharedString>| {
-            let next = match value.as_deref() {
-                Some(LAUNCH_EFFORT_DEFAULT) | None => String::new(),
-                Some(id) => id.to_owned(),
-            };
-            store.set_agent_launch_effort(kind, next);
-        },
-        |_| {},
-        move || {
-            Some(SharedString::from(format!(
-                "{} {}: {}",
-                tr("Thinking level", "思考程度"),
-                kind.display_name(),
-                current_label()
-            )))
-        },
-        move || tr("No thinking levels available.", "暂无可选思考程度。").to_owned(),
-        move |entry: &SelectEntry| {
-            let value = entry.value.as_ref().to_string();
-            let title = entry.title.to_string();
-            let option_id = if value == LAUNCH_EFFORT_DEFAULT || value.is_empty() {
-                "default".to_owned()
-            } else {
-                value.clone()
-            };
-            let selected_value = value.clone();
-            OptionRow::new(
-                format!(
-                    "agent-launch-effort-option-{}-{}",
-                    agent_key(kind),
-                    option_id
-                ),
-                title,
-            )
-            .selected(move || selected() == selected_value)
-            .into_element()
-        },
-        select_trigger(
-            &trigger_test_id,
-            SelectTriggerTone::Outlined(SelectSize::Compact),
+    let picker =
+        app_select(
+            open,
             true,
-            move || open.get(),
-            current_label,
-            None,
-            move || theme().foreground,
-        ),
-    );
+            move || {
+                let mut items = vec![SelectItem::new(
+                    LAUNCH_EFFORT_DEFAULT,
+                    tr("Default", "默认"),
+                )];
+                items.extend(options().into_iter().map(|option| {
+                    SelectItem::new(option.id.clone(), effort_label(&option.id, None))
+                }));
+                items
+            },
+            move || Some(SharedString::from(selected())),
+            move |value: &Option<SharedString>| {
+                let next = match value.as_deref() {
+                    Some(LAUNCH_EFFORT_DEFAULT) | None => String::new(),
+                    Some(id) => id.to_owned(),
+                };
+                store.set_agent_launch_effort(kind, next);
+            },
+            |_| {},
+            move || {
+                Some(SharedString::from(format!(
+                    "{} {}: {}",
+                    tr("Thinking level", "思考程度"),
+                    kind.display_name(),
+                    current_label()
+                )))
+            },
+            move || tr("No thinking levels available.", "暂无可选思考程度。").to_owned(),
+            move |entry: &SelectEntry| {
+                let value = entry.value.as_ref().to_string();
+                let title = entry.title.to_string();
+                let option_id = if value == LAUNCH_EFFORT_DEFAULT || value.is_empty() {
+                    "default".to_owned()
+                } else {
+                    value.clone()
+                };
+                let selected_value = value.clone();
+                OptionRow::new(
+                    format!(
+                        "agent-launch-effort-option-{}-{}",
+                        agent_key(kind),
+                        option_id
+                    ),
+                    title,
+                )
+                .selected(move || selected() == selected_value)
+                .into_element()
+            },
+            select_trigger(
+                &trigger_test_id,
+                SelectTriggerTone::Outlined(SelectSize::Compact),
+                true,
+                move || open.get(),
+                current_label,
+                None,
+                move || theme().foreground,
+            ),
+        );
     view()
         .w_full()
         .flex_col()
@@ -729,24 +743,24 @@ fn toggle_button(
             }))
         },
     )
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(
-            text(move || {
-                if enabled() {
-                    tr("Enabled", "已启用")
-                } else {
-                    tr("Disabled", "已停用")
-                }
-            })
-                .text_size(px(12.0))
-                .text_color(move || {
-                    if enabled() {
-                        theme().foreground
-                    } else {
-                        theme().muted_foreground
-                    }
-                }),
-        )
+    .flex_row()
+    .items_center()
+    .gap(px(8.0))
+    .child(
+        text(move || {
+            if enabled() {
+                tr("Enabled", "已启用")
+            } else {
+                tr("Disabled", "已停用")
+            }
+        })
+        .text_size(px(12.0))
+        .text_color(move || {
+            if enabled() {
+                theme().foreground
+            } else {
+                theme().muted_foreground
+            }
+        }),
+    )
 }

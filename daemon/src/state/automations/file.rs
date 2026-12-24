@@ -74,10 +74,8 @@ mod tests {
     use crate::state::automations::model::{AutomationRunStatus, AutomationRunTrigger};
 
     fn test_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-peno-automations-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-peno-automations-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -140,8 +138,7 @@ mod tests {
         runs.push(run(26, 1, AutomationRunStatus::Running));
         runs.push(run(27, 2, AutomationRunStatus::Succeeded));
         prune_runs(&mut runs);
-        let ones: Vec<&AutomationRun> =
-            runs.iter().filter(|run| run.automation_id == 1).collect();
+        let ones: Vec<&AutomationRun> = runs.iter().filter(|run| run.automation_id == 1).collect();
         assert_eq!(ones.len(), MAX_RUNS_PER_AUTOMATION + 1);
         assert!(ones.iter().any(|run| run.id == 26));
         assert!(ones.iter().any(|run| run.id == 6));

@@ -36,7 +36,13 @@ pub(crate) fn tool_action_text<'a>(name: &str, input: &'a Value) -> Cow<'a, str>
     let keys: &[&str] = match tool_action(name) {
         ToolAction::Run => &["command", "cmd", "script"],
         ToolAction::Read | ToolAction::Write | ToolAction::Edit => &[
-            "file_path", "path", "filePath", "file", "filename", "target_file", "target",
+            "file_path",
+            "path",
+            "filePath",
+            "file",
+            "filename",
+            "target_file",
+            "target",
         ],
         ToolAction::Search => &["pattern", "query", "path", "url"],
         ToolAction::Fetch => &["url", "query"],
@@ -76,9 +82,10 @@ pub fn tool_input_summary(tool_name: &str, input: &Value) -> String {
         _ => "",
     };
     if !field.is_empty()
-        && let Some(value) = input.get(field).and_then(Value::as_str) {
-            return truncate_chars(value, 160);
-        }
+        && let Some(value) = input.get(field).and_then(Value::as_str)
+    {
+        return truncate_chars(value, 160);
+    }
     let text = serde_json::to_string(input).unwrap_or_default();
     truncate_chars(&text, 160)
 }

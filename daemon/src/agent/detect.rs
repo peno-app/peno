@@ -139,7 +139,6 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
-
 /// Ask an installed CLI for its version by running `<path> --version`.
 /// Returns the first non-empty output line, or `None` when the command fails,
 /// times out, or prints nothing usable.
@@ -230,12 +229,7 @@ pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
             push(PathBuf::from(appdata).join("npm"));
         }
     }
-    for absolute in [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-    ] {
+    for absolute in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         push(PathBuf::from(absolute));
     }
     dirs
@@ -267,9 +261,13 @@ fn expand_tilde(program: &str) -> String {
     if let Some(rest) = program
         .strip_prefix("~/")
         .or_else(|| program.strip_prefix("~\\"))
-        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            return PathBuf::from(home).join(rest).to_string_lossy().into_owned();
-        }
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned();
+    }
     program.to_owned()
 }
 
@@ -282,10 +280,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-detect-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-agent-detect-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -335,10 +331,7 @@ mod tests {
         std::fs::write(&exe, "ok").unwrap();
 
         let exe_text = exe.to_string_lossy().into_owned();
-        assert_eq!(
-            resolve_program(&exe_text, &[]),
-            Some(exe.clone())
-        );
+        assert_eq!(resolve_program(&exe_text, &[]), Some(exe.clone()));
         assert_eq!(resolve_program("", &[]), None);
         assert_eq!(
             resolve_program(&dir.join("missing").to_string_lossy(), &[]),
@@ -353,11 +346,33 @@ mod tests {
         // Pure filesystem checks: no process spawning.
         let dir = temp_dir("providers");
         #[cfg(unix)]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh", "fx"] {
+        for name in [
+            "claude",
+            "pi",
+            "codex",
+            "qodercli",
+            "codebuddy",
+            "agy",
+            "command-code",
+            "opencode",
+            "dsh",
+            "fx",
+        ] {
             write_executable(&dir.join(name), true);
         }
         #[cfg(not(unix))]
-        for name in ["claude", "pi", "codex", "qodercli", "codebuddy", "agy", "command-code", "opencode", "dsh", "fx"] {
+        for name in [
+            "claude",
+            "pi",
+            "codex",
+            "qodercli",
+            "codebuddy",
+            "agy",
+            "command-code",
+            "opencode",
+            "dsh",
+            "fx",
+        ] {
             std::fs::write(dir.join(name), "ok").unwrap();
         }
         let paths = vec![dir.clone()];
@@ -418,10 +433,7 @@ mod tests {
         assert!(is_fx_binary(&real));
         assert!(!is_fx_binary(&impostor));
         assert!(!is_fx_binary(&failing));
-        assert_eq!(
-            verify_program(ProviderKind::Fx, real.clone()),
-            Some(real)
-        );
+        assert_eq!(verify_program(ProviderKind::Fx, real.clone()), Some(real));
         assert_eq!(verify_program(ProviderKind::Fx, impostor), None);
         assert_eq!(
             verify_program(ProviderKind::Claude, dir.join("fx-other")),

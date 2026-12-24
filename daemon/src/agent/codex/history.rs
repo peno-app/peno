@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::agent::events::{image_attachment, tool_image_from_data_uri, tool_image_of, AgentEvent};
+use crate::agent::events::{AgentEvent, image_attachment, tool_image_from_data_uri, tool_image_of};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 use crate::agent::timestamps;
@@ -113,9 +113,10 @@ pub fn list_sessions_limited(cwd: &Path, limit: usize) -> Vec<String> {
 fn find_rollout(thread_id: &str) -> Option<PathBuf> {
     for (_, path) in rollout_files() {
         if let Some(meta) = read_session_meta(&path)
-            && meta.id == thread_id {
-                return Some(path);
-            }
+            && meta.id == thread_id
+        {
+            return Some(path);
+        }
     }
     None
 }
@@ -157,10 +158,7 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
         match value.get("type").and_then(Value::as_str) {
             Some("session_meta") => {
                 if let Some(payload) = value.get("payload") {
-                    let session_id = payload
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                    let session_id = payload.get("id").and_then(Value::as_str).map(str::to_owned);
                     let cwd = payload
                         .get("cwd")
                         .and_then(Value::as_str)
@@ -218,10 +216,7 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
                     if text.trim().is_empty() {
                         return;
                     }
-                    events.push(AgentEvent::TextComplete {
-                        key: None,
-                        text,
-                    });
+                    events.push(AgentEvent::TextComplete { key: None, text });
                 }
                 _ => {}
             }
@@ -229,10 +224,7 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
         "reasoning" => {
             let text = reasoning_text(payload);
             if !text.trim().is_empty() {
-                events.push(AgentEvent::ThinkingComplete {
-                    key: None,
-                    text,
-                });
+                events.push(AgentEvent::ThinkingComplete { key: None, text });
             }
         }
         "function_call" | "custom_tool_call" => {
@@ -249,9 +241,8 @@ fn response_item_events(payload: &Value, events: &mut Vec<AgentEvent>) {
                 .get("arguments")
                 .or_else(|| payload.get("input"))
                 .map(|value| match value {
-                    Value::String(text) => {
-                        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.clone()))
-                    }
+                    Value::String(text) => serde_json::from_str::<Value>(text)
+                        .unwrap_or_else(|_| Value::String(text.clone())),
                     other => other.clone(),
                 })
                 .unwrap_or_else(|| serde_json::json!({}));
@@ -365,9 +356,9 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
                     .and_then(|payload| payload.get("model_context_window"))
                     .and_then(Value::as_u64)
                     .filter(|window| *window > 0)
-                {
-                    usage.context_window = Some(window);
-                }
+            {
+                usage.context_window = Some(window);
+            }
             continue;
         }
         let Some(payload) = value.get("payload") else {
@@ -433,8 +424,8 @@ mod tests {
 
     #[test]
     fn folds_codex_rollout_rows_into_the_timeline() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/codex-session.jsonl");
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex-session.jsonl");
         let text = std::fs::read_to_string(path).expect("fixture");
         let items = parse_transcript(&text);
         assert_eq!(items.len(), 4, "{items:#?}");

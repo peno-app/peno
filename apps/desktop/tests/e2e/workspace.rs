@@ -1,18 +1,16 @@
 //! Workspace icons, restored history and session switching end-to-end tests.
 
 use super::support::*;
-use nsh_testing::Headless;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_app_peno::App;
+use nsh_testing::Headless;
 
 #[test]
 fn workspace_builtin_icon_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-workspace-icon-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-workspace-icon-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -221,8 +219,7 @@ fn restored_history_loads_in_background() {
     );
     let saved = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert!(
-        saved.contains("\"context_tokens\": 12000")
-            && saved.contains("\"context_window\": 200000"),
+        saved.contains("\"context_tokens\": 12000") && saved.contains("\"context_window\": 200000"),
         "context usage saved: {saved}"
     );
     drop(app);
@@ -230,9 +227,7 @@ fn restored_history_loads_in_background() {
 
     // The persisted context usage restores even when the transcript has no
     // token_count event (older rollouts).
-    let rollout_path = rollout_dir.join(format!(
-        "rollout-2026-01-01T00-00-00-{session_id}.jsonl"
-    ));
+    let rollout_path = rollout_dir.join(format!("rollout-2026-01-01T00-00-00-{session_id}.jsonl"));
     let plain = [
         format!(
             r#"{{"type":"session_meta","payload":{{"id":"{session_id}","cwd":{}}}}}"#,
@@ -261,10 +256,8 @@ fn restored_history_loads_in_background() {
 #[test]
 fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-switch-scroll-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-switch-scroll-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -337,13 +330,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
     let mut app = Headless::start(config).expect("start headless app");
     let animated_scroll = |app: &Headless| {
         app.screen().commands().iter().any(|(_, command)| {
-            matches!(
-                command,
-                nsh_core::Command::ScrollTo {
-                    animated: true,
-                    ..
-                }
-            )
+            matches!(command, nsh_core::Command::ScrollTo { animated: true, .. })
         })
     };
 

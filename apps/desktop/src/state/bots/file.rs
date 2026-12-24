@@ -166,10 +166,8 @@ mod tests {
 
     #[test]
     fn docs_write_rolls_back_when_rename_fails() {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-peno-bots-rollback-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-peno-bots-rollback-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         write_docs(
             &dir,

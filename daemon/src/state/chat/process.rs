@@ -82,8 +82,7 @@ impl Store {
         let resolved = provider::resolve_launch(
             prov,
             &launch,
-            detect::detected_path(prov.kind())
-                .map(|path| path.to_string_lossy().into_owned()),
+            detect::detected_path(prov.kind()).map(|path| path.to_string_lossy().into_owned()),
             resume.as_deref(),
             launch_effort.as_deref(),
             launch_permission_mode,
@@ -145,11 +144,7 @@ impl Store {
             } else {
                 None
             };
-            let desired_permission_mode = rt
-                .model
-                .meta
-                .get_untracked()
-                .permission_mode;
+            let desired_permission_mode = rt.model.meta.get_untracked().permission_mode;
             if rt.process.is_some() {
                 if needs_respawn(
                     rt.provider.effort_in_launch_args(),
@@ -205,13 +200,9 @@ impl Store {
         launch_permission_mode: PermissionMode,
         launch: &LaunchConfig,
     ) {
-        for line in prov.initial_lines_for(
-            cwd,
-            resume,
-            model_choice,
-            launch_permission_mode,
-            launch,
-        ) {
+        for line in
+            prov.initial_lines_for(cwd, resume, model_choice, launch_permission_mode, launch)
+        {
             handle.send_line(line);
         }
         if let Some(line) = prov.commands_request_line() {
@@ -227,28 +218,24 @@ impl Store {
                     .and_then(|rt| rt.pending_model.take())
             });
             if let Some(model) = pending
-                && let Some(line) = prov.set_model_line(resume, &model) {
-                    handle.send_line(line);
-                }
+                && let Some(line) = prov.set_model_line(resume, &model)
+            {
+                handle.send_line(line);
+            }
         }
         // A live effort command that does not need a session id (Pi) can be
         // sent right after startup; ACP waits for SessionStarted.
         if !prov.effort_in_launch_args() && !prov.defers_effort_until_session() {
             let selected = self.inner.with(|i| {
-                let state = i
-                    .runtime
-                    .get(&session_id)?
-                    .model
-                    .effort
-                    .get_untracked();
+                let state = i.runtime.get(&session_id)?.model.effort.get_untracked();
                 state.selected.map(|effort| (effort, state.config_id))
             });
             if let Some((effort, config_id)) = selected
                 && let Some(line) =
                     prov.set_reasoning_effort_line(resume, config_id.as_deref(), &effort)
-                {
-                    handle.send_line(line);
-                }
+            {
+                handle.send_line(line);
+            }
         }
     }
 
@@ -277,16 +264,15 @@ impl Store {
             let process = rt.process.clone();
             if let Some(process) = process {
                 if let Some(pending) = &pending
-                    && let Some(line) =
-                        rt.provider.permission_line(&provider::PermissionAnswer {
-                            request_id: &pending.request_id,
-                            raw_id: pending.raw_id.as_ref(),
-                            input: &pending.input,
-                            options: &pending.options,
-                            allow: false,
-                            always: false,
-                            message: "The user stopped this turn.",
-                        })
+                    && let Some(line) = rt.provider.permission_line(&provider::PermissionAnswer {
+                        request_id: &pending.request_id,
+                        raw_id: pending.raw_id.as_ref(),
+                        input: &pending.input,
+                        options: &pending.options,
+                        allow: false,
+                        always: false,
+                        message: "The user stopped this turn.",
+                    })
                 {
                     process.send_line(line);
                 }
@@ -368,14 +354,7 @@ mod tests {
             None,
             Ask
         ));
-        assert!(needs_respawn(
-            true,
-            Some("high"),
-            None,
-            false,
-            None,
-            Ask
-        ));
+        assert!(needs_respawn(true, Some("high"), None, false, None, Ask));
         assert!(!needs_respawn(true, None, None, false, None, Ask));
         assert!(!needs_respawn(
             false,

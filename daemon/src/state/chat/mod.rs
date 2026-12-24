@@ -28,17 +28,17 @@ impl Store {
         if !picked_leading
             && draft.attachments.is_empty()
             && let Some((name, _args)) = composer::parse_leading_slash(&text)
-                && self.handle_local_command(workspace, session, name) {
-                    session.draft.update(ComposerDraft::clear);
-                    return;
-                }
+            && self.handle_local_command(workspace, session, name)
+        {
+            session.draft.update(ComposerDraft::clear);
+            return;
+        }
         let _ = workspace;
         let attachments = draft.attachments.clone();
         if self.send_message_with_attachments(session.id, &text, attachments) {
             session.draft.update(ComposerDraft::clear);
         }
     }
-
 
     /// Handle a local slash command typed in the composer. Returns whether the
     /// text was consumed as a local command.
@@ -90,12 +90,7 @@ impl Store {
                     "Type @ to mention a workspace file.",
                     "输入 @ 可引用工作区文件。",
                 ));
-                self.push_notice(
-                    session.id,
-                    session,
-                    lines.join("\n"),
-                    NoticeTone::Info,
-                );
+                self.push_notice(session.id, session, lines.join("\n"), NoticeTone::Info);
             }
             "context" => {
                 let meta = session.meta.get_untracked();

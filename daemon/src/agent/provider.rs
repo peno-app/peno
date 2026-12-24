@@ -593,7 +593,9 @@ pub trait Provider: Send + Sync {
     /// Whether a live permission-mode write must wait for the provider's
     /// session handshake to produce a session id (ACP).
     fn defers_permission_mode_until_session(&self) -> bool {
-        self.kind().capabilities().defers_permission_mode_until_session
+        self.kind()
+            .capabilities()
+            .defers_permission_mode_until_session
     }
 
     /// Whether the reasoning effort is fixed by process launch arguments.
@@ -1027,8 +1029,8 @@ mod tests {
 
     #[test]
     fn launch_command_parses_quotes_and_rejects_shell_syntax() {
-        let parsed = parse_launch_command(r#"/opt/my wrapper --profile "work mode" --flag='a b'"#)
-            .unwrap();
+        let parsed =
+            parse_launch_command(r#"/opt/my wrapper --profile "work mode" --flag='a b'"#).unwrap();
         assert_eq!(parsed.program, "/opt/my");
         assert_eq!(
             parsed.prefix_args,
@@ -1130,14 +1132,7 @@ mod tests {
             env: "SHARED=override".to_owned(),
             effort: String::new(),
         };
-        let fallback = resolve_launch(
-            &provider,
-            &invalid,
-            None,
-            None,
-            None,
-            PermissionMode::Ask,
-        );
+        let fallback = resolve_launch(&provider, &invalid, None, None, None, PermissionMode::Ask);
         assert_eq!(fallback.program, "stub-cli");
         assert_eq!(
             fallback.env,

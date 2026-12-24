@@ -110,9 +110,10 @@ impl Store {
             return false;
         }
         if let (Some(stored), Some(current)) = (catalog.cli_version.as_deref(), version)
-            && stored != current {
-                return false;
-            }
+            && stored != current
+        {
+            return false;
+        }
         true
     }
 
@@ -143,12 +144,14 @@ impl Store {
                 .is_some_and(|rt| rt.awaiting_default_model)
         });
         if !catalog.loaded {
-            if awaiting && model.meta.get_untracked().model.is_none()
-                && let Some(chosen) = self.default_model_for(kind) {
-                    self.apply_session_model_choice(model, chosen);
-                    self.clear_awaiting_default_model(model.id);
-                    return true;
-                }
+            if awaiting
+                && model.meta.get_untracked().model.is_none()
+                && let Some(chosen) = self.default_model_for(kind)
+            {
+                self.apply_session_model_choice(model, chosen);
+                self.clear_awaiting_default_model(model.id);
+                return true;
+            }
             return false;
         }
         let live = self.inner.with(|i| {
@@ -222,9 +225,10 @@ impl Store {
         });
         self.inner.with(|i| {
             if let Some(rt) = i.runtime.get_mut(&model.id)
-                && !rt.model.meta.get_untracked().started {
-                    rt.pending_model = Some(chosen.clone());
-                }
+                && !rt.model.meta.get_untracked().started
+            {
+                rt.pending_model = Some(chosen.clone());
+            }
         });
         self.sync_effort_state(model);
     }
@@ -383,11 +387,13 @@ impl Store {
                 let Some(entry) = catalogs.get_mut(&kind) else {
                     return;
                 };
-                if entry.cli_version.is_none() && entry.input_stamp.as_deref() == Some(base.as_str())
-                    && let Some(version) = &version {
-                        entry.cli_version = Some(version.clone());
-                        version_backfilled = true;
-                    }
+                if entry.cli_version.is_none()
+                    && entry.input_stamp.as_deref() == Some(base.as_str())
+                    && let Some(version) = &version
+                {
+                    entry.cli_version = Some(version.clone());
+                    version_backfilled = true;
+                }
                 fresh = Self::catalog_is_fresh(entry, &base, version.as_deref(), now);
             });
             if !fresh {

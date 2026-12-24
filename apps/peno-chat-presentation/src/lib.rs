@@ -43,11 +43,17 @@ pub fn tool_action(name: &str) -> ToolAction {
     let lower = name.trim().to_ascii_lowercase();
     match lower.rsplit("__").next().unwrap_or_default() {
         "bash" | "bashoutput" | "shell" | "exec_command" | "run_command" | "execute"
-        | "terminal" | "command" | "cmd" | "run_terminal_cmd" | "shell_command" | "monitor_command"
-        | "monitor_events" | "kill_shell" | "shell_tasks" | "bash_output" => ToolAction::Run,
-        "read" | "read_file" | "readfile" | "read_multiple_files" | "view" | "open_file" | "cat" => {
-            ToolAction::Read
+        | "terminal" | "command" | "cmd" | "run_terminal_cmd" | "shell_command"
+        | "monitor_command" | "monitor_events" | "kill_shell" | "shell_tasks" | "bash_output" => {
+            ToolAction::Run
         }
+        "read"
+        | "read_file"
+        | "readfile"
+        | "read_multiple_files"
+        | "view"
+        | "open_file"
+        | "cat" => ToolAction::Read,
         "write" | "write_file" | "writefile" | "create_file" | "file_write" | "create" => {
             ToolAction::Write
         }
@@ -55,9 +61,8 @@ pub fn tool_action(name: &str) -> ToolAction {
         | "str_replace_editor" | "replace" | "apply_patch" | "patch" | "notebookedit"
         | "notebook_edit" => ToolAction::Edit,
         "glob" | "grep" | "search" | "websearch" | "web_search" | "find" | "ripgrep" | "ls"
-        | "list" | "list_files" | "list_dir" | "list_directory" | "read_directory" | "search_files" => {
-            ToolAction::Search
-        }
+        | "list" | "list_files" | "list_dir" | "list_directory" | "read_directory"
+        | "search_files" => ToolAction::Search,
         "webfetch" | "web_fetch" | "fetch" | "http_get" | "browse" => ToolAction::Fetch,
         "task" | "agent" | "subagent" | "delegate" => ToolAction::Delegate,
         _ => ToolAction::Other,

@@ -1,7 +1,7 @@
 //! Mobile projection tests.
 
 use super::attachments::stage_files;
-use super::conversation::{build_message, Built, MESSAGE_OVERHEAD};
+use super::conversation::{Built, MESSAGE_OVERHEAD, build_message};
 use super::*;
 use crate::agent::reducer::{ToolItem, ToolStatus as DesktopToolStatus};
 use crate::state::ItemData;
@@ -10,7 +10,10 @@ use peno_relay_probe::app::{Message, ToolStatus};
 #[test]
 fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
     use crate::agent::events::SlashCommand;
-    use crate::state::{ProviderKind, skills::{AgentSkill, SkillOrigin}};
+    use crate::state::{
+        ProviderKind,
+        skills::{AgentSkill, SkillOrigin},
+    };
     use peno_relay_probe::app::{MAX_FRAME_BYTES, SlashGroup, Update};
 
     let catalog: Vec<_> = (0..200)
@@ -33,16 +36,26 @@ fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
             catalog.clone(),
             offset,
         );
-        let update = Update { reply: u64::MAX, view };
+        let update = Update {
+            reply: u64::MAX,
+            view,
+        };
         assert!(serde_json::to_vec(&update).unwrap().len() <= MAX_FRAME_BYTES);
-        let View::Skills { options, has_more, .. } = update.view else { panic!() };
+        let View::Skills {
+            options, has_more, ..
+        } = update.view
+        else {
+            panic!()
+        };
         assert!(!options.is_empty());
         if offset == 0 {
             assert_eq!(options[0].token, "/help");
             assert_eq!(options[0].group, SlashGroup::Local);
         }
         offset += options.len();
-        if !has_more { break; }
+        if !has_more {
+            break;
+        }
     }
     assert!(offset >= 204);
 }
@@ -88,12 +101,23 @@ fn uploads_are_ordered_verified_and_consumed_once() {
 
 #[test]
 fn history_preview_respects_frame_budget() {
-    let mut file = crate::agent::events::image_attachment(0, &crate::agent::events::ToolImage::new("image/jpeg", "/9j/2Q=="));
+    let mut file = crate::agent::events::image_attachment(
+        0,
+        &crate::agent::events::ToolImage::new("image/jpeg", "/9j/2Q=="),
+    );
     file.thumbnail = Some("/9j/2Q==".into());
-    let item = ItemData::User { text: "Is this?".into(), attachments: vec![file] };
+    let item = ItemData::User {
+        text: "Is this?".into(),
+        attachments: vec![file],
+    };
     for (budget, count) in [(MESSAGE_OVERHEAD + 20, 0), (1024, 1)] {
         let mut left = budget;
-        let Built::Message(Message::User { text, thumbnails, .. }) = build_message(1, &item, &mut left, &mut false) else { panic!() };
+        let Built::Message(Message::User {
+            text, thumbnails, ..
+        }) = build_message(1, &item, &mut left, &mut false)
+        else {
+            panic!()
+        };
         assert_eq!(text, "Is this?\n[Image]");
         assert_eq!(thumbnails.len(), count);
     }
@@ -112,8 +136,7 @@ fn builds_structured_tool_messages() {
     });
     let mut remaining = 2_000;
     let mut truncated = false;
-    let Built::Message(message) = build_message(4, &item, &mut remaining, &mut truncated)
-    else {
+    let Built::Message(message) = build_message(4, &item, &mut remaining, &mut truncated) else {
         panic!("tool message was skipped");
     };
     assert!(matches!(
@@ -200,7 +223,8 @@ fn phone_receives_the_full_command_and_output_but_not_other_input_fields() {
         summary,
         output: result,
         ..
-    } = message else {
+    } = message
+    else {
         unreachable!()
     };
     assert_eq!(summary, command);
@@ -216,8 +240,7 @@ fn clips_long_text_to_remaining_frame_budget() {
     };
     let mut remaining = 250;
     let mut truncated = false;
-    let Built::Message(message) = build_message(0, &item, &mut remaining, &mut truncated)
-    else {
+    let Built::Message(message) = build_message(0, &item, &mut remaining, &mut truncated) else {
         panic!("assistant message was skipped");
     };
     let Message::Assistant {

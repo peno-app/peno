@@ -15,9 +15,7 @@ use peno_relay_probe::app::{
 };
 
 use crate::compat::{blocking, spawn};
-use crate::state::{
-    ItemData, ProviderKind, SessionModel, Store, WorkspaceModel, skills,
-};
+use crate::state::{ItemData, ProviderKind, SessionModel, Store, WorkspaceModel, skills};
 
 /// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
 /// option, leaving room for the array, envelope and maximum-width numeric IDs.
@@ -60,12 +58,14 @@ pub(super) fn slash_page(
             local: false,
         });
     }
-    let local = crate::state::composer::LOCAL_COMMANDS.iter().map(|command| SlashOption {
-        token: format!("/{}", command.name),
-        description: command.description(),
-        group: SlashGroup::Local,
-        local: true,
-    });
+    let local = crate::state::composer::LOCAL_COMMANDS
+        .iter()
+        .map(|command| SlashOption {
+            token: format!("/{}", command.name),
+            description: command.description(),
+            group: SlashGroup::Local,
+            local: true,
+        });
     let mut all = local.chain(options).collect::<Vec<_>>();
     all.sort_by_key(|option| match option.group {
         SlashGroup::Local => 0,
@@ -77,7 +77,10 @@ pub(super) fn slash_page(
     let mut page = Vec::new();
     let mut has_more = false;
     for option in all.into_iter().skip(offset) {
-        let cost = serde_json::to_vec(&option).expect("serialize slash option").len() + 1;
+        let cost = serde_json::to_vec(&option)
+            .expect("serialize slash option")
+            .len()
+            + 1;
         if cost > remaining {
             has_more = true;
             break;
@@ -225,8 +228,11 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
             .enumerate()
             .filter_map(|(index, entry)| {
                 entry.model.meta.with_untracked(|meta| {
-                    (!meta.archived && meta.bot_id.is_none())
-                        .then_some((meta.pinned, meta.updated_at, index))
+                    (!meta.archived && meta.bot_id.is_none()).then_some((
+                        meta.pinned,
+                        meta.updated_at,
+                        index,
+                    ))
                 })
             })
             .collect();
@@ -254,9 +260,11 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         .collect();
     let list = View::Sessions {
         workspace: label(name, &mut truncated),
-        workspace_count: store
-            .workspaces_signal()
-            .with_untracked(|list| list.iter().filter(|workspace| workspace.bot_owner.is_none()).count()),
+        workspace_count: store.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .filter(|workspace| workspace.bot_owner.is_none())
+                .count()
+        }),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         agents,
         agent_icons: Default::default(),

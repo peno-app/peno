@@ -299,9 +299,9 @@ pub fn select_option(options: &[PermissionOption], allow: bool, always: bool) ->
         && let Some(option) = options
             .iter()
             .find(|option| normalized_kind(option).starts_with("reject"))
-        {
-            return Some(option.option_id.clone());
-        }
+    {
+        return Some(option.option_id.clone());
+    }
     None
 }
 
@@ -319,11 +319,8 @@ mod tests {
 
     #[test]
     fn prompt_line_carries_text_and_image_blocks() {
-        let line = prompt_line_with_images(
-            "s1",
-            "look",
-            &[("image/png".to_owned(), "AAAA".to_owned())],
-        );
+        let line =
+            prompt_line_with_images("s1", "look", &[("image/png".to_owned(), "AAAA".to_owned())]);
         let value: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(value["method"], "session/prompt");
         assert_eq!(value["params"]["sessionId"], "s1");

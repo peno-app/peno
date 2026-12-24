@@ -15,8 +15,8 @@ use crate::agent::provider::ProviderKind;
 use crate::agent::reducer::{Item, ItemId, NoticeTone, ToolItem, TurnSummary};
 
 use super::composer::ComposerDraft;
-use super::{SessionId, WorkspaceId};
 use super::git::GitCheckout;
+use super::{SessionId, WorkspaceId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -172,9 +172,8 @@ pub struct SessionStats {
 impl SessionStats {
     /// Average generation speed across completed turns (output tokens per second).
     pub fn average_speed_tps(&self) -> Option<f64> {
-        (self.generation_ms > 0 && self.output_tokens > 0).then(|| {
-            self.output_tokens as f64 / (self.generation_ms as f64 / 1000.0)
-        })
+        (self.generation_ms > 0 && self.output_tokens > 0)
+            .then(|| self.output_tokens as f64 / (self.generation_ms as f64 / 1000.0))
     }
 
     /// All tokens billed/tracked for the session (input, output, cache).
@@ -250,7 +249,10 @@ pub enum ItemData {
         text: String,
         attachments: Vec<crate::agent::events::MessageAttachment>,
     },
-    Assistant { text: String, streaming: bool },
+    Assistant {
+        text: String,
+        streaming: bool,
+    },
     Thinking {
         text: String,
         streaming: bool,
@@ -260,14 +262,19 @@ pub enum ItemData {
         duration_ms: Option<u64>,
     },
     Tool(ToolItem),
-    Notice { text: String, tone: NoticeTone },
+    Notice {
+        text: String,
+        tone: NoticeTone,
+    },
     TurnResult(TurnSummary),
 }
 
 impl ItemData {
     pub(super) fn from_item(item: Item) -> Self {
         match item {
-            Item::User { text, attachments, .. } => ItemData::User { text, attachments },
+            Item::User {
+                text, attachments, ..
+            } => ItemData::User { text, attachments },
             Item::Assistant {
                 text, streaming, ..
             } => ItemData::Assistant { text, streaming },
@@ -414,14 +421,7 @@ impl PartialEq for SessionEntry {
 
 /// The icons a workspace can use.
 pub const BUILTIN_WORKSPACE_ICONS: &[&str] = &[
-    "folder",
-    "terminal",
-    "rocket",
-    "star",
-    "bolt",
-    "book",
-    "cube",
-    "heart",
+    "folder", "terminal", "rocket", "star", "bolt", "book", "cube", "heart",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -450,13 +450,16 @@ impl WorkspaceIcon {
             return WorkspaceIcon::None;
         };
         if let Some(id) = value.strip_prefix("builtin:")
-            && BUILTIN_WORKSPACE_ICONS.contains(&id) {
-                return WorkspaceIcon::BuiltIn(id.to_owned());
-            }
+            && BUILTIN_WORKSPACE_ICONS.contains(&id)
+        {
+            return WorkspaceIcon::BuiltIn(id.to_owned());
+        }
         if let Some(path) = value.strip_prefix("file:")
-            && !path.is_empty() && Path::new(path).is_file() {
-                return WorkspaceIcon::Image(path.to_owned());
-            }
+            && !path.is_empty()
+            && Path::new(path).is_file()
+        {
+            return WorkspaceIcon::Image(path.to_owned());
+        }
         WorkspaceIcon::None
     }
 }
@@ -515,7 +518,6 @@ impl ThemePreference {
             _ => None,
         }
     }
-
 }
 
 /// The user's choice for a permission request.
@@ -545,7 +547,9 @@ mod tests {
             WorkspaceIcon::None
         );
         assert_eq!(
-            WorkspaceIcon::BuiltIn("star".into()).to_persisted().as_deref(),
+            WorkspaceIcon::BuiltIn("star".into())
+                .to_persisted()
+                .as_deref(),
             Some("builtin:star")
         );
         assert_eq!(WorkspaceIcon::None.to_persisted(), None);

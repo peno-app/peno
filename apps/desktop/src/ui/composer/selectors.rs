@@ -404,15 +404,13 @@ pub(super) fn permission_select(
         open,
         false,
         move || {
-            session
-                .permission_modes
-                .with(|modes| {
-                    modes
-                        .iter()
-                        .copied()
-                        .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
-                        .collect::<Vec<_>>()
-                })
+            session.permission_modes.with(|modes| {
+                modes
+                    .iter()
+                    .copied()
+                    .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(mode)))
+                    .collect::<Vec<_>>()
+            })
         },
         move || {
             Some(SharedString::from(
@@ -510,7 +508,11 @@ fn effort_option(
         None => "effort-option-default".to_owned(),
     };
     OptionRow::new(test_id, initial.label)
-        .selected(move || session.effort.with(|state| state.selected == choice.get().value))
+        .selected(move || {
+            session
+                .effort
+                .with(|state| state.selected == choice.get().value)
+        })
         .on_press(move || {
             store.set_session_effort(session.id, choice.get_untracked().value);
             open.set(false);
@@ -539,9 +541,11 @@ fn model_option(
 }
 
 fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {
-    session
-        .meta
-        .with(|meta| meta.model.as_ref().is_some_and(|current| same_model(current, option)))
+    session.meta.with(|meta| {
+        meta.model
+            .as_ref()
+            .is_some_and(|current| same_model(current, option))
+    })
 }
 
 /// Whether `current` (the session's current/observed model) refers to `option`.

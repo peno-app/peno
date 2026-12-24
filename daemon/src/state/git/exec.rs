@@ -37,12 +37,7 @@ pub(super) fn run_git(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| {
-            format!(
-                "{}: {error}",
-                tr("Couldn't run git", "无法运行 git")
-            )
-        })?;
+        .map_err(|error| format!("{}: {error}", tr("Couldn't run git", "无法运行 git")))?;
     // Drain both pipes on reader threads so a large listing can never block
     // the child while we poll for exit.
     let mut stdout_pipe = child.stdout.take();
@@ -144,8 +139,14 @@ mod tests {
 
     #[test]
     fn failure_detail_falls_back_to_last_line_or_stdout() {
-        assert_eq!(failure_detail(&output("line one\nline two\n", "")), "line two");
-        assert_eq!(failure_detail(&output("", "error: bad pathspec\n")), "error: bad pathspec");
+        assert_eq!(
+            failure_detail(&output("line one\nline two\n", "")),
+            "line two"
+        );
+        assert_eq!(
+            failure_detail(&output("", "error: bad pathspec\n")),
+            "error: bad pathspec"
+        );
         assert_eq!(failure_detail(&output("", "")), "git failed");
     }
 

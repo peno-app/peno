@@ -96,7 +96,9 @@ pub(super) fn build_message(
             let mut thumbnails = Vec::new();
             for file in attachments {
                 if let Some(jpeg) = &file.thumbnail {
-                    if !body.is_empty() { body.push('\n'); }
+                    if !body.is_empty() {
+                        body.push('\n');
+                    }
                     body.push_str("[Image]");
                     thumbnails.push(jpeg.clone());
                     continue;
@@ -119,7 +121,11 @@ pub(super) fn build_message(
                     thumbnails.clear();
                 }
             }
-            Message::User { id, text, thumbnails }
+            Message::User {
+                id,
+                text,
+                thumbnails,
+            }
         }
         ItemData::Assistant { text, streaming } => Message::Assistant {
             id,

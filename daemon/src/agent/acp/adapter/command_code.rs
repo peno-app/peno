@@ -71,10 +71,7 @@ pub(super) fn tool_fields(tool_call: &Value) -> (String, Value) {
             return (name.to_owned(), input);
         }
     }
-    let kind = tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let kind = tool_call.get("kind").and_then(Value::as_str).unwrap_or("");
     let by_kind = match kind {
         "read" => Some("Read"),
         "execute" => Some("Bash"),

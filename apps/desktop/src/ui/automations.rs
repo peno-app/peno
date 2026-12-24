@@ -20,8 +20,7 @@ use crate::agent::provider::{self, ProviderKind};
 use crate::i18n::tr;
 use crate::state::{
     Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunStatus,
-    AutomationRunTrigger, SchedulePreset, Store, classify_cron, local_timezone,
-    next_occurrence_ms,
+    AutomationRunTrigger, SchedulePreset, Store, classify_cron, local_timezone, next_occurrence_ms,
 };
 
 const DEFAULT_MODEL_VALUE: &str = "__default__";
@@ -38,7 +37,6 @@ enum FormPreset {
     Weekly,
     Custom,
 }
-
 
 #[derive(Clone, PartialEq)]
 struct AutomationForm {
@@ -249,19 +247,22 @@ pub(crate) fn automations_window(store: Store) -> impl IntoElement {
                     .text_color(move || theme().muted_foreground),
                 )
                 .child(view().flex_1())
-                .child(when(move || !editing.get(), move || {
-                    icon_button(
-                        "automation-new",
-                        move || tr("New Automation", "新建定时任务").to_owned(),
-                        30.0,
-                        move || {
-                            form.set(AutomationForm::new(store));
-                            notice.set(None);
-                            editing.set(true);
-                        },
-                        control_icon(PLUS_ICON, 16.0),
-                    )
-                })),
+                .child(when(
+                    move || !editing.get(),
+                    move || {
+                        icon_button(
+                            "automation-new",
+                            move || tr("New Automation", "新建定时任务").to_owned(),
+                            30.0,
+                            move || {
+                                form.set(AutomationForm::new(store));
+                                notice.set(None);
+                                editing.set(true);
+                            },
+                            control_icon(PLUS_ICON, 16.0),
+                        )
+                    },
+                )),
         )
         .child(
             scroll().flex_1().w_full().child(
@@ -389,19 +390,17 @@ fn list_view(
                         .text_color(move || theme().muted_foreground)
                         .text_center(),
                     )
-                    .child(
-                        view().mt(px(6.0)).child(panel_button(
-                            "New Automation",
-                            "新建定时任务",
-                            "automation-empty-create",
-                            true,
-                            move || {
-                                form.set(AutomationForm::new(store));
-                                notice.set(None);
-                                editing.set(true);
-                            },
-                        )),
-                    )
+                    .child(view().mt(px(6.0)).child(panel_button(
+                        "New Automation",
+                        "新建定时任务",
+                        "automation-empty-create",
+                        true,
+                        move || {
+                            form.set(AutomationForm::new(store));
+                            notice.set(None);
+                            editing.set(true);
+                        },
+                    )))
             },
         ))
         .child(each(
@@ -671,19 +670,22 @@ fn run_row(store: Store, run: AutomationRun) -> impl IntoElement {
                 })
                 .truncate(),
         )
-        .child(when(move || session_id.is_some(), move || {
-            let test_id = open_test_id.clone();
-            compact_button(
-                &test_id,
-                tr("Open session", "打开会话"),
-                CompactButtonTone::Outline,
-                move || {
-                    if let Some(session_id) = session_id {
-                        let _ = store.focus_session(session_id);
-                    }
-                },
-            )
-        }))
+        .child(when(
+            move || session_id.is_some(),
+            move || {
+                let test_id = open_test_id.clone();
+                compact_button(
+                    &test_id,
+                    tr("Open session", "打开会话"),
+                    CompactButtonTone::Outline,
+                    move || {
+                        if let Some(session_id) = session_id {
+                            let _ = store.focus_session(session_id);
+                        }
+                    },
+                )
+            },
+        ))
 }
 
 fn editor_view(
@@ -1056,10 +1058,7 @@ fn schedule_preset_segmented(form: Signal<AutomationForm>) -> impl IntoElement {
     )
 }
 
-fn schedule_controls(
-    form: Signal<AutomationForm>,
-    weekday_open: Signal<bool>,
-) -> impl IntoElement {
+fn schedule_controls(form: Signal<AutomationForm>, weekday_open: Signal<bool>) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
@@ -1450,14 +1449,14 @@ fn model_select(
         move || {
             let kind = form_provider(form);
             let catalog = store.agent_model_catalog(kind);
-            let mut items = vec![SelectItem::new(
-                DEFAULT_MODEL_VALUE,
-                tr("Default", "默认"),
-            )];
+            let mut items = vec![SelectItem::new(DEFAULT_MODEL_VALUE, tr("Default", "默认"))];
             if catalog.loaded {
-                items.extend(catalog.models.into_iter().map(|model| {
-                    SelectItem::new(model.key(), model_option_title(&model))
-                }));
+                items.extend(
+                    catalog
+                        .models
+                        .into_iter()
+                        .map(|model| SelectItem::new(model.key(), model_option_title(&model))),
+                );
             } else {
                 items.push(
                     SelectItem::new(LOADING_MODEL_VALUE, tr("Loading models…", "正在加载模型…"))
@@ -1566,10 +1565,7 @@ fn effort_select(
         open,
         true,
         move || {
-            let mut items = vec![SelectItem::new(
-                DEFAULT_MODEL_VALUE,
-                tr("Default", "默认"),
-            )];
+            let mut items = vec![SelectItem::new(DEFAULT_MODEL_VALUE, tr("Default", "默认"))];
             items.extend(
                 selected_effort_options(store, form)
                     .into_iter()
@@ -1635,10 +1631,7 @@ fn effort_select(
     )
 }
 
-fn permission_select(
-    form: Signal<AutomationForm>,
-    open: Signal<bool>,
-) -> impl IntoElement {
+fn permission_select(form: Signal<AutomationForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "automation-permission",
         SelectTriggerTone::Outlined(SelectSize::Regular),
@@ -1759,9 +1752,12 @@ fn weekday_select(form: Signal<AutomationForm>, open: Signal<bool>) -> impl Into
         move |entry: &SelectEntry| {
             let value = entry.value.as_ref().to_string();
             let selected_value = value.clone();
-            OptionRow::new(format!("automation-weekday-option-{value}"), entry.title.to_string())
-                .selected(move || form.with(|form| form.weekday.to_string() == selected_value))
-                .into_element()
+            OptionRow::new(
+                format!("automation-weekday-option-{value}"),
+                entry.title.to_string(),
+            )
+            .selected(move || form.with(|form| form.weekday.to_string() == selected_value))
+            .into_element()
         },
         trigger,
     )
@@ -1786,8 +1782,8 @@ fn on_save(
             return;
         }
     };
-    let needs_confirm = input.permission_mode == "full-access"
-        && current.original_permission_mode != "full-access";
+    let needs_confirm =
+        input.permission_mode == "full-access" && current.original_permission_mode != "full-access";
     if !needs_confirm {
         save_form(store, current.id, input, editing, notice);
         return;
@@ -1855,7 +1851,10 @@ fn confirm_delete_automation(store: Store, id: AutomationId) {
             title: Some(tr("Delete this automation?", "删除这个定时任务？")),
             message: Some(format!(
                 "{} {name}",
-                tr("It will stop running immediately.", "删除后将立即停止运行。")
+                tr(
+                    "It will stop running immediately.",
+                    "删除后将立即停止运行。"
+                )
             )),
             buttons: vec![
                 DialogButton {
@@ -1881,16 +1880,10 @@ fn confirm_delete_automation(store: Store, id: AutomationId) {
 fn schedule_preview(form: Signal<AutomationForm>) -> String {
     let current = form.with(|form| form.clone());
     let Ok(cron) = current.cron() else {
-        return tr(
-            "Enter a valid schedule.",
-            "请输入有效的调度时间。",
-        );
+        return tr("Enter a valid schedule.", "请输入有效的调度时间。");
     };
     let Ok(classification) = classify_cron(&cron) else {
-        return tr(
-            "Cron expression is invalid.",
-            "Cron 表达式无效。",
-        );
+        return tr("Cron expression is invalid.", "Cron 表达式无效。");
     };
     let timezone = local_timezone();
     let now = std::time::SystemTime::now()
@@ -1904,12 +1897,7 @@ fn schedule_preview(form: Signal<AutomationForm>) -> String {
         SchedulePreset::Custom => cron.clone(),
         preset => describe_preset(preset),
     };
-    format!(
-        "{} · {} {}",
-        description,
-        tr("next run", "下次运行"),
-        next
-    )
+    format!("{} · {} {}", description, tr("next run", "下次运行"), next)
 }
 
 fn describe_cron(cron: &str) -> String {

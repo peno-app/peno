@@ -1,12 +1,12 @@
 //! Standalone workspace settings window: workspace identity and icon.
 
-use nsh_base::theme;
 use nsh_base::button;
+use nsh_base::theme;
 use nsh_base::{radio, radio_group};
+use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
 
 use super::controls::{
     CompactButtonTone, PillButtonSize, PillButtonTone, compact_button, pill_button,
@@ -18,7 +18,11 @@ use crate::state::{BUILTIN_WORKSPACE_ICONS, Store, WorkspaceIcon, WorkspaceModel
 pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoElement {
     let notice = signal(Option::<String>::None);
     let busy = signal(false);
-    let has_icon = move || workspace.icon.with(|icon| !matches!(icon, WorkspaceIcon::None));
+    let has_icon = move || {
+        workspace
+            .icon
+            .with(|icon| !matches!(icon, WorkspaceIcon::None))
+    };
     let name = move || workspace_display_name(&workspace);
     let path = move || workspace.path.get().to_string();
     view()

@@ -12,9 +12,7 @@ use serde_json::Value;
 use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
-use super::provider::{
-    LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
-};
+use super::provider::{LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use adapter::ClaudeAdapter;
 
 /// The single Claude Code provider instance.
@@ -135,10 +133,12 @@ impl Provider for ClaudeProvider {
                 attachment.kind == AttachmentKind::Image && attachment.data.is_some()
             })
             .filter_map(|attachment| {
-                attachment
-                    .data
-                    .as_ref()
-                    .map(|data| (attachment.mime.clone(), super::provider::base64_encode(data)))
+                attachment.data.as_ref().map(|data| {
+                    (
+                        attachment.mime.clone(),
+                        super::provider::base64_encode(data),
+                    )
+                })
             })
             .collect();
         if images.is_empty() {
@@ -154,7 +154,9 @@ impl Provider for ClaudeProvider {
             .cloned()
             .collect();
         let prompt = super::provider::prompt_with_attachment_paths(text, &path_only);
-        Some(encode(&protocol::user_message_with_images(&prompt, &images)))
+        Some(encode(&protocol::user_message_with_images(
+            &prompt, &images,
+        )))
     }
 
     fn allow_line(
@@ -175,12 +177,10 @@ impl Provider for ClaudeProvider {
         Some(encode(&protocol::deny_response(request_id, message)))
     }
 
-    fn interrupt_line(
-        &self,
-        _session_id: Option<&str>,
-        _turn_id: Option<&str>,
-    ) -> Option<String> {
-        Some(encode(&protocol::interrupt_request(&protocol::new_request_id())))
+    fn interrupt_line(&self, _session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
+        Some(encode(&protocol::interrupt_request(
+            &protocol::new_request_id(),
+        )))
     }
 
     fn models_request_line(&self) -> String {
@@ -251,7 +251,11 @@ impl Provider for ClaudeProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -278,7 +282,10 @@ mod tests {
             (PermissionMode::FullAccess, "bypassPermissions"),
         ] {
             let args = launch_args(None, None, mode);
-            let flag = args.iter().position(|arg| arg == "--permission-mode").unwrap();
+            let flag = args
+                .iter()
+                .position(|arg| arg == "--permission-mode")
+                .unwrap();
             assert_eq!(args[flag + 1], expected, "{mode:?}");
         }
     }
@@ -306,7 +313,10 @@ mod tests {
         assert_eq!(resumed[pos + 1], "abc-123");
         let effort = resumed.iter().position(|a| a == "--effort").unwrap();
         assert_eq!(resumed[effort + 1], "high");
-        let mode = resumed.iter().position(|a| a == "--permission-mode").unwrap();
+        let mode = resumed
+            .iter()
+            .position(|a| a == "--permission-mode")
+            .unwrap();
         assert_eq!(resumed[mode + 1], "bypassPermissions");
     }
 }
@@ -322,10 +332,19 @@ mod title_tests {
             .title_invocation("system prompt", "user prompt", Some(&model), "/tmp/out")
             .expect("claude title invocation");
         assert!(invocation.args.contains(&"--print".to_owned()));
-        assert!(invocation.args.contains(&"--no-session-persistence".to_owned()));
+        assert!(
+            invocation
+                .args
+                .contains(&"--no-session-persistence".to_owned())
+        );
         assert!(invocation.args.contains(&"--system-prompt".to_owned()));
         assert!(invocation.args.contains(&"--tools".to_owned()));
-        assert!(invocation.args.windows(2).any(|w| w == ["--model", "haiku"]));
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|w| w == ["--model", "haiku"])
+        );
         assert!(invocation.args.contains(&"user prompt".to_owned()));
         assert!(!invocation.read_output_file);
     }

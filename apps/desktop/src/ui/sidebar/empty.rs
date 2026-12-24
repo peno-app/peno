@@ -2,8 +2,8 @@
 
 use super::icons::{COLLAPSE_ALL_ICON, FOLDER_ICON, SEARCH_ICON, icon, icon_sized};
 
-use nsh_base::theme;
 use nsh_base::button;
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
@@ -93,10 +93,15 @@ pub(super) fn sidebar_hint() -> impl IntoElement {
                 .text_color(move || theme().sidebar_foreground),
         )
         .child(
-            text(move || tr("Open a project folder to start a session.", "打开项目文件夹以开始会话。"))
-                .text_size(px(12.0))
-                .text_color(move || theme().muted_foreground)
-                .text_center(),
+            text(move || {
+                tr(
+                    "Open a project folder to start a session.",
+                    "打开项目文件夹以开始会话。",
+                )
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().muted_foreground)
+            .text_center(),
         )
 }
 

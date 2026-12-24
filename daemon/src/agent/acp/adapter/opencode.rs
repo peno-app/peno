@@ -93,7 +93,11 @@ impl AcpAdapter {
         }
     }
 
-    pub(super) fn opencode_tool_call(&mut self, update: &Value, tool_use_id: &str) -> Vec<AgentEvent> {
+    pub(super) fn opencode_tool_call(
+        &mut self,
+        update: &Value,
+        tool_use_id: &str,
+    ) -> Vec<AgentEvent> {
         let status = status_of(update);
         // OpenCode 2.x sends partial input (e.g. only `cwd`) on the initial
         // `tool_call` and the real arguments in a later `tool_call_update`, so
@@ -125,8 +129,7 @@ impl AcpAdapter {
             let merged = merge_tool_update(&initial, update);
             let ready = has_input || terminal(status);
             if !ready {
-                self.pending_tools
-                    .insert(tool_use_id.to_owned(), merged);
+                self.pending_tools.insert(tool_use_id.to_owned(), merged);
                 return Vec::new();
             }
             let mut events = vec![self.emit_opencode_tool_call(&merged, tool_use_id)];

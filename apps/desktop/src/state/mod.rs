@@ -5,15 +5,16 @@
 //! and sends commands for user actions. Drafts, dialogs, window/tab visibility
 //! and image previews stay local to the UI.
 
-pub mod composer;
 mod automations;
 mod bots;
 mod client;
-mod helpers;
+pub mod composer;
 mod git;
+mod helpers;
 pub mod skills;
 mod types;
 
+pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use automations::{
     AUTOMATIONS_FILE, Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId,
     AutomationRunStatus, AutomationRunTrigger, DueDecision, SchedulePreset, classify_cron,
@@ -24,7 +25,6 @@ pub use bots::{
     default_bot_soul, strip_bot_preamble,
 };
 pub use client::{Store, clamp_sidebar_width};
-pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
     GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,

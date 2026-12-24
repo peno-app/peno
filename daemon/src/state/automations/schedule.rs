@@ -60,11 +60,7 @@ pub fn next_occurrence_ms(cron: &str, timezone: &str, after_ms: u64) -> Result<u
 }
 
 /// Latest occurrence at or before `at_ms`, in Unix milliseconds UTC.
-pub fn previous_occurrence_ms(
-    cron: &str,
-    timezone: &str,
-    at_ms: u64,
-) -> Result<u64, String> {
+pub fn previous_occurrence_ms(cron: &str, timezone: &str, at_ms: u64) -> Result<u64, String> {
     let cron = parse_cron(cron)?;
     let at = millis_to_utc(at_ms)?.with_timezone(&zone(timezone));
     let previous = cron
@@ -76,22 +72,10 @@ pub fn previous_occurrence_ms(
 /// Preset schedules offered by the editor, plus arbitrary custom cron.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulePreset {
-    Hourly {
-        minute: u8,
-    },
-    Daily {
-        hour: u8,
-        minute: u8,
-    },
-    Weekdays {
-        hour: u8,
-        minute: u8,
-    },
-    Weekly {
-        weekday: u8,
-        hour: u8,
-        minute: u8,
-    },
+    Hourly { minute: u8 },
+    Daily { hour: u8, minute: u8 },
+    Weekdays { hour: u8, minute: u8 },
+    Weekly { weekday: u8, hour: u8, minute: u8 },
     Custom,
 }
 
@@ -99,12 +83,8 @@ impl SchedulePreset {
     pub fn to_cron(self) -> Option<String> {
         match self {
             SchedulePreset::Hourly { minute } => Some(format!("{minute} * * * *")),
-            SchedulePreset::Daily { hour, minute } => {
-                Some(format!("{minute} {hour} * * *"))
-            }
-            SchedulePreset::Weekdays { hour, minute } => {
-                Some(format!("{minute} {hour} * * 1-5"))
-            }
+            SchedulePreset::Daily { hour, minute } => Some(format!("{minute} {hour} * * *")),
+            SchedulePreset::Weekdays { hour, minute } => Some(format!("{minute} {hour} * * 1-5")),
             SchedulePreset::Weekly {
                 weekday,
                 hour,
@@ -257,11 +237,7 @@ mod tests {
         assert_eq!(classify_cron("*/10 * * * *"), Ok(SchedulePreset::Custom));
         assert_eq!(classify_cron("0 9 1 * *"), Ok(SchedulePreset::Custom));
         assert_eq!(
-            SchedulePreset::Weekdays {
-                hour: 9,
-                minute: 5
-            }
-            .to_cron(),
+            SchedulePreset::Weekdays { hour: 9, minute: 5 }.to_cron(),
             Some("5 9 * * 1-5".to_owned())
         );
     }

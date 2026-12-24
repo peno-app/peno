@@ -91,7 +91,8 @@ fn dsh_provider_chats_switches_models_effort_and_probes_isolated() {
         "DSH_PERMISSION_MODE must be scrubbed from the child environment: {logged}"
     );
     assert!(
-        logged.contains("\"configId\": \"model\"") && logged.contains("\"configId\": \"reasoning_effort\""),
+        logged.contains("\"configId\": \"model\"")
+            && logged.contains("\"configId\": \"reasoning_effort\""),
         "dsh config writes: {logged}"
     );
     assert!(
@@ -126,12 +127,16 @@ fn dsh_permissions_are_ask_and_host_enforced_full_access() {
         std::time::Duration::from_secs(2),
     )
     .unwrap();
-    app.wait_for_gone("id:permission-option-auto", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:permission-option-auto",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press_key("escape").unwrap();
 
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Allow Once").unwrap();
@@ -144,7 +149,8 @@ fn dsh_permissions_are_ask_and_host_enforced_full_access() {
     );
 
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
@@ -162,7 +168,8 @@ fn dsh_permissions_are_ask_and_host_enforced_full_access() {
     app.press("id:permission-option-full-access").unwrap();
     app.wait_for("Permissions: Full access").unwrap();
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
@@ -215,22 +222,13 @@ fn dsh_auth_required_shows_login_hint() {
 #[test]
 fn dsh_restored_session_resumes_with_acp_session_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-dsh-data-{}",
-        std::process::id()
-    ));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-dsh-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!(
-        "nsh-peno-dsh-r1-{}.log",
-        std::process::id()
-    ));
-    let log2 = std::env::temp_dir().join(format!(
-        "nsh-peno-dsh-r2-{}.log",
-        std::process::id()
-    ));
+    let log1 = std::env::temp_dir().join(format!("nsh-peno-dsh-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-peno-dsh-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let home = data_dir.join("home");

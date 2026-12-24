@@ -1,22 +1,22 @@
 //! Bot settings window: identity, launch defaults and persona/memory files.
 
-use nsh_base::{button, theme};
 use nsh_base::{SelectEntry, SelectItem};
+use nsh_base::{button, theme};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 
+use super::bot_avatars::avatar_view;
 use super::controls::{
     CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
-    SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, control_icon,
-    compact_button, icon_button, panel_button, provider_icon_view, select_trigger, switch_control,
+    SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, compact_button,
+    control_icon, icon_button, panel_button, provider_icon_view, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
 };
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
-use super::bot_avatars::avatar_view;
 use crate::i18n::tr;
 use crate::state::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory,
@@ -26,7 +26,6 @@ use crate::state::{
 const DEFAULT_MODEL_VALUE: &str = "__default__";
 const LOADING_MODEL_VALUE: &str = "__loading__";
 const STANDALONE_WORKSPACE_VALUE: &str = "__standalone__";
-
 
 #[derive(Clone, PartialEq)]
 struct BotForm {
@@ -719,11 +718,7 @@ fn selected_model_key(store: Store, form: Signal<BotForm>) -> String {
         .unwrap_or_else(|| DEFAULT_MODEL_VALUE.to_owned())
 }
 
-fn workspace_select(
-    store: Store,
-    form: Signal<BotForm>,
-    open: Signal<bool>,
-) -> impl IntoElement {
+fn workspace_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElement {
     let trigger = select_trigger(
         "bot-workspace",
         SelectTriggerTone::Outlined(SelectSize::Regular),
@@ -997,24 +992,17 @@ fn model_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
             match model {
                 Some(model) => {
                     let selected_key = key.clone();
-                    let mut row = OptionRow::new(
-                        format!("bot-model-option-{key}"),
-                        entry.title.to_string(),
-                    )
-                    .selected(move || selected_model_key(store, form) == selected_key);
+                    let mut row =
+                        OptionRow::new(format!("bot-model-option-{key}"), entry.title.to_string())
+                            .selected(move || selected_model_key(store, form) == selected_key);
                     if let Some(multiplier) = model.credit_multiplier.clone() {
-                        row = row.badge_with_test_id(
-                            format!("bot-model-multiplier-{key}"),
-                            multiplier,
-                        );
+                        row = row
+                            .badge_with_test_id(format!("bot-model-multiplier-{key}"), multiplier);
                     }
                     row.into_element()
                 }
-                None => OptionRow::new(
-                    format!("bot-model-option-{key}"),
-                    entry.title.to_string(),
-                )
-                .into_element(),
+                None => OptionRow::new(format!("bot-model-option-{key}"), entry.title.to_string())
+                    .into_element(),
             }
         },
         trigger,
@@ -1043,12 +1031,16 @@ fn effort_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> imp
         true,
         move || {
             let mut items = vec![SelectItem::new(DEFAULT_MODEL_VALUE, tr("Default", "默认"))];
-            items.extend(selected_effort_options(store, form).into_iter().map(|option| {
-                SelectItem::new(
-                    option.id.clone(),
-                    effort_label(&option.id, Some(&option.label)),
-                )
-            }));
+            items.extend(
+                selected_effort_options(store, form)
+                    .into_iter()
+                    .map(|option| {
+                        SelectItem::new(
+                            option.id.clone(),
+                            effort_label(&option.id, Some(&option.label)),
+                        )
+                    }),
+            );
             items
         },
         move || {
@@ -1137,7 +1129,11 @@ fn permission_select(form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElem
                 .map(|mode| SelectItem::new(mode.as_str(), permission_mode_label(*mode)))
                 .collect::<Vec<_>>()
         },
-        move || Some(SharedString::from(form.with(|form| form.permission_mode.clone()))),
+        move || {
+            Some(SharedString::from(
+                form.with(|form| form.permission_mode.clone()),
+            ))
+        },
         move |value: &Option<SharedString>| {
             if let Some(mode) = value.as_deref().and_then(PermissionMode::from_name) {
                 form.update(|form| form.permission_mode = mode.as_str().to_owned());
@@ -1190,8 +1186,8 @@ fn permission_select(form: Signal<BotForm>, open: Signal<bool>) -> impl IntoElem
 fn on_save(store: Store, form: Signal<BotForm>, notice: Signal<Option<String>>) {
     let current = form.with_untracked(|form| form.clone());
     let input = current.to_input();
-    let needs_confirm = input.permission_mode == "full-access"
-        && current.original_permission_mode != "full-access";
+    let needs_confirm =
+        input.permission_mode == "full-access" && current.original_permission_mode != "full-access";
     if !needs_confirm {
         save_form(store, current.id, input, notice);
         return;
@@ -1240,10 +1236,7 @@ fn save_form(store: Store, id: Option<BotId>, input: BotInput, notice: Signal<Op
 }
 
 fn confirm_delete_bot(store: Store, id: BotId) {
-    let name = store
-        .bot(id)
-        .map(|bot| bot.name)
-        .unwrap_or_default();
+    let name = store.bot(id).map(|bot| bot.name).unwrap_or_default();
     spawn(async move {
         let answer = nsh_core::element::dialog(AlertDialogRequest {
             id: 0,
@@ -1291,4 +1284,3 @@ fn workspace_short_name(path: &str) -> String {
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| path.to_owned())
 }
-

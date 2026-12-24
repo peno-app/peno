@@ -106,35 +106,34 @@ impl Store {
             allow_default,
             config_id,
         });
-        if should_apply
-            && let Some(effort) = selected {
-                let send = self.inner.with(|i| {
-                    let rt = i.runtime.get(&session_id)?;
-                    let process = rt.process.clone()?;
-                    if !rt.provider.defers_effort_until_session() || !rt.session_ready {
-                        return None;
-                    }
-                    let state = rt.model.effort.get_untracked();
-                    if !state.supports(&effort) {
-                        return None;
-                    }
-                    let stored_id = rt
-                        .model
-                        .meta
-                        .get_untracked()
-                        .session_id
-                        .or_else(|| rt.reducer.session_id().map(str::to_owned))?;
-                    let line = rt.provider.set_reasoning_effort_line(
-                        Some(&stored_id),
-                        state.config_id.as_deref(),
-                        &effort,
-                    )?;
-                    Some((process, line))
-                });
-                if let Some((process, line)) = send {
-                    process.send_line(line);
+        if should_apply && let Some(effort) = selected {
+            let send = self.inner.with(|i| {
+                let rt = i.runtime.get(&session_id)?;
+                let process = rt.process.clone()?;
+                if !rt.provider.defers_effort_until_session() || !rt.session_ready {
+                    return None;
                 }
+                let state = rt.model.effort.get_untracked();
+                if !state.supports(&effort) {
+                    return None;
+                }
+                let stored_id = rt
+                    .model
+                    .meta
+                    .get_untracked()
+                    .session_id
+                    .or_else(|| rt.reducer.session_id().map(str::to_owned))?;
+                let line = rt.provider.set_reasoning_effort_line(
+                    Some(&stored_id),
+                    state.config_id.as_deref(),
+                    &effort,
+                )?;
+                Some((process, line))
+            });
+            if let Some((process, line)) = send {
+                process.send_line(line);
             }
+        }
         if let (Some(kind), Some(efforts)) = (session_kind, live) {
             self.record_live_efforts(kind, efforts);
         }
@@ -147,9 +146,7 @@ impl Store {
         model: SessionModel,
         selected: Option<String>,
     ) -> bool {
-        let previous = model
-            .effort
-            .with_untracked(|state| state.selected.clone());
+        let previous = model.effort.with_untracked(|state| state.selected.clone());
         let persisted = previous != selected;
         model.effort.update(|state| state.selected = selected);
         persisted
@@ -205,13 +202,9 @@ impl Store {
             {
                 let state = rt.model.effort.get_untracked();
                 match (state.selected.clone(), id.as_deref()) {
-                    (Some(effort), Some(id)) if state.supports(&effort) => {
-                        rt.provider.set_reasoning_effort_line(
-                            Some(id),
-                            state.config_id.as_deref(),
-                            &effort,
-                        )
-                    }
+                    (Some(effort), Some(id)) if state.supports(&effort) => rt
+                        .provider
+                        .set_reasoning_effort_line(Some(id), state.config_id.as_deref(), &effort),
                     _ => None,
                 }
             } else {
@@ -220,14 +213,15 @@ impl Store {
             Some((rt.process.clone(), model_line, effort_line))
         });
         if let Some((process, model_line, effort_line)) = apply_pending
-            && let Some(process) = process {
-                if let Some(line) = model_line {
-                    process.send_line(line);
-                }
-                if let Some(line) = effort_line {
-                    process.send_line(line);
-                }
+            && let Some(process) = process
+        {
+            if let Some(line) = model_line {
+                process.send_line(line);
             }
+            if let Some(line) = effort_line {
+                process.send_line(line);
+            }
+        }
         let persisted = self.finish_session_start_permission(session_id, model);
         let permission_pending = self.send_permission_mode_if_needed(session_id);
         if !permission_pending {
@@ -238,11 +232,7 @@ impl Store {
 
     /// Likewise for the model the provider reports as current: only fill it
     /// in while the user has not picked one.
-    pub(super) fn observe_current_model(
-        &self,
-        session_id: SessionId,
-        model: SessionModel,
-    ) -> bool {
+    pub(super) fn observe_current_model(&self, session_id: SessionId, model: SessionModel) -> bool {
         let observed_model = self.inner.with(|i| {
             i.runtime
                 .get(&session_id)

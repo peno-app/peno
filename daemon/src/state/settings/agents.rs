@@ -113,9 +113,8 @@ impl Store {
     /// Whether `kind` is detected or has a launch command override, and is enabled.
     pub fn is_agent_available(&self, kind: ProviderKind) -> bool {
         self.agents_signal().with_untracked(|list| {
-            list.iter().any(|status| {
-                status.kind == kind && self.is_status_selectable(status)
-            })
+            list.iter()
+                .any(|status| status.kind == kind && self.is_status_selectable(status))
         })
     }
 
@@ -217,9 +216,10 @@ pub(super) fn resolve_default_agent(
     preferred: Option<ProviderKind>,
 ) -> ProviderKind {
     if let Some(preferred) = preferred
-        && available.contains(&preferred) {
-            return preferred;
-        }
+        && available.contains(&preferred)
+    {
+        return preferred;
+    }
     if available.contains(&DEFAULT_PROVIDER) {
         DEFAULT_PROVIDER
     } else {

@@ -473,7 +473,8 @@ impl Previews {
                 .find(|e| Some(e.session) == session && e.message == id && e.matches_body(&body))
                 .cloned()
         });
-        let matched = entry.filter(|e| body.is_char_boundary(e.caption_len) && e.matches_body(&body));
+        let matched =
+            entry.filter(|e| body.is_char_boundary(e.caption_len) && e.matches_body(&body));
         let (mut caption, mut files) = replayed_images(body.clone(), thumbnails);
         if let Some(e) = matched {
             caption = body[..e.caption_len].to_owned();

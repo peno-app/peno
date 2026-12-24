@@ -96,7 +96,11 @@ pub(super) fn tooltip_card(
         .child(body)
 }
 
-pub(super) fn tooltip_hero(value: String, subtitle: String, accent: AdaptiveColor) -> impl IntoElement {
+pub(super) fn tooltip_hero(
+    value: String,
+    subtitle: String,
+    accent: AdaptiveColor,
+) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()

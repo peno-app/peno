@@ -19,10 +19,7 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _claude_log) = start_app("fx");
     let log = acp_log("fx-log");
-    let home = std::env::temp_dir().join(format!(
-        "nsh-peno-home-fx-{}",
-        std::process::id()
-    ));
+    let home = std::env::temp_dir().join(format!("nsh-peno-home-fx-{}", std::process::id()));
 
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -184,7 +181,8 @@ fn fx_permissions_use_native_modes_and_approval_options() {
 
     // Ask mode prompts; Allow once chooses fx's allow_once option.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Allow Once").unwrap();
@@ -198,7 +196,8 @@ fn fx_permissions_use_native_modes_and_approval_options() {
 
     // Deny chooses fx's reject_once option.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
@@ -228,7 +227,8 @@ fn fx_permissions_use_native_modes_and_approval_options() {
     )
     .unwrap();
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
@@ -261,7 +261,8 @@ fn fx_permissions_use_native_modes_and_approval_options() {
     )
     .unwrap();
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
@@ -321,22 +322,13 @@ fn fx_auth_required_shows_login_hint() {
 #[test]
 fn fx_restores_history_through_session_load_and_cli_json() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-fx-data-{}",
-        std::process::id()
-    ));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-fx-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!(
-        "nsh-peno-fx-r1-{}.log",
-        std::process::id()
-    ));
-    let log2 = std::env::temp_dir().join(format!(
-        "nsh-peno-fx-r2-{}.log",
-        std::process::id()
-    ));
+    let log1 = std::env::temp_dir().join(format!("nsh-peno-fx-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-peno-fx-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let home = data_dir.join("home");
@@ -390,7 +382,8 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake fx.").unwrap();
         app.wait_for("Idle · $0.020").unwrap();
-        app.type_text(input_selector(), "please write note.txt").unwrap();
+        app.type_text(input_selector(), "please write note.txt")
+            .unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Approval required").unwrap();
         app.press("Allow Once").unwrap();
@@ -425,8 +418,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         "fx resume log: {logged}"
     );
     assert!(
-        logged.contains("\"fx_cli\": \"session\"")
-            && logged.contains(FX_SESSION_ID),
+        logged.contains("\"fx_cli\": \"session\"") && logged.contains(FX_SESSION_ID),
         "fx history must load through `fx session <id> --json`: {logged}"
     );
     assert!(

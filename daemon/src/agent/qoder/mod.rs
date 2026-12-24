@@ -7,12 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider,
-    ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
 };
 
 pub static INSTANCE: QoderProvider = QoderProvider;
@@ -243,7 +240,11 @@ impl Provider for QoderProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -272,11 +273,7 @@ mod tests {
         );
         assert_eq!(permission_mode_from_agent("dontAsk"), None);
         let (_, line) = INSTANCE
-            .set_permission_mode_line(
-                Some("sid-1"),
-                Some("mode"),
-                PermissionMode::FullAccess,
-            )
+            .set_permission_mode_line(Some("sid-1"), Some("mode"), PermissionMode::FullAccess)
             .unwrap();
         assert!(line.contains("\"session/set_config_option\""), "{line}");
         assert!(line.contains("\"configId\":\"mode\""), "{line}");
@@ -286,7 +283,10 @@ mod tests {
             .set_permission_mode_line(Some("sid-1"), None, PermissionMode::AcceptEdits)
             .unwrap();
         assert!(fallback.contains("\"session/set_mode\""), "{fallback}");
-        assert!(fallback.contains("\"modeId\":\"acceptEdits\""), "{fallback}");
+        assert!(
+            fallback.contains("\"modeId\":\"acceptEdits\""),
+            "{fallback}"
+        );
     }
 
     #[test]
@@ -299,7 +299,10 @@ mod tests {
         let fallback = INSTANCE
             .set_reasoning_effort_line(Some("sid-1"), None, "low")
             .unwrap();
-        assert!(fallback.contains("\"configId\":\"reasoning_effort\""), "{fallback}");
+        assert!(
+            fallback.contains("\"configId\":\"reasoning_effort\""),
+            "{fallback}"
+        );
     }
 
     #[test]

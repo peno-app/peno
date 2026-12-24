@@ -11,9 +11,7 @@ use serde_json::{Value, json};
 use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
-use super::provider::{
-    LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
-};
+use super::provider::{LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation};
 use adapter::PiAdapter;
 
 /// The single Pi provider instance.
@@ -170,11 +168,7 @@ impl Provider for PiProvider {
         None
     }
 
-    fn interrupt_line(
-        &self,
-        _session_id: Option<&str>,
-        _turn_id: Option<&str>,
-    ) -> Option<String> {
+    fn interrupt_line(&self, _session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
         Some(encode(&json!({ "type": "abort" })))
     }
 
@@ -261,7 +255,11 @@ impl Provider for PiProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -283,8 +281,12 @@ mod tests {
 
     #[test]
     fn wire_lines_match_rpc_protocol() {
-        let prompt: Value =
-            serde_json::from_str(&INSTANCE.user_message_line("hello", None, None, None).unwrap()).unwrap();
+        let prompt: Value = serde_json::from_str(
+            &INSTANCE
+                .user_message_line("hello", None, None, None)
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(prompt["type"], "prompt");
         assert_eq!(prompt["message"], "hello");
 
@@ -320,7 +322,9 @@ mod tests {
         assert_eq!(set_model["modelId"], "m2");
 
         let effort: Value = serde_json::from_str(
-            &INSTANCE.set_reasoning_effort_line(None, None, "high").unwrap(),
+            &INSTANCE
+                .set_reasoning_effort_line(None, None, "high")
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(effort["type"], "set_thinking_level");
@@ -342,10 +346,12 @@ mod title_tests {
         for flag in ["--print", "--no-session", "--no-tools", "--system-prompt"] {
             assert!(invocation.args.contains(&flag.to_owned()), "{flag}");
         }
-        assert!(invocation
-            .args
-            .windows(2)
-            .any(|w| w == ["--model", "fake/fake-pi-model"]));
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|w| w == ["--model", "fake/fake-pi-model"])
+        );
         assert!(invocation.args.contains(&"user prompt".to_owned()));
     }
 }

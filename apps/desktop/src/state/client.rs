@@ -16,7 +16,7 @@ use peno_daemon::state::snapshot::{
     StateSnapshot as DaemonStateSnapshot, TimelineItemData as DaemonTimelineItemData,
     WorkspaceSnapshot as DaemonWorkspaceSnapshot,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
 use crate::agent::provider::{self, DEFAULT_PROVIDER, LaunchConfig, ProviderKind};
@@ -104,9 +104,7 @@ fn convert_status(status: peno_daemon::state::SessionStatus) -> SessionStatus {
     match status {
         peno_daemon::state::SessionStatus::Idle => SessionStatus::Idle,
         peno_daemon::state::SessionStatus::Running => SessionStatus::Running,
-        peno_daemon::state::SessionStatus::WaitingPermission => {
-            SessionStatus::WaitingPermission
-        }
+        peno_daemon::state::SessionStatus::WaitingPermission => SessionStatus::WaitingPermission,
     }
 }
 
@@ -178,9 +176,7 @@ fn convert_agent_status(status: peno_daemon::state::AgentStatus) -> AgentStatus 
     }
 }
 
-fn convert_catalog(
-    catalog: peno_daemon::state::AgentModelCatalog,
-) -> AgentModelCatalog {
+fn convert_catalog(catalog: peno_daemon::state::AgentModelCatalog) -> AgentModelCatalog {
     AgentModelCatalog {
         models: catalog.models,
         efforts: catalog.efforts,
@@ -205,20 +201,13 @@ fn convert_checkout(checkout: peno_daemon::state::GitCheckout) -> GitCheckout {
 }
 
 fn convert_serde<T: serde::Serialize, U: for<'de> serde::Deserialize<'de>>(value: T) -> U {
-    serde_json::from_value(
-        serde_json::to_value(value).expect("serialize daemon snapshot value"),
-    )
-    .expect("deserialize client snapshot value")
+    serde_json::from_value(serde_json::to_value(value).expect("serialize daemon snapshot value"))
+        .expect("deserialize client snapshot value")
 }
 
-fn convert_item_data(
-    data: DaemonTimelineItemData,
-    base: Instant,
-) -> ItemData {
+fn convert_item_data(data: DaemonTimelineItemData, base: Instant) -> ItemData {
     match data {
-        DaemonTimelineItemData::User { text, attachments } => {
-            ItemData::User { text, attachments }
-        }
+        DaemonTimelineItemData::User { text, attachments } => ItemData::User { text, attachments },
         DaemonTimelineItemData::Assistant { text, streaming } => {
             ItemData::Assistant { text, streaming }
         }
@@ -361,7 +350,9 @@ impl Store {
                 current_version,
             }),
         };
-        if let Err(error) = store.connect_initial() { eprintln!("peno desktop: cannot connect daemon: {error}"); }
+        if let Err(error) = store.connect_initial() {
+            eprintln!("peno desktop: cannot connect daemon: {error}");
+        }
         if update_supported {
             store.check_updates(true);
         }
@@ -388,8 +379,7 @@ impl Store {
         }
         {
             let stream = reader.get_mut();
-            write_frame(stream, &DesktopMessage::Subscribe)
-                .map_err(|error| error.to_string())?;
+            write_frame(stream, &DesktopMessage::Subscribe).map_err(|error| error.to_string())?;
         }
         let initial = loop {
             match read_frame(&mut reader).map_err(|error| error.to_string())? {
@@ -406,15 +396,17 @@ impl Store {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DaemonStateSnapshot>();
         std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
-            .spawn(move || loop {
-                match read_frame(&mut reader) {
-                    Ok(Some(ServerMessage::State { snapshot })) => {
-                        if tx.send(snapshot).is_err() {
-                            break;
+            .spawn(move || {
+                loop {
+                    match read_frame(&mut reader) {
+                        Ok(Some(ServerMessage::State { snapshot })) => {
+                            if tx.send(snapshot).is_err() {
+                                break;
+                            }
                         }
+                        Ok(Some(_)) => {}
+                        Ok(None) | Err(_) => break,
                     }
-                    Ok(Some(_)) => {}
-                    Ok(None) | Err(_) => break,
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -501,11 +493,10 @@ impl Store {
                 existing_sessions.insert(model.id, model);
             }
         }
-        let existing_workspaces_by_id: HashMap<WorkspaceId, WorkspaceModel> =
-            existing_workspaces
-                .iter()
-                .map(|workspace| (workspace.id, *workspace))
-                .collect();
+        let existing_workspaces_by_id: HashMap<WorkspaceId, WorkspaceModel> = existing_workspaces
+            .iter()
+            .map(|workspace| (workspace.id, *workspace))
+            .collect();
 
         let mut models: HashMap<SessionId, SessionModel> = HashMap::new();
         for session in snapshot.sessions {
@@ -617,10 +608,7 @@ impl Store {
                 set_if_changed(workspace.active, active);
                 set_if_changed(workspace.git, checkout);
                 set_if_changed(workspace.icon, icon);
-                set_if_changed(
-                    workspace.name,
-                    name.map(SharedString::from),
-                );
+                set_if_changed(workspace.name, name.map(SharedString::from));
                 set_if_changed(workspace.collapsed, collapsed);
                 workspace
             } else {
@@ -638,24 +626,22 @@ impl Store {
             };
             next_workspaces.push(workspace);
         }
-        set_if_changed(
-            self.inner.with(|inner| inner.workspaces),
-            next_workspaces,
-        );
+        set_if_changed(self.inner.with(|inner| inner.workspaces), next_workspaces);
         {
             let active = self.inner.with(|inner| inner.active_workspace);
             let candidate = snapshot.active_workspace;
             let valid = candidate.filter(|&index| {
-                self.inner.with(|inner| {
-                    inner
-                        .workspaces
-                        .with_untracked(|list| index < list.len())
-                })
+                self.inner
+                    .with(|inner| inner.workspaces.with_untracked(|list| index < list.len()))
             });
             set_if_changed(active, valid);
         }
 
-        let agents = snapshot.agents.into_iter().map(convert_agent_status).collect();
+        let agents = snapshot
+            .agents
+            .into_iter()
+            .map(convert_agent_status)
+            .collect();
         set_if_changed(self.inner.with(|inner| inner.agents), agents);
         set_if_changed(
             self.inner.with(|inner| inner.default_agent),
@@ -692,15 +678,14 @@ impl Store {
 
         let revision = self.inner.with(|inner| inner.revision);
         revision.update(|value| *value = value.wrapping_add(1));
-        let theme = ThemePreference::from_name(&snapshot.theme)
-            .unwrap_or(ThemePreference::System);
+        let theme = ThemePreference::from_name(&snapshot.theme).unwrap_or(ThemePreference::System);
         let theme_signal = self.inner.with(|inner| inner.theme);
         if theme_signal.with_untracked(|current| *current != theme) {
             theme_signal.set(theme);
             set_color_scheme(theme.appearance());
         }
-        let language = LanguagePreference::from_name(&snapshot.language)
-            .unwrap_or(LanguagePreference::Auto);
+        let language =
+            LanguagePreference::from_name(&snapshot.language).unwrap_or(LanguagePreference::Auto);
         let language_signal = self.inner.with(|inner| inner.language);
         if language_signal.with_untracked(|current| *current != language) {
             language_signal.set(language);
@@ -745,7 +730,10 @@ impl Store {
             workspaces.iter().any(|workspace| {
                 workspace.sessions.with(|sessions| {
                     sessions.iter().any(|entry| {
-                        entry.model.meta.with(|meta| meta.status != SessionStatus::Idle)
+                        entry
+                            .model
+                            .meta
+                            .with(|meta| meta.status != SessionStatus::Idle)
                     })
                 })
             })
@@ -948,9 +936,7 @@ impl Store {
             list.iter().find_map(|workspace| {
                 workspace
                     .sessions
-                    .with_untracked(|sessions| {
-                        sessions.iter().any(|entry| entry.id == session_id)
-                    })
+                    .with_untracked(|sessions| sessions.iter().any(|entry| entry.id == session_id))
                     .then(|| PathBuf::from(workspace.path.get_untracked().as_ref()))
             })
         })
@@ -974,17 +960,11 @@ impl Store {
     }
 
     pub fn add_workspace(&self, path: PathBuf) {
-        self.call_or_log(
-            "add_workspace",
-            json!({ "path": path.to_string_lossy() }),
-        );
+        self.call_or_log("add_workspace", json!({ "path": path.to_string_lossy() }));
     }
 
     pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {
-        self.call_or_log(
-            "rename_workspace",
-            json!({ "workspace": id, "name": name }),
-        );
+        self.call_or_log("rename_workspace", json!({ "workspace": id, "name": name }));
     }
 
     pub fn set_workspace_collapsed(&self, id: WorkspaceId, collapsed: bool) {
@@ -1033,10 +1013,7 @@ impl Store {
     }
 
     pub fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
-        self.call_or_log(
-            "refresh_git_checkout",
-            json!({ "workspace": workspace.id }),
-        );
+        self.call_or_log("refresh_git_checkout", json!({ "workspace": workspace.id }));
     }
 
     pub fn workspace_github_owner(&self, id: WorkspaceId) -> Option<String> {
@@ -1077,10 +1054,7 @@ impl Store {
         }
         let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
         self.inner.with(|inner| {
-            inner
-                .file_index
-                .borrow_mut()
-                .insert(path, files.clone());
+            inner.file_index.borrow_mut().insert(path, files.clone());
         });
         files
     }
@@ -1121,10 +1095,7 @@ impl Store {
         }
         let found = super::skills::discover_skills(&key.0, kind);
         self.inner.with(|inner| {
-            inner
-                .skill_index
-                .borrow_mut()
-                .insert(key, found.clone());
+            inner.skill_index.borrow_mut().insert(key, found.clone());
         });
         found
     }
@@ -1250,9 +1221,9 @@ impl Store {
         let Some(model) = self.session_model(session_id) else {
             return;
         };
-        let eligible = model.meta.with_untracked(|meta| {
-            meta.draft && meta.title_source == TitleSource::Default
-        });
+        let eligible = model
+            .meta
+            .with_untracked(|meta| meta.draft && meta.title_source == TitleSource::Default);
         if !eligible {
             return;
         }
@@ -1336,7 +1307,9 @@ impl Store {
             return;
         };
         let meta = model.meta.get_untracked();
-        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
+        if !model
+            .permission_modes
+            .with_untracked(|modes| modes.contains(&mode))
             || meta.permission_mode == mode
         {
             return;
@@ -1410,10 +1383,7 @@ impl Store {
     }
 
     pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
-        self.call_or_log(
-            "ensure_agent_models_loaded",
-            json!({ "provider": kind }),
-        );
+        self.call_or_log("ensure_agent_models_loaded", json!({ "provider": kind }));
     }
 
     pub fn ensure_agent_model_efforts_loaded(&self, kind: ProviderKind, model: &ModelInfo) {
@@ -1524,7 +1494,13 @@ impl Store {
                         .cloned()
                         .unwrap_or(configured)
                 })
-                .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+                .or_else(|| {
+                    catalog
+                        .models
+                        .iter()
+                        .find(|model| model.is_default)
+                        .cloned()
+                });
             return default_model
                 .map(|model| model.reasoning_efforts)
                 .or_else(|| {
@@ -1577,7 +1553,13 @@ impl Store {
                     .cloned()
                     .unwrap_or(configured)
             })
-            .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+            .or_else(|| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|model| model.is_default)
+                    .cloned()
+            });
         if let Some(model) = default_model
             && !model.reasoning_efforts.is_empty()
         {
@@ -1691,10 +1673,7 @@ impl Store {
     }
 
     pub fn set_language(&self, language: LanguagePreference) {
-        self.call_or_log(
-            "set_language",
-            json!({ "language": language.as_str() }),
-        );
+        self.call_or_log("set_language", json!({ "language": language.as_str() }));
     }
 
     pub fn set_theme(&self, theme: ThemePreference) {
@@ -1885,11 +1864,8 @@ impl Store {
     }
 
     pub fn update_automation(&self, id: u64, input: AutomationInput) -> Result<(), String> {
-        self.call_method(
-            "update_automation",
-            json!({ "id": id, "input": input }),
-        )
-        .map(|_| ())
+        self.call_method("update_automation", json!({ "id": id, "input": input }))
+            .map(|_| ())
     }
 
     pub fn delete_automation(&self, id: u64) {
@@ -1934,7 +1910,8 @@ impl Store {
 
     pub fn open_bot_settings(&self, id: BotId) {
         if self.bot(id).is_some() {
-            self.bot_settings_signal().set(Some(BotSettingsTarget::Bot(id)));
+            self.bot_settings_signal()
+                .set(Some(BotSettingsTarget::Bot(id)));
         }
     }
 
@@ -2017,9 +1994,9 @@ fn reconcile_items(
                 &data,
                 ItemData::Tool(tool)
                     if !tool.images.is_empty() && tool.status != ToolStatus::Failed
-            ) && !slot.data.with_untracked(|item| {
-                matches!(item, ItemData::Tool(tool) if !tool.images.is_empty())
-            });
+            ) && !slot.data.with_untracked(
+                |item| matches!(item, ItemData::Tool(tool) if !tool.images.is_empty()),
+            );
             set_if_changed(slot.data, data);
             if reveal_image {
                 slot.open.set(true);

@@ -7,11 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::events::{
-    tool_image_of, tool_images_of, AgentEvent, EffortOption, ModelInfo, SlashCommand,
-    SlashCommandKind, ToolImage, TurnFinished, Usage,
+    AgentEvent, EffortOption, ModelInfo, SlashCommand, SlashCommandKind, ToolImage, TurnFinished,
+    Usage, tool_image_of, tool_images_of,
 };
 use crate::agent::provider::SessionAdapter;
 
@@ -138,7 +138,10 @@ impl PiAdapter {
                 let Some(data) = value.get("data") else {
                     return Vec::new();
                 };
-                let session_id = data.get("sessionId").and_then(Value::as_str).map(str::to_owned);
+                let session_id = data
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 let model = data
                     .get("model")
                     .and_then(|model| {
@@ -544,8 +547,7 @@ impl PiAdapter {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned();
-                        if let Some(event) =
-                            self.finish_from_message(index, BlockKind::Text, text)
+                        if let Some(event) = self.finish_from_message(index, BlockKind::Text, text)
                         {
                             events.push(event);
                         }
@@ -667,10 +669,7 @@ impl SessionAdapter for PiAdapter {
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 /// Extract plain text from a Pi tool result: a string, or `{content: [...]}`.
@@ -700,10 +699,7 @@ fn result_text(value: Option<&Value>) -> String {
             .iter()
             .filter_map(|block| match block {
                 Value::String(text) => Some(text.clone()),
-                Value::Object(_) => block
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                Value::Object(_) => block.get("text").and_then(Value::as_str).map(str::to_owned),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -929,7 +925,9 @@ mod tests {
         let mut adapter = PiAdapter::new();
         let events = feed(
             &mut adapter,
-            &[json!({"type":"response","command":"prompt","success":false,"error":"No API key found"})],
+            &[
+                json!({"type":"response","command":"prompt","success":false,"error":"No API key found"}),
+            ],
         );
         assert!(matches!(
             events.as_slice(),

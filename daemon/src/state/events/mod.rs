@@ -133,9 +133,7 @@ impl Store {
             _ => None,
         };
         let permission_request_succeeded = match &event {
-            AgentEvent::PermissionModeRequestSucceeded { request_id } => {
-                Some(request_id.clone())
-            }
+            AgentEvent::PermissionModeRequestSucceeded { request_id } => Some(request_id.clone()),
             _ => None,
         };
         let permission_request_failed = match &event {
@@ -150,8 +148,7 @@ impl Store {
         self.apply_changes(model, changes);
         let mut persist_selection = false;
         if let Some(models) = listed_models {
-            persist_selection |=
-                self.handle_models_listed(session_id, model, session_kind, models);
+            persist_selection |= self.handle_models_listed(session_id, model, session_kind, models);
         }
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);
@@ -164,9 +161,8 @@ impl Store {
             persist_selection |= self.handle_effort_changed(model, selected);
         }
         if let Some((config_id, modes, current)) = listed_permission_modes {
-            persist_selection |= self.handle_permission_modes_listed(
-                session_id, model, config_id, modes, current,
-            );
+            persist_selection |=
+                self.handle_permission_modes_listed(session_id, model, config_id, modes, current);
         }
         if let Some(mode) = changed_permission_mode {
             persist_selection |= self.handle_permission_mode_changed(session_id, model, mode);

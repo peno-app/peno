@@ -53,8 +53,7 @@ fn is_safe_session_id(id: &str) -> bool {
 }
 
 fn file_has_content(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
 fn transcript_files(root: &Path, session_id: &str) -> Vec<PathBuf> {
@@ -185,10 +184,7 @@ fn list_sessions_in(cwd: &Path, roots: &[PathBuf]) -> Vec<String> {
     let mut best: HashMap<String, SystemTime> = HashMap::new();
     for root in roots {
         for (id, workspaces) in metadata_workspaces(root) {
-            if !workspaces
-                .iter()
-                .any(|path| workspace_key(path) == target)
-            {
+            if !workspaces.iter().any(|path| workspace_key(path) == target) {
                 continue;
             }
             let Some(modified) = session_modified(root, &id) else {
@@ -222,12 +218,13 @@ fn read_transcript(session_id: &str) -> Option<String> {
         let mut text = String::new();
         for file in files {
             if let Ok(part) = std::fs::read_to_string(file)
-                && !part.is_empty() {
-                    text.push_str(&part);
-                    if !text.ends_with('\n') {
-                        text.push('\n');
-                    }
+                && !part.is_empty()
+            {
+                text.push_str(&part);
+                if !text.ends_with('\n') {
+                    text.push('\n');
                 }
+            }
         }
         if !text.is_empty() {
             return Some(text);
@@ -290,9 +287,10 @@ fn user_input_text(value: &Value) -> String {
         return text.to_owned();
     }
     if let Some(input) = value.get("user_input")
-        && let Some(text) = first_text(input, &["text", "content"]) {
-            return text.to_owned();
-        }
+        && let Some(text) = first_text(input, &["text", "content"])
+    {
+        return text.to_owned();
+    }
     value
         .get("items")
         .and_then(Value::as_array)
@@ -371,7 +369,8 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
                 }
                 if let Some(calls) = value.get("tool_calls").and_then(Value::as_array) {
                     for call in calls {
-                        let tool_use_id = first_text(call, &["id", "tool_call_id"]).map(str::to_owned)
+                        let tool_use_id = first_text(call, &["id", "tool_call_id"])
+                            .map(str::to_owned)
                             .unwrap_or_else(|| {
                                 tool_seq += 1;
                                 format!("agy-tool-{tool_seq}")
@@ -399,7 +398,8 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
                     .map(str::to_owned);
                 let tool_use_id = match explicit {
                     Some(id) => {
-                        if let Some(index) = pending_tools.iter().position(|pending| *pending == id) {
+                        if let Some(index) = pending_tools.iter().position(|pending| *pending == id)
+                        {
                             pending_tools.remove(index);
                         }
                         Some(id)
@@ -456,7 +456,10 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
         {
             usage.context_window = Some(window);
         }
-        if !matches!(record_type(&value).as_str(), "PLANNER_RESPONSE" | "ASSISTANT") {
+        if !matches!(
+            record_type(&value).as_str(),
+            "PLANNER_RESPONSE" | "ASSISTANT"
+        ) {
             continue;
         }
         let num = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -519,11 +522,26 @@ mod tests {
         .join("\n");
         let (_, items) = replay_transcript(&lines);
         assert_eq!(items.len(), 5, "{items:#?}");
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "Make note.txt"), "{items:#?}");
-        assert!(matches!(&items[1], Item::Thinking { text, .. } if text == "need a write"), "{items:#?}");
-        assert!(matches!(&items[2], Item::Assistant { text, .. } if text == "Writing it now."), "{items:#?}");
-        assert!(matches!(&items[3], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("File created successfully at: /tmp/note.txt")), "{items:#?}");
-        assert!(matches!(&items[4], Item::Assistant { text, .. } if text == "Done."), "{items:#?}");
+        assert!(
+            matches!(&items[0], Item::User { text, .. } if text == "Make note.txt"),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[1], Item::Thinking { text, .. } if text == "need a write"),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[2], Item::Assistant { text, .. } if text == "Writing it now."),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[3], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("File created successfully at: /tmp/note.txt")),
+            "{items:#?}"
+        );
+        assert!(
+            matches!(&items[4], Item::Assistant { text, .. } if text == "Done."),
+            "{items:#?}"
+        );
     }
 
     #[test]
@@ -622,7 +640,10 @@ mod tests {
         // load_session_history reads the real HOME roots, so exercise the pure parser here.
         let text = std::fs::read_to_string(logs.join("transcript.jsonl")).unwrap();
         let (_, items) = replay_transcript(&text);
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "hi"), "{items:#?}");
+        assert!(
+            matches!(&items[0], Item::User { text, .. } if text == "hi"),
+            "{items:#?}"
+        );
         assert_eq!(transcript_usage(&text).context_tokens, Some(125));
         let _ = std::fs::remove_dir_all(&root);
     }

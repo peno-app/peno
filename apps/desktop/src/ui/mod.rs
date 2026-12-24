@@ -3,23 +3,23 @@
 mod automations;
 mod bot_avatars;
 mod bots;
-mod controls;
 mod chat;
 mod composer;
+mod controls;
 mod labels;
 mod menu;
 mod settings;
 mod sidebar;
 mod workspace_settings;
 
-use nsh_base::theme;
 use nsh_base::button;
+use nsh_base::theme;
+use nsh_core::LiveRegion;
 use nsh_core::desktop::{
     Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowPosition,
 };
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
-use nsh_core::LiveRegion;
 
 use crate::i18n::tr;
 use crate::state::{BotSettingsTarget, SessionMeta, SessionModel, SessionStatus, Store};
@@ -49,11 +49,13 @@ pub fn shell(store: Store) -> impl IntoElement {
         )
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
-        .child(
-            view()
-                .h(px(0.0))
-                .w(move || px(if store.revision_signal().get() % 2 == 0 { 0.0 } else { 0.01 })),
-        )
+        .child(view().h(px(0.0)).w(move || {
+            px(if store.revision_signal().get() % 2 == 0 {
+                0.0
+            } else {
+                0.01
+            })
+        }))
         .child(
             nsh_core::element::desktop::window()
                 .id("settings")
@@ -109,10 +111,11 @@ pub fn shell(store: Store) -> impl IntoElement {
                 })
                 .content(move || {
                     if let Some(id) = store.workspace_settings_signal().get()
-                        && let Some(workspace) = store.workspace_by_id(id) {
-                            return workspace_settings::workspace_settings(store, workspace)
-                                .into_element();
-                        }
+                        && let Some(workspace) = store.workspace_by_id(id)
+                    {
+                        return workspace_settings::workspace_settings(store, workspace)
+                            .into_element();
+                    }
                     view().into_element()
                 }),
         )
@@ -209,8 +212,8 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     .on_wheel(move |event: &WheelEvent| {
                         let delta = event.delta.points(px(16.0)).y.0;
                         if delta != 0.0 {
-                            let next = (zoom.get_untracked() * (-delta * 0.01).exp())
-                                .clamp(0.25, 8.0);
+                            let next =
+                                (zoom.get_untracked() * (-delta * 0.01).exp()).clamp(0.25, 8.0);
                             zoom.set(next);
                             if next <= 1.0 {
                                 pan_x.set(0.0);
@@ -229,10 +232,11 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     })
                     .on_mouse_move(move |event: &MouseEvent| {
                         if let Some((origin, start_x, start_y)) = drag_origin.get()
-                            && event.pressed_button.is_some() {
-                                pan_x.set(start_x + event.page_position.x.0 - origin.x.0);
-                                pan_y.set(start_y + event.page_position.y.0 - origin.y.0);
-                            }
+                            && event.pressed_button.is_some()
+                        {
+                            pan_x.set(start_x + event.page_position.x.0 - origin.x.0);
+                            pan_y.set(start_y + event.page_position.y.0 - origin.y.0);
+                        }
                     })
                     .on_press_up(move |_: &PressEvent| drag_origin.set(None))
                     .on_mouse_up(move |_: &MouseEvent| drag_origin.set(None))
@@ -255,16 +259,12 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                view()
-                    .relative()
-                    .mt(px(10.0))
-                    .max_w(relative(0.86))
-                    .child(
-                        text(current.alt.clone())
-                            .text_size(px(12.0))
-                            .text_color(AdaptiveColor::rgb(0xe5e5e5, 0xf5f5f5))
-                            .truncate(),
-                    ),
+                view().relative().mt(px(10.0)).max_w(relative(0.86)).child(
+                    text(current.alt.clone())
+                        .text_size(px(12.0))
+                        .text_color(AdaptiveColor::rgb(0xe5e5e5, 0xf5f5f5))
+                        .truncate(),
+                ),
             )
             .child(
                 view()
@@ -286,22 +286,17 @@ fn image_viewer(store: Store) -> impl IntoElement {
                             .bg(AdaptiveColor::rgb(0x1c1c1e, 0x1c1c1e).opacity(0.88))
                             .border_1()
                             .border_color(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.14))
-                            .child(
-                                viewer_tool_button(
-                                    "image-viewer-zoom-out",
-                                    tr("Zoom out", "缩小"),
-                                    "−",
-                                    move || set_zoom(zoom.get_untracked() / 1.2),
-                                ),
-                            )
+                            .child(viewer_tool_button(
+                                "image-viewer-zoom-out",
+                                tr("Zoom out", "缩小"),
+                                "−",
+                                move || set_zoom(zoom.get_untracked() / 1.2),
+                            ))
                             .child(
                                 button()
                                     .test_id("image-viewer-zoom-reset")
                                     .accessibility_label(move || {
-                                        Some(SharedString::from(tr(
-                                            "Reset zoom",
-                                            "重置缩放",
-                                        )))
+                                        Some(SharedString::from(tr("Reset zoom", "重置缩放")))
                                     })
                                     .min_w(px(52.0))
                                     .px(px(6.0))
@@ -311,27 +306,22 @@ fn image_viewer(store: Store) -> impl IntoElement {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(|s| {
-                                        s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff)
-                                            .opacity(0.12))
+                                        s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12))
                                     })
                                     .active(|s| s.opacity(0.7))
                                     .on_press(reset)
                                     .child(
                                         text(move || format!("{:.0}%", zoom.get() * 100.0))
                                             .text_size(px(12.0))
-                                            .text_color(AdaptiveColor::rgb(
-                                                0xffffff, 0xffffff,
-                                            )),
+                                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
                                     ),
                             )
-                            .child(
-                                viewer_tool_button(
-                                    "image-viewer-zoom-in",
-                                    tr("Zoom in", "放大"),
-                                    "+",
-                                    move || set_zoom(zoom.get_untracked() * 1.2),
-                                ),
-                            ),
+                            .child(viewer_tool_button(
+                                "image-viewer-zoom-in",
+                                tr("Zoom in", "放大"),
+                                "+",
+                                move || set_zoom(zoom.get_untracked() * 1.2),
+                            )),
                     ),
             )
             .child(
@@ -504,23 +494,30 @@ fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
         )
-        .child(when(move || waiting.get() > 0, move || {
-            text(move || {
-                format!(
-                    "● {} {}",
-                    waiting.get(),
-                    tr("waiting for you", "等待你处理")
-                )
-            })
-            .role(AccessibilityRole::Status)
-            .accessibility_live_region(|| LiveRegion::Polite)
-            .text_size(px(11.5))
-            .text_color(move || theme().primary)
-        }))
+        .child(when(
+            move || waiting.get() > 0,
+            move || {
+                text(move || {
+                    format!(
+                        "● {} {}",
+                        waiting.get(),
+                        tr("waiting for you", "等待你处理")
+                    )
+                })
+                .role(AccessibilityRole::Status)
+                .accessibility_live_region(|| LiveRegion::Polite)
+                .text_size(px(11.5))
+                .text_color(move || theme().primary)
+            },
+        ))
         .child(
-            text(move || session.meta.with(|meta| meta.provider.display_name().to_owned()))
-                .text_size(px(12.0))
-                .text_color(move || theme().muted_foreground),
+            text(move || {
+                session
+                    .meta
+                    .with(|meta| meta.provider.display_name().to_owned())
+            })
+            .text_size(px(12.0))
+            .text_color(move || theme().muted_foreground),
         )
         .child(
             text(move || {

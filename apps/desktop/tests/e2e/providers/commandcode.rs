@@ -1,12 +1,12 @@
 //! Command Code provider (ACP) end-to-end tests.
 
-use std::path::PathBuf;
 use super::super::support::*;
 use super::acp_log;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_peno::App;
+use std::path::PathBuf;
 
 const COMMAND_CODE_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
@@ -79,7 +79,8 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
 
     // Allow once.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Allow Once").unwrap();
@@ -92,7 +93,8 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
 
     // Always allow.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Always Allow for Session").unwrap();
@@ -108,7 +110,8 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
     app.press("id:agent-option-commandcode").unwrap();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
@@ -151,12 +154,16 @@ fn command_code_permission_modes_switch_through_session_set_mode() {
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-accept-edits").unwrap();
     app.wait_for("id:permission-option-full-access").unwrap();
-    app.wait_for_gone("id:permission-option-auto", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:permission-option-auto",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press("id:permission-option-accept-edits").unwrap();
     app.wait_for("Permissions: Auto accept edits").unwrap();
 
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
@@ -184,7 +191,8 @@ fn command_code_permission_modes_switch_through_session_set_mode() {
     app.wait_for("id:permission-option-full-access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
     app.wait_for("Permissions: Full access").unwrap();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
@@ -253,10 +261,8 @@ fn command_code_auth_required_shows_login_hint() {
 #[test]
 fn command_code_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-commandcode-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-commandcode-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -328,8 +334,7 @@ fn command_code_session_resumes_with_acp_session_load() {
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
-        logged.contains("\"method\": \"session/load\"")
-            && logged.contains(COMMAND_CODE_SESSION_ID),
+        logged.contains("\"method\": \"session/load\"") && logged.contains(COMMAND_CODE_SESSION_ID),
         "command code resume log: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);

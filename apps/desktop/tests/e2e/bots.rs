@@ -12,10 +12,7 @@ use nsh_testing::{DialogAnswer, Headless};
 use super::support::*;
 
 fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-bots-{tag}-{}",
-        std::process::id()
-    ));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-bots-{tag}-{}", std::process::id()));
     let log = data_dir.join("fake-claude.log");
     let project = data_dir.join("project");
     std::fs::remove_dir_all(&data_dir).unwrap_or_default();
@@ -153,7 +150,10 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     );
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
     assert!(bots_json.contains("\"name\": \"Scout\""), "{bots_json}");
-    assert!(bots_json.contains("\"summary\": \"Watch CI\""), "{bots_json}");
+    assert!(
+        bots_json.contains("\"summary\": \"Watch CI\""),
+        "{bots_json}"
+    );
     assert!(bots_json.contains("\"avatar\": \"bunny\""), "{bots_json}");
 
     app.wait_for("id:composer-input").unwrap();
@@ -173,7 +173,10 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         first.contains(&format!("Bot home: {}", home.display())),
         "{first}"
     );
-    assert!(first.contains("<SOUL.md>\nAlways answer in haiku.\n</SOUL.md>"), "{first}");
+    assert!(
+        first.contains("<SOUL.md>\nAlways answer in haiku.\n</SOUL.md>"),
+        "{first}"
+    );
     assert!(
         first.contains("<MEMORY.md>\nUser likes terse answers.\n</MEMORY.md>"),
         "{first}"
@@ -187,7 +190,9 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         "user message visible: {texts:?}"
     );
     assert!(
-        !texts.iter().any(|text| text.contains("Always answer in haiku.")),
+        !texts
+            .iter()
+            .any(|text| text.contains("Always answer in haiku.")),
         "preamble stays hidden from the timeline: {texts:?}"
     );
 
@@ -203,18 +208,14 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     app.type_text(input_selector(), "hello second").unwrap();
     app.submit(input_selector()).unwrap();
     wait_for_user_text(&mut app, &log, "hello second");
-    app.wait_until(
-        "second bot reply",
-        Duration::from_secs(5),
-        |screen| {
-            screen
-                .texts()
-                .iter()
-                .filter(|text| **text == "Hello, I'm fake claude.")
-                .count()
-                >= 2
-        },
-    )
+    app.wait_until("second bot reply", Duration::from_secs(5), |screen| {
+        screen
+            .texts()
+            .iter()
+            .filter(|text| **text == "Hello, I'm fake claude.")
+            .count()
+            >= 2
+    })
     .unwrap();
     let second = claude_user_texts(&log)
         .into_iter()
@@ -373,7 +374,10 @@ fn standalone_bot_runs_in_its_home_without_a_workspace() {
 
     wait_for_state(&mut app, &data_dir, "\"bot_id\": 1");
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
-    assert!(bots_json.contains("\"workspace_path\": \"\""), "{bots_json}");
+    assert!(
+        bots_json.contains("\"workspace_path\": \"\""),
+        "{bots_json}"
+    );
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
     assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
@@ -396,7 +400,8 @@ fn binding_a_workspace_retargets_the_single_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:composer-input").unwrap();
-    app.type_text(input_selector(), "hello before bind").unwrap();
+    app.type_text(input_selector(), "hello before bind")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
     wait_for_user_text(&mut app, &log, "hello before bind");
@@ -470,7 +475,8 @@ fn claude_launches(log: &Path) -> Vec<Vec<String>> {
 
 fn bot_home_session(data_dir: &Path) -> serde_json::Value {
     let state: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(data_dir.join("state.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(data_dir.join("state.json")).unwrap())
+            .unwrap();
     state["workspaces"]
         .as_array()
         .unwrap()
@@ -496,7 +502,8 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:composer-input").unwrap();
-    app.type_text(input_selector(), "hello before settings").unwrap();
+    app.type_text(input_selector(), "hello before settings")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
     wait_for_user_text(&mut app, &log, "hello before settings");
@@ -509,7 +516,8 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
     app.press("id:bot-settings-1").unwrap();
     app.wait_for("id:bot-settings").unwrap();
     app.press("id:bot-permission").unwrap();
-    app.wait_for("id:bot-permission-option-full-access").unwrap();
+    app.wait_for("id:bot-permission-option-full-access")
+        .unwrap();
     app.press("id:bot-permission-option-full-access").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -520,7 +528,8 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
         "full-access"
     );
 
-    app.type_text(input_selector(), "hello after settings").unwrap();
+    app.type_text(input_selector(), "hello after settings")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     wait_for_user_text(&mut app, &log, "hello after settings");
     let last = claude_launches(&log).pop().expect("claude launch logged");
@@ -564,10 +573,13 @@ fn missing_bound_workspace_blocks_turns_but_settings_still_save() {
 
     std::fs::remove_dir_all(&project).unwrap();
 
-    app.type_text(input_selector(), "hello missing workspace").unwrap();
-    app.submit(input_selector()).unwrap();
-    app.wait_for("The workspace bound to this bot is unavailable. Pick another workspace in Bot settings.")
+    app.type_text(input_selector(), "hello missing workspace")
         .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for(
+        "The workspace bound to this bot is unavailable. Pick another workspace in Bot settings.",
+    )
+    .unwrap();
     assert!(
         !claude_user_texts(&log)
             .iter()
@@ -624,7 +636,10 @@ fn bot_settings_save_while_its_agent_is_disabled() {
         bots_json.contains("\"name\": \"Still Claude\""),
         "{bots_json}"
     );
-    assert!(bots_json.contains("\"provider\": \"claude\""), "{bots_json}");
+    assert!(
+        bots_json.contains("\"provider\": \"claude\""),
+        "{bots_json}"
+    );
     assert_eq!(claude_user_texts(&log).len(), 0);
 
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -648,7 +663,8 @@ fn switching_bot_agent_to_pi_updates_existing_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:composer-input").unwrap();
-    app.type_text(input_selector(), "hello before switch").unwrap();
+    app.type_text(input_selector(), "hello before switch")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     wait_for_user_text(&mut app, &log, "hello before switch");
     wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
@@ -662,7 +678,8 @@ fn switching_bot_agent_to_pi_updates_existing_home_chat() {
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
 
-    app.type_text(input_selector(), "hello after switch").unwrap();
+    app.type_text(input_selector(), "hello after switch")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake pi.").unwrap();
     wait_for_state(&mut app, &data_dir, "\"provider\": \"pi\"");
@@ -844,10 +861,8 @@ fn bot_doc_counter_warns_when_over_prompt_limit() {
     app.wait_for("id:bot-soul-count").unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts
-            .iter()
-            .any(|text| text.contains("16005 / 16000")
-                && text.contains("Only the first 16,000 characters are sent.")),
+        texts.iter().any(|text| text.contains("16005 / 16000")
+            && text.contains("Only the first 16,000 characters are sent.")),
         "over-limit doc shows a warning: {texts:?}"
     );
 
@@ -904,10 +919,8 @@ impl Drop for HomeGuard {
 #[test]
 fn reloaded_bot_history_hides_the_preamble() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let fake_home = std::env::temp_dir().join(format!(
-        "nsh-peno-bots-history-home-{}",
-        std::process::id()
-    ));
+    let fake_home =
+        std::env::temp_dir().join(format!("nsh-peno-bots-history-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&fake_home);
     std::fs::create_dir_all(&fake_home).unwrap();
     let _home_guard = HomeGuard(std::env::var_os("HOME"));

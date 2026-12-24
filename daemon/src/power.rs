@@ -171,8 +171,7 @@ fn linux_args() -> Vec<String> {
 
 #[cfg(target_os = "macos")]
 fn helper_command() -> Option<(PathBuf, Vec<String>)> {
-    let program =
-        helper_override().unwrap_or_else(|| PathBuf::from("/usr/bin/caffeinate"));
+    let program = helper_override().unwrap_or_else(|| PathBuf::from("/usr/bin/caffeinate"));
     Some((program, macos_args(std::process::id())))
 }
 

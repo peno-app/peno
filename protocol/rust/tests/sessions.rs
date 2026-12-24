@@ -8,7 +8,10 @@ fn sessions_v1_round_trips() {
         let query = serde_json::from_str::<Query>(line);
         let update = serde_json::from_str::<Update>(line);
         let actual = if expected.get("type").is_some() {
-            serde_json::to_value(serde_json::from_str::<peno_protocol::app::HostFrame>(line).unwrap()).unwrap()
+            serde_json::to_value(
+                serde_json::from_str::<peno_protocol::app::HostFrame>(line).unwrap(),
+            )
+            .unwrap()
         } else if expected.get("command").is_some() {
             assert!(update.is_err(), "{line}");
             serde_json::to_value(query.unwrap()).unwrap()

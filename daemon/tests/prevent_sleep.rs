@@ -26,8 +26,7 @@ impl Drop for HelperEnv {
 }
 
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fake-keep-awake.py")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-keep-awake.py")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -105,7 +104,10 @@ fn assert_helper_args(args: &str) {
         assert!(tokens.contains(&"-i"), "{args}");
         assert!(tokens.contains(&"-w"), "{args}");
         let pid = std::process::id().to_string();
-        assert!(tokens.contains(&pid.as_str()), "waits for daemon pid {pid}: {args}");
+        assert!(
+            tokens.contains(&pid.as_str()),
+            "waits for daemon pid {pid}: {args}"
+        );
     }
     #[cfg(target_os = "linux")]
     {
@@ -115,7 +117,9 @@ fn assert_helper_args(args: &str) {
     }
 }
 
-fn prevent_sleep_value(snapshot: &peno_daemon::state::snapshot::StateSnapshot) -> serde_json::Value {
+fn prevent_sleep_value(
+    snapshot: &peno_daemon::state::snapshot::StateSnapshot,
+) -> serde_json::Value {
     serde_json::to_value(snapshot).unwrap()["prevent_sleep"].clone()
 }
 
@@ -237,7 +241,10 @@ async fn prevent_sleep_restarts_helper_after_unexpected_exit() {
 
     let starts = wait_for_helpers(&log, 2).await;
     let (restarted_pid, restarted_args) = starts[1].clone();
-    assert_ne!(first_pid, restarted_pid, "a fresh helper replaces the dead one");
+    assert_ne!(
+        first_pid, restarted_pid,
+        "a fresh helper replaces the dead one"
+    );
     assert_helper_args(&restarted_args);
     assert!(
         process_alive(restarted_pid),

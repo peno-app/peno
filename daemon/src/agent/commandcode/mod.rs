@@ -7,12 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider,
-    ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
 };
 
 pub static INSTANCE: CommandCodeProvider = CommandCodeProvider;
@@ -220,7 +217,11 @@ impl Provider for CommandCodeProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -236,7 +237,10 @@ mod tests {
 
     #[test]
     fn permission_modes_map_to_command_code_native_values() {
-        assert_eq!(permission_mode_from_agent("default"), Some(PermissionMode::Ask));
+        assert_eq!(
+            permission_mode_from_agent("default"),
+            Some(PermissionMode::Ask)
+        );
         assert_eq!(
             permission_mode_from_agent("auto-accept"),
             Some(PermissionMode::AcceptEdits)

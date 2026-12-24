@@ -78,7 +78,10 @@ impl Store {
         true
     }
 
-    fn validate_automation_input(&self, input: &AutomationInput) -> Result<AutomationInput, String> {
+    fn validate_automation_input(
+        &self,
+        input: &AutomationInput,
+    ) -> Result<AutomationInput, String> {
         let name = input.name.trim().to_owned();
         if name.is_empty() {
             return Err(tr("Enter an automation name.", "请输入定时任务名称。"));
@@ -90,7 +93,10 @@ impl Store {
                 "请输入定时任务要发送的内容。",
             ));
         }
-        if self.workspace_by_path(input.workspace_path.trim()).is_none() {
+        if self
+            .workspace_by_path(input.workspace_path.trim())
+            .is_none()
+        {
             return Err(tr(
                 "The selected workspace is not open.",
                 "所选工作区尚未打开。",
@@ -123,10 +129,7 @@ impl Store {
         validate_cron(&input.cron)?;
         let timezone = local_timezone();
         schedule::next_occurrence_ms(&input.cron, &timezone, now_unix_millis())?;
-        let model = input
-            .model
-            .clone()
-            .filter(|model| !model.id.is_empty());
+        let model = input.model.clone().filter(|model| !model.id.is_empty());
         let effort = input
             .effort
             .as_deref()
@@ -174,7 +177,8 @@ impl Store {
             created_at: now,
             updated_at: now,
         };
-        self.automations_signal().update(|list| list.push(automation));
+        self.automations_signal()
+            .update(|list| list.push(automation));
         self.save_automations();
         Ok(id)
     }
@@ -237,11 +241,9 @@ impl Store {
 
     pub fn set_automation_enabled(&self, id: AutomationId, enabled: bool) {
         let now = now_unix_millis();
-        let existing = self.automations_signal().with_untracked(|list| {
-            list.iter()
-                .find(|item| item.id == id)
-                .cloned()
-        });
+        let existing = self
+            .automations_signal()
+            .with_untracked(|list| list.iter().find(|item| item.id == id).cloned());
         let Some(existing) = existing else {
             return;
         };
@@ -284,7 +286,9 @@ impl Store {
     /// Scheduler tick: advances schedules and starts anything due.
     pub fn evaluate_due_automations(&self) {
         let now = now_unix_millis();
-        let snapshot = self.automations_signal().with_untracked(|list| list.clone());
+        let snapshot = self
+            .automations_signal()
+            .with_untracked(|list| list.clone());
         for automation in snapshot {
             match due::decide_due(&automation, now) {
                 DueDecision::NotDue => {}
@@ -374,16 +378,14 @@ impl Store {
 
     fn has_active_automation_run(&self, automation_id: AutomationId) -> bool {
         self.automation_runs_signal().with_untracked(|runs| {
-            runs.iter().any(|run| {
-                run.automation_id == automation_id && run.status.is_active()
-            })
+            runs.iter()
+                .any(|run| run.automation_id == automation_id && run.status.is_active())
         })
     }
 
     fn active_automation_run_count(&self) -> usize {
-        self.automation_runs_signal().with_untracked(|runs| {
-            runs.iter().filter(|run| run.status.is_active()).count()
-        })
+        self.automation_runs_signal()
+            .with_untracked(|runs| runs.iter().filter(|run| run.status.is_active()).count())
     }
 
     fn next_run_id(&self) -> AutomationRunId {

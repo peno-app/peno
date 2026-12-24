@@ -153,7 +153,10 @@ fn skill_roots(
             }
             ProviderKind::Antigravity => {
                 roots.push((home.join(".gemini/config/skills"), SkillOrigin::Home));
-                roots.push((home.join(".gemini/antigravity-cli/skills"), SkillOrigin::Home));
+                roots.push((
+                    home.join(".gemini/antigravity-cli/skills"),
+                    SkillOrigin::Home,
+                ));
                 roots.extend(shared_home());
             }
             ProviderKind::CommandCode => {
@@ -203,7 +206,10 @@ fn skill_roots(
             roots.push(shared_workspace);
         }
         ProviderKind::CommandCode => {
-            roots.push((workspace.join(".commandcode/skills"), SkillOrigin::Workspace));
+            roots.push((
+                workspace.join(".commandcode/skills"),
+                SkillOrigin::Workspace,
+            ));
             roots.push(shared_workspace);
         }
         ProviderKind::OpenCode => {
@@ -270,10 +276,7 @@ fn collect_root(
             continue;
         };
         let (front_name, front_description) = parse_skill_frontmatter(&text);
-        let directory_name = dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
+        let directory_name = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
         let name = match front_name.filter(|name| token_safe(name)) {
             Some(name) => name,
             None if token_safe(directory_name) => directory_name.to_owned(),
@@ -597,14 +600,12 @@ mod tests {
             "shared-skill",
             "---\nname: shared-skill\ndescription: Shared\n---\n",
         );
-        let names: Vec<String> = discover_skills_in(&workspace, Some(&home), ProviderKind::OpenCode)
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
-        assert_eq!(
-            names,
-            vec!["home-skill", "project-skill", "shared-skill"]
-        );
+        let names: Vec<String> =
+            discover_skills_in(&workspace, Some(&home), ProviderKind::OpenCode)
+                .into_iter()
+                .map(|skill| skill.name)
+                .collect();
+        assert_eq!(names, vec!["home-skill", "project-skill", "shared-skill"]);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -645,7 +646,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["claude-home", "fx-home", "fx-project", "plain-project", "shared-skill"]
+            vec![
+                "claude-home",
+                "fx-home",
+                "fx-project",
+                "plain-project",
+                "shared-skill"
+            ]
         );
         let _ = fs::remove_dir_all(&base);
     }

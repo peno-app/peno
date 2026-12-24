@@ -35,10 +35,7 @@ impl ToolStatus {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            ToolStatus::Done
-                | ToolStatus::Failed
-                | ToolStatus::Denied
-                | ToolStatus::Interrupted
+            ToolStatus::Done | ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Interrupted
         )
     }
 }
@@ -511,12 +508,18 @@ impl Reducer {
         vec![Change::AppendText { id, text }]
     }
 
-    fn complete_block(&mut self, key: Option<String>, text: String, assistant: bool) -> Vec<Change> {
+    fn complete_block(
+        &mut self,
+        key: Option<String>,
+        text: String,
+        assistant: bool,
+    ) -> Vec<Change> {
         if let Some(key) = key
-            && let Some(id) = self.blocks.remove(&key) {
-                self.streaming.retain(|s| *s != id);
-                return vec![Change::FinalizeText { id, text }];
-            }
+            && let Some(id) = self.blocks.remove(&key)
+        {
+            self.streaming.retain(|s| *s != id);
+            return vec![Change::FinalizeText { id, text }];
+        }
         let id = self.alloc();
         if assistant {
             vec![Change::Append(Item::Assistant {

@@ -35,9 +35,9 @@ fn claude_permission_modes_launch_with_selected_mode() {
     );
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
-        logged.lines().any(|line| {
-            line.contains("\"--permission-mode\", \"acceptEdits\"")
-        }),
+        logged
+            .lines()
+            .any(|line| { line.contains("\"--permission-mode\", \"acceptEdits\"") }),
         "accept edits argv: {logged}"
     );
 
@@ -63,8 +63,7 @@ fn claude_permission_modes_launch_with_selected_mode() {
     let launched = &after[before..];
     assert!(
         launched.lines().any(|line| {
-            line.contains("\"--resume\"")
-                && line.contains("\"--permission-mode\", \"auto\"")
+            line.contains("\"--resume\"") && line.contains("\"--permission-mode\", \"auto\"")
         }),
         "auto-review resume argv: {launched}"
     );

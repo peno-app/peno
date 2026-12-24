@@ -17,9 +17,10 @@ impl Store {
         else {
             return;
         };
-        let unchanged = entry.model.meta.with_untracked(|meta| {
-            meta.title == title && meta.title_source == TitleSource::User
-        });
+        let unchanged = entry
+            .model
+            .meta
+            .with_untracked(|meta| meta.title == title && meta.title_source == TitleSource::User);
         if unchanged {
             return;
         }
@@ -171,7 +172,9 @@ impl Store {
                     // One automatic attempt per session: keep the seed title
                     // and mark it refined so future turns do not retry.
                     log::warn!("Automatic title refinement failed for session {id}: {error}");
-                    model.meta.update(|meta| meta.title_stage = TitleStage::Refined);
+                    model
+                        .meta
+                        .update(|meta| meta.title_stage = TitleStage::Refined);
                     self.save_state();
                 } else {
                     log::warn!("Title regeneration failed for session {id}: {error}");
@@ -210,8 +213,10 @@ fn collect_title_material(slots: &[ItemSlot]) -> Option<(Option<String>, String)
         match slot.data.get_untracked() {
             ItemData::User { text, attachments } => {
                 let clean_text = text.trim();
-                let attachment_names: Vec<&str> =
-                    attachments.iter().map(|attachment| attachment.name.as_str()).collect();
+                let attachment_names: Vec<&str> = attachments
+                    .iter()
+                    .map(|attachment| attachment.name.as_str())
+                    .collect();
                 let mut content = clean_text.to_owned();
                 if !attachment_names.is_empty() {
                     let names = attachment_names.join(", ");
@@ -231,10 +236,7 @@ fn collect_title_material(slots: &[ItemSlot]) -> Option<(Option<String>, String)
                         clean_text.chars().take(TITLE_OPENING_CHARS).collect()
                     });
                 }
-                messages.push((
-                    "User",
-                    content.chars().take(TITLE_USER_CHARS).collect(),
-                ));
+                messages.push(("User", content.chars().take(TITLE_USER_CHARS).collect()));
             }
             ItemData::Assistant { text, streaming } => {
                 let clean_text = text.trim();

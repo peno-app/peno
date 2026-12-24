@@ -28,45 +28,37 @@ impl Store {
         let turn_had_no_usage = context_tokens.is_none();
         let context_window = self.resolve_context_window(model, finished.context_window);
         if let Some(metrics) = finished_metrics.as_ref() {
-            if let Some(slot) = model
-                .items
-                .with_untracked(|items| items.last().copied())
-                && matches!(slot.data.get_untracked(), ItemData::TurnResult(_)) {
-                    slot.data.update(|data| {
-                        if let ItemData::TurnResult(summary) = data {
-                            if metrics.output_tokens > 0 {
-                                summary.output_tokens = Some(metrics.output_tokens);
-                            }
-                            summary.speed_tps = metrics.speed_tps;
+            if let Some(slot) = model.items.with_untracked(|items| items.last().copied())
+                && matches!(slot.data.get_untracked(), ItemData::TurnResult(_))
+            {
+                slot.data.update(|data| {
+                    if let ItemData::TurnResult(summary) = data {
+                        if metrics.output_tokens > 0 {
+                            summary.output_tokens = Some(metrics.output_tokens);
                         }
-                    });
-                }
+                        summary.speed_tps = metrics.speed_tps;
+                    }
+                });
+            }
             model.stats.update(|stats| {
                 stats.turns = stats.turns.saturating_add(1);
                 stats.input_tokens = stats
                     .input_tokens
                     .saturating_add(finished.usage.input_tokens);
-                stats.output_tokens = stats
-                    .output_tokens
-                    .saturating_add(metrics.output_tokens);
+                stats.output_tokens = stats.output_tokens.saturating_add(metrics.output_tokens);
                 stats.cache_read_tokens = stats
                     .cache_read_tokens
                     .saturating_add(finished.usage.cache_read_input_tokens);
                 stats.cache_creation_tokens = stats
                     .cache_creation_tokens
                     .saturating_add(finished.usage.cache_creation_input_tokens);
-                stats.generation_ms = stats
-                    .generation_ms
-                    .saturating_add(metrics.generation_ms);
+                stats.generation_ms = stats.generation_ms.saturating_add(metrics.generation_ms);
                 stats.last_output_tokens = Some(metrics.output_tokens);
                 stats.last_generation_ms = Some(metrics.generation_ms);
                 stats.last_speed_tps = metrics.speed_tps;
                 if let Some(speed) = metrics.speed_tps {
-                    stats.peak_speed_tps = Some(
-                        stats
-                            .peak_speed_tps
-                            .map_or(speed, |peak| peak.max(speed)),
-                    );
+                    stats.peak_speed_tps =
+                        Some(stats.peak_speed_tps.map_or(speed, |peak| peak.max(speed)));
                 }
                 stats.live_output_tokens = None;
                 stats.live_active_ms = None;
@@ -151,7 +143,11 @@ impl Store {
     /// Context window precedence: the turn's own report (Claude's
     /// `modelUsage.contextWindow`), the selected/observed model entry, the
     /// provider catalog, then the model's catalog metadata.
-    pub(in crate::state) fn resolve_context_window(&self, model: SessionModel, reported: Option<u64>) -> Option<u64> {
+    pub(in crate::state) fn resolve_context_window(
+        &self,
+        model: SessionModel,
+        reported: Option<u64>,
+    ) -> Option<u64> {
         if let Some(window) = reported.filter(|window| *window > 0) {
             return Some(window);
         }
@@ -207,13 +203,8 @@ impl Store {
             metrics.last_delta_at = Some(now);
             metrics.streamed_chars = metrics.streamed_chars.saturating_add(chars);
             let tokens = ((metrics.streamed_chars as f64) / 4.0).max(1.0);
-            let tps = (metrics.active_ms >= 50.0)
-                .then(|| tokens / (metrics.active_ms / 1000.0));
-            Some((
-                tokens.round() as u64,
-                metrics.active_ms.round() as u64,
-                tps,
-            ))
+            let tps = (metrics.active_ms >= 50.0).then(|| tokens / (metrics.active_ms / 1000.0));
+            Some((tokens.round() as u64, metrics.active_ms.round() as u64, tps))
         });
         if let Some((tokens, active_ms, tps)) = live {
             model.stats.update(|stats| {
@@ -251,9 +242,8 @@ impl Store {
         } else {
             fallback_ms
         };
-        let speed_tps = (generation_ms > 0 && output_tokens > 0).then(|| {
-            output_tokens as f64 / (generation_ms as f64 / 1000.0)
-        });
+        let speed_tps = (generation_ms > 0 && output_tokens > 0)
+            .then(|| output_tokens as f64 / (generation_ms as f64 / 1000.0));
         Some(FinishedTurnMetrics {
             output_tokens,
             generation_ms,

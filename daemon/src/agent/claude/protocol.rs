@@ -4,9 +4,9 @@
 //! events map to [`Event::Unknown`], so CLI upgrades don't break us. Outbound objects
 //! are built with `serde_json::json!` and match the observed wire format.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::agent::events::{tool_image_of, tool_images_of, ToolImage, Usage};
+use crate::agent::events::{ToolImage, Usage, tool_image_of, tool_images_of};
 
 /// A tool-call permission request (`control_request` / `can_use_tool`).
 #[derive(Debug, Clone, PartialEq)]
@@ -35,10 +35,20 @@ pub struct TurnResult {
 /// An assistant content block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContentBlock {
-    Text { text: String },
-    Thinking { thinking: String },
-    ToolUse { id: String, name: String, input: Value },
-    Other { kind: String },
+    Text {
+        text: String,
+    },
+    Thinking {
+        thinking: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    Other {
+        kind: String,
+    },
 }
 
 /// A streaming delta.
@@ -208,9 +218,9 @@ fn parse_user(value: &Value) -> Event {
     let Some(blocks) = message.get("content").and_then(Value::as_array) else {
         return Event::Unknown;
     };
-    let result = blocks.iter().find(|block| {
-        block.get("type").and_then(Value::as_str) == Some("tool_result")
-    });
+    let result = blocks
+        .iter()
+        .find(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"));
     let Some(block) = result else {
         return Event::Unknown;
     };
@@ -713,10 +723,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        let msg = user_message_with_images(
-            "look",
-            &[("image/png".to_owned(), "AAAA".to_owned())],
-        );
+        let msg = user_message_with_images("look", &[("image/png".to_owned(), "AAAA".to_owned())]);
         let content = msg["message"]["content"].as_array().unwrap();
         assert_eq!(content.len(), 2);
         assert_eq!(content[1]["type"], "image");

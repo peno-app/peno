@@ -1,223 +1,221 @@
 //! ACP `session/update` frame decoding.
 
-use super::antigravity::is_antigravity_placeholder;
 use super::super::parse::*;
+use super::antigravity::is_antigravity_placeholder;
 use super::*;
 use crate::agent::events::{AgentEvent, SlashCommand, SlashCommandKind};
 use serde_json::Value;
 
 impl AcpAdapter {
-        pub(super) fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
-            let Some(update) = params.get("update") else {
-                return Vec::new();
-            };
-            let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
-                return Vec::new();
-            };
-            if self.flavor == AcpFlavor::OpenCode
-                && Self::is_child_session_update(params, update)
-            {
-                return Vec::new();
+    pub(super) fn handle_update(&mut self, params: &Value) -> Vec<AgentEvent> {
+        let Some(update) = params.get("update") else {
+            return Vec::new();
+        };
+        let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
+            return Vec::new();
+        };
+        if self.flavor == AcpFlavor::OpenCode && Self::is_child_session_update(params, update) {
+            return Vec::new();
+        }
+        // Command catalogs and the active mode are session metadata, not
+        // replayed history; keep them even while session/load replays rows.
+        if self.loading_history
+            && kind != "available_commands_update"
+            && kind != "current_mode_update"
+        {
+            return Vec::new();
+        }
+        match kind {
+            "agent_message_chunk" => self.text_chunk(update, true),
+            "agent_thought_chunk" => self.text_chunk(update, false),
+            "tool_call" => {
+                let Some(tool_use_id) = update
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                else {
+                    return Vec::new();
+                };
+                if self.flavor == AcpFlavor::OpenCode {
+                    return self.opencode_tool_call(update, tool_use_id);
+                }
+                let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+                let empty_input = update
+                    .get("rawInput")
+                    .map(|input| input.as_object().is_some_and(|map| map.is_empty()))
+                    .unwrap_or(true);
+                if status == "in_progress" && empty_input {
+                    // CodeBuddy streams placeholder tool_call frames before the
+                    // real pending/completed call with populated input.
+                    return Vec::new();
+                }
+                let (name, input) = self.tool_fields(update);
+                let normalized = self.normalized_update(update);
+                self.block_epoch = self.block_epoch.wrapping_add(1);
+                let mut events = vec![AgentEvent::ToolCall {
+                    tool_use_id: tool_use_id.to_owned(),
+                    name,
+                    input,
+                }];
+                if status == "completed" || status == "failed" {
+                    events.push(AgentEvent::ToolResult {
+                        tool_use_id: tool_use_id.to_owned(),
+                        content: content_text(&normalized),
+                        images: content_images(&normalized),
+                        is_error: status == "failed",
+                    });
+                }
+                events
             }
-            // Command catalogs and the active mode are session metadata, not
-            // replayed history; keep them even while session/load replays rows.
-            if self.loading_history
-                && kind != "available_commands_update"
-                && kind != "current_mode_update"
-            {
-                return Vec::new();
-            }
-            match kind {
-                "agent_message_chunk" => self.text_chunk(update, true),
-                "agent_thought_chunk" => self.text_chunk(update, false),
-                "tool_call" => {
-                    let Some(tool_use_id) = update
-                        .get("toolCallId")
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                    else {
-                        return Vec::new();
-                    };
-                    if self.flavor == AcpFlavor::OpenCode {
-                        return self.opencode_tool_call(update, tool_use_id);
-                    }
-                    let status = update.get("status").and_then(Value::as_str).unwrap_or("");
-                    let empty_input = update
-                        .get("rawInput")
-                        .map(|input| input.as_object().is_some_and(|map| map.is_empty()))
-                        .unwrap_or(true);
-                    if status == "in_progress" && empty_input {
-                        // CodeBuddy streams placeholder tool_call frames before the
-                        // real pending/completed call with populated input.
-                        return Vec::new();
-                    }
-                    let (name, input) = self.tool_fields(update);
+            "tool_call_update" => {
+                let Some(tool_use_id) = update
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                else {
+                    return Vec::new();
+                };
+                if self.flavor == AcpFlavor::OpenCode {
+                    return self.opencode_tool_call_update(update, tool_use_id);
+                }
+                let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+                if status == "completed" || status == "failed" {
                     let normalized = self.normalized_update(update);
                     self.block_epoch = self.block_epoch.wrapping_add(1);
-                    let mut events = vec![AgentEvent::ToolCall {
+                    vec![AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
-                        name,
-                        input,
-                    }];
-                    if status == "completed" || status == "failed" {
-                        events.push(AgentEvent::ToolResult {
-                            tool_use_id: tool_use_id.to_owned(),
-                            content: content_text(&normalized),
-                            images: content_images(&normalized),
-                            is_error: status == "failed",
-                        });
-                    }
-                    events
-                }
-                "tool_call_update" => {
-                    let Some(tool_use_id) = update
-                        .get("toolCallId")
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                    else {
-                        return Vec::new();
-                    };
-                    if self.flavor == AcpFlavor::OpenCode {
-                        return self.opencode_tool_call_update(update, tool_use_id);
-                    }
-                    let status = update.get("status").and_then(Value::as_str).unwrap_or("");
-                    if status == "completed" || status == "failed" {
-                        let normalized = self.normalized_update(update);
-                        self.block_epoch = self.block_epoch.wrapping_add(1);
-                        vec![AgentEvent::ToolResult {
-                            tool_use_id: tool_use_id.to_owned(),
-                            content: content_text(&normalized),
-                            images: content_images(&normalized),
-                            is_error: status == "failed",
-                        }]
-                    } else {
-                        Vec::new()
-                    }
-                }
-                "available_commands_update" => {
-                    let commands = update
-                        .get("availableCommands")
-                        .and_then(Value::as_array)
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| {
-                                    let name = item.get("name").and_then(Value::as_str)?;
-                                    if name.is_empty() {
-                                        return None;
-                                    }
-                                    let description = item
-                                        .get("description")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_owned();
-                                    Some(SlashCommand {
-                                        name: name.to_owned(),
-                                        description,
-                                        kind: SlashCommandKind::Command,
-                                    })
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    vec![AgentEvent::SlashCommandsListed { commands }]
-                }
-                "current_mode_update" => {
-                    let Some(from_agent) = self.from_agent_mode else {
-                        return Vec::new();
-                    };
-                    let Some(raw) = update
-                        .get("currentModeId")
-                        .and_then(Value::as_str)
-                        .filter(|value| !value.is_empty())
-                    else {
-                        return Vec::new();
-                    };
-                    vec![AgentEvent::PermissionModeChanged {
-                        mode: from_agent(raw),
+                        content: content_text(&normalized),
+                        images: content_images(&normalized),
+                        is_error: status == "failed",
                     }]
-                }
-                "usage_update" => {
-                    if let Some(size) = update
-                        .get("size")
-                        .and_then(Value::as_u64)
-                        .filter(|size| *size > 0)
-                    {
-                        self.context_window = Some(size);
-                    }
-                    self.record_usage_update(update);
+                } else {
                     Vec::new()
                 }
-                "config_option_update" => {
-                    let Some(options) = update.get("configOptions").and_then(Value::as_array) else {
-                        return Vec::new();
-                    };
-                    let mut events = Vec::new();
-                    let mut models = models_from_config_options(options);
-                    if self.flavor == AcpFlavor::Antigravity {
-                        models.retain(|model| !is_antigravity_placeholder(&model.id));
-                    }
-                    if !models.is_empty() {
-                        events.push(AgentEvent::ModelsListed { models });
-                    }
-                    events.push(effort_event_from_config(options));
-                    if let Some(info) = permission_modes_from_config_update(options) {
-                        events.extend(self.permission_mode_events(info));
-                    }
-                    if let Some(model) = current_model_from_config(options)
-                        && !(self.flavor == AcpFlavor::Antigravity
-                            && is_antigravity_placeholder(&model))
-                        {
-                            events.push(AgentEvent::SessionStarted {
-                                session_id: None,
-                                model: Some(model),
-                                cwd: None,
-                            });
-                        }
-                    events
+            }
+            "available_commands_update" => {
+                let commands = update
+                    .get("availableCommands")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let name = item.get("name").and_then(Value::as_str)?;
+                                if name.is_empty() {
+                                    return None;
+                                }
+                                let description = item
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                Some(SlashCommand {
+                                    name: name.to_owned(),
+                                    description,
+                                    kind: SlashCommandKind::Command,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                vec![AgentEvent::SlashCommandsListed { commands }]
+            }
+            "current_mode_update" => {
+                let Some(from_agent) = self.from_agent_mode else {
+                    return Vec::new();
+                };
+                let Some(raw) = update
+                    .get("currentModeId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                else {
+                    return Vec::new();
+                };
+                vec![AgentEvent::PermissionModeChanged {
+                    mode: from_agent(raw),
+                }]
+            }
+            "usage_update" => {
+                if let Some(size) = update
+                    .get("size")
+                    .and_then(Value::as_u64)
+                    .filter(|size| *size > 0)
+                {
+                    self.context_window = Some(size);
                 }
-                _ => Vec::new(),
+                self.record_usage_update(update);
+                Vec::new()
             }
+            "config_option_update" => {
+                let Some(options) = update.get("configOptions").and_then(Value::as_array) else {
+                    return Vec::new();
+                };
+                let mut events = Vec::new();
+                let mut models = models_from_config_options(options);
+                if self.flavor == AcpFlavor::Antigravity {
+                    models.retain(|model| !is_antigravity_placeholder(&model.id));
+                }
+                if !models.is_empty() {
+                    events.push(AgentEvent::ModelsListed { models });
+                }
+                events.push(effort_event_from_config(options));
+                if let Some(info) = permission_modes_from_config_update(options) {
+                    events.extend(self.permission_mode_events(info));
+                }
+                if let Some(model) = current_model_from_config(options)
+                    && !(self.flavor == AcpFlavor::Antigravity
+                        && is_antigravity_placeholder(&model))
+                {
+                    events.push(AgentEvent::SessionStarted {
+                        session_id: None,
+                        model: Some(model),
+                        cwd: None,
+                    });
+                }
+                events
+            }
+            _ => Vec::new(),
         }
+    }
 
-        fn text_chunk(&mut self, update: &Value, assistant: bool) -> Vec<AgentEvent> {
-            let Some(text) = block_text(update.get("content")) else {
-                return Vec::new();
-            };
-            let message_id = update
-                .get("messageId")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    update
-                        .pointer("/_meta/codebuddy.ai/messageId")
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or("default");
-            let prefix = if assistant { "acp-text" } else { "acp-thought" };
-            let key = format!("{prefix}:{message_id}:{}", self.block_epoch);
-            let (started, start, delta) = if assistant {
-                (
-                    &mut self.started_text,
-                    AgentEvent::TextStart { key: key.clone() },
-                    AgentEvent::TextDelta {
-                        key: key.clone(),
-                        text,
-                    },
-                )
-            } else {
-                (
-                    &mut self.started_thinking,
-                    AgentEvent::ThinkingStart { key: key.clone() },
-                    AgentEvent::ThinkingDelta {
-                        key: key.clone(),
-                        text,
-                    },
-                )
-            };
-            if started.insert(key) {
-                vec![start, delta]
-            } else {
-                vec![delta]
-            }
+    fn text_chunk(&mut self, update: &Value, assistant: bool) -> Vec<AgentEvent> {
+        let Some(text) = block_text(update.get("content")) else {
+            return Vec::new();
+        };
+        let message_id = update
+            .get("messageId")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                update
+                    .pointer("/_meta/codebuddy.ai/messageId")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("default");
+        let prefix = if assistant { "acp-text" } else { "acp-thought" };
+        let key = format!("{prefix}:{message_id}:{}", self.block_epoch);
+        let (started, start, delta) = if assistant {
+            (
+                &mut self.started_text,
+                AgentEvent::TextStart { key: key.clone() },
+                AgentEvent::TextDelta {
+                    key: key.clone(),
+                    text,
+                },
+            )
+        } else {
+            (
+                &mut self.started_thinking,
+                AgentEvent::ThinkingStart { key: key.clone() },
+                AgentEvent::ThinkingDelta {
+                    key: key.clone(),
+                    text,
+                },
+            )
+        };
+        if started.insert(key) {
+            vec![start, delta]
+        } else {
+            vec![delta]
         }
+    }
 }

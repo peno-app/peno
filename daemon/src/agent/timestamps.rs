@@ -8,12 +8,11 @@ const NESTED_SOURCES: &[&str] = &["message", "payload"];
 
 /// Milliseconds since the Unix epoch recorded by a transcript record, if any.
 pub fn record_timestamp_ms(record: &Value) -> Option<u64> {
-    find_timestamp(record)
-        .or_else(|| {
-            NESTED_SOURCES
-                .iter()
-                .find_map(|key| record.get(*key).and_then(find_timestamp))
-        })
+    find_timestamp(record).or_else(|| {
+        NESTED_SOURCES
+            .iter()
+            .find_map(|key| record.get(*key).and_then(find_timestamp))
+    })
 }
 
 fn find_timestamp(value: &Value) -> Option<u64> {

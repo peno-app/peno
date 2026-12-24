@@ -92,8 +92,7 @@ fn start_app_with_root(
 ) -> (Headless, PathBuf, PathBuf) {
     let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let home =
-        std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
@@ -129,8 +128,7 @@ fn start_app_with_root(
         std::env::remove_var("FX_EFFORT");
         std::env::remove_var("FX_HOME");
     }
-    let project =
-        std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
+    let project = std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(&project).unwrap();
     let mut config = EngineConfig::new(root);

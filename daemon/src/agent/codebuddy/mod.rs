@@ -7,12 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider,
-    ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
 };
 
 pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
@@ -242,7 +239,11 @@ impl Provider for CodeBuddyProvider {
         history::load_session_history(cwd, session_id)
     }
 
-    fn session_usage(&self, cwd: &Path, session_id: &str) -> Option<crate::agent::provider::HistoryUsage> {
+    fn session_usage(
+        &self,
+        cwd: &Path,
+        session_id: &str,
+    ) -> Option<crate::agent::provider::HistoryUsage> {
         history::load_session_usage(cwd, session_id)
     }
 }
@@ -253,10 +254,7 @@ mod tests {
 
     #[test]
     fn launch_args_use_acp_and_default_permission_mode() {
-        assert_eq!(
-            launch_args(),
-            vec!["--acp", "--permission-mode", "default"]
-        );
+        assert_eq!(launch_args(), vec!["--acp", "--permission-mode", "default"]);
     }
 
     #[test]
@@ -280,11 +278,7 @@ mod tests {
         assert_eq!(permission_mode_from_agent("bypassPermissions"), None);
         assert_eq!(permission_mode_from_agent("plan"), None);
         let (_, line) = INSTANCE
-            .set_permission_mode_line(
-                Some("cb-1"),
-                Some("mode"),
-                PermissionMode::FullAccess,
-            )
+            .set_permission_mode_line(Some("cb-1"), Some("mode"), PermissionMode::FullAccess)
             .unwrap();
         assert!(line.contains("\"session/set_config_option\""), "{line}");
         assert!(line.contains("\"configId\":\"mode\""), "{line}");

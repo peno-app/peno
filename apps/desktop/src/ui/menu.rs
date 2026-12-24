@@ -119,7 +119,9 @@ fn capture(store: Store) -> MenuState {
         chinese: chinese(),
         os: try_os(),
         has_workspace: workspace.is_some(),
-        has_workspaces: workspaces.iter().any(|workspace| workspace.bot_owner.is_none()),
+        has_workspaces: workspaces
+            .iter()
+            .any(|workspace| workspace.bot_owner.is_none()),
         has_session: meta.is_some(),
         session_running: meta.as_ref().is_some_and(|meta| {
             matches!(
@@ -128,9 +130,7 @@ fn capture(store: Store) -> MenuState {
             )
         }) || permission.is_some(),
         title_pending,
-        has_provider_id: meta
-            .as_ref()
-            .is_some_and(|meta| meta.session_id.is_some()),
+        has_provider_id: meta.as_ref().is_some_and(|meta| meta.session_id.is_some()),
         any_workspace_expanded: workspaces
             .iter()
             .filter(|workspace| workspace.bot_owner.is_none())
@@ -430,9 +430,10 @@ fn dispatch(store: Store, command: MenuCommand) {
         MenuCommand::RenameSession => store.request_rename_active_session(),
         MenuCommand::RegenerateTitle => {
             if let Some(workspace) = store.active_workspace()
-                && let Some(session) = store.active_session() {
-                    store.regenerate_session_title(workspace, session.id);
-                }
+                && let Some(session) = store.active_session()
+            {
+                store.regenerate_session_title(workspace, session.id);
+            }
         }
         MenuCommand::CopySessionId => {
             if let Some(id) = store.active_session_id() {
@@ -492,9 +493,7 @@ mod tests {
         };
         assert_eq!(label, "Peno");
         let MenuEntry::Item {
-            command,
-            shortcut,
-            ..
+            command, shortcut, ..
         } = find_item(items, "Settings…")
         else {
             panic!("settings item");
@@ -514,10 +513,7 @@ mod tests {
                 _ => "",
             })
             .collect();
-        assert_eq!(
-            labels,
-            ["Peno", "File", "Session", "Workspace", "View"]
-        );
+        assert_eq!(labels, ["Peno", "File", "Session", "Workspace", "View"]);
     }
 
     #[test]
@@ -576,9 +572,7 @@ mod tests {
             panic!("copy id");
         };
         assert!(!enabled);
-        let MenuEntry::Item {
-            label, enabled, ..
-        } = find_item(&empty, "Expand All Workspaces")
+        let MenuEntry::Item { label, enabled, .. } = find_item(&empty, "Expand All Workspaces")
         else {
             panic!("collapse label");
         };

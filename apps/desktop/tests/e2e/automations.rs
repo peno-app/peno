@@ -13,10 +13,8 @@ use nsh_app_peno::App;
 use super::support::*;
 
 fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-automation-{tag}-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-automation-{tag}-{}", std::process::id()));
     let log = data_dir.join("fake-claude.log");
     let project = data_dir.join("project");
     std::fs::remove_dir_all(&data_dir).unwrap_or_default();
@@ -100,8 +98,8 @@ fn create_automation_and_run_now() {
 
     create_automation_via_ui(&mut app, "Nightly Check", "hello from automation");
 
-    let saved = std::fs::read_to_string(data_dir.join("automations.json"))
-        .expect("automations.json saved");
+    let saved =
+        std::fs::read_to_string(data_dir.join("automations.json")).expect("automations.json saved");
     assert!(saved.contains("Nightly Check"), "{saved}");
     assert!(saved.contains("hello from automation"), "{saved}");
     assert!(saved.contains("\"cron\": \"0 9 * * *\""), "{saved}");
@@ -130,7 +128,9 @@ fn create_automation_and_run_now() {
 
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|text| text.contains("hello from automation")),
+        texts
+            .iter()
+            .any(|text| text.contains("hello from automation")),
         "automation prompt is shown in the session: {texts:?}"
     );
     assert!(
@@ -231,7 +231,8 @@ fn automation_thinking_levels_follow_selected_model() {
 
     // Switching to a wider model keeps the supported effort and adds its level.
     app.press("id:automation-model").unwrap();
-    app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-two")
+        .unwrap();
     choose_option(&mut app, "id:automation-model-option-fake-codex-two");
     app.wait_for("Fake Codex Two").unwrap();
     app.wait_for("High").unwrap();
@@ -242,7 +243,8 @@ fn automation_thinking_levels_follow_selected_model() {
 
     // A model without thinking levels hides the selector and drops the effort.
     app.press("id:automation-model").unwrap();
-    app.wait_for("id:automation-model-option-fake-codex-three").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-three")
+        .unwrap();
     choose_option(&mut app, "id:automation-model-option-fake-codex-three");
     app.wait_for_gone("id:automation-effort", Duration::from_secs(2))
         .unwrap();
@@ -251,7 +253,8 @@ fn automation_thinking_levels_follow_selected_model() {
 
     // Switching to a model with levels again returns to Default, not xhigh.
     app.press("id:automation-model").unwrap();
-    app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
+    app.wait_for("id:automation-model-option-fake-codex-two")
+        .unwrap();
     choose_option(&mut app, "id:automation-model-option-fake-codex-two");
     app.wait_for("id:automation-effort").unwrap();
     app.type_text("id:automation-name", "Model effort reset")
@@ -262,8 +265,8 @@ fn automation_thinking_levels_follow_selected_model() {
     app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
         .unwrap();
 
-    let saved = std::fs::read_to_string(data_dir.join("automations.json"))
-        .expect("automations.json saved");
+    let saved =
+        std::fs::read_to_string(data_dir.join("automations.json")).expect("automations.json saved");
     let raw: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert!(
         raw["automations"][0].get("effort").is_none(),
@@ -315,8 +318,8 @@ fn automation_thinking_levels_follow_qoder_models() {
     app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
         .unwrap();
 
-    let saved = std::fs::read_to_string(data_dir.join("automations.json"))
-        .expect("automations.json saved");
+    let saved =
+        std::fs::read_to_string(data_dir.join("automations.json")).expect("automations.json saved");
     let raw: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert!(
         raw["automations"][0].get("effort").is_none(),

@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use peno_protocol::app::{Command as SessionCommand, View};
 use crate::state::snapshot::StateSnapshot;
-use serde_json::Value;
+use peno_protocol::app::{Command as SessionCommand, View};
 use peno_relay_probe::Failure;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -239,8 +239,10 @@ pub fn shutdown_blocking(dir: &Path) {
     if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", endpoint.port)) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        let mut hello = serde_json::to_vec(&DesktopMessage::Hello { token: endpoint.token.clone() })
-            .unwrap_or_default();
+        let mut hello = serde_json::to_vec(&DesktopMessage::Hello {
+            token: endpoint.token.clone(),
+        })
+        .unwrap_or_default();
         hello.push(b'\n');
         if stream.write_all(&hello).is_err() || stream.flush().is_err() {
             return;

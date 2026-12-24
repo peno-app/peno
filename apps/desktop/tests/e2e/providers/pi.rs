@@ -1,11 +1,11 @@
 //! Pi provider end-to-end tests.
 
-use std::path::PathBuf;
 use super::super::support::*;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{Headless};
-use nsh_app_peno::App;
+use nsh_testing::Headless;
+use std::path::PathBuf;
 
 static PI_SESSION_ID: &str = "22222222-3333-4444-8555-666666666666";
 
@@ -174,8 +174,7 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
 #[test]
 fn pi_session_persists_and_resumes_with_session_flag() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-pi-data-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-pi-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");

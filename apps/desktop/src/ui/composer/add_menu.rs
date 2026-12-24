@@ -195,7 +195,10 @@ fn add_trigger(open: Signal<bool>) -> impl IntoElement {
     quiet_trigger!(
         button()
             .test_id("composer-add")
-            .accessibility_label(move || Some(SharedString::from(tr("Add to message", "添加到消息"))))
+            .accessibility_label(move || Some(SharedString::from(tr(
+                "Add to message",
+                "添加到消息"
+            ))))
             .flex_none()
             .w(px(QUIET_TRIGGER_HEIGHT))
             .h(px(QUIET_TRIGGER_HEIGHT))

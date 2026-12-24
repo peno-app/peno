@@ -25,7 +25,6 @@ fn escape_doc_markers(text: &str) -> String {
         .replace("</MEMORY.md>", "<\\/MEMORY.md>")
 }
 
-
 const PREAMBLE_RULES_SUFFIX: &str =
     "Keep durable facts and preferences in MEMORY.md; never store secrets there.\n";
 const USER_MARKER: &str = "\n--- User message ---\n";
@@ -182,16 +181,15 @@ mod tests {
 
     #[test]
     fn preamble_carries_identity_docs_and_user_text() {
-        let prompt = build_turn_prompt(&bot(), home(), "Be concise.", "Use TypeScript.", "check CI");
+        let prompt =
+            build_turn_prompt(&bot(), home(), "Be concise.", "Use TypeScript.", "check CI");
         assert!(prompt.contains("\"Scout\""));
         assert!(prompt.contains("Watch CI"));
         assert!(prompt.contains("Workspace: /projects/acme"));
         assert!(prompt.contains("Bot home: /tmp/nsh-bot-home"));
-        assert!(
-            prompt.contains(
-                "Persona and memory files: /tmp/nsh-bot-home/SOUL.md and /tmp/nsh-bot-home/MEMORY.md"
-            )
-        );
+        assert!(prompt.contains(
+            "Persona and memory files: /tmp/nsh-bot-home/SOUL.md and /tmp/nsh-bot-home/MEMORY.md"
+        ));
         assert!(prompt.contains("<SOUL.md>\nBe concise.\n</SOUL.md>"));
         assert!(prompt.contains("<MEMORY.md>\nUse TypeScript.\n</MEMORY.md>"));
         assert!(prompt.ends_with("--- User message ---\ncheck CI"));
@@ -204,7 +202,8 @@ mod tests {
 
     #[test]
     fn strips_the_preamble_back_to_the_user_text() {
-        let prompt = build_turn_prompt(&bot(), home(), "Be concise.", "Use TypeScript.", "check CI");
+        let prompt =
+            build_turn_prompt(&bot(), home(), "Be concise.", "Use TypeScript.", "check CI");
         assert_eq!(strip_bot_preamble(&prompt), "check CI");
         let without = build_turn_prompt(&bot(), home(), "  ", "", "hi");
         assert_eq!(strip_bot_preamble(&without), "hi");

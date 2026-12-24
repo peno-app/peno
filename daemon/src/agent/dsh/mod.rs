@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{ModelInfo, PermissionMode};
-use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter,
-};
+use super::provider::{LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter};
 
 pub static INSTANCE: DshProvider = DshProvider;
 
@@ -155,7 +153,11 @@ impl Provider for DshProvider {
     }
 
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
-        Some(protocol::set_config_option_line(session_id?, "model", &model.id))
+        Some(protocol::set_config_option_line(
+            session_id?,
+            "model",
+            &model.id,
+        ))
     }
 
     fn set_reasoning_effort_line(
@@ -200,7 +202,10 @@ mod tests {
 
     #[test]
     fn permission_modes_are_ask_and_host_enforced_full_access() {
-        assert_eq!(PERMISSION_MODES, &[PermissionMode::Ask, PermissionMode::FullAccess]);
+        assert_eq!(
+            PERMISSION_MODES,
+            &[PermissionMode::Ask, PermissionMode::FullAccess]
+        );
         assert!(
             INSTANCE
                 .set_permission_mode_line(Some("s1"), None, PermissionMode::FullAccess)

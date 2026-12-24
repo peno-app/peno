@@ -108,8 +108,7 @@ fn opencode_provider_chats_switches_models_effort_and_stops() {
         "opencode switches models through config options: {logged}"
     );
     assert!(
-        logged.contains("\"configId\": \"effort\"")
-            && logged.contains("\"value\": \"high\""),
+        logged.contains("\"configId\": \"effort\"") && logged.contains("\"value\": \"high\""),
         "opencode effort config log: {logged}"
     );
     assert!(
@@ -149,13 +148,17 @@ fn opencode_permissions_are_ask_and_host_enforced_full_access() {
         std::time::Duration::from_secs(2),
     )
     .unwrap();
-    app.wait_for_gone("id:permission-option-auto", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:permission-option-auto",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press_key("escape").unwrap();
 
     // Allow once chooses OpenCode's `once` option.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Allow Once").unwrap();
@@ -169,7 +172,8 @@ fn opencode_permissions_are_ask_and_host_enforced_full_access() {
 
     // Deny chooses OpenCode's `reject` option.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt again").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Approval required").unwrap();
     app.press("Deny").unwrap();
@@ -188,7 +192,8 @@ fn opencode_permissions_are_ask_and_host_enforced_full_access() {
     app.press("id:permission-option-full-access").unwrap();
     app.wait_for("Permissions: Full access").unwrap();
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
-    app.type_text(input_selector(), "please write note.txt").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
@@ -242,22 +247,16 @@ fn opencode_auth_required_shows_login_hint() {
 #[test]
 fn opencode_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-opencode-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-opencode-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!(
-        "nsh-peno-opencode-r1-{}.log",
-        std::process::id()
-    ));
-    let log2 = std::env::temp_dir().join(format!(
-        "nsh-peno-opencode-r2-{}.log",
-        std::process::id()
-    ));
+    let log1 =
+        std::env::temp_dir().join(format!("nsh-peno-opencode-r1-{}.log", std::process::id()));
+    let log2 =
+        std::env::temp_dir().join(format!("nsh-peno-opencode-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let home = data_dir.join("home");
@@ -317,8 +316,7 @@ fn opencode_session_resumes_with_acp_session_load() {
     }
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
     assert!(
-        logged.contains("\"method\": \"session/load\"")
-            && logged.contains(OPENCODE_SESSION_ID),
+        logged.contains("\"method\": \"session/load\"") && logged.contains(OPENCODE_SESSION_ID),
         "opencode resume log: {logged}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);

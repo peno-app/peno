@@ -81,11 +81,7 @@ fn token_speed_tooltip(meta: &SessionMeta, stats: &SessionStats) -> String {
     } else if let Some(tps) = stats.last_speed_tps {
         let mut parts = vec![format_speed(tps)];
         if let Some(tokens) = stats.last_output_tokens {
-            parts.push(format!(
-                "{} {}",
-                tokens,
-                tr("output tokens", "输出 tokens")
-            ));
+            parts.push(format!("{} {}", tokens, tr("output tokens", "输出 tokens")));
         }
         if let Some(ms) = stats.last_generation_ms {
             parts.push(format!("{:.1}s", ms as f64 / 1000.0));
@@ -240,11 +236,7 @@ fn token_speed_tooltip_view(
             let tps = stats.last_speed_tps.unwrap_or(0.0);
             let mut parts = Vec::new();
             if let Some(tokens) = stats.last_output_tokens {
-                parts.push(format!(
-                    "{} {}",
-                    tokens,
-                    tr("output tokens", "输出 tokens")
-                ));
+                parts.push(format!("{} {}", tokens, tr("output tokens", "输出 tokens")));
             }
             if let Some(ms) = stats.last_generation_ms {
                 parts.push(format!("{:.1}s", ms as f64 / 1000.0));
@@ -283,19 +275,11 @@ fn token_speed_tooltip_view(
             has_rows = true;
         }
         if let Some(peak) = stats.peak_speed_tps {
-            rows = rows.child(tooltip_row(
-                tr("Peak", "峰值"),
-                format_speed(peak),
-                None,
-            ));
+            rows = rows.child(tooltip_row(tr("Peak", "峰值"), format_speed(peak), None));
             has_rows = true;
         }
         if let Some(cost) = meta.cost_usd {
-            rows = rows.child(tooltip_row(
-                tr("Cost", "费用"),
-                format!("${cost:.3}"),
-                None,
-            ));
+            rows = rows.child(tooltip_row(tr("Cost", "费用"), format!("${cost:.3}"), None));
             has_rows = true;
         }
         if has_rows {

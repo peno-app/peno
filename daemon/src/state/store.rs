@@ -404,7 +404,10 @@ impl Store {
                     && let Some(bot_id) = restored.bot_id
                     && bots.iter().any(|bot| bot.id == bot_id)
                 {
-                    migrated_bot_sessions.entry(bot_id).or_default().push(restored);
+                    migrated_bot_sessions
+                        .entry(bot_id)
+                        .or_default()
+                        .push(restored);
                     continue;
                 }
                 sessions.push(restored);

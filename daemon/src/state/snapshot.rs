@@ -8,13 +8,13 @@ use crate::agent::events::{EffortState, ModelInfo, PermissionMode, SlashCommand}
 use crate::agent::provider::{LaunchConfig, ProviderKind};
 use crate::agent::reducer::{ItemId, NoticeTone, ToolItem, TurnSummary};
 
+use super::automations::{Automation, AutomationRun};
+use super::bots::Bot;
+use super::git::GitCheckout;
 use super::types::{
     AgentModelCatalog, AgentStatus, ItemData, PendingPermission, SessionMeta, SessionStats,
 };
-use super::git::GitCheckout;
-use super::bots::Bot;
-use super::automations::{Automation, AutomationRun};
-use super::{Store, SessionId, SessionModel};
+use super::{SessionId, SessionModel, Store};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateSnapshot {
@@ -187,39 +187,34 @@ impl Store {
     pub fn snapshot(&self) -> StateSnapshot {
         let mut sessions = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let workspaces = self
-            .workspaces_signal()
-            .with_untracked(|list| {
-                list.iter()
-                    .map(|workspace| {
-                        let session_ids = workspace.sessions.with_untracked(|entries| {
-                            entries
-                                .iter()
-                                .map(|entry| {
-                                    if seen.insert(entry.id) {
-                                        sessions.push(session_snapshot(self, entry.model));
-                                    }
-                                    entry.id
-                                })
-                                .collect::<Vec<_>>()
-                        });
-                        WorkspaceSnapshot {
-                            id: workspace.id,
-                            path: workspace.path.get_untracked().to_string(),
-                            bot_owner: workspace.bot_owner,
-                            sessions: session_ids,
-                            active: workspace.active.get_untracked(),
-                            git: workspace.git.get_untracked(),
-                            icon: workspace.icon.get_untracked().to_persisted(),
-                            name: workspace
-                                .name
-                                .get_untracked()
-                                .map(|name| name.to_string()),
-                            collapsed: workspace.collapsed.get_untracked(),
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            });
+        let workspaces = self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .map(|workspace| {
+                    let session_ids = workspace.sessions.with_untracked(|entries| {
+                        entries
+                            .iter()
+                            .map(|entry| {
+                                if seen.insert(entry.id) {
+                                    sessions.push(session_snapshot(self, entry.model));
+                                }
+                                entry.id
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    WorkspaceSnapshot {
+                        id: workspace.id,
+                        path: workspace.path.get_untracked().to_string(),
+                        bot_owner: workspace.bot_owner,
+                        sessions: session_ids,
+                        active: workspace.active.get_untracked(),
+                        git: workspace.git.get_untracked(),
+                        icon: workspace.icon.get_untracked().to_persisted(),
+                        name: workspace.name.get_untracked().map(|name| name.to_string()),
+                        collapsed: workspace.collapsed.get_untracked(),
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
         let agents = self.agents_signal().get_untracked();
         let default_agent = self.default_agent_signal().get_untracked();
         let default_models = self

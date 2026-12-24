@@ -45,7 +45,8 @@ impl SharedWorkspace {
             if incoming.files.contains_key(&meta.id)
                 || incoming.files.len() >= peno_relay_probe::app::MAX_ATTACHMENTS
                 || incoming.total_bytes + meta.size as usize
-                    > peno_relay_probe::app::MAX_ATTACHMENTS * peno_relay_probe::app::MAX_ATTACHMENT_BYTES
+                    > peno_relay_probe::app::MAX_ATTACHMENTS
+                        * peno_relay_probe::app::MAX_ATTACHMENT_BYTES
             {
                 return Err(Problem::InvalidPrompt);
             }
@@ -93,7 +94,8 @@ impl SharedWorkspace {
         if file.total != total
             || file.next != index
             || bytes.len()
-                != (file.expected - file.data.len()).min(peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES)
+                != (file.expected - file.data.len())
+                    .min(peno_relay_probe::app::ATTACHMENT_CHUNK_BYTES)
         {
             return Err(Problem::InvalidPrompt);
         }

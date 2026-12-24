@@ -70,11 +70,7 @@ impl Store {
             cwd.clone(),
             adapter,
         );
-        for line in prov.catalog_initial_lines(
-            &cwd,
-            prov.default_permission_mode(),
-            &launch,
-        ) {
+        for line in prov.catalog_initial_lines(&cwd, prov.default_permission_mode(), &launch) {
             handle.send_line(line);
         }
         if let Some(line) = prov.commands_request_line() {
@@ -88,10 +84,9 @@ impl Store {
         self.owner.run(|| {
             spawn(async move {
                 let _probe_dir = probe_dir;
-                let (models, efforts) =
-                    background(probe_catalog(kind, prov, handle, events, cwd))
-                        .await
-                        .unwrap_or_default();
+                let (models, efforts) = background(probe_catalog(kind, prov, handle, events, cwd))
+                    .await
+                    .unwrap_or_default();
                 store.apply_catalog_probe(kind, models, efforts);
             });
         });
@@ -255,8 +250,7 @@ async fn probe_model_efforts(
                 switched = true;
             }
             Ok(Some(RuntimeEvent::Agent(AgentEvent::ReasoningEffortsListed {
-                options,
-                ..
+                options, ..
             }))) if switched => {
                 dispose_probe_session(prov, &handle, session_id.as_deref()).await;
                 drop(handle);
@@ -306,9 +300,7 @@ async fn probe_catalog(
                     handle.send_line(line);
                 }
             }
-            Ok(Some(RuntimeEvent::Agent(AgentEvent::ModelsListed {
-                models: listed,
-            }))) => {
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ModelsListed { models: listed }))) => {
                 models = listed;
                 if prov.reports_effort_with_models() {
                     saw_models = true;
@@ -316,14 +308,12 @@ async fn probe_catalog(
                     break;
                 }
             }
-            Ok(Some(RuntimeEvent::Agent(
-                AgentEvent::ReasoningEffortsListed {
-                    config_id,
-                    options,
-                    selected,
-                    allow_default,
-                },
-            ))) => {
+            Ok(Some(RuntimeEvent::Agent(AgentEvent::ReasoningEffortsListed {
+                config_id,
+                options,
+                selected,
+                allow_default,
+            }))) => {
                 efforts = Some(LiveEfforts {
                     options,
                     config_id,
@@ -355,10 +345,7 @@ async fn probe_catalog(
                 }
             }
             Ok(Some(RuntimeEvent::SpawnFailed(error))) => {
-                log::warn!(
-                    "Failed to load models for {}: {error}",
-                    kind.display_name()
-                );
+                log::warn!("Failed to load models for {}: {error}", kind.display_name());
                 break;
             }
             Ok(Some(RuntimeEvent::Exited(_))) | Ok(None) => break,
@@ -368,12 +355,14 @@ async fn probe_catalog(
     }
     dispose_probe_session(prov, &handle, session_id.as_deref()).await;
     drop(handle);
-    if !models.is_empty() && !models.iter().any(|model| model.is_default)
+    if !models.is_empty()
+        && !models.iter().any(|model| model.is_default)
         && let Some(observed) = observed_model.as_deref()
-            && let Some(target) = models.iter_mut().find(|model| {
-                model.id == observed || model.resolved.as_deref() == Some(observed)
-            }) {
-                target.is_default = true;
-            }
+        && let Some(target) = models
+            .iter_mut()
+            .find(|model| model.id == observed || model.resolved.as_deref() == Some(observed))
+    {
+        target.is_default = true;
+    }
     (models, efforts)
 }

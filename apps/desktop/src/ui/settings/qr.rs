@@ -2,8 +2,8 @@
 use nsh_base::theme;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use qrcode::{EcLevel, QrCode, render::svg as qr_svg};
 use peno_relay_probe::pair_link;
+use qrcode::{EcLevel, QrCode, render::svg as qr_svg};
 
 use super::super::tr;
 

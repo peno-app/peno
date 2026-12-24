@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::agent::events::{image_attachment, tool_image_of, tool_images_of, AgentEvent};
+use crate::agent::events::{AgentEvent, image_attachment, tool_image_of, tool_images_of};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 use crate::agent::timestamps;
@@ -19,7 +19,13 @@ pub fn encode_project_dir(cwd: &Path) -> String {
     let trimmed = text.trim_start_matches(['/', '\\']);
     trimmed
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -124,12 +130,22 @@ fn message_events(value: &Value, events: &mut Vec<AgentEvent>) {
         }
         let stripped = strip_system_reminders(&text);
         if attachments.is_empty() {
-            let paths = stripped.split("<image_local_path>").skip(1)
-                .filter_map(|s| s.split_once("</image_local_path>").map(|(path, _)| path.trim()))
-                .take(9).collect::<Vec<_>>();
+            let paths = stripped
+                .split("<image_local_path>")
+                .skip(1)
+                .filter_map(|s| {
+                    s.split_once("</image_local_path>")
+                        .map(|(path, _)| path.trim())
+                })
+                .take(9)
+                .collect::<Vec<_>>();
             if !paths.is_empty() && paths.len() <= 8 {
-                attachments = paths.iter().enumerate().map(|(i, path)| clipboard_image(i, Path::new(path)))
-                    .collect::<Option<Vec<_>>>().unwrap_or_default();
+                attachments = paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| clipboard_image(i, Path::new(path)))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
             }
         }
         let text = normalize_clipboard_images(&stripped, attachments.len());
@@ -175,18 +191,27 @@ fn clipboard_image(index: usize, path: &Path) -> Option<crate::agent::events::Me
     let name = path.file_name()?.to_str()?;
     let (stem, ext) = name.strip_prefix("clipboard-")?.rsplit_once('.')?;
     let (date, suffix) = stem.rsplit_once('-')?;
-    if !matches!(ext, "jpg" | "jpeg" | "png") || suffix.len() != 8
+    if !matches!(ext, "jpg" | "jpeg" | "png")
+        || suffix.len() != 8
         || !suffix.bytes().all(|c| c.is_ascii_hexdigit())
-        || date.len() != 24 || !date.ends_with('Z')
-        || !date.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'-' | b'T' | b'Z'))
+        || date.len() != 24
+        || !date.ends_with('Z')
+        || !date
+            .bytes()
+            .all(|c| c.is_ascii_digit() || matches!(c, b'-' | b'T' | b'Z'))
         || dir.symlink_metadata().ok()?.is_symlink()
-        || path.parent()?.canonicalize().ok()? != dir.canonicalize().ok()? {
+        || path.parent()?.canonicalize().ok()? != dir.canonicalize().ok()?
+    {
         return None;
     }
     let local = dir.join(name);
     let meta = local.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.len() > 10 * 1024 * 1024 { return None; }
-    let mut reader = ImageReader::new(BufReader::new(std::fs::File::open(local).ok()?)).with_guessed_format().ok()?;
+    if !meta.is_file() || meta.len() > 10 * 1024 * 1024 {
+        return None;
+    }
+    let mut reader = ImageReader::new(BufReader::new(std::fs::File::open(local).ok()?))
+        .with_guessed_format()
+        .ok()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -196,9 +221,14 @@ fn clipboard_image(index: usize, path: &Path) -> Option<crate::agent::events::Me
     for side in [256, 160, 96] {
         let thumb = decoded.thumbnail(side, side).to_rgb8();
         let mut bytes = Vec::new();
-        JpegEncoder::new_with_quality(&mut bytes, 68).encode_image(&thumb).ok()?;
+        JpegEncoder::new_with_quality(&mut bytes, 68)
+            .encode_image(&thumb)
+            .ok()?;
         if bytes.len() <= 9 * 1024 {
-            let image = crate::agent::events::ToolImage { mime: "image/jpeg".into(), data: STANDARD.encode(bytes) };
+            let image = crate::agent::events::ToolImage {
+                mime: "image/jpeg".into(),
+                data: STANDARD.encode(bytes),
+            };
             let mut attachment = image_attachment(index, &image);
             attachment.thumbnail = Some(image.data);
             return Some(attachment);
@@ -266,20 +296,23 @@ fn reasoning_text(value: &Value) -> String {
     if let Some(items) = value.get("rawContent").and_then(Value::as_array) {
         for item in items {
             if let Some(text) = item.get("text").and_then(Value::as_str)
-                && !text.is_empty() {
-                    parts.push(text);
-                }
+                && !text.is_empty()
+            {
+                parts.push(text);
+            }
         }
     }
     if parts.is_empty()
-        && let Some(items) = value.get("content").and_then(Value::as_array) {
-            for item in items {
-                if let Some(text) = item.get("text").and_then(Value::as_str)
-                    && !text.is_empty() {
-                        parts.push(text);
-                    }
+        && let Some(items) = value.get("content").and_then(Value::as_array)
+    {
+        for item in items {
+            if let Some(text) = item.get("text").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                parts.push(text);
             }
         }
+    }
     parts.join("\n\n")
 }
 
@@ -390,7 +423,9 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
                 }
             }
             "message" | "function_call" => {
-                let nested = value.get("message").and_then(|message| message.get("usage"));
+                let nested = value
+                    .get("message")
+                    .and_then(|message| message.get("usage"));
                 let raw = nested.or_else(|| value.get("usage"));
                 if let Some(tokens) = raw.and_then(message_context_tokens) {
                     message_tokens = Some(tokens);
@@ -445,7 +480,10 @@ mod tests {
         let encoded = encode_project_dir(&dir);
         assert!(!encoded.starts_with('-'), "{encoded}");
         assert!(!encoded.contains('/'), "{encoded}");
-        assert!(encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())), "{encoded}");
+        assert!(
+            encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())),
+            "{encoded}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -453,15 +491,27 @@ mod tests {
     fn restores_bounded_clipboard_preview() {
         let dir = std::env::temp_dir().join("workbuddy-clipboard-images");
         std::fs::create_dir_all(&dir).unwrap();
-        let name = format!("clipboard-2026-12-22T09-22-39-883Z-{:08x}.jpg", std::process::id());
+        let name = format!(
+            "clipboard-2026-12-22T09-22-39-883Z-{:08x}.jpg",
+            std::process::id()
+        );
         let path = dir.join(&name);
         let mut file = std::fs::File::create_new(&path).unwrap();
-        image::DynamicImage::new_rgb8(520, 320).write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+        image::DynamicImage::new_rgb8(520, 320)
+            .write_to(&mut file, image::ImageFormat::Jpeg)
+            .unwrap();
         drop(file);
         let record = json!({"type":"message", "role":"user", "content":format!("Is this?\n<image_local_path>{}</image_local_path>", path.display())});
         let (_, items) = replay_transcript(&record.to_string());
         std::fs::remove_file(path).unwrap();
-        let [Item::User { text, attachments, .. }] = items.as_slice() else { panic!() };
+        let [
+            Item::User {
+                text, attachments, ..
+            },
+        ] = items.as_slice()
+        else {
+            panic!()
+        };
         assert_eq!(text, "Is this?");
         let jpeg = attachments[0].thumbnail.as_ref().unwrap();
         assert!(jpeg.starts_with("/9j/") && jpeg.len() <= 12 * 1024);
@@ -476,7 +526,10 @@ mod tests {
         ]});
         let (_, items) = replay_transcript(&record.to_string());
         assert!(matches!(&items[..], [Item::User { text, .. }] if text == "Is that?\n[Image]"));
-        assert_eq!(normalize_clipboard_images(&format!("{tag}{tag}"), 0), "[Image]\n[Image]");
+        assert_eq!(
+            normalize_clipboard_images(&format!("{tag}{tag}"), 0),
+            "[Image]\n[Image]"
+        );
         assert_eq!(normalize_clipboard_images(tag, 1), "");
         let literal = "Explain <image_local_path>example</image_local_path>";
         assert_eq!(normalize_clipboard_images(literal, 0), literal);
@@ -493,7 +546,9 @@ mod tests {
         let items = replay_transcript(&lines).1;
         assert_eq!(items.len(), 2, "{items:#?}");
         match &items[0] {
-            Item::User { text, attachments, .. } => {
+            Item::User {
+                text, attachments, ..
+            } => {
                 assert_eq!(text, "look");
                 assert_eq!(attachments.len(), 1);
                 assert_eq!(
@@ -526,13 +581,24 @@ mod tests {
         let tools: Vec<_> = items
             .iter()
             .filter_map(|item| match item {
-                Item::Tool { tool, .. } => Some((tool.name.as_str(), tool.status, tool.result.as_deref())),
+                Item::Tool { tool, .. } => {
+                    Some((tool.name.as_str(), tool.status, tool.result.as_deref()))
+                }
                 _ => None,
             })
             .collect();
         assert_eq!(tools.len(), 2, "{items:#?}");
-        assert!(tools.iter().all(|(_, status, _)| *status == ToolStatus::Interrupted), "{tools:?}");
-        assert!(tools.iter().all(|(_, _, result)| result.is_some_and(|text| text.contains("Interrupted"))));
+        assert!(
+            tools
+                .iter()
+                .all(|(_, status, _)| *status == ToolStatus::Interrupted),
+            "{tools:?}"
+        );
+        assert!(
+            tools
+                .iter()
+                .all(|(_, _, result)| result.is_some_and(|text| text.contains("Interrupted")))
+        );
     }
 
     #[test]
@@ -549,11 +615,18 @@ mod tests {
         ]
         .join("\n");
         let items = replay_transcript(&lines).1;
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "Create note.txt"), "{items:#?}");
+        assert!(
+            matches!(&items[0], Item::User { text, .. } if text == "Create note.txt"),
+            "{items:#?}"
+        );
         assert!(matches!(&items[1], Item::Thinking { text, .. } if text == "think"));
-        assert!(matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("ok")));
+        assert!(
+            matches!(&items[2], Item::Tool { tool, .. } if tool.name == "Write" && tool.status == ToolStatus::Done && tool.result.as_deref() == Some("ok"))
+        );
         assert!(matches!(&items[3], Item::Assistant { text, .. } if text == "Done."));
-        assert!(matches!(&items[4], Item::Tool { tool, .. } if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.is_error));
+        assert!(
+            matches!(&items[4], Item::Tool { tool, .. } if tool.name == "Bash" && tool.status == ToolStatus::Failed && tool.is_error)
+        );
     }
 
     #[test]

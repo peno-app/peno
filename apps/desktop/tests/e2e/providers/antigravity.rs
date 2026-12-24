@@ -1,12 +1,12 @@
 //! Antigravity provider (ACP) end-to-end tests.
 
-use std::path::PathBuf;
 use super::super::support::*;
 use super::acp_log;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_peno::App;
+use std::path::PathBuf;
 
 const ANTIGRAVITY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
@@ -209,10 +209,8 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
 #[test]
 fn antigravity_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-antigravity-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-antigravity-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");

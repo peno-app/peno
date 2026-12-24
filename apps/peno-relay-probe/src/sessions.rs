@@ -4,9 +4,7 @@ use super::{
     register_key, revoke, send, splice,
 };
 use base64::Engine;
-use peno_protocol::envelope::{
-    Data, PairHandshake, PairState, Pairing, Request, Response, Role,
-};
+use peno_protocol::envelope::{Data, PairHandshake, PairState, Pairing, Request, Response, Role};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use snow::{Builder, HandshakeState, TransportState};
 use std::{
@@ -121,10 +119,13 @@ pub struct Channel<Out, In> {
 }
 
 impl Phone {
-    pub fn push_supported(&self) -> bool { self.push_supported }
+    pub fn push_supported(&self) -> bool {
+        self.push_supported
+    }
 
     pub async fn send_aux(&mut self, frame: &app::PhoneFrame) -> Result<()> {
-        self.write(&serde_json::to_vec(frame).map_err(|_| Failure::Protocol)?).await
+        self.write(&serde_json::to_vec(frame).map_err(|_| Failure::Protocol)?)
+            .await
     }
 }
 
@@ -143,9 +144,14 @@ impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
 
     /// Register this phone's push token with the relay, if supported.
     pub async fn register_push(&mut self, token: &str) -> Result<()> {
-        match timeout(SETUP, self.control(Request::PushRegister {
-            push_token: token.into(),
-        })).await.map_err(|_| Failure::Timeout)??
+        match timeout(
+            SETUP,
+            self.control(Request::PushRegister {
+                push_token: token.into(),
+            }),
+        )
+        .await
+        .map_err(|_| Failure::Timeout)??
         {
             Response::PushRegistered {} => Ok(()),
             _ => Err(Failure::Protocol),
@@ -367,7 +373,13 @@ pub async fn host_push(credentials: &Credentials) -> Result<bool> {
     let url = endpoint(&credentials.url)?;
     timeout(SETUP, async {
         let mut ws = Disposable::persistent(connect(&url).await?);
-        reconnect_key(&mut ws, Role::Host, &credentials.device_id, &credentials.token).await?;
+        reconnect_key(
+            &mut ws,
+            Role::Host,
+            &credentials.device_id,
+            &credentials.token,
+        )
+        .await?;
         send(
             &mut ws,
             Request::PushRequest {

@@ -79,15 +79,12 @@ mod tests {
         assert_eq!(input["file_path"], "/tmp/note.txt");
         assert_eq!(input["path"], "/tmp/note.txt");
 
-        let (name, input) =
-            normalize_tool_fields("install_skill", json!({ "name": "review" }));
+        let (name, input) = normalize_tool_fields("install_skill", json!({ "name": "review" }));
         assert_eq!(name, "Skill");
         assert_eq!(input["skill"], "review");
 
-        let (name, input) = normalize_tool_fields(
-            "shell",
-            json!({ "action": "run", "command": "echo hi" }),
-        );
+        let (name, input) =
+            normalize_tool_fields("shell", json!({ "action": "run", "command": "echo hi" }));
         assert_eq!(name, "Bash");
         assert_eq!(input["command"], "echo hi");
     }

@@ -210,9 +210,7 @@ impl Store {
         session.models.with_untracked(|models| {
             models
                 .iter()
-                .find(|model| {
-                    model.id == current.id || model.key() == current.key()
-                })
+                .find(|model| model.id == current.id || model.key() == current.key())
                 .and_then(|model| model.default_effort.clone())
         })
     }

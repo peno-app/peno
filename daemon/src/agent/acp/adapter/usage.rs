@@ -34,10 +34,7 @@ impl AcpAdapter {
         {
             usage.window = Some(window);
         }
-        if let Some(amount) = update
-            .pointer("/cost/amount")
-            .and_then(Value::as_f64)
-        {
+        if let Some(amount) = update.pointer("/cost/amount").and_then(Value::as_f64) {
             usage.cost_usd = Some(amount);
         }
         self.turn_usage = Some(usage);

@@ -68,9 +68,8 @@ impl TimelineRow {
 }
 
 fn slot_is_process(slot: ItemSlot) -> bool {
-    slot.data.with_untracked(|data| {
-        matches!(data, ItemData::Thinking { .. } | ItemData::Tool(_))
-    })
+    slot.data
+        .with_untracked(|data| matches!(data, ItemData::Thinking { .. } | ItemData::Tool(_)))
 }
 
 /// Group consecutive thinking/tool items; single steps stay as plain rows.
@@ -161,10 +160,9 @@ fn mark_final_answers(rows: &mut [TimelineRow], trailing_settled: bool) {
             ),
             TimelineRow::Process(_) => (false, false),
         };
-        if is_user
-            && let Some(last) = pending.take() {
-                mark_final_answer(&mut rows[last]);
-            }
+        if is_user && let Some(last) = pending.take() {
+            mark_final_answer(&mut rows[last]);
+        }
         if is_assistant {
             // A later assistant row in the same turn takes ownership.
             pending = Some(index);
@@ -172,10 +170,9 @@ fn mark_final_answers(rows: &mut [TimelineRow], trailing_settled: bool) {
     }
     // The still-running trailing turn has no final answer yet; earlier turns
     // were flushed by their following user message.
-    if trailing_settled
-        && let Some(last) = pending {
-            mark_final_answer(&mut rows[last]);
-        }
+    if trailing_settled && let Some(last) = pending {
+        mark_final_answer(&mut rows[last]);
+    }
 }
 
 fn mark_final_answer(row: &mut TimelineRow) {
@@ -288,32 +285,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         },
         move || {
             let slots = preview_slots.clone();
-            view()
-                .w_full()
-                .pl(px(13.0))
-                .pb(px(2.0))
-                .pt(px(1.0))
-                .child(
-                    view()
-                        .w_full()
-                        .border_l_1()
-                        .border_l_color(move || theme().border)
-                        .pl(px(15.0))
-                        .py(px(2.0))
-                        .flex_col()
-                        .children(slots.into_iter().map(|slot| process_member_view(slot, store))),
-                )
-        },
-    );
-    let content_members = members;
-    let content = dynamic(move || {
-        let members = content_members.clone();
-        view()
-            .w_full()
-            .pl(px(13.0))
-            .pb(px(4.0))
-            .pt(px(2.0))
-            .child(
+            view().w_full().pl(px(13.0)).pb(px(2.0)).pt(px(1.0)).child(
                 view()
                     .w_full()
                     .border_l_1()
@@ -322,11 +294,30 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                     .py(px(2.0))
                     .flex_col()
                     .children(
-                        members
+                        slots
                             .into_iter()
                             .map(|slot| process_member_view(slot, store)),
                     ),
             )
+        },
+    );
+    let content_members = members;
+    let content = dynamic(move || {
+        let members = content_members.clone();
+        view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
+            view()
+                .w_full()
+                .border_l_1()
+                .border_l_color(move || theme().border)
+                .pl(px(15.0))
+                .py(px(2.0))
+                .flex_col()
+                .children(
+                    members
+                        .into_iter()
+                        .map(|slot| process_member_view(slot, store)),
+                ),
+        )
     });
     view().w_full().child(
         collapsible()
@@ -334,102 +325,105 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
             .reveal(true)
             .content(content)
             .child(
-                view().w_full().flex_col().child(
-                    button()
-                        .test_id(&test_id)
-                        .expanded(move || Some(open.get()))
-                        .accessibility_label(move || Some(SharedString::from(accessible.get())))
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(4.0))
-                        .py(px(2.0))
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-                        .active(|s| s.opacity(0.65))
-                        .on_press(move || {
-                            if awaiting.get_untracked() {
-                                return;
-                            }
-                            let next = !open.get_untracked();
-                            fold.set(Some(next));
-                        })
-                        .child(
-                            view()
-                                .flex_none()
-                                .w(px(18.0))
-                                .h(px(18.0))
-                                .flex_row()
-                                .items_center()
-                                .justify_center()
-                                .child(dynamic(move || {
-                                    let snapshot = stats.get();
-                                    if snapshot.active {
-                                        if snapshot.awaiting > 0 {
+                view()
+                    .w_full()
+                    .flex_col()
+                    .child(
+                        button()
+                            .test_id(&test_id)
+                            .expanded(move || Some(open.get()))
+                            .accessibility_label(move || Some(SharedString::from(accessible.get())))
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
+                            .active(|s| s.opacity(0.65))
+                            .on_press(move || {
+                                if awaiting.get_untracked() {
+                                    return;
+                                }
+                                let next = !open.get_untracked();
+                                fold.set(Some(next));
+                            })
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(dynamic(move || {
+                                        let snapshot = stats.get();
+                                        if snapshot.active {
+                                            if snapshot.awaiting > 0 {
+                                                view()
+                                                    .text_color(move || theme().destructive)
+                                                    .child(stroke_icon(CIRCLE_ALERT_ICON, 15.0))
+                                                    .into_element()
+                                            } else {
+                                                view()
+                                                    .bind_motion(&spin)
+                                                    .text_color(move || theme().primary)
+                                                    .child(stroke_icon(LOADER_ICON, 15.0))
+                                                    .into_element()
+                                            }
+                                        } else if snapshot.failed > 0 {
                                             view()
                                                 .text_color(move || theme().destructive)
-                                                .child(stroke_icon(CIRCLE_ALERT_ICON, 15.0))
+                                                .child(stroke_icon(CIRCLE_X_ICON, 15.0))
+                                                .into_element()
+                                        } else if snapshot.interrupted > 0 {
+                                            view()
+                                                .text_color(move || theme().muted_foreground)
+                                                .child(stroke_icon(CIRCLE_SLASH_ICON, 15.0))
                                                 .into_element()
                                         } else {
                                             view()
-                                                .bind_motion(&spin)
-                                                .text_color(move || theme().primary)
-                                                .child(stroke_icon(LOADER_ICON, 15.0))
+                                                .text_color(move || theme().muted_foreground)
+                                                .child(stroke_icon(CIRCLE_CHECK_ICON, 15.0))
                                                 .into_element()
                                         }
-                                    } else if snapshot.failed > 0 {
-                                        view()
-                                            .text_color(move || theme().destructive)
-                                            .child(stroke_icon(CIRCLE_X_ICON, 15.0))
-                                            .into_element()
-                                    } else if snapshot.interrupted > 0 {
-                                        view()
-                                            .text_color(move || theme().muted_foreground)
-                                            .child(stroke_icon(CIRCLE_SLASH_ICON, 15.0))
-                                            .into_element()
-                                    } else {
-                                        view()
-                                            .text_color(move || theme().muted_foreground)
-                                            .child(stroke_icon(CIRCLE_CHECK_ICON, 15.0))
-                                            .into_element()
-                                    }
-                                })),
-                        )
-                        .child(
-                            text(move || title.get())
-                                .flex_none()
-                                .text_size(px(13.0))
-                                .text_color(move || {
-                                    let snapshot = stats.get();
-                                    if snapshot.failed > 0 || snapshot.awaiting > 0 {
-                                        theme().destructive
-                                    } else if snapshot.active {
-                                        theme().foreground
-                                    } else {
-                                        theme().muted_foreground
-                                    }
-                                }),
-                        )
-                        .child(
-                            text(move || detail.get())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(12.0))
-                                .text_color(move || {
-                                    let snapshot = stats.get();
-                                    if snapshot.failed > 0 || snapshot.awaiting > 0 {
-                                        theme().destructive
-                                    } else {
-                                        theme().muted_foreground
-                                    }
-                                }),
-                        )
-                        .child(disclosure_chevron(open)),
-                )
-                .child(preview),
+                                    })),
+                            )
+                            .child(
+                                text(move || title.get())
+                                    .flex_none()
+                                    .text_size(px(13.0))
+                                    .text_color(move || {
+                                        let snapshot = stats.get();
+                                        if snapshot.failed > 0 || snapshot.awaiting > 0 {
+                                            theme().destructive
+                                        } else if snapshot.active {
+                                            theme().foreground
+                                        } else {
+                                            theme().muted_foreground
+                                        }
+                                    }),
+                            )
+                            .child(
+                                text(move || detail.get())
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .text_color(move || {
+                                        let snapshot = stats.get();
+                                        if snapshot.failed > 0 || snapshot.awaiting > 0 {
+                                            theme().destructive
+                                        } else {
+                                            theme().muted_foreground
+                                        }
+                                    }),
+                            )
+                            .child(disclosure_chevron(open)),
+                    )
+                    .child(preview),
             ),
     )
 }

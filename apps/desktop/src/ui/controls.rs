@@ -163,10 +163,7 @@ impl OptionRow {
         self
     }
 
-    pub(crate) fn title_color(
-        mut self,
-        color: impl Fn() -> AdaptiveColor + 'static,
-    ) -> Self {
+    pub(crate) fn title_color(mut self, color: impl Fn() -> AdaptiveColor + 'static) -> Self {
         self.title_color = Some(Rc::new(color));
         self
     }
@@ -382,24 +379,22 @@ where
     } else {
         label_text
     };
-    trigger
-        .child(label_text)
-        .child(
-            view()
-                .flex_none()
-                .text_color(move || theme().muted_foreground)
-                .child(dynamic(move || {
-                    control_icon(
-                        if open() {
-                            CHEVRON_UP_ICON
-                        } else {
-                            CHEVRON_DOWN_ICON
-                        },
-                        14.0,
-                    )
-                    .into_element()
-                })),
-        )
+    trigger.child(label_text).child(
+        view()
+            .flex_none()
+            .text_color(move || theme().muted_foreground)
+            .child(dynamic(move || {
+                control_icon(
+                    if open() {
+                        CHEVRON_UP_ICON
+                    } else {
+                        CHEVRON_DOWN_ICON
+                    },
+                    14.0,
+                )
+                .into_element()
+            })),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -445,11 +440,7 @@ pub(crate) fn app_select(
         )
         .render_item(render_item)
         .trigger(trigger);
-    if full_width {
-        picker.w_full()
-    } else {
-        picker
-    }
+    if full_width { picker.w_full() } else { picker }
 }
 
 pub(crate) struct SegmentedOption<T> {
@@ -509,7 +500,13 @@ pub(crate) fn segmented_control<T: Copy + PartialEq + 'static>(
                 .border_1()
                 .border_color(move || theme().border.opacity(0.7))
                 .bg(move || theme().background.opacity(0.92))
-                .opacity(move || if inner_width.get().0 > 0.0 { 1.0_f32 } else { 0.0_f32 })
+                .opacity(move || {
+                    if inner_width.get().0 > 0.0 {
+                        1.0_f32
+                    } else {
+                        0.0_f32
+                    }
+                })
                 .translate_x(move || px(offset()))
                 .transition()
                 .pointer_events(PointerEvents::None),

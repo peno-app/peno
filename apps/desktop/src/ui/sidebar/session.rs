@@ -20,8 +20,7 @@ pub(super) fn session_row(
     let model = entry.model;
     let active_workspace = store.active_workspace_index_signal();
     let selected = move || {
-        active_workspace.get() == Some(workspace_index)
-            && workspace.active.get() == Some(entry.id)
+        active_workspace.get() == Some(workspace_index) && workspace.active.get() == Some(entry.id)
     };
     let menu_open = signal(false);
     let context_open = signal(false);
@@ -38,8 +37,7 @@ pub(super) fn session_row(
         }
     });
     let spinning = computed(move || {
-        !model.attention.get()
-            && matches!(model.meta.get().status, SessionStatus::Running)
+        !model.attention.get() && matches!(model.meta.get().status, SessionStatus::Running)
     });
     let spin = motion();
     effect(move || {
@@ -93,87 +91,95 @@ pub(super) fn session_row(
                 store.select_in_workspace(workspace, entry.id);
             }
         })
-        .child(when(move || renaming.get(), move || {
-            session_rename_editor(store, workspace, entry, renaming, rename_draft)
-        }))
-        .child(when(move || !renaming.get(), move || {
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(ITEM_CONTENT_GAP))
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    view()
-                        .flex_none()
-                        .w(px(ITEM_LEAD_COLUMN_WIDTH))
-                        .items_center()
-                        .justify_center()
-                        .child(view().bind_motion(&spin).child(
-                            text(move || {
-                                let meta = model.meta.get();
-                                if model.attention.get() {
-                                    "●"
-                                } else {
-                                    match meta.status {
-                                        SessionStatus::Running => "◐",
-                                        SessionStatus::WaitingPermission => "●",
-                                        SessionStatus::Idle => "○",
-                                    }
-                                }
-                            })
-                            .text_size(px(11.0))
-                            .text_color(move || {
-                                let meta = model.meta.get();
-                                if model.attention.get() {
-                                    theme().primary
-                                } else {
-                                    match meta.status {
-                                        SessionStatus::Running => theme().primary,
-                                        SessionStatus::WaitingPermission => theme().destructive,
-                                        SessionStatus::Idle => theme().muted_foreground,
-                                    }
-                                }
-                            }),
-                        )),
-                )
-                .child(when(
-                    move || model.meta.with(|meta| meta.automation_id.is_some()),
-                    move || {
+        .child(when(
+            move || renaming.get(),
+            move || session_rename_editor(store, workspace, entry, renaming, rename_draft),
+        ))
+        .child(when(
+            move || !renaming.get(),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(ITEM_CONTENT_GAP))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
                         view()
                             .flex_none()
-                            .text_color(move || theme().muted_foreground)
-                            .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
-                    },
-                ))
-                .child(
-                    text(move || model.meta.with(|meta| meta.title.clone()))
-                        .flex_1()
-                        .text_size(px(13.0))
-                        .text_color(move || {
-                            if selected() {
-                                theme().sidebar_foreground
-                            } else {
-                                theme().sidebar_foreground.opacity(0.82)
-                            }
-                        })
-                        .truncate(),
-                )
-                .child(
-                    text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
-                        .flex_none()
-                        .text_size(px(10.5))
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(session_actions_menu(
-                    store,
-                    workspace,
-                    entry,
-                    menu_open,
-                    renaming,
-                    rename_draft,
-                ))
-        }));
+                            .w(px(ITEM_LEAD_COLUMN_WIDTH))
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                view().bind_motion(&spin).child(
+                                    text(move || {
+                                        let meta = model.meta.get();
+                                        if model.attention.get() {
+                                            "●"
+                                        } else {
+                                            match meta.status {
+                                                SessionStatus::Running => "◐",
+                                                SessionStatus::WaitingPermission => "●",
+                                                SessionStatus::Idle => "○",
+                                            }
+                                        }
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(move || {
+                                        let meta = model.meta.get();
+                                        if model.attention.get() {
+                                            theme().primary
+                                        } else {
+                                            match meta.status {
+                                                SessionStatus::Running => theme().primary,
+                                                SessionStatus::WaitingPermission => {
+                                                    theme().destructive
+                                                }
+                                                SessionStatus::Idle => theme().muted_foreground,
+                                            }
+                                        }
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(when(
+                        move || model.meta.with(|meta| meta.automation_id.is_some()),
+                        move || {
+                            view()
+                                .flex_none()
+                                .text_color(move || theme().muted_foreground)
+                                .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
+                        },
+                    ))
+                    .child(
+                        text(move || model.meta.with(|meta| meta.title.clone()))
+                            .flex_1()
+                            .text_size(px(13.0))
+                            .text_color(move || {
+                                if selected() {
+                                    theme().sidebar_foreground
+                                } else {
+                                    theme().sidebar_foreground.opacity(0.82)
+                                }
+                            })
+                            .truncate(),
+                    )
+                    .child(
+                        text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
+                            .flex_none()
+                            .text_size(px(10.5))
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(session_actions_menu(
+                        store,
+                        workspace,
+                        entry,
+                        menu_open,
+                        renaming,
+                        rename_draft,
+                    ))
+            },
+        ));
     context_menu()
         .open(move || context_open.get())
         .close_on_press_outside(false)

@@ -157,9 +157,7 @@ impl<T: 'static> Signal<T> {
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let cell = get_cell(self.index);
         let borrow = cell.borrow();
-        let value = borrow
-            .downcast_ref::<T>()
-            .expect("a signal holds its type");
+        let value = borrow.downcast_ref::<T>().expect("a signal holds its type");
         f(value)
     }
 
@@ -191,9 +189,7 @@ impl<T: 'static> Signal<T> {
     pub fn set(&self, value: T) {
         let cell = get_cell(self.index);
         let mut borrow = cell.borrow_mut();
-        let slot = borrow
-            .downcast_mut::<T>()
-            .expect("a signal holds its type");
+        let slot = borrow.downcast_mut::<T>().expect("a signal holds its type");
         *slot = value;
         drop(borrow);
         mark_dirty();
@@ -210,9 +206,7 @@ impl<T: 'static> Signal<T> {
     {
         let cell = get_cell(self.index);
         let mut borrow = cell.borrow_mut();
-        let slot = borrow
-            .downcast_mut::<T>()
-            .expect("a signal holds its type");
+        let slot = borrow.downcast_mut::<T>().expect("a signal holds its type");
         f(slot);
         drop(borrow);
         mark_dirty();
@@ -325,7 +319,9 @@ pub fn set_interval(period: Duration, f: impl Fn() + 'static) -> Spawned<()> {
     })
 }
 
-pub fn blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> tokio::task::JoinHandle<R> {
+pub fn blocking<R: Send + 'static>(
+    f: impl FnOnce() -> R + Send + 'static,
+) -> tokio::task::JoinHandle<R> {
     tokio::task::spawn_blocking(f)
 }
 

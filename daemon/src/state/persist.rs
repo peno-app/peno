@@ -197,10 +197,7 @@ impl PersistedSession {
 
     /// Set the saved title.
     pub fn with_title(mut self, title: Option<String>) -> Self {
-        if let PersistedSession::Detailed {
-            title: current, ..
-        } = &mut self
-        {
+        if let PersistedSession::Detailed { title: current, .. } = &mut self {
             *current = title;
         }
         self
@@ -274,10 +271,7 @@ impl PersistedSession {
 
     /// Set the saved model selection.
     pub fn with_model(mut self, model: Option<ModelInfo>) -> Self {
-        if let PersistedSession::Detailed {
-            model: current, ..
-        } = &mut self
-        {
+        if let PersistedSession::Detailed { model: current, .. } = &mut self {
             *current = model;
         }
         self
@@ -311,7 +305,10 @@ impl PersistedSession {
     }
 
     pub fn with_pinned(mut self, pinned: bool) -> Self {
-        if let PersistedSession::Detailed { pinned: current, .. } = &mut self {
+        if let PersistedSession::Detailed {
+            pinned: current, ..
+        } = &mut self
+        {
             *current = pinned;
         }
         self
@@ -325,7 +322,10 @@ impl PersistedSession {
     }
 
     pub fn with_archived(mut self, archived: bool) -> Self {
-        if let PersistedSession::Detailed { archived: current, .. } = &mut self {
+        if let PersistedSession::Detailed {
+            archived: current, ..
+        } = &mut self
+        {
             *current = archived;
         }
         self
@@ -500,54 +500,50 @@ impl Store {
             let workspaces = i.workspaces.with_untracked(|list| {
                 list.iter()
                     .map(|workspace| {
-                        let sessions = workspace.sessions.with_untracked(|entries| {
-                            entries
-                                .iter()
-                                .filter_map(|entry| {
-                                    let effort = entry
-                                        .model
-                                        .effort
-                                        .with_untracked(|state| state.selected.clone());
-                                    entry.model.meta.with_untracked(|meta| {
-                                        if meta.draft {
-                                            return None;
-                                        }
-                                        meta.session_id.clone().map(|id| {
-                                            let titled =
-                                                meta.title_source != TitleSource::Default;
-                                            PersistedSession::new(
-                                                meta.provider.as_str(),
-                                                id,
-                                            )
-                                            .with_title(
-                                                titled.then(|| meta.title.clone()),
-                                            )
-                                            .with_title_source(titled.then(|| {
-                                                meta.title_source.as_str().to_owned()
-                                            }))
-                                            .with_title_stage(titled.then(|| {
-                                                meta.title_stage.as_str().to_owned()
-                                            }))
-                                            .with_updated_at(meta.updated_at)
-                                            .with_model(meta.model.clone())
-                                            .with_effort(effort)
-                                            .with_permission_mode(Some(
-                                                meta.permission_mode.as_str().to_owned(),
-                                            ))
-                                            .with_context_usage(
-                                                meta.context_tokens,
-                                                meta.context_window,
-                                            )
-                                            .with_pinned(meta.pinned)
-                                            .with_archived(meta.archived)
-                                            .with_automation_id(meta.automation_id)
-                                            .with_bot_id(meta.bot_id)
-                                            .with_bot_home(meta.bot_home)
+                        let sessions =
+                            workspace.sessions.with_untracked(|entries| {
+                                entries
+                                    .iter()
+                                    .filter_map(|entry| {
+                                        let effort = entry
+                                            .model
+                                            .effort
+                                            .with_untracked(|state| state.selected.clone());
+                                        entry.model.meta.with_untracked(|meta| {
+                                            if meta.draft {
+                                                return None;
+                                            }
+                                            meta.session_id.clone().map(|id| {
+                                                let titled =
+                                                    meta.title_source != TitleSource::Default;
+                                                PersistedSession::new(meta.provider.as_str(), id)
+                                                    .with_title(titled.then(|| meta.title.clone()))
+                                                    .with_title_source(titled.then(|| {
+                                                        meta.title_source.as_str().to_owned()
+                                                    }))
+                                                    .with_title_stage(titled.then(|| {
+                                                        meta.title_stage.as_str().to_owned()
+                                                    }))
+                                                    .with_updated_at(meta.updated_at)
+                                                    .with_model(meta.model.clone())
+                                                    .with_effort(effort)
+                                                    .with_permission_mode(Some(
+                                                        meta.permission_mode.as_str().to_owned(),
+                                                    ))
+                                                    .with_context_usage(
+                                                        meta.context_tokens,
+                                                        meta.context_window,
+                                                    )
+                                                    .with_pinned(meta.pinned)
+                                                    .with_archived(meta.archived)
+                                                    .with_automation_id(meta.automation_id)
+                                                    .with_bot_id(meta.bot_id)
+                                                    .with_bot_home(meta.bot_home)
+                                            })
                                         })
                                     })
-                                })
-                                .collect()
-                        });
+                                    .collect()
+                            });
                         PersistedWorkspace {
                             path: workspace.path.with_untracked(|p| p.to_string()),
                             bot_owner: workspace.bot_owner,
@@ -616,12 +612,7 @@ impl Store {
                     })
                     .collect()
             });
-            let theme = Some(
-                i.theme
-                    .with_untracked(|value| *value)
-                    .as_str()
-                    .to_owned(),
-            );
+            let theme = Some(i.theme.with_untracked(|value| *value).as_str().to_owned());
             let language = Some(
                 i.language
                     .with_untracked(|value| *value)

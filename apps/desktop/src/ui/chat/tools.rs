@@ -17,9 +17,7 @@ fn tool_row_color(status: ToolStatus) -> AdaptiveColor {
     match status {
         ToolStatus::Failed | ToolStatus::AwaitingPermission => theme().destructive,
         ToolStatus::Running => theme().foreground,
-        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Interrupted => {
-            theme().muted_foreground
-        }
+        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Interrupted => theme().muted_foreground,
     }
 }
 
@@ -35,159 +33,145 @@ fn tool_has_input(input: &serde_json::Value) -> bool {
 
 fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
-    view()
-        .w_full()
-        .pl(px(13.0))
-        .pb(px(4.0))
-        .pt(px(2.0))
-        .child(
-            view()
-                .w_full()
-                .border_l_1()
-                .border_l_color(move || theme().border)
-                .pl(px(15.0))
-                .py(px(2.0))
-                .flex_col()
-                .gap(px(8.0))
-                .child(when(
-                    move || {
-                        data.with(|item| match item {
-                            ItemData::Tool(tool) => {
-                                tool.result.is_some() || tool_has_input(&tool.input)
-                            }
-                            _ => false,
-                        })
-                    },
-                    move || {
-                        view()
-                            .w_full()
-                            .rounded(px(10.0))
-                            .bg(move || theme().muted)
-                            .px(px(12.0))
-                            .py(px(10.0))
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(when(
-                                move || {
-                                    data.with(|item| match item {
-                                        ItemData::Tool(tool) => tool.result.is_some(),
-                                        _ => false,
-                                    })
-                                },
-                                move || {
-                                    view()
-                                        .w_full()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(
-                                            text(move || {
+    view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
+        view()
+            .w_full()
+            .border_l_1()
+            .border_l_color(move || theme().border)
+            .pl(px(15.0))
+            .py(px(2.0))
+            .flex_col()
+            .gap(px(8.0))
+            .child(when(
+                move || {
+                    data.with(|item| match item {
+                        ItemData::Tool(tool) => {
+                            tool.result.is_some() || tool_has_input(&tool.input)
+                        }
+                        _ => false,
+                    })
+                },
+                move || {
+                    view()
+                        .w_full()
+                        .rounded(px(10.0))
+                        .bg(move || theme().muted)
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(when(
+                            move || {
+                                data.with(|item| match item {
+                                    ItemData::Tool(tool) => tool.result.is_some(),
+                                    _ => false,
+                                })
+                            },
+                            move || {
+                                view()
+                                    .w_full()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        text(move || {
+                                            data.with(|item| match item {
+                                                ItemData::Tool(tool) => {
+                                                    tool.result.clone().unwrap_or_default()
+                                                }
+                                                _ => String::new(),
+                                            })
+                                        })
+                                        .font_family("monospace")
+                                        .text_size(px(12.5))
+                                        .line_height(px(19.0))
+                                        .text_color(move || {
+                                            data.with(|item| match item {
+                                                ItemData::Tool(tool) if tool.is_error => {
+                                                    theme().destructive
+                                                }
+                                                _ => theme().foreground,
+                                            })
+                                        })
+                                        .select_text(),
+                                    )
+                                    .child(view().w_full().flex_row().justify_end().child(
+                                        copy_action(
+                                            "Copy tool output",
+                                            "复制工具输出",
+                                            move || {
                                                 data.with(|item| match item {
-                                                    ItemData::Tool(tool) => tool
-                                                        .result
-                                                        .clone()
-                                                        .unwrap_or_default(),
+                                                    ItemData::Tool(tool) => {
+                                                        tool.result.clone().unwrap_or_default()
+                                                    }
                                                     _ => String::new(),
                                                 })
-                                            })
-                                            .font_family("monospace")
-                                            .text_size(px(12.5))
-                                            .line_height(px(19.0))
-                                            .text_color(move || {
-                                                data.with(|item| match item {
-                                                    ItemData::Tool(tool) if tool.is_error => {
-                                                        theme().destructive
-                                                    }
-                                                    _ => theme().foreground,
-                                                })
-                                            })
-                                            .select_text(),
-                                        )
-                                        .child(
-                                            view().w_full().flex_row().justify_end().child(
-                                                copy_action(
-                                                    "Copy tool output",
-                                                    "复制工具输出",
-                                                    move || {
-                                                        data.with(|item| match item {
-                                                            ItemData::Tool(tool) => tool
-                                                                .result
-                                                                .clone()
-                                                                .unwrap_or_default(),
-                                                            _ => String::new(),
-                                                        })
-                                                    },
-                                                ),
-                                            ),
-                                        )
-                                },
-                            ))
-                            .child(when(
-                                move || {
+                                            },
+                                        ),
+                                    ))
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                data.with(|item| match item {
+                                    ItemData::Tool(tool) => tool_has_input(&tool.input),
+                                    _ => false,
+                                })
+                            },
+                            move || {
+                                text(move || {
                                     data.with(|item| match item {
-                                        ItemData::Tool(tool) => tool_has_input(&tool.input),
-                                        _ => false,
+                                        ItemData::Tool(tool) => tool_input_detail(&tool.input),
+                                        _ => String::new(),
                                     })
-                                },
-                                move || {
-                                    text(move || {
-                                        data.with(|item| match item {
-                                            ItemData::Tool(tool) => {
-                                                tool_input_detail(&tool.input)
-                                            }
-                                            _ => String::new(),
-                                        })
-                                    })
-                                    .font_family("monospace")
-                                    .text_size(px(11.5))
-                                    .line_height(px(17.0))
-                                    .text_color(move || theme().muted_foreground)
-                                    .select_text()
-                                },
-                            ))
-                    },
-                ))
-                .child(when(
-                    move || {
-                        data.with(|item| match item {
-                            ItemData::Tool(tool) => !tool.images.is_empty(),
-                            _ => false,
-                        })
-                    },
-                    move || {
-                        view()
-                            .w_full()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .child(each(
-                                move || {
-                                    data.with(|item| match item {
-                                        ItemData::Tool(tool) => tool.images.clone(),
-                                        _ => Vec::new(),
-                                    })
-                                },
-                                |image: &crate::agent::events::ToolImage| {
-                                    use std::hash::{Hash, Hasher};
-                                    let mut hasher =
-                                        std::collections::hash_map::DefaultHasher::new();
-                                    image.mime.hash(&mut hasher);
-                                    image.data.hash(&mut hasher);
-                                    format!("{:x}", hasher.finish())
-                                },
-                                move |image, _| tool_image_view(store, image.get()),
-                            ))
-                    },
-                )),
-        )
+                                })
+                                .font_family("monospace")
+                                .text_size(px(11.5))
+                                .line_height(px(17.0))
+                                .text_color(move || theme().muted_foreground)
+                                .select_text()
+                            },
+                        ))
+                },
+            ))
+            .child(when(
+                move || {
+                    data.with(|item| match item {
+                        ItemData::Tool(tool) => !tool.images.is_empty(),
+                        _ => false,
+                    })
+                },
+                move || {
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(each(
+                            move || {
+                                data.with(|item| match item {
+                                    ItemData::Tool(tool) => tool.images.clone(),
+                                    _ => Vec::new(),
+                                })
+                            },
+                            |image: &crate::agent::events::ToolImage| {
+                                use std::hash::{Hash, Hasher};
+                                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                                image.mime.hash(&mut hasher);
+                                image.data.hash(&mut hasher);
+                                format!("{:x}", hasher.finish())
+                            },
+                            move |image, _| tool_image_view(store, image.get()),
+                        ))
+                },
+            )),
+    )
 }
 
 pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
     let open = slot.open;
     let running = computed(move || {
-        data.with(|item| {
-            matches!(item, ItemData::Tool(tool) if tool.status == ToolStatus::Running)
-        })
+        data.with(|item| matches!(item, ItemData::Tool(tool) if tool.status == ToolStatus::Running))
     });
     let spin = motion();
     effect(move || {

@@ -118,7 +118,14 @@ impl Store {
         }
     }
 
-    pub(in crate::state) fn maybe_notify(&self, _session_id: SessionId, _id: &str, _title: &str, _body: &str) {}
+    pub(in crate::state) fn maybe_notify(
+        &self,
+        _session_id: SessionId,
+        _id: &str,
+        _title: &str,
+        _body: &str,
+    ) {
+    }
 
     pub fn on_window_focus(&self, focused: bool) {
         if !focused {
@@ -130,8 +137,9 @@ impl Store {
             i.skill_index.borrow_mut().clear();
         });
         if let Some(session) = self.active_session()
-            && session.attention.get_untracked() {
-                session.attention.set(false);
-            }
+            && session.attention.get_untracked()
+        {
+            session.attention.set(false);
+        }
     }
 }

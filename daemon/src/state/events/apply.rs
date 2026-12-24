@@ -20,7 +20,11 @@ impl Store {
         self.apply_changes(model, changes);
     }
 
-    pub(in crate::state) fn apply_to_reducer(&self, session_id: SessionId, event: AgentEvent) -> Vec<Change> {
+    pub(in crate::state) fn apply_to_reducer(
+        &self,
+        session_id: SessionId,
+        event: AgentEvent,
+    ) -> Vec<Change> {
         let event = match event {
             AgentEvent::UserMessage { text, attachments }
                 if self
@@ -175,8 +179,12 @@ fn apply_changes(
         let active = model.items.with_untracked(|slots| {
             slots.iter().rev().any(|slot| {
                 slot.data.with_untracked(|data| match data {
-                    ItemData::Assistant { streaming: true, .. }
-                    | ItemData::Thinking { streaming: true, .. } => true,
+                    ItemData::Assistant {
+                        streaming: true, ..
+                    }
+                    | ItemData::Thinking {
+                        streaming: true, ..
+                    } => true,
                     ItemData::Tool(tool) => matches!(
                         tool.status,
                         ToolStatus::Running | ToolStatus::AwaitingPermission
@@ -193,7 +201,10 @@ fn apply_changes(
 
 /// Record when a live step reached its terminal state (kept across copies via signal).
 fn mark_finished(slot: ItemSlot) {
-    if slot.finished_at.with_untracked(|finished| finished.is_none()) {
+    if slot
+        .finished_at
+        .with_untracked(|finished| finished.is_none())
+    {
         slot.finished_at.set(Some(Instant::now()));
     }
 }

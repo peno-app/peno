@@ -73,29 +73,31 @@ fn detached_chip(git: Signal<Option<GitCheckout>>) -> impl IntoElement {
         })
         .on_press_down(move || pressed.set(true))
         .on_press_up(move || pressed.set(false))
-        .tooltip(tooltip().child(
-            view()
-                .px(px(9.0))
-                .py(px(6.0))
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .child(
-                    text(move || match git.get() {
-                        Some(checkout) => {
-                            format!(
-                                "{} · {}",
-                                checkout.description(),
-                                tr("Click to copy", "点击复制")
-                            )
-                        }
-                        None => String::new(),
-                    })
-                    .text_size(px(11.0))
-                    .text_color(move || theme().foreground),
-                ),
-        ))
+        .tooltip(
+            tooltip().child(
+                view()
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .rounded(px(7.0))
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .bg(move || theme().card)
+                    .child(
+                        text(move || match git.get() {
+                            Some(checkout) => {
+                                format!(
+                                    "{} · {}",
+                                    checkout.description(),
+                                    tr("Click to copy", "点击复制")
+                                )
+                            }
+                            None => String::new(),
+                        })
+                        .text_size(px(11.0))
+                        .text_color(move || theme().foreground),
+                    ),
+            ),
+        )
         .on_press(move || {
             if let Some(checkout) = git.get_untracked() {
                 drop(set_clipboard_text(checkout.copy_text()));

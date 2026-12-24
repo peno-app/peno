@@ -44,12 +44,13 @@ impl AcpAdapter {
         }
         let mut text = stdout.unwrap_or_default().to_owned();
         if let Some(code) = exit_code
-            && code != 0 {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(&format!("Exit Code: {code}"));
+            && code != 0
+        {
+            if !text.is_empty() {
+                text.push('\n');
             }
+            text.push_str(&format!("Exit Code: {code}"));
+        }
         let mut clone = update.clone();
         if let Some(object) = clone.as_object_mut() {
             object.insert("rawOutput".to_owned(), Value::String(text));
@@ -94,7 +95,13 @@ pub(super) fn antigravity_command_input(input: Value) -> Value {
     };
     let mut out = serde_json::Map::new();
     out.insert("command".to_owned(), Value::String(command));
-    if let Some(cwd) = text(&["Cwd", "WorkingDirectory", "working_dir", "workingDir", "cwd"]) {
+    if let Some(cwd) = text(&[
+        "Cwd",
+        "WorkingDirectory",
+        "working_dir",
+        "workingDir",
+        "cwd",
+    ]) {
         out.insert("cwd".to_owned(), Value::String(cwd));
     }
     Value::Object(out)

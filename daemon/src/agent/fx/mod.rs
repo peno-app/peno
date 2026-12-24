@@ -8,13 +8,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
-use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider,
-    ProviderKind, SessionAdapter,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
+use super::provider::{LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter};
 
 pub static INSTANCE: FxProvider = FxProvider;
 
@@ -116,10 +111,12 @@ impl Provider for FxProvider {
     ) -> Vec<String> {
         // Opt into fx's `_meta.fx.configOptionUpdates` capability so live
         // model/effort catalog refreshes arrive as session updates.
-        vec![protocol::initialize_line_with_capabilities(serde_json::json!({
-            "fs": { "readTextFile": false, "writeTextFile": false },
-            "_meta": { "fx": { "configOptionUpdates": true } }
-        }))]
+        vec![protocol::initialize_line_with_capabilities(
+            serde_json::json!({
+                "fs": { "readTextFile": false, "writeTextFile": false },
+                "_meta": { "fx": { "configOptionUpdates": true } }
+            }),
+        )]
     }
 
     fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
@@ -190,7 +187,11 @@ impl Provider for FxProvider {
     }
 
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
-        Some(protocol::set_config_option_line(session_id?, "model", &model.id))
+        Some(protocol::set_config_option_line(
+            session_id?,
+            "model",
+            &model.id,
+        ))
     }
 
     fn set_reasoning_effort_line(
@@ -259,33 +260,46 @@ mod tests {
     #[test]
     fn permission_modes_map_to_fx_native_values() {
         assert_eq!(permission_mode_from_agent("ask"), Some(PermissionMode::Ask));
-        assert_eq!(permission_mode_from_agent("auto"), Some(PermissionMode::Auto));
+        assert_eq!(
+            permission_mode_from_agent("auto"),
+            Some(PermissionMode::Auto)
+        );
         assert_eq!(
             permission_mode_from_agent("full-access"),
             Some(PermissionMode::FullAccess)
         );
-        assert_eq!(permission_mode_from_agent("yolo"), Some(PermissionMode::FullAccess));
+        assert_eq!(
+            permission_mode_from_agent("yolo"),
+            Some(PermissionMode::FullAccess)
+        );
         assert_eq!(permission_mode_from_agent("plan"), None);
         assert_eq!(permission_mode_to_agent(PermissionMode::AcceptEdits), None);
         let (_, line) = INSTANCE
             .set_permission_mode_line(Some("fx-1"), Some("mode"), PermissionMode::Auto)
             .unwrap();
-        assert!(line.contains("\"method\":\"session/set_config_option\""), "{line}");
+        assert!(
+            line.contains("\"method\":\"session/set_config_option\""),
+            "{line}"
+        );
         assert!(line.contains("\"configId\":\"mode\""), "{line}");
         assert!(line.contains("\"value\":\"auto\""), "{line}");
     }
 
     #[test]
     fn initialize_opts_into_fx_config_option_updates() {
-        let initial = INSTANCE.initial_lines(
-            Path::new("/tmp/work"),
-            None,
-            None,
-            PermissionMode::Ask,
-        );
+        let initial =
+            INSTANCE.initial_lines(Path::new("/tmp/work"), None, None, PermissionMode::Ask);
         assert_eq!(initial.len(), 1);
-        assert!(initial[0].contains("\"method\":\"initialize\""), "{}", initial[0]);
-        assert!(initial[0].contains("\"configOptionUpdates\":true"), "{}", initial[0]);
+        assert!(
+            initial[0].contains("\"method\":\"initialize\""),
+            "{}",
+            initial[0]
+        );
+        assert!(
+            initial[0].contains("\"configOptionUpdates\":true"),
+            "{}",
+            initial[0]
+        );
     }
 
     #[test]
@@ -294,7 +308,10 @@ mod tests {
         let fresh = INSTANCE.session_open_line(cwd, None).unwrap();
         assert!(fresh.contains("\"session/new\""), "{fresh}");
         let resumed = INSTANCE.session_open_line(cwd, Some("fx-1")).unwrap();
-        assert!(resumed.contains("\"session/load\"") && resumed.contains("fx-1"), "{resumed}");
+        assert!(
+            resumed.contains("\"session/load\"") && resumed.contains("fx-1"),
+            "{resumed}"
+        );
     }
 
     #[test]

@@ -102,10 +102,18 @@ fn branch_chip_has_no_background_on_hover() {
             .expect("branch chip is laid out")
             .background_color
     };
-    assert_eq!(background(&app), None, "branch chip has no background at rest");
+    assert_eq!(
+        background(&app),
+        None,
+        "branch chip has no background at rest"
+    );
     app.hover("id:composer-git-branch").unwrap();
     app.wait(std::time::Duration::from_millis(100)).unwrap();
-    assert_eq!(background(&app), None, "branch chip has no background on hover");
+    assert_eq!(
+        background(&app),
+        None,
+        "branch chip has no background on hover"
+    );
 }
 
 #[test]
@@ -670,8 +678,11 @@ fn composer_provider_slash_commands_come_from_claude_init() {
     );
 
     app.press_key("escape").unwrap();
-    app.wait_for_gone("id:composer-trigger-menu", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:composer-trigger-menu",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press("id:composer-add").unwrap();
     app.wait_for("id:add-menu-commands").unwrap();
     app.press("id:add-menu-commands").unwrap();
@@ -1118,12 +1129,7 @@ fn composer_slash_menu_floats_with_capped_height_and_reveals_selection() {
     .unwrap();
 }
 
-fn seed_fake_repo(
-    project: &std::path::Path,
-    current: &str,
-    branches: &[&str],
-    status: &str,
-) {
+fn seed_fake_repo(project: &std::path::Path, current: &str, branches: &[&str], status: &str) {
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(
         project.join(".git/HEAD"),

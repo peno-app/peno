@@ -73,7 +73,8 @@ pub fn parse_tool_arguments(arguments: Option<&Value>) -> Value {
             if trimmed.is_empty() {
                 json!({})
             } else {
-                serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({ "input": trimmed }))
+                serde_json::from_str::<Value>(trimmed)
+                    .unwrap_or_else(|_| json!({ "input": trimmed }))
             }
         }
         Some(value) if value.is_null() => json!({}),
@@ -111,10 +112,7 @@ fn resolved_tool_name(tool_call: &Value, input: &Value) -> String {
     if let Some(name) = title.and_then(canonical_tool_name) {
         return name.to_owned();
     }
-    let kind = tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let kind = tool_call.get("kind").and_then(Value::as_str).unwrap_or("");
     let by_kind = match kind {
         "execute" => Some("Bash"),
         "read" => Some("Read"),

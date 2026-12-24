@@ -4,9 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::agent::events::{
-    tool_images_of, AgentEvent, EffortOption, ModelInfo, ToolImage, Usage,
-};
+use crate::agent::events::{AgentEvent, EffortOption, ModelInfo, ToolImage, Usage, tool_images_of};
 
 fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
@@ -59,14 +57,15 @@ pub(super) fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
         .map(str::to_owned);
     if let Some(wrapped) = &wrapped_name
         && let Some(rest) = wrapped.strip_prefix("mcp__")
-            && let Some(real) = rest.rsplit("__").next() {
-                let input = raw_input
-                    .get("arguments")
-                    .cloned()
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| raw_input.clone());
-                return (real.to_owned(), input);
-            }
+        && let Some(real) = rest.rsplit("__").next()
+    {
+        let input = raw_input
+            .get("arguments")
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| raw_input.clone());
+        return (real.to_owned(), input);
+    }
     let name = meta_name
         .or_else(|| wrapped_name.clone())
         .or_else(|| {
@@ -163,9 +162,10 @@ pub(super) fn content_text(update: &Value) -> String {
         }
     }
     if parts.is_empty()
-        && let Some(text) = update.get("output").and_then(Value::as_str) {
-            parts.push(text.to_owned());
-        }
+        && let Some(text) = update.get("output").and_then(Value::as_str)
+    {
+        parts.push(text.to_owned());
+    }
     parts.join("\n")
 }
 
@@ -313,23 +313,17 @@ pub(super) fn model_credit_multiplier(item: &Value) -> Option<String> {
 /// Extract a multiplier token such as `0.30x` or `x0.29` as `0.30x`/`0.29x`.
 pub(super) fn parse_credit_multiplier(text: &str) -> Option<String> {
     for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.')) {
-        let number = if let Some(number) = token
-            .strip_suffix('x')
-            .or_else(|| token.strip_suffix('X'))
+        let number = if let Some(number) =
+            token.strip_suffix('x').or_else(|| token.strip_suffix('X'))
         {
             number
-        } else if let Some(number) = token
-            .strip_prefix('x')
-            .or_else(|| token.strip_prefix('X'))
-        {
+        } else if let Some(number) = token.strip_prefix('x').or_else(|| token.strip_prefix('X')) {
             number
         } else {
             continue;
         };
         let valid = number.starts_with(|c: char| c.is_ascii_digit())
-            && number
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '.')
+            && number.chars().all(|c| c.is_ascii_digit() || c == '.')
             && number.parse::<f64>().is_ok();
         if valid {
             return Some(format!("{number}x"));

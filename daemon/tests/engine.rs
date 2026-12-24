@@ -5,19 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use peno_daemon::api::engine::EngineHandle;
-use peno_daemon::local::{
-    DesktopMessage, ServerMessage, read_endpoint, send_line,
-};
+use peno_daemon::local::{DesktopMessage, ServerMessage, read_endpoint, send_line};
 use peno_protocol::app::{Command as PhoneCommand, View};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "nsh-daemon-engine-{tag}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("nsh-daemon-engine-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -54,7 +49,12 @@ fn draft(text: &str) -> serde_json::Value {
     })
 }
 
-async fn connect(endpoint: &peno_daemon::local::Endpoint) -> (tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>, tokio::net::tcp::OwnedWriteHalf) {
+async fn connect(
+    endpoint: &peno_daemon::local::Endpoint,
+) -> (
+    tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+    tokio::net::tcp::OwnedWriteHalf,
+) {
     let stream = TcpStream::connect(("127.0.0.1", endpoint.port))
         .await
         .unwrap();
@@ -133,7 +133,10 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
             .unwrap()
             .unwrap();
         let message: ServerMessage = serde_json::from_str(&line).unwrap();
-        if let ServerMessage::CallResult { id: 1, snapshot, .. } = message {
+        if let ServerMessage::CallResult {
+            id: 1, snapshot, ..
+        } = message
+        {
             workspace_id = snapshot.workspaces[0].id;
             session_id = snapshot.workspaces[0]
                 .sessions
@@ -221,7 +224,10 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
             break;
         }
     }
-    assert!(saw_reply, "the turn completed with no desktop client attached");
+    assert!(
+        saw_reply,
+        "the turn completed with no desktop client attached"
+    );
     drop(daemon);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -249,7 +255,11 @@ async fn folder_previews_leave_the_link_selection_and_desktop_folds_unchanged() 
         workspace: second.id,
     };
     assert!(matches!(
-        engine.mobile_command(1, preview.clone()).await.unwrap().view,
+        engine
+            .mobile_command(1, preview.clone())
+            .await
+            .unwrap()
+            .view,
         View::Error { .. }
     ));
     engine
@@ -261,20 +271,33 @@ async fn folder_previews_leave_the_link_selection_and_desktop_folds_unchanged() 
         .unwrap()
         .result
         .unwrap();
-    let directory = engine.mobile_command(1, PhoneCommand::Workspaces {}).await.unwrap();
+    let directory = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
     let View::Workspaces { active, workspaces } = directory.view else {
         panic!("expected workspace directory");
     };
     assert_eq!(active, first.id);
     assert_eq!(workspaces[1].collapsed, Some(true));
-    engine.mobile_command(1, PhoneCommand::List {}).await.unwrap();
+    engine
+        .mobile_command(1, PhoneCommand::List {})
+        .await
+        .unwrap();
     let reply = engine.mobile_command(1, preview).await.unwrap();
-    let View::Sessions { workspace, sessions, .. } = reply.view else {
+    let View::Sessions {
+        workspace,
+        sessions,
+        ..
+    } = reply.view
+    else {
         panic!("expected the second workspace's preview");
     };
     assert_eq!(workspace, "second");
     assert_eq!(reply.workspace.unwrap().0, first.path);
-    assert!(matches!(engine.mobile_snapshot(1).await.unwrap(), Some(View::Sessions { workspace, .. }) if workspace == "first"));
+    assert!(
+        matches!(engine.mobile_snapshot(1).await.unwrap(), Some(View::Sessions { workspace, .. }) if workspace == "first")
+    );
     assert!(engine.latest().await.unwrap().workspaces[1].collapsed);
 
     // Previewing a session does not authorize opening it in the selected workspace.
@@ -282,11 +305,21 @@ async fn folder_previews_leave_the_link_selection_and_desktop_folds_unchanged() 
     let open = || engine.mobile_command(1, PhoneCommand::Open { session });
     assert!(matches!(
         open().await.unwrap().view,
-        View::Error { reason: peno_protocol::app::Problem::Missing }
+        View::Error {
+            reason: peno_protocol::app::Problem::Missing
+        }
     ));
-    engine.mobile_command(1, PhoneCommand::Workspaces {}).await.unwrap();
+    engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
     let selected = engine
-        .mobile_command(1, PhoneCommand::SelectWorkspace { workspace: second.id })
+        .mobile_command(
+            1,
+            PhoneCommand::SelectWorkspace {
+                workspace: second.id,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(selected.workspace.unwrap().0, second.path);
@@ -350,7 +383,9 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         .unwrap()
         .view;
     let View::Conversation {
-        session, capabilities, ..
+        session,
+        capabilities,
+        ..
     } = created
     else {
         panic!("expected conversation view");

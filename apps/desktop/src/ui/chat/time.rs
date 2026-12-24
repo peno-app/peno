@@ -101,7 +101,10 @@ mod tests {
 
     #[test]
     fn relative_labels_follow_cindy_thresholds() {
-        assert_eq!(format_relative_message_time(BASE_MS, BASE_MS + 30_000), "just now");
+        assert_eq!(
+            format_relative_message_time(BASE_MS, BASE_MS + 30_000),
+            "just now"
+        );
         assert_eq!(format_relative_message_time(BASE_MS, BASE_MS), "just now");
         assert_eq!(
             format_relative_message_time(BASE_MS, BASE_MS + MINUTE_MS as u64),

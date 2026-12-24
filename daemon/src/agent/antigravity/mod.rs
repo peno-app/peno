@@ -7,12 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
-use super::events::{
-    InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LaunchConfig, LoadedHistory, PermissionAnswer,
-    Provider, ProviderKind, SessionAdapter,
+    LaunchConfig, LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter,
 };
 
 pub static INSTANCE: AntigravityProvider = AntigravityProvider;
@@ -270,7 +267,12 @@ mod tests {
     fn handshake_splits_initialize_from_session_open() {
         let cwd = Path::new("/tmp/project");
         let initial = INSTANCE.initial_lines(cwd, None, None, PermissionMode::Ask);
-        assert!(initial.first().unwrap().contains("\"method\":\"initialize\""));
+        assert!(
+            initial
+                .first()
+                .unwrap()
+                .contains("\"method\":\"initialize\"")
+        );
         assert!(initial.len() <= 2);
         if let Some(auth) = initial.get(1) {
             assert!(auth.contains("\"method\":\"authenticate\""));
@@ -289,14 +291,13 @@ mod tests {
             ..LaunchConfig::default()
         };
         assert_eq!(auth_method_for(&launch), Some("gemini-api-key"));
-        let lines = INSTANCE.initial_lines_for(
-            Path::new("/tmp"),
-            None,
-            None,
-            PermissionMode::Ask,
-            &launch,
+        let lines =
+            INSTANCE.initial_lines_for(Path::new("/tmp"), None, None, PermissionMode::Ask, &launch);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("\"method\":\"authenticate\""))
         );
-        assert!(lines.iter().any(|line| line.contains("\"method\":\"authenticate\"")));
         assert!(lines.iter().any(|line| line.contains("gemini-api-key")));
 
         let command = LaunchConfig {
@@ -327,12 +328,18 @@ mod tests {
                 PermissionMode::FullAccess,
             ]
         );
-        assert_eq!(permission_mode_from_agent("default"), Some(PermissionMode::Ask));
+        assert_eq!(
+            permission_mode_from_agent("default"),
+            Some(PermissionMode::Ask)
+        );
         assert_eq!(
             permission_mode_from_agent("acceptEdits"),
             Some(PermissionMode::AcceptEdits)
         );
-        assert_eq!(permission_mode_from_agent("auto"), Some(PermissionMode::Auto));
+        assert_eq!(
+            permission_mode_from_agent("auto"),
+            Some(PermissionMode::Auto)
+        );
         assert_eq!(
             permission_mode_from_agent("yolo"),
             Some(PermissionMode::FullAccess)

@@ -1,10 +1,10 @@
 //! Settings, appearance, language and mobile diagnostics end-to-end tests.
 
 use super::support::*;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_peno::App;
 
 #[test]
 fn general_settings_show_updates_card_in_development_builds() {
@@ -97,13 +97,10 @@ fn with_mobile_session(
 ) {
     use nsh_app_peno_mobile::App as Phone;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let daemon_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-daemon-{}-{tag}",
-        std::process::id(),
-    ));
+    let daemon_dir =
+        std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&daemon_dir);
-    let daemon =
-        peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
+    let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
     unsafe {
         std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
         std::env::remove_var("NSH_DAEMON_BIN");
@@ -140,7 +137,13 @@ fn with_mobile_session(
             Box::pin(async { vec![] })
         }
         fn pick_files(&self, _: FilePickRequest) -> PickFuture {
-            Box::pin(async { vec![PickedFile::new("notes.txt", "text/plain", nsh_core::ImageData::new(vec![b'a'; 50000]))] })
+            Box::pin(async {
+                vec![PickedFile::new(
+                    "notes.txt",
+                    "text/plain",
+                    nsh_core::ImageData::new(vec![b'a'; 50000]),
+                )]
+            })
         }
     }
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<Phone>());
@@ -169,9 +172,13 @@ fn with_mobile_session(
     assert!(phone.screen().texts().contains(&sas));
     desktop.press("id:share-allow").unwrap();
     phone.press("id:chat-confirm").unwrap();
-    phone.wait_for("id:chat-open-1 >> text:Received: desktop question").unwrap();
+    phone
+        .wait_for("id:chat-open-1 >> text:Received: desktop question")
+        .unwrap();
     assert!(!phone.shows("id:chat-open-1 >> text:Claude Code"));
-    phone.wait_for("id:chat-open-1 >> id:chat-agent-icon").unwrap();
+    phone
+        .wait_for("id:chat-open-1 >> id:chat-agent-icon")
+        .unwrap();
     run(&mut desktop, &mut phone);
     drop(daemon);
     unsafe {
@@ -200,7 +207,9 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             phone.type_text("id:chat-input", "/dep").unwrap();
             phone.wait_for("Deploy a release").unwrap();
             assert_eq!(phone.screen().count("role:option").unwrap(), 1);
-            phone.press("role:option[/ship — Deploy a release]").unwrap();
+            phone
+                .press("role:option[/ship — Deploy a release]")
+                .unwrap();
             phone.wait_for("/ship ").unwrap();
             phone.type_text("id:chat-input", "staging").unwrap();
             phone.press("id:chat-send").unwrap();
@@ -220,16 +229,22 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     use std::time::Duration;
     phone.press("id:workspace-1").unwrap();
-    phone.wait_for_gone("id:chat-open-1", Duration::from_secs(2)).unwrap();
+    phone
+        .wait_for_gone("id:chat-open-1", Duration::from_secs(2))
+        .unwrap();
     phone.press("id:workspace-1").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
     phone.press("id:chat-devices").unwrap();
-    phone.wait_for("text:/This relay does not support background notifications/").unwrap();
+    phone
+        .wait_for("text:/This relay does not support background notifications/")
+        .unwrap();
     phone.press("id:desktop-add").unwrap();
     phone.wait_for("id:chat-invite").unwrap();
     phone.press("id:chat-devices").unwrap();
     phone.press("id:desktop-1").unwrap();
-    phone.wait_for_within("id:chat-open-1", Duration::from_secs(12)).unwrap();
+    phone
+        .wait_for_within("id:chat-open-1", Duration::from_secs(12))
+        .unwrap();
     desktop.wait_for("id:share-disconnect").unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop
@@ -239,8 +254,16 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.wait_for("desktop question").unwrap();
     phone.wait_for("Received: desktop question").unwrap();
     phone.type_text("id:chat-input", "unsent draft").unwrap();
-    phone.set_environment("Background", |e| e.lifecycle = nsh_core::platform::Lifecycle::Background).unwrap();
-    phone.set_environment("Foreground", |e| e.lifecycle = nsh_core::platform::Lifecycle::Active).unwrap();
+    phone
+        .set_environment("Background", |e| {
+            e.lifecycle = nsh_core::platform::Lifecycle::Background
+        })
+        .unwrap();
+    phone
+        .set_environment("Foreground", |e| {
+            e.lifecycle = nsh_core::platform::Lifecycle::Active
+        })
+        .unwrap();
     phone.wait_for("unsent draft").unwrap();
     phone.clear("id:chat-input").unwrap();
     phone.on_dialog(|_| DialogAnswer::TypeAndPress {
@@ -288,7 +311,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     phone.press("id:chat-send").unwrap();
     phone.wait_for("Claude Code · Working…").unwrap();
-    phone.type_text("id:chat-input", "queued follow-up").unwrap();
+    phone
+        .type_text("id:chat-input", "queued follow-up")
+        .unwrap();
     phone.press("id:chat-send").unwrap();
     phone.wait_for("Queued for next turn").unwrap();
     phone
@@ -297,7 +322,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
     phone.back().unwrap();
-    phone.wait_for("id:chat-open-2 >> text:Received: queued follow-up").unwrap();
+    phone
+        .wait_for("id:chat-open-2 >> text:Received: queued follow-up")
+        .unwrap();
     phone.press("id:chat-open-2").unwrap();
     phone
         .wait_for("from the phone please stream a longer message")
@@ -308,7 +335,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-pick-files").unwrap();
     phone.wait_for("notes.txt").unwrap();
     phone.press("label:Remove attachment notes.txt").unwrap();
-    phone.wait_for_gone("notes.txt", Duration::from_secs(2)).unwrap();
+    phone
+        .wait_for_gone("notes.txt", Duration::from_secs(2))
+        .unwrap();
     phone.press("id:chat-attach").unwrap();
     phone.press("id:chat-pick-files").unwrap();
     phone.wait_for("notes.txt").unwrap();
@@ -400,10 +429,8 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 fn agent_launch_overrides_persist_and_apply_to_sessions() {
     use std::os::unix::fs::PermissionsExt;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-launch-override-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-launch-override-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -465,8 +492,11 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.type_text("id:agent-launch-args-claude", "--custom-arg extra")
         .unwrap();
     app.clear("id:agent-launch-env-claude").unwrap();
-    app.type_text("id:agent-launch-env-claude", "NSH_LAUNCH_TEST=from-settings")
-        .unwrap();
+    app.type_text(
+        "id:agent-launch-env-claude",
+        "NSH_LAUNCH_TEST=from-settings",
+    )
+    .unwrap();
     app.press("id:agent-launch-effort-claude").unwrap();
     app.wait_for("id:agent-launch-effort-option-claude-high")
         .unwrap();
@@ -502,10 +532,8 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
 #[test]
 fn disabled_agent_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-settings-data-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-settings-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -915,8 +943,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
 #[test]
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-appearance-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-appearance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -970,8 +997,7 @@ fn appearance_setting_switches_and_persists() {
 #[test]
 fn language_switching_and_auto_persist() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-language-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-language-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1049,16 +1075,11 @@ fn language_switching_and_auto_persist() {
 #[test]
 fn prevent_sleep_setting_toggles_helper_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-prevent-sleep-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-prevent-sleep-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
-    let log = std::env::temp_dir().join(format!(
-        "nsh-peno-keep-awake-{}.log",
-        std::process::id()
-    ));
+    let log = std::env::temp_dir().join(format!("nsh-peno-keep-awake-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -1151,7 +1172,10 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
             assert!(tokens.contains(&"-i"), "{args}");
             assert!(tokens.contains(&"-w"), "{args}");
             let pid = std::process::id().to_string();
-            assert!(tokens.contains(&pid.as_str()), "waits for daemon pid {pid}: {args}");
+            assert!(
+                tokens.contains(&pid.as_str()),
+                "waits for daemon pid {pid}: {args}"
+            );
         }
         #[cfg(target_os = "linux")]
         {
@@ -1196,7 +1220,10 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
         let mut app = start();
         app.wait_for("Open Folder").unwrap();
         let (restored_pid, args) = wait_helper(3);
-        assert!(alive(restored_pid), "restored helper {restored_pid} is running");
+        assert!(
+            alive(restored_pid),
+            "restored helper {restored_pid} is running"
+        );
         assert_args(&args);
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-mobile").unwrap();

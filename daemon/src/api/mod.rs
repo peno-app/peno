@@ -8,13 +8,13 @@ use serde_json::{Value, json};
 
 use crate::agent::events::ModelInfo;
 use crate::agent::provider::ProviderKind;
-use crate::state::composer::ComposerDraft;
-use crate::state::{
-    AutomationInput, BotInput, PermissionDecision, Store, WorkspaceId, WorkspaceModel,
-    SessionId, SessionModel,
-};
 use crate::i18n::LanguagePreference;
 use crate::state::ThemePreference;
+use crate::state::composer::ComposerDraft;
+use crate::state::{
+    AutomationInput, BotInput, PermissionDecision, SessionId, SessionModel, Store, WorkspaceId,
+    WorkspaceModel,
+};
 
 fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
     let value = args
@@ -24,7 +24,10 @@ fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T
     serde_json::from_value(value).map_err(|error| format!("invalid argument `{key}`: {error}"))
 }
 
-fn opt_arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<Option<T>, String> {
+fn opt_arg<T: for<'de> serde::Deserialize<'de>>(
+    args: &Value,
+    key: &str,
+) -> Result<Option<T>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => serde_json::from_value(value.clone())

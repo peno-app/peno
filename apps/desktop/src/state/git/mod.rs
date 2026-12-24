@@ -44,7 +44,11 @@ impl GitCheckout {
         match self {
             GitCheckout::Branch(name) => format!("{} {name}", tr("Git branch", "Git 分支")),
             GitCheckout::Detached(short) => {
-                format!("{} · {} {short}", tr("Detached HEAD", "分离 HEAD"), tr("commit", "提交"))
+                format!(
+                    "{} · {} {short}",
+                    tr("Detached HEAD", "分离 HEAD"),
+                    tr("commit", "提交")
+                )
             }
         }
     }
@@ -80,8 +84,7 @@ fn parse_head(head: &str) -> Option<GitCheckout> {
         return (!branch.is_empty()).then(|| GitCheckout::Branch(branch.to_owned()));
     }
     // Detached HEAD: a raw commit object id (SHA-1 or SHA-256).
-    let is_hash = (7..=64).contains(&head.len())
-        && head.chars().all(|c| c.is_ascii_hexdigit());
+    let is_hash = (7..=64).contains(&head.len()) && head.chars().all(|c| c.is_ascii_hexdigit());
     is_hash.then(|| GitCheckout::Detached(head.chars().take(7).collect()))
 }
 
@@ -178,10 +181,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-peno-git-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-peno-git-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -218,11 +219,26 @@ mod tests {
 
     #[test]
     fn parses_github_remote_owners() {
-        assert_eq!(github_owner_from_url("https://github.com/makecindy/cindy.git").as_deref(), Some("makecindy"));
-        assert_eq!(github_owner_from_url("git@github.com:acme/widgets.git").as_deref(), Some("acme"));
-        assert_eq!(github_owner_from_url("ssh://git@github.com/org/repo").as_deref(), Some("org"));
-        assert_eq!(github_owner_from_url("https://gitlab.com/org/repo.git"), None);
-        assert_eq!(github_owner_from_url("https://github.com/bad%20owner/repo"), None);
+        assert_eq!(
+            github_owner_from_url("https://github.com/makecindy/cindy.git").as_deref(),
+            Some("makecindy")
+        );
+        assert_eq!(
+            github_owner_from_url("git@github.com:acme/widgets.git").as_deref(),
+            Some("acme")
+        );
+        assert_eq!(
+            github_owner_from_url("ssh://git@github.com/org/repo").as_deref(),
+            Some("org")
+        );
+        assert_eq!(
+            github_owner_from_url("https://gitlab.com/org/repo.git"),
+            None
+        );
+        assert_eq!(
+            github_owner_from_url("https://github.com/bad%20owner/repo"),
+            None
+        );
         let config = r#"[remote "upstream"]
     url = https://github.com/other/repo.git
 [remote "origin"]

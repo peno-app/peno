@@ -1,11 +1,11 @@
 //! Codex provider end-to-end tests.
 
-use std::path::PathBuf;
 use super::super::support::*;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_peno::App;
+use std::path::PathBuf;
 
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
 
@@ -49,7 +49,8 @@ fn codex_permission_modes_switch_and_auto_approve() {
 
     // Auto-review routes approvals to Codex's native auto reviewer, so the
     // write completes without a host approval bar.
-    app.type_text(input_selector(), "please write note").unwrap();
+    app.type_text(input_selector(), "please write note")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("Send").unwrap();
@@ -199,16 +200,13 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 #[test]
 fn codex_session_persists_and_resumes_with_thread_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-codex-data-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-codex-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 =
-        std::env::temp_dir().join(format!("nsh-peno-codex-r1-{}.log", std::process::id()));
-    let log2 =
-        std::env::temp_dir().join(format!("nsh-peno-codex-r2-{}.log", std::process::id()));
+    let log1 = std::env::temp_dir().join(format!("nsh-peno-codex-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-peno-codex-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {

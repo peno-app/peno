@@ -30,12 +30,7 @@ fn updates_card(store: Store) -> impl IntoElement {
             || matches!(phase.get(), UpdatePhase::Available)
                 && (!can_install || store.has_running_sessions())
     };
-    let primary = move || {
-        matches!(
-            phase.get(),
-            UpdatePhase::Available | UpdatePhase::Failed(_)
-        )
-    };
+    let primary = move || matches!(phase.get(), UpdatePhase::Available | UpdatePhase::Failed(_));
     let action_label = move || match phase.get() {
         UpdatePhase::Available => tr("Update & Restart", "更新并重启"),
         UpdatePhase::Failed(_) => tr("Try Again", "重试"),
@@ -44,17 +39,13 @@ fn updates_card(store: Store) -> impl IntoElement {
         UpdatePhase::Downloading { .. } | UpdatePhase::Installing | UpdatePhase::Restarting => {
             tr("Updating…", "更新中…")
         }
-        UpdatePhase::Unsupported | UpdatePhase::Idle => {
-            tr("Check for Updates", "检查更新")
-        }
+        UpdatePhase::Unsupported | UpdatePhase::Idle => tr("Check for Updates", "检查更新"),
     };
     let status = move || match phase.get() {
-        UpdatePhase::Unsupported => {
-            tr(
-                "Update checks are available in packaged builds.",
-                "正式打包版本支持检查更新。",
-            )
-        }
+        UpdatePhase::Unsupported => tr(
+            "Update checks are available in packaged builds.",
+            "正式打包版本支持检查更新。",
+        ),
         UpdatePhase::Idle => tr(
             "Check GitHub Releases for a newer version.",
             "从 GitHub Releases 检查新版本。",
@@ -78,12 +69,7 @@ fn updates_card(store: Store) -> impl IntoElement {
             _ => tr("Downloading update…", "正在下载更新…"),
         },
         UpdatePhase::Installing => tr("Installing update…", "正在安装更新…"),
-        UpdatePhase::Restarting => {
-            tr(
-                "Restarting to finish the update…",
-                "正在重启以完成更新…",
-            )
-        }
+        UpdatePhase::Restarting => tr("Restarting to finish the update…", "正在重启以完成更新…"),
         UpdatePhase::Failed(error) => format!("{}: {}", tr("Update failed", "更新失败"), error),
     };
     let on_press = move || match phase.get() {
@@ -192,9 +178,7 @@ fn updates_card(store: Store) -> impl IntoElement {
                                 .overflow_hidden()
                         })
                         .indicator_style(move |s| {
-                            s.h_full()
-                                .rounded(px(3.0))
-                                .bg(move || theme().primary)
+                            s.h_full().rounded(px(3.0)).bg(move || theme().primary)
                         })
                 },
             ))
@@ -539,21 +523,18 @@ fn default_model_select(store: Store, open: Signal<bool>) -> impl IntoElement {
         move || {
             let kind = store.effective_default_agent();
             let catalog = store.agent_model_catalog(kind);
-            let mut items = vec![SelectItem::new(
-                DEFAULT_MODEL_VALUE,
-                tr("Default", "默认"),
-            )];
+            let mut items = vec![SelectItem::new(DEFAULT_MODEL_VALUE, tr("Default", "默认"))];
             if catalog.loaded {
-                items.extend(catalog.models.into_iter().map(|model| {
-                    SelectItem::new(model.key(), model_option_title(&model))
-                }));
+                items.extend(
+                    catalog
+                        .models
+                        .into_iter()
+                        .map(|model| SelectItem::new(model.key(), model_option_title(&model))),
+                );
             } else {
                 items.push(
-                    SelectItem::new(
-                        LOADING_MODEL_VALUE,
-                        tr("Loading models…", "正在加载模型…"),
-                    )
-                    .disabled(true),
+                    SelectItem::new(LOADING_MODEL_VALUE, tr("Loading models…", "正在加载模型…"))
+                        .disabled(true),
                 );
             }
             items
@@ -609,11 +590,8 @@ fn default_model_select(store: Store, open: Signal<bool>) -> impl IntoElement {
                 return default_model_default_option(store);
             }
             if entry.value.as_ref() == LOADING_MODEL_VALUE {
-                return OptionRow::new(
-                    "default-model-loading",
-                    entry.title.to_string(),
-                )
-                .into_element();
+                return OptionRow::new("default-model-loading", entry.title.to_string())
+                    .into_element();
             }
             let kind = store.effective_default_agent();
             let model = store
@@ -643,7 +621,11 @@ fn default_model_select(store: Store, open: Signal<bool>) -> impl IntoElement {
 }
 
 fn model_option_title(model: &ModelInfo) -> String {
-    match model.provider.clone().filter(|provider| !provider.is_empty()) {
+    match model
+        .provider
+        .clone()
+        .filter(|provider| !provider.is_empty())
+    {
         Some(provider) => format!("{} ({provider})", model.name),
         None => model.name.clone(),
     }
@@ -665,15 +647,12 @@ fn default_model_label(store: Store) -> String {
 }
 
 fn default_model_default_option(store: Store) -> AnyElement {
-    OptionRow::new(
-        "default-model-default",
-        tr("Default", "默认"),
-    )
-    .selected(move || {
-        let kind = store.effective_default_agent();
-        store.default_model_for(kind).is_none()
-    })
-    .into_element()
+    OptionRow::new("default-model-default", tr("Default", "默认"))
+        .selected(move || {
+            let kind = store.effective_default_agent();
+            store.default_model_for(kind).is_none()
+        })
+        .into_element()
 }
 
 fn default_model_option(store: Store, model: ModelInfo) -> AnyElement {
@@ -686,16 +665,10 @@ fn default_model_option(store: Store, model: ModelInfo) -> AnyElement {
                 .is_some_and(|current| current.same_model(&model))
         }
     };
-    let mut row = OptionRow::new(
-        format!("default-model-option-{key}"),
-        model.name.clone(),
-    )
-    .selected(selected);
+    let mut row = OptionRow::new(format!("default-model-option-{key}"), model.name.clone())
+        .selected(selected);
     if let Some(multiplier) = model.credit_multiplier.clone() {
-        row = row.badge_with_test_id(
-            format!("default-model-multiplier-{key}"),
-            multiplier,
-        );
+        row = row.badge_with_test_id(format!("default-model-multiplier-{key}"), multiplier);
     }
     row.into_element()
 }

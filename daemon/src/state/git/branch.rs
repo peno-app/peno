@@ -144,9 +144,7 @@ pub fn branch_choices(branches: &[String], current: Option<&str>, query: &str) -
         // Compare case-insensitively: creating `A` when `a` exists breaks on
         // case-insensitive filesystems and is rarely intended anyway.
         let exists = current.is_some_and(|name| name.to_lowercase() == lowered)
-            || branches
-                .iter()
-                .any(|name| name.to_lowercase() == lowered);
+            || branches.iter().any(|name| name.to_lowercase() == lowered);
         if !exists {
             options.push(BranchRow::Create(query.to_owned()));
         }
@@ -268,7 +266,8 @@ pub fn switch_branch(dir: &Path, target: &BranchTarget) -> Result<(), BranchSwit
     // Git can exit non-zero after moving HEAD (a failing post-checkout hook
     // or a file it could not replace). The switch still landed, so let the
     // caller refresh the checkout instead of reporting a failure.
-    let landed = matches!(read_checkout(dir), Some(GitCheckout::Branch(current)) if current == name);
+    let landed =
+        matches!(read_checkout(dir), Some(GitCheckout::Branch(current)) if current == name);
     if landed {
         Ok(())
     } else {
@@ -382,7 +381,10 @@ mod tests {
             vec![BranchRow::Create("feature/new".to_owned())]
         );
         let existing = branch_choices(&branches, Some("main"), "release");
-        assert_eq!(existing.options, vec![BranchRow::Local("release".to_owned())]);
+        assert_eq!(
+            existing.options,
+            vec![BranchRow::Local("release".to_owned())]
+        );
         let invalid = branch_choices(&branches, Some("main"), "bad name");
         assert!(invalid.options.is_empty());
         let current_name = branch_choices(&branches, Some("main"), "main");
@@ -434,10 +436,7 @@ mod tests {
     fn detects_in_progress_operations_from_git_dir() {
         let dir = temp_dir("ops");
         fs::create_dir_all(dir.join(".git/rebase-merge")).unwrap();
-        assert_eq!(
-            operation_in_progress(&dir),
-            Some(GitOperation::Rebase)
-        );
+        assert_eq!(operation_in_progress(&dir), Some(GitOperation::Rebase));
         // Status reporting uses the marker without spawning Git.
         let status = read_worktree_status(&dir).unwrap();
         assert_eq!(status.operation, Some(GitOperation::Rebase));

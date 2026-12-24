@@ -88,7 +88,13 @@ impl Store {
                         .cloned()
                         .unwrap_or(configured)
                 })
-                .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+                .or_else(|| {
+                    catalog
+                        .models
+                        .iter()
+                        .find(|model| model.is_default)
+                        .cloned()
+                });
             return default_model
                 .map(|model| model.reasoning_efforts)
                 .or_else(|| {
@@ -141,7 +147,13 @@ impl Store {
                     .cloned()
                     .unwrap_or(configured)
             })
-            .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+            .or_else(|| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|model| model.is_default)
+                    .cloned()
+            });
         if let Some(model) = default_model
             && !model.reasoning_efforts.is_empty()
         {
@@ -195,7 +207,10 @@ impl Store {
     }
 
     /// Effort options a provider exposes for its default launch.
-    pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<crate::agent::events::EffortOption> {
+    pub fn agent_launch_effort_options(
+        &self,
+        kind: ProviderKind,
+    ) -> Vec<crate::agent::events::EffortOption> {
         self.agent_model_effort_options(kind, None)
     }
 
@@ -244,7 +259,11 @@ impl Store {
 
     /// Enable or disable the one-shot automatic title refinement (off by default).
     pub fn set_auto_title_summary(&self, enabled: bool) {
-        if self.auto_title_summary_signal().with_untracked(|current| *current) == enabled {
+        if self
+            .auto_title_summary_signal()
+            .with_untracked(|current| *current)
+            == enabled
+        {
             return;
         }
         self.auto_title_summary_signal().set(enabled);
@@ -257,7 +276,11 @@ impl Store {
 
     /// Keep the host from idle sleep for remote control (off by default).
     pub fn set_prevent_sleep(&self, enabled: bool) {
-        if self.prevent_sleep_signal().with_untracked(|current| *current) == enabled {
+        if self
+            .prevent_sleep_signal()
+            .with_untracked(|current| *current)
+            == enabled
+        {
             return;
         }
         self.prevent_sleep_signal().set(enabled);
@@ -392,9 +415,7 @@ impl Store {
     }
 
     pub fn toggle_settings(&self) {
-        let open = self
-            .settings_open_signal()
-            .with_untracked(|open| *open);
+        let open = self.settings_open_signal().with_untracked(|open| *open);
         if open {
             self.close_settings();
         } else {

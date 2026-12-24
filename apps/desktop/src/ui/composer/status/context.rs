@@ -60,7 +60,9 @@ pub(super) fn context_percent(meta: &SessionMeta) -> Option<u8> {
         let pct = ((tokens as f64 / window as f64) * 100.0).round();
         return Some(pct.clamp(0.0, 100.0) as u8);
     }
-    let ratio = meta.context_ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0)?;
+    let ratio = meta
+        .context_ratio
+        .filter(|ratio| ratio.is_finite() && *ratio > 0.0)?;
     let pct = (ratio * 100.0).round();
     Some(pct.clamp(0.0, 100.0) as u8)
 }
@@ -139,7 +141,11 @@ fn context_tooltip_view(meta: Signal<SessionMeta>) -> impl IntoElement {
                     .gap(px(10.0))
                     .child(tooltip_hero(
                         format!("{pct}%"),
-                        format!("{} / {} tokens", format_tokens(tokens), format_tokens(window)),
+                        format!(
+                            "{} / {} tokens",
+                            format_tokens(tokens),
+                            format_tokens(window)
+                        ),
                         tone,
                     ))
                     .child(tooltip_progress_bar(Some(pct), tone))
@@ -161,10 +167,7 @@ fn context_tooltip_view(meta: Signal<SessionMeta>) -> impl IntoElement {
                             ))
                             .child(tooltip_row(
                                 tr("Remaining", "剩余"),
-                                format!(
-                                    "{} tokens ({remaining_pct}%)",
-                                    format_tokens(remaining)
-                                ),
+                                format!("{} tokens ({remaining_pct}%)", format_tokens(remaining)),
                                 None,
                             )),
                     )

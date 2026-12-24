@@ -364,7 +364,8 @@ impl Chat {
                     move || self.timeline_rows.with(Vec::len),
                     move |at| {
                         let row = computed(move || {
-                            self.timeline_rows.with(|rows| rows.get(at.index()).copied())
+                            self.timeline_rows
+                                .with(|rows| rows.get(at.index()).copied())
                         });
                         rows::timeline_row(self, row)
                     },

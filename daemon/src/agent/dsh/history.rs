@@ -38,9 +38,8 @@ pub fn encode_cwd_bucket(cwd: &Path) -> String {
     let mut readable = String::new();
     let mut separator_run = false;
     for unit in text.encode_utf16() {
-        let is_separator = unit == u16::from(b'/')
-            || unit == u16::from(b'\\')
-            || unit == u16::from(b':');
+        let is_separator =
+            unit == u16::from(b'/') || unit == u16::from(b'\\') || unit == u16::from(b':');
         if is_separator {
             if !separator_run {
                 readable.push('-');
@@ -51,8 +50,7 @@ pub fn encode_cwd_bucket(cwd: &Path) -> String {
         separator_run = false;
         let allowed = unit < 0x80
             && unit != u16::from(b'~')
-            && ((unit as u8).is_ascii_alphanumeric()
-                || matches!(unit as u8, b'.' | b'_' | b'-'));
+            && ((unit as u8).is_ascii_alphanumeric() || matches!(unit as u8, b'.' | b'_' | b'-'));
         if allowed {
             readable.push((unit as u8) as char);
         } else {
@@ -289,10 +287,7 @@ fn token_usage_total(usage: &Value) -> Option<u64> {
             "cachedInputTokens",
             "cache_read_input_tokens",
         ])
-        + count(&[
-            "cacheWriteTokens",
-            "cache_creation_input_tokens",
-        ]);
+        + count(&["cacheWriteTokens", "cache_creation_input_tokens"]);
     (sum > 0).then_some(sum)
 }
 
@@ -333,10 +328,7 @@ fn session_header(text: &str) -> Option<SessionHeader> {
         if value.get("type").and_then(Value::as_str) != Some("session") {
             continue;
         }
-        let version = value
-            .get("version")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as u32;
+        let version = value.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
         let subagent = value.get("origin").and_then(Value::as_str) == Some("subagent")
             || value
                 .get("delegationDepth")
@@ -411,10 +403,7 @@ pub fn transcript_timed_events(text: &str) -> Vec<(AgentEvent, Option<u64>)> {
                     }
                 }
                 for text in thinking {
-                    events.push((
-                        AgentEvent::ThinkingComplete { key: None, text },
-                        at_ms,
-                    ));
+                    events.push((AgentEvent::ThinkingComplete { key: None, text }, at_ms));
                 }
                 let joined = texts.join("\n");
                 let joined = joined.trim();
@@ -522,9 +511,7 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
 
 fn usable_transcript(text: &str) -> bool {
     match session_header(text) {
-        Some(header) => {
-            header.version <= MAX_SUPPORTED_SESSION_FORMAT_VERSION && !header.subagent
-        }
+        Some(header) => header.version <= MAX_SUPPORTED_SESSION_FORMAT_VERSION && !header.subagent,
         None => true,
     }
 }
@@ -575,7 +562,8 @@ mod tests {
     use std::io::Write;
 
     fn temp_home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nsh-dsh-history-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("nsh-dsh-history-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

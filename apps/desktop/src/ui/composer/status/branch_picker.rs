@@ -98,13 +98,17 @@ pub(super) fn prepare(
             if !state.open.get_untracked() {
                 return;
             }
-            state.highlight.update(|index| *index = (*index + 1) % count);
+            state
+                .highlight
+                .update(|index| *index = (*index + 1) % count);
         });
         on_key_with("up", key_options(true), move |_| {
             if !state.open.get_untracked() {
                 return;
             }
-            state.highlight.update(|index| *index = if *index == 0 { count - 1 } else { *index - 1 });
+            state
+                .highlight
+                .update(|index| *index = if *index == 0 { count - 1 } else { *index - 1 });
         });
         on_key_with("enter", key_options(false), move |_| {
             if !state.open.get_untracked() {
@@ -298,17 +302,10 @@ fn branch_panel(
                 )
             },
         ))
-        .child(
-            when(
-                move || current_branch(state).is_some(),
-                move || {
-                    view()
-                        .px(px(4.0))
-                        .pb(px(2.0))
-                        .child(current_row(state))
-                },
-            ),
-        )
+        .child(when(
+            move || current_branch(state).is_some(),
+            move || view().px(px(4.0)).pb(px(2.0)).child(current_row(state)),
+        ))
         .child(
             view().px(px(4.0)).child(
                 view()
@@ -346,9 +343,7 @@ fn search_box(
                     .h(px(26.0))
                     .text_size(px(12.0))
                     .text_color(move || theme().foreground)
-                    .placeholder_color(move || {
-                        nsh_core::element::color(theme().muted_foreground)
-                    })
+                    .placeholder_color(move || nsh_core::element::color(theme().muted_foreground))
                     .placeholder(move || tr("Search or create a branch…", "搜索或创建分支…"))
                     .label(move || tr("Search branches", "搜索分支"))
                     .value(move || state.query.get())
@@ -480,11 +475,7 @@ fn copy_button(state: PickerSignals) -> impl IntoElement {
         )
 }
 
-fn list_area(
-    ctx: PickerContext,
-    state: PickerSignals,
-    scroll_ref: ElementRef,
-) -> AnyElement {
+fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -> AnyElement {
     if state.loading.get() {
         return view()
             .test_id("branch-loading")
@@ -643,7 +634,11 @@ fn current_branch(state: PickerSignals) -> Option<String> {
 
 fn current_choices(state: PickerSignals) -> BranchChoices {
     let current = current_branch(state);
-    branch_choices(&state.branches.get(), current.as_deref(), &state.query.get())
+    branch_choices(
+        &state.branches.get(),
+        current.as_deref(),
+        &state.query.get(),
+    )
 }
 
 fn selectable_options(state: PickerSignals) -> Vec<BranchRow> {
@@ -702,11 +697,7 @@ fn activate_option(ctx: PickerContext, state: PickerSignals, row: BranchRow) {
     });
 }
 
-fn finish_switch(
-    ctx: PickerContext,
-    state: PickerSignals,
-    result: Result<(), BranchSwitchError>,
-) {
+fn finish_switch(ctx: PickerContext, state: PickerSignals, result: Result<(), BranchSwitchError>) {
     state.pending.set(false);
     match result {
         Ok(()) => {
@@ -800,9 +791,7 @@ fn load_error_message(error: &str) -> String {
 
 fn switch_error_message(error: &BranchSwitchError) -> String {
     match error {
-        BranchSwitchError::InvalidName => {
-            tr("That isn't a valid branch name.", "分支名无效。")
-        }
+        BranchSwitchError::InvalidName => tr("That isn't a valid branch name.", "分支名无效。"),
         BranchSwitchError::Failed(detail) => {
             if chinese() {
                 format!("切换分支失败：{detail}")

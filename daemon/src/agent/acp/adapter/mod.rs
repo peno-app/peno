@@ -176,10 +176,7 @@ impl AcpAdapter {
     /// Map raw ACP permission-mode ids from the provider dialect into neutral
     /// modes. Without a mapping, mode metadata is ignored (Antigravity keeps
     /// its host-enforced Full access behavior).
-    pub fn with_permission_modes(
-        mut self,
-        from_agent: fn(&str) -> Option<PermissionMode>,
-    ) -> Self {
+    pub fn with_permission_modes(mut self, from_agent: fn(&str) -> Option<PermissionMode>) -> Self {
         self.from_agent_mode = Some(from_agent);
         self
     }

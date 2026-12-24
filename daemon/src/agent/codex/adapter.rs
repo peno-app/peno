@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::agent::events::{tool_images_of, AgentEvent, ModelInfo, ToolImage, TurnFinished, Usage};
+use crate::agent::events::{AgentEvent, ModelInfo, ToolImage, TurnFinished, Usage, tool_images_of};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -83,10 +83,11 @@ impl CodexAdapter {
             return thread_started(result).into_iter().collect();
         }
         if id.starts_with("turn")
-            && let Some(turn_id) = turn_id_of(result) {
-                self.turn_id = Some(turn_id.clone());
-                return vec![AgentEvent::TurnStarted { turn_id }];
-            }
+            && let Some(turn_id) = turn_id_of(result)
+        {
+            self.turn_id = Some(turn_id.clone());
+            return vec![AgentEvent::TurnStarted { turn_id }];
+        }
         Vec::new()
     }
 
@@ -110,9 +111,12 @@ impl CodexAdapter {
                     .get("command")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                let description = command
-                    .clone()
-                    .or_else(|| params.get("reason").and_then(Value::as_str).map(str::to_owned));
+                let description = command.clone().or_else(|| {
+                    params
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                });
                 vec![AgentEvent::PermissionRequest {
                     request_id,
                     raw_id: Some(raw_id),
@@ -231,9 +235,7 @@ impl CodexAdapter {
         match kind {
             "agentMessage" => {
                 if self.started_text.insert(id.to_owned()) {
-                    vec![AgentEvent::TextStart {
-                        key: text_key(id),
-                    }]
+                    vec![AgentEvent::TextStart { key: text_key(id) }]
                 } else {
                     Vec::new()
                 }
@@ -257,7 +259,10 @@ impl CodexAdapter {
                 }]
             }
             "fileChange" => {
-                let changes = item.get("changes").cloned().unwrap_or_else(|| serde_json::json!([]));
+                let changes = item
+                    .get("changes")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([]));
                 vec![AgentEvent::ToolCall {
                     tool_use_id: id.to_owned(),
                     name: "apply_patch".to_owned(),
@@ -359,10 +364,7 @@ impl CodexAdapter {
                 }]
             }
             "dynamicToolCall" => {
-                let success = item
-                    .get("success")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
+                let success = item.get("success").and_then(Value::as_bool).unwrap_or(true);
                 let mut parts = Vec::new();
                 if let Some(items) = item.get("contentItems").and_then(Value::as_array) {
                     for entry in items {
@@ -422,9 +424,10 @@ fn reasoning_text(item: &Value) -> String {
                         parts.push(text.to_owned());
                     }
                 } else if let Some(text) = entry.as_str()
-                    && !text.is_empty() {
-                        parts.push(text.to_owned());
-                    }
+                    && !text.is_empty()
+                {
+                    parts.push(text.to_owned());
+                }
             }
         }
         if !parts.is_empty() {
@@ -450,9 +453,10 @@ fn file_change_summary(changes: Option<&Value>) -> String {
             .unwrap_or_default();
         parts.push(format!("{path} ({kind})"));
         if let Some(diff) = change.get("diff").and_then(Value::as_str)
-            && !diff.is_empty() {
-                parts.push(diff.to_owned());
-            }
+            && !diff.is_empty()
+        {
+            parts.push(diff.to_owned());
+        }
     }
     parts.join("\n")
 }

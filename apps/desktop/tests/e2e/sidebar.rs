@@ -1,18 +1,16 @@
 //! Sidebar workspace/session rows, menus and search end-to-end tests.
 
 use super::support::*;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless};
-use nsh_app_peno::App;
 
 #[test]
 fn sidebar_width_can_be_dragged_clamped_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-sidebar-width-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-sidebar-width-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -132,10 +130,8 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
 #[test]
 fn workspace_more_menu_renames_and_collapses() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-workspace-menu-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-workspace-menu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -197,10 +193,8 @@ fn workspace_more_menu_renames_and_collapses() {
 #[test]
 fn sidebar_search_collapse_all_and_session_menu() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-sidebar-search-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-sidebar-search-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -340,13 +334,15 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
     );
 
     // Typing previews the seed title in the sidebar; clearing restores it.
-    app.type_text(input_selector(), "fix login timeout").unwrap();
+    app.type_text(input_selector(), "fix login timeout")
+        .unwrap();
     app.wait_for("Fix login timeout").unwrap();
     app.clear(input_selector()).unwrap();
     app.wait_for("New Session").unwrap();
 
     // Sending commits the draft into a regular session.
-    app.type_text(input_selector(), "fix login timeout").unwrap();
+    app.type_text(input_selector(), "fix login timeout")
+        .unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Received: fix login timeout").unwrap();
     app.wait_for("Idle · $0.001").unwrap();
@@ -369,7 +365,8 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
     );
 
     // A draft with unsent text survives switching away and is reused on return.
-    app.type_text(input_selector(), "second draft notes").unwrap();
+    app.type_text(input_selector(), "second draft notes")
+        .unwrap();
     app.wait_for("Second draft notes").unwrap();
     app.press("Fix login timeout").unwrap();
     app.wait_for("Received: fix login timeout").unwrap();
@@ -400,10 +397,8 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
 #[test]
 fn draft_sessions_are_not_persisted_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-draft-persist-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-draft-persist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");

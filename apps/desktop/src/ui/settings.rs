@@ -14,14 +14,12 @@ use general::general_tab;
 
 use super::labels::effort_label;
 
-use nsh_base::theme;
 use nsh_base::button;
-use nsh_base::{
-    SelectEntry, SelectItem, tab, tabs,
-};
-use nsh_core::geometry::Axis;
+use nsh_base::theme;
+use nsh_base::{SelectEntry, SelectItem, tab, tabs};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::agent::events::ModelInfo;
@@ -42,7 +40,10 @@ const MOON_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" he
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
 
 fn icon(markup: &str) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(markup)).flex_none().w(px(14.0)).h(px(14.0))
+    svg(ImageSrc::svg_markup(markup))
+        .flex_none()
+        .w(px(14.0))
+        .h(px(14.0))
 }
 
 pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
@@ -155,10 +156,38 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
                 .pb(px(10.0))
                 .flex_col()
                 .gap(px(3.0))
-                .child(nav_item(tab, SettingsTab::General, "General", "通用", "settings-nav-general", SLIDERS_ICON))
-                .child(nav_item(tab, SettingsTab::Appearance, "Appearance", "外观", "settings-nav-appearance", SUN_ICON))
-                .child(nav_item(tab, SettingsTab::Agents, "Agents", "智能体", "settings-nav-agents", TERMINAL_ICON))
-                .child(nav_item(tab, SettingsTab::MobileTest, "Mobile test", "手机联测", "settings-nav-mobile", MONITOR_ICON)),
+                .child(nav_item(
+                    tab,
+                    SettingsTab::General,
+                    "General",
+                    "通用",
+                    "settings-nav-general",
+                    SLIDERS_ICON,
+                ))
+                .child(nav_item(
+                    tab,
+                    SettingsTab::Appearance,
+                    "Appearance",
+                    "外观",
+                    "settings-nav-appearance",
+                    SUN_ICON,
+                ))
+                .child(nav_item(
+                    tab,
+                    SettingsTab::Agents,
+                    "Agents",
+                    "智能体",
+                    "settings-nav-agents",
+                    TERMINAL_ICON,
+                ))
+                .child(nav_item(
+                    tab,
+                    SettingsTab::MobileTest,
+                    "Mobile test",
+                    "手机联测",
+                    "settings-nav-mobile",
+                    MONITOR_ICON,
+                )),
         )
 }
 
@@ -219,7 +248,10 @@ fn nav_item(
         )
 }
 
-fn section_description(description_en: &'static str, description_zh: &'static str) -> impl IntoElement {
+fn section_description(
+    description_en: &'static str,
+    description_zh: &'static str,
+) -> impl IntoElement {
     text(move || tr(description_en, description_zh))
         .text_size(px(13.0))
         .text_color(move || theme().muted_foreground)

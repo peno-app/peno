@@ -57,7 +57,9 @@ enum SwitchFailed {
     Cleared,
     Busy,
     Retry,
-    RolledBack { fallback: PermissionMode },
+    RolledBack {
+        fallback: PermissionMode,
+    },
 }
 
 struct FailedSwitch<'a> {
@@ -248,7 +250,9 @@ impl Store {
             return;
         };
         let meta = model.meta.get_untracked();
-        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
+        if !model
+            .permission_modes
+            .with_untracked(|modes| modes.contains(&mode))
             || meta.permission_mode == mode
         {
             return;
@@ -268,7 +272,9 @@ impl Store {
             return;
         };
         let meta = model.meta.get_untracked();
-        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
+        if !model
+            .permission_modes
+            .with_untracked(|modes| modes.contains(&mode))
             || meta.permission_mode == mode
         {
             return;
@@ -307,7 +313,10 @@ impl Store {
             };
             let tool_allowed = rt.allowed_tools.contains(tool_name);
             let confirmed = if rt.provider.defers_permission_mode_until_session() {
-                if rt.agent_permission_modes.contains(&PermissionMode::FullAccess) {
+                if rt
+                    .agent_permission_modes
+                    .contains(&PermissionMode::FullAccess)
+                {
                     rt.reported_permission_mode == Some(PermissionMode::FullAccess)
                 } else {
                     // Older agents without native Full access are
@@ -326,19 +335,18 @@ impl Store {
             self.inner.with(|i| {
                 if let Some(rt) = i.runtime.get(&session_id)
                     && let Some(process) = &rt.process
-                        && let Some(line) =
-                            rt.provider.permission_line(&provider::PermissionAnswer {
-                                request_id,
-                                raw_id: raw_id.as_ref(),
-                                input,
-                                options,
-                                allow: true,
-                                always,
-                                message: "",
-                            })
-                        {
-                            process.send_line(line);
-                        }
+                    && let Some(line) = rt.provider.permission_line(&provider::PermissionAnswer {
+                        request_id,
+                        raw_id: raw_id.as_ref(),
+                        input,
+                        options,
+                        allow: true,
+                        always,
+                        message: "",
+                    })
+                {
+                    process.send_line(line);
+                }
             });
             return;
         }
@@ -396,9 +404,10 @@ impl Store {
                 rt.reported_permission_mode = current;
             }
             if rt.pending_permission_request.is_some()
-                && let Some(current) = current {
-                    rt.pending_permission_report = Some(current);
-                }
+                && let Some(current) = current
+            {
+                rt.pending_permission_report = Some(current);
+            }
             let provider_modes = rt.provider.permission_modes();
             let available: Vec<PermissionMode> = provider_modes
                 .iter()
@@ -419,10 +428,12 @@ impl Store {
             if !available.is_empty() {
                 model.permission_modes.set(available);
             }
-            if ready && !pending
-                && let Some(current) = current {
-                    persisted = self.apply_reported_permission_mode(session_id, model, current);
-                }
+            if ready
+                && !pending
+                && let Some(current) = current
+            {
+                persisted = self.apply_reported_permission_mode(session_id, model, current);
+            }
         }
         persisted
     }
@@ -440,15 +451,18 @@ impl Store {
             };
             rt.reported_permission_mode = mode;
             if rt.pending_permission_request.is_some()
-                && let Some(mode) = mode {
-                    rt.pending_permission_report = Some(mode);
-                }
+                && let Some(mode) = mode
+            {
+                rt.pending_permission_report = Some(mode);
+            }
             (rt.session_ready, rt.pending_permission_request.is_some())
         });
-        if ready && !pending
-            && let Some(mode) = mode {
-                return self.apply_reported_permission_mode(session_id, model, mode);
-            }
+        if ready
+            && !pending
+            && let Some(mode) = mode
+        {
+            return self.apply_reported_permission_mode(session_id, model, mode);
+        }
         false
     }
 
@@ -510,7 +524,10 @@ impl Store {
                 self.continue_after_permission_sync(session_id, model);
                 false
             }
-            SwitchSucceeded::Downgraded { requested, reported } => {
+            SwitchSucceeded::Downgraded {
+                requested,
+                reported,
+            } => {
                 let desired = model.meta.get_untracked().permission_mode;
                 let mut persisted = false;
                 if desired == requested {
@@ -620,9 +637,7 @@ impl Store {
                     .permission_modes()
                     .iter()
                     .copied()
-                    .filter(|mode| {
-                        matches!(mode, PermissionMode::Ask | PermissionMode::FullAccess)
-                    })
+                    .filter(|mode| matches!(mode, PermissionMode::Ask | PermissionMode::FullAccess))
                     .collect();
                 rt.model.permission_modes.set(baseline.clone());
                 baseline.contains(&desired)
@@ -789,7 +804,14 @@ mod tests {
             SwitchFailed::RolledBack { fallback: Auto }
         );
         assert_eq!(
-            failed_switch(Some(("req", FullAccess)), None, None, FullAccess, false, true),
+            failed_switch(
+                Some(("req", FullAccess)),
+                None,
+                None,
+                FullAccess,
+                false,
+                true
+            ),
             SwitchFailed::RolledBack {
                 fallback: AcceptEdits
             }

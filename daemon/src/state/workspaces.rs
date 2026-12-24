@@ -6,7 +6,10 @@ impl Store {
     /// Cached file list for a workspace, walking it on first use.
     pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        if let Some(files) = self.inner.with(|i| i.file_index.borrow().get(&path).cloned()) {
+        if let Some(files) = self
+            .inner
+            .with(|i| i.file_index.borrow().get(&path).cloned())
+        {
             return files;
         }
         let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
@@ -44,7 +47,10 @@ impl Store {
     ) -> Vec<skills::AgentSkill> {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
         let key = (path, kind);
-        if let Some(skills) = self.inner.with(|i| i.skill_index.borrow().get(&key).cloned()) {
+        if let Some(skills) = self
+            .inner
+            .with(|i| i.skill_index.borrow().get(&key).cloned())
+        {
             return skills;
         }
         let found = skills::discover_skills(&key.0, kind);
@@ -140,7 +146,10 @@ impl Store {
                     false,
                 );
                 if let Some(automation_id) = session.automation_id {
-                    entry.model.meta.update(|meta| meta.automation_id = Some(automation_id));
+                    entry
+                        .model
+                        .meta
+                        .update(|meta| meta.automation_id = Some(automation_id));
                 }
                 if session.bot_id.is_some() || session.bot_home {
                     entry.model.meta.update(|meta| {
@@ -370,9 +379,11 @@ impl Store {
                 _ => None,
             });
             if let Some(previous) = previous
-                && previous != target && previous.parent() == Some(dir.as_path()) {
-                    let _ = std::fs::remove_file(previous);
-                }
+                && previous != target
+                && previous.parent() == Some(dir.as_path())
+            {
+                let _ = std::fs::remove_file(previous);
+            }
         }
         Ok(target_text)
     }
@@ -393,7 +404,10 @@ impl Store {
             }
         })?;
         if !metadata.is_file() {
-            return Err(tr("Choose an image file for the workspace icon.", "请选择图片文件作为工作区图标。"));
+            return Err(tr(
+                "Choose an image file for the workspace icon.",
+                "请选择图片文件作为工作区图标。",
+            ));
         }
         if metadata.len() == 0 || metadata.len() > MAX_BYTES {
             return Err(tr(
@@ -415,7 +429,7 @@ impl Store {
                 return Err(tr(
                     "Use a PNG, JPEG, WebP or GIF image.",
                     "请使用 PNG、JPEG、WebP 或 GIF 图片。",
-                ))
+                ));
             }
         };
         let bytes = std::fs::read(source).map_err(|error| {
@@ -449,7 +463,10 @@ impl Store {
 
     /// Fetch the repository owner's GitHub avatar for the workspace icon.
     /// Returns `Ok(false)` when the workspace has no GitHub remote.
-    pub async fn refresh_workspace_icon_from_github(&self, _id: WorkspaceId) -> Result<bool, String> {
+    pub async fn refresh_workspace_icon_from_github(
+        &self,
+        _id: WorkspaceId,
+    ) -> Result<bool, String> {
         Ok(false)
     }
 

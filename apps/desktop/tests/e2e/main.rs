@@ -38,10 +38,7 @@ fn opens_folder_and_streams_a_reply() {
     app.wait_for("Hello, I'm fake claude.").unwrap();
     app.wait_for("Idle · $0.001").unwrap();
     let texts = app.screen().texts();
-    assert!(
-        texts.contains(&"hello"),
-        "user message: {texts:?}"
-    );
+    assert!(texts.contains(&"hello"), "user message: {texts:?}");
     assert!(
         texts.iter().any(|t| t.contains("$0.001")),
         "turn footer: {texts:?}"
@@ -123,12 +120,16 @@ fn message_times_reveal_on_hover() {
         .name;
     assert!(
         absolute.len() == 19
-            && absolute.as_bytes().iter().enumerate().all(|(index, byte)| match index {
-                4 | 7 => *byte == b'-',
-                10 => *byte == b' ',
-                13 | 16 => *byte == b':',
-                _ => byte.is_ascii_digit(),
-            }),
+            && absolute
+                .as_bytes()
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| match index {
+                    4 | 7 => *byte == b'-',
+                    10 => *byte == b' ',
+                    13 | 16 => *byte == b':',
+                    _ => byte.is_ascii_digit(),
+                }),
         "tooltip shows an absolute local timestamp: {absolute:?}"
     );
 
@@ -261,10 +262,8 @@ fn persists_workspace_and_resumes_with_resume_flag() {
     let data_dir = std::env::temp_dir().join(format!("nsh-peno-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
-    let log1 =
-        std::env::temp_dir().join(format!("nsh-peno-resume1-{}.log", std::process::id()));
-    let log2 =
-        std::env::temp_dir().join(format!("nsh-peno-resume2-{}.log", std::process::id()));
+    let log1 = std::env::temp_dir().join(format!("nsh-peno-resume1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-peno-resume2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let project = data_dir.join("project");
@@ -340,8 +339,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         wait_for_picker(&mut app, "Thinking: High");
         app.wait_for("Permissions: Full access").unwrap();
         assert!(
-            !app.screen()
-                .texts().contains(&"Session 11111111"),
+            !app.screen().texts().contains(&"Session 11111111"),
             "restored title should be the seeded one: {:?}",
             app.screen().texts()
         );
@@ -388,7 +386,10 @@ fn dock_reopen_restores_the_main_window_after_close() {
     app.press_window_close("main").unwrap();
     app.wait_for_gone("Open Folder", std::time::Duration::from_secs(2))
         .unwrap();
-    assert!(app.window_ids().unwrap().is_empty(), "the main window closed");
+    assert!(
+        app.window_ids().unwrap().is_empty(),
+        "the main window closed"
+    );
     assert!(!app.quit(), "macOS keeps the app running in the Dock");
 
     app.reopen().unwrap();

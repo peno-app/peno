@@ -1,10 +1,10 @@
 //! Session title generation, refinement and renaming end-to-end tests.
 
 use super::support::*;
-use nsh_testing::Headless;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_app_peno::App;
+use nsh_testing::Headless;
 
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
@@ -15,10 +15,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log = std::env::temp_dir().join(format!(
-        "nsh-peno-title-regen-{}.log",
-        std::process::id()
-    ));
+    let log = std::env::temp_dir().join(format!("nsh-peno-title-regen-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -154,16 +151,12 @@ fn manual_regenerate_title_works_for_every_provider() {
 #[test]
 fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-title-auto-{}", std::process::id()));
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-title-auto-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log = std::env::temp_dir().join(format!(
-        "nsh-peno-title-auto-{}.log",
-        std::process::id()
-    ));
+    let log = std::env::temp_dir().join(format!("nsh-peno-title-auto-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -290,10 +283,8 @@ fn manual_regenerate_title_failure_keeps_title() {
 #[test]
 fn session_rename_from_menu_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-session-rename-{}",
-        std::process::id()
-    ));
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-session-rename-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");

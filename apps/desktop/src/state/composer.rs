@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::agent::events::AttachmentKind;
-use serde::{Deserialize, Serialize};
 use crate::i18n::{chinese, tr};
+use serde::{Deserialize, Serialize};
 
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;

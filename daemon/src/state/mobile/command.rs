@@ -168,10 +168,9 @@ impl SharedWorkspace {
                     let catalog = model.slash_commands.with_untracked(|reported| {
                         crate::state::skills::build_catalog(provider, reported, &scanned)
                     });
-                    catalog
-                        .skills
-                        .iter()
-                        .any(|skill| crate::state::skills::skill_token(provider, &skill.name) == token)
+                    catalog.skills.iter().any(|skill| {
+                        crate::state::skills::skill_token(provider, &skill.name) == token
+                    })
                 });
                 if !picked_skill_is_valid
                     && let Some((name, _)) = composer::parse_leading_slash(text.trim())

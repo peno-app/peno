@@ -204,10 +204,11 @@ async fn read(socket: &mut Socket) -> Result<Response> {
                 ..
             } => Err(Failure::RateLimited),
             Response::Error {
-                error: ErrorCode::InvalidCode
-                | ErrorCode::Unauthorized
-                | ErrorCode::Forbidden
-                | ErrorCode::InvalidPairing,
+                error:
+                    ErrorCode::InvalidCode
+                    | ErrorCode::Unauthorized
+                    | ErrorCode::Forbidden
+                    | ErrorCode::InvalidPairing,
                 ..
             } => Err(Failure::Invitation),
             Response::Error {
@@ -255,7 +256,11 @@ async fn register_key(socket: &mut Socket, role: Role, key: &str, name: &str) ->
         role,
     )
     .await?;
-    if !welcome.token.as_deref().is_some_and(|token| !token.is_empty()) {
+    if !welcome
+        .token
+        .as_deref()
+        .is_some_and(|token| !token.is_empty())
+    {
         return Err(Failure::Protocol);
     }
     Ok(welcome)
