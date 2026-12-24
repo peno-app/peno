@@ -190,6 +190,7 @@ export type Session = {
   writable: boolean;
   pinned: boolean;
   updated_at_ms?: number;
+  last_message?: string;
 };
 
 export type Status = "loading" | "idle" | "running" | "approval";

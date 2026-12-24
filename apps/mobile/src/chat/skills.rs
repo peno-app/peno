@@ -319,6 +319,7 @@ mod tests {
             title: "Demo".into(),
             agent: "Fake".into(),
             agent_id: None,
+            last_message: None,
             status: Status::Idle,
             writable: true,
             pinned: false,

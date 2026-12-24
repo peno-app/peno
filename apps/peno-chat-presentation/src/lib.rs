@@ -1,7 +1,7 @@
 //! Presentation rules shared by the two chat clients, independent of UI state and transport.
 mod i18n;
 
-pub use i18n::ProcessLabels;
+pub use i18n::{ProcessLabels, message_preview};
 use peno_protocol::app::ToolStatus;
 
 /// Recent steps that remain visible when a live group is folded manually.

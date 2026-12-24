@@ -153,7 +153,8 @@ fn with_mobile_session(
     assert!(phone.screen().texts().contains(&sas));
     desktop.press("id:share-allow").unwrap();
     phone.press("id:chat-confirm").unwrap();
-    phone.wait_for("id:chat-open-1 >> text:Claude Code").unwrap();
+    phone.wait_for("id:chat-open-1 >> text:Received: desktop question").unwrap();
+    assert!(!phone.shows("id:chat-open-1 >> text:Claude Code"));
     phone.wait_for("id:chat-open-1 >> id:chat-agent-icon").unwrap();
     run(&mut desktop, &mut phone);
     drop(daemon);
@@ -203,7 +204,7 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     use std::time::Duration;
     phone.press("id:chat-devices").unwrap();
-    phone.wait_for("id:workspace-1 >> text:Current folder").unwrap();
+    phone.wait_for("id:workspace-1 >> text:Current workstation").unwrap();
     phone.press("id:workspace-1").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
     phone.press("id:chat-devices").unwrap();
@@ -282,7 +283,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
     phone.back().unwrap();
-    phone.wait_for("id:chat-open-2").unwrap();
+    phone.wait_for("id:chat-open-2 >> text:Received: queued follow-up").unwrap();
     phone.press("id:chat-open-2").unwrap();
     phone
         .wait_for("from the phone please stream a longer message")

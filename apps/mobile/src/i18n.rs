@@ -227,24 +227,24 @@ pub fn connected() -> &'static str {
     tr("Connected", "已连接")
 }
 
-pub fn folders() -> &'static str {
-    tr("Folders", "文件夹")
+pub fn workstations() -> &'static str {
+    tr("Workstations", "工作站")
 }
 
-pub fn current_folder() -> &'static str {
-    tr("Current folder", "当前文件夹")
+pub fn current_workstation() -> &'static str {
+    tr("Current workstation", "当前工作站")
 }
 
-pub fn view_folders() -> &'static str {
-    tr("View folders", "查看文件夹")
+pub fn view_workstations() -> &'static str {
+    tr("View workstations", "查看工作站")
 }
 
-pub fn switch_folder() -> &'static str {
-    tr("Switch to this folder", "切换到此文件夹")
+pub fn switch_workstation() -> &'static str {
+    tr("Switch to this workstation", "切换到此工作站")
 }
 
-pub fn loading_folders() -> &'static str {
-    tr("Loading folders…", "正在加载文件夹…")
+pub fn loading_workstations() -> &'static str {
+    tr("Loading workstations…", "正在加载工作站…")
 }
 
 pub fn empty_folders() -> &'static str {
@@ -262,12 +262,12 @@ pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
 }
 
-pub fn folder_count(count: usize) -> String {
+pub fn workstation_count(count: usize) -> String {
     match (chinese(), count) {
-        (_, 0) => folders().into(), // Older desktops omit the count.
-        (true, _) => format!("{count} 个文件夹"),
-        (false, 1) => "1 folder".into(),
-        (false, _) => format!("{count} folders"),
+        (_, 0) => workstations().into(), // Older desktops omit the count.
+        (true, _) => format!("{count} 个工作站"),
+        (false, 1) => "1 workstation".into(),
+        (false, _) => format!("{count} workstations"),
     }
 }
 
@@ -282,12 +282,16 @@ pub fn session_count(count: usize, truncated: bool) -> String {
     }
 }
 
-pub fn workspace_label(name: &str, sessions: Option<&str>, folders: &str) -> String {
-    [Some(name), sessions, Some(connected()), Some(folders)]
+pub fn workspace_label(name: &str, sessions: Option<&str>, workstations: &str) -> String {
+    [Some(name), sessions, Some(connected()), Some(workstations)]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(tr(", ", "，"))
+}
+
+pub fn preview_unavailable() -> &'static str {
+    tr("No preview available", "暂无消息预览")
 }
 
 pub fn search_sessions() -> &'static str {

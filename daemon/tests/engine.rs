@@ -29,15 +29,20 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn configure_fakes(home: &Path, log: &Path) {
+// The engine and its background history readers share process-wide fixture paths.
+async fn configure_fakes(home: &Path, log: &Path) -> tokio::sync::MutexGuard<'static, ()> {
+    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let guard = ENV.lock().await;
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fixture("fake-claude.py"));
         std::env::set_var("NSH_PENO_HOME", home);
+        std::env::set_var("DSH_HOME", home.join(".dsh"));
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
     }
+    guard
 }
 
 fn draft(text: &str) -> serde_json::Value {
@@ -89,7 +94,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = dir.join("fake.log");
-    configure_fakes(&dir, &log);
+    let _env = configure_fakes(&dir, &log).await;
     let daemon = peno_daemon::local::spawn_background(dir.clone()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
 
@@ -227,7 +232,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = dir.join("fake.log");
-    configure_fakes(&dir, &log);
+    let _env = configure_fakes(&dir, &log).await;
     let engine = EngineHandle::spawn(dir.clone()).unwrap();
 
     let reply = engine
@@ -314,6 +319,65 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         replies.contains("Hello, I'm fake claude."),
         "phone prompt streamed a reply: {replies}"
     );
+    let list = engine
+        .mobile_command(1, PhoneCommand::List {})
+        .await
+        .unwrap();
+    let View::Sessions {
+        sessions,
+        truncated,
+        ..
+    } = list.view
+    else {
+        panic!("expected sessions view");
+    };
+    let row = sessions.iter().find(|row| row.id == session.id).unwrap();
+    assert_eq!(row.last_message.as_deref(), Some("Hello, I'm fake claude."));
+    assert!(!truncated);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn mobile_previews_unopened_history_without_populating_the_desktop_timeline() {
+    let dir = temp_dir("mobile-preview");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    let bucket = peno_daemon::agent::dsh::history::encode_cwd_bucket(&project);
+    let history = dir.join(".dsh/sessions").join(bucket).join("saved");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join("session.v4.jsonl"),
+        [
+            r#"{"type":"session","version":4,"id":"saved","delegationDepth":0}"#,
+            r#"{"type":"user/message","seq":1,"data":{"content":[{"type":"text","text":"Question"}],"source":{"kind":"user"}}}"#,
+            r#"{"type":"assistant/message","seq":2,"data":{"message":{"content":[{"type":"text","text":"Last\n  answer"}]}}}"#,
+        ].join("\n"),
+    ).unwrap();
+    let state = json!({"workspaces": [{"path": project, "sessions": [
+        {"id": "saved", "provider": "dsh"}
+    ]}]});
+    std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    engine.bind_mobile(1, project.to_string_lossy().into_owned());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let Some(View::Sessions { sessions, .. }) = engine.mobile_snapshot(1).await.unwrap()
+            else {
+                panic!("expected session list");
+            };
+            if let Some(preview) = &sessions[0].last_message {
+                assert_eq!(preview, "Last answer");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("preview from saved history");
+    let snapshot = engine.latest().await.unwrap();
+    assert!(snapshot.sessions[0].items.is_empty());
+    assert!(!snapshot.sessions[0].history_loading);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -323,7 +387,7 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = dir.join("fake.log");
-    configure_fakes(&dir, &log);
+    let _env = configure_fakes(&dir, &log).await;
     {
         let engine = EngineHandle::spawn(dir.clone()).unwrap();
         let reply = engine

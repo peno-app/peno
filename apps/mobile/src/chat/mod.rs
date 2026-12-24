@@ -415,7 +415,7 @@ impl Chat {
     }
 
     pub(super) fn workspaces_page(self) -> NavPage {
-        header_style(nav_page().title(i18n::folders).on_dismiss(move || {
+        header_style(nav_page().title(i18n::workstations).on_dismiss(move || {
             self.routes
                 .update(|routes| routes.retain(|route| *route != Route::Workspaces));
             if self.phase.get_untracked() == Phase::Online {

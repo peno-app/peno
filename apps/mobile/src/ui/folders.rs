@@ -38,7 +38,7 @@ fn folder(
         .selected(active)
         .disabled(pending)
         .accessibility_label(move || Some(name().into()))
-        .accessibility_hint(move || (!active()).then(|| i18n::switch_folder().into()))
+        .accessibility_hint(move || (!active()).then(|| i18n::switch_workstation().into()))
         .on_press(move || select(id))
         .child(
             tile()
@@ -61,7 +61,7 @@ fn folder(
                         .text_color(INK),
                 )
                 .child(when(active, || {
-                    text(i18n::current_folder).text_sm().text_color(BLUE)
+                    text(i18n::current_workstation).text_sm().text_color(BLUE)
                 })),
         )
         .child(
@@ -152,7 +152,7 @@ pub(crate) fn picker(
         move || {
             text(move || {
                 if pending.get() {
-                    i18n::loading_folders()
+                    i18n::loading_workstations()
                 } else {
                     i18n::empty_folders()
                 }

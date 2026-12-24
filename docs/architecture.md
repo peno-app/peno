@@ -599,8 +599,13 @@ active shared workspace without pairing again. The desktop supplies `updated_at_
 same metadata used to order sessions; the phone formats relative times locally without polling.
 The desktop projects each session's provider ID and display name, plus a per-list map of the
 same inline SVGs used in desktop Settings. This includes read-only providers independently of
-new-session eligibility. The phone uses the current snapshot, not a bundled provider registry;
-when an icon is missing it shows the name alone.
+new-session eligibility. The phone uses the current snapshot, not a bundled provider registry.
+The session list uses the icon for agent identity and keeps the name for search and accessibility.
+The subtitle previews the latest user or assistant message. For unopened restored sessions, the
+engine reads provider history off-thread with bounded concurrency and caches only the preview in
+memory. Live timeline items take precedence. Previews use the space left after rows and icons.
+If a list omits a preview, the phone can reuse a message it has already read for the same
+session revision on this connection. It does not open other sessions to fetch previews.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or relay diagnostics pushes a page (popping it leaves the

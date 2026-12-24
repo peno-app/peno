@@ -27,6 +27,7 @@ fn snapshot(id: &str) -> View {
             title: "Review".into(),
             agent: "Future Agent".into(),
             agent_id: Some(id.into()),
+            last_message: Some("All tests passed.".into()),
             status: Status::Idle,
             writable: false,
             pinned: true,
@@ -79,6 +80,15 @@ fn Fixture() -> impl IntoElement {
                 .child(text("Empty"))
                 .on_press(move || chat.sessions.set(vec![])),
         )
+        .child(button().child(text("Update preview")).on_press(move || {
+            chat.sessions.update(|sessions| {
+                let row = &mut sessions[0];
+                row.last_message = match row.last_message.as_deref() {
+                    Some("All tests passed.") => Some("A long reply with more details. ".repeat(3)),
+                    _ => None,
+                };
+            });
+        }))
         .child(button().child(text("Switch")).on_press(move || {
             let mut next = snapshot("future");
             if let View::Sessions {
@@ -101,6 +111,7 @@ fn Fixture() -> impl IntoElement {
                     .map(|index| Session {
                         id: index,
                         title: format!("Session {index}"),
+                        last_message: Some(format!("Reply {index}")),
                         pinned: false,
                         writable: true,
                         ..sample.clone()
@@ -126,7 +137,8 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
     for (scheme, scale) in [(ColorScheme::Light, 1.), (ColorScheme::Dark, 1.5)] {
         let mut app = start(scheme, scale);
         let icon = "id:chat-open-7 >> id:chat-agent-icon";
-        let name = "id:chat-open-7 >> text:Future Agent";
+        let preview = "id:chat-open-7 >> text:All tests passed.";
+        assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
         let age = "id:chat-open-7 >> text:2m";
         app.wait_for(icon)?;
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
@@ -145,7 +157,7 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
         );
         assert_eq!(tile.corner_radii, [px(24. * 0.28); 4]);
         let title = bounds("id:chat-open-7 >> text:Review");
-        let label = bounds(name);
+        let label = bounds(preview);
         let time = bounds(age);
         assert_eq!(title.origin.x, label.origin.x);
         assert!(title.right() <= mark.origin.x && label.right() <= time.origin.x);
@@ -159,17 +171,18 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
         let row = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
         assert_eq!(
             row.name,
-            "Review, Future Agent, Read-only, Pinned, 2 minutes ago"
+            "Review, Future Agent, All tests passed., Read-only, Pinned, 2 minutes ago"
         );
         app.press("id:chat-search-open")?;
         app.type_text("id:chat-search", "future")?;
         app.wait_for(icon)?;
         app.press("Replace")?;
         app.wait_for_gone(icon, Duration::from_secs(2))?;
-        app.wait_for(name)?;
+        app.wait_for(preview)?;
+        assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
         assert_eq!(app.screen().input_text("id:chat-search")?, Some("future"));
         assert_eq!(
-            app.screen().layout(name)?.unwrap().bounds.origin.x,
+            app.screen().layout(preview)?.unwrap().bounds.origin.x,
             label.origin.x
         );
         assert_eq!(
@@ -180,21 +193,158 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
     Ok(())
 }
 
+#[component]
+fn LegacyList() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(signal(String::new()), routes);
+    let list = |revision, workspace: &str| {
+        let mut view = snapshot("future");
+        if let View::Sessions {
+            workspace: name,
+            sessions,
+            ..
+        } = &mut view
+        {
+            *name = workspace.to_owned();
+            sessions[0].last_message = None;
+            sessions[0].updated_at_ms = Some(revision);
+        }
+        view
+    };
+    chat.apply(list(1, "Demo"), false);
+    let return_to_list = move || {
+        let session = chat.sessions.get_untracked()[0].clone();
+        chat.apply(
+            View::Conversation {
+                session,
+                messages: vec![
+                    Message::User {
+                        id: 1,
+                        text: "Earlier question".into(),
+                        thumbnails: vec![],
+                    },
+                    Message::Assistant {
+                        id: 2,
+                        text: "Latest\n  reply".into(),
+                        streaming: false,
+                    },
+                    Message::Thinking {
+                        id: 3,
+                        text: "Not a preview".into(),
+                        streaming: false,
+                        duration_ms: None,
+                    },
+                ],
+                interaction: None,
+                queued: vec![],
+                controls: empty_controls(),
+                has_more: false,
+                truncated: false,
+                capabilities: Capabilities::default(),
+            },
+            false,
+        );
+        chat.apply(list(1, "Demo"), false);
+    };
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+        .child(button().child(text("Return")).on_press(return_to_list))
+        .child(
+            button()
+                .child(text("Refresh"))
+                .on_press(move || chat.apply(list(1, "Demo"), false)),
+        )
+        .child(
+            button()
+                .child(text("Newer"))
+                .on_press(move || chat.apply(list(2, "Demo"), false)),
+        )
+        .child(
+            button()
+                .child(text("Other"))
+                .on_press(move || chat.apply(list(1, "Other"), false)),
+        )
+}
+
 #[test]
-fn folder_switcher_separates_the_current_sessions_from_open_folders() -> Result<(), String> {
+fn missing_previews_reuse_only_the_same_conversation_revision() -> Result<(), String> {
+    for change in ["Newer", "Other"] {
+        let mut app =
+            Headless::start(EngineConfig::new(nsh_testing::windowed_root::<LegacyList>())).unwrap();
+        let unavailable = "id:chat-open-7 >> text:No preview available";
+        app.wait_for(unavailable)?;
+        app.press("Return")?;
+        app.wait_for("id:chat-open-7 >> text:Latest reply")?;
+        app.press("Refresh")?;
+        app.wait_for("id:chat-open-7 >> text:Latest reply")?;
+        app.press(change)?;
+        app.wait_for(unavailable)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
+    let mut app = start(ColorScheme::Dark, 1.5);
+    let preview = "id:chat-open-7 >> id:chat-last-message";
+    let time = "id:chat-open-7 >> text:2m";
+    let initial = app.screen().layout(preview)?.unwrap().bounds;
+    let age = app.screen().layout(time)?.unwrap().bounds;
+    app.press("Update preview")?;
+    app.wait_for("id:chat-open-7 >> text:/A long reply/")?;
+    let updated = app.screen().layout(preview)?.unwrap().bounds;
+    assert_eq!(updated.size.height, initial.size.height);
+    assert!(updated.right() <= age.origin.x, "{updated:?}, {age:?}");
+    assert_eq!(app.screen().layout(time)?.unwrap().bounds, age);
+    app.press("Update preview")?;
+    app.wait_for("id:chat-open-7 >> text:No preview available")?;
+    assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
+    app.wait_for("role:button[Review, Future Agent, Read-only, Pinned, 2 minutes ago]")
+}
+
+#[test]
+fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<(), String> {
+    for (scheme, scale) in [(ColorScheme::Light, 1.), (ColorScheme::Dark, 1.5)] {
+        let mut app = start(scheme, scale);
+        let line = "id:chat-session-divider";
+        assert!(!app.shows(line));
+        app.press("Many")?;
+        app.wait_for("id:chat-open-2 >> text:Reply 2")?;
+        app.wait_for(line)?;
+        let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
+        let first = bounds("id:chat-open-1");
+        let next = bounds("id:chat-open-2");
+        let preview = bounds("id:chat-open-1 >> text:Reply 1");
+        let divider = bounds("id:chat-session-divider >> nth=0");
+        assert!(preview.size.width > px(0.) && preview.size.height > px(0.));
+        assert_eq!(divider.origin.x, preview.origin.x);
+        assert_eq!(divider.right(), bounds("id:chat-open-1 >> text:2m").right());
+        assert!(divider.size.height > px(0.) && divider.size.height <= px(1.));
+        assert!(first.bottom() <= divider.origin.y && divider.bottom() <= next.origin.y);
+        app.press("id:chat-search-open")?;
+        app.type_text("id:chat-search", "Session 96")?;
+        app.wait_for("id:chat-open-96 >> text:Reply 96")?;
+        app.wait_for_gone(line, Duration::from_secs(2))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn switcher_separates_session_and_workstation_counts() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
-    app.wait_for("role:button[Demo, 1 session, Connected, 2 folders]")?;
+    app.wait_for("role:button[Demo, 1 session, Connected, 2 workstations]")?;
     let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
     let name = bounds("id:chat-devices >> text:Demo");
     let sessions = bounds("id:chat-devices >> text:1 session");
-    let folders = bounds("id:chat-devices >> text:2 folders");
+    let folders = bounds("id:chat-devices >> text:2 workstations");
     assert_eq!(sessions.origin.x, name.origin.x);
     assert!(sessions.origin.y >= name.bottom());
     assert!(folders.origin.x > sessions.right());
     assert!(folders.origin.x >= name.right());
     app.press("Many")?;
     app.wait_for("id:chat-devices >> text:96 sessions")?;
-    app.wait_for("id:chat-devices >> text:2 folders")?;
+    app.wait_for("id:chat-devices >> text:2 workstations")?;
     app.press("Empty")?;
     app.wait_for("id:chat-devices >> text:0 sessions")?;
     app.wait_for("No sessions yet")
@@ -207,7 +357,7 @@ fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), S
     app.wait_for("id:chat-devices >> text:Showing 1 session")?;
     let folders = app
         .screen()
-        .layout("id:chat-devices >> text:1 folder")?
+        .layout("id:chat-devices >> text:1 workstation")?
         .unwrap();
     let sessions = app
         .screen()
@@ -222,7 +372,7 @@ fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), S
     app.press("id:chat-search-cancel")?;
     app.wait_for("id:chat-devices >> text:Showing 1 session")?;
     app.press("Replace")?;
-    app.wait_for("role:button[Demo, 1 session, Connected, 2 folders]")
+    app.wait_for("role:button[Demo, 1 session, Connected, 2 workstations]")
 }
 
 #[test]
@@ -236,7 +386,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     assert!(search.right() <= add.origin.x && search.origin.x > px(175.));
     assert_eq!(list.size.width, px(350.));
     assert!(add.origin.y < list.origin.y && add.size.height >= px(44.));
-    app.wait_for("id:chat-devices >> text:2 folders")?;
+    app.wait_for("id:chat-devices >> text:2 workstations")?;
     app.press("role:button[Search sessions]")?;
     assert!(!app.shows("id:chat-devices"));
     let bar = app.screen().layout("id:chat-search-bar")?.unwrap().bounds;
@@ -286,9 +436,9 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     config.environment.reduce_motion = true;
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("role:button[Demo，1 个会话，已连接，2 个文件夹]")?;
+    app.wait_for("role:button[Demo，1 个会话，已连接，2 个工作站]")?;
     app.wait_for("id:chat-devices >> text:1 个会话")?;
-    app.wait_for("id:chat-devices >> text:2 个文件夹")?;
+    app.wait_for("id:chat-devices >> text:2 个工作站")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索会话]")?;
     app.type_text("id:chat-search", "不存在")?;
@@ -300,7 +450,7 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("r"));
     app.press("role:button[取消]")?;
     app.wait_for("id:chat-open-7 >> text:2m")?;
-    app.wait_for("role:button[Review, Future Agent, 只读, 已置顶, 2 分钟前]")
+    app.wait_for("role:button[Review, Future Agent, All tests passed., 只读, 已置顶, 2 分钟前]")
 }
 
 #[test]
@@ -333,6 +483,7 @@ fn recycled_rows_open_the_filtered_session_at_large_type() -> Result<(), String>
     app.press("id:chat-search-open")?;
     app.type_text("id:chat-search", "93")?;
     app.wait_for("id:chat-open-93 >> text:Session 93")?;
+    app.wait_for("id:chat-open-93 >> text:Reply 93")?;
     let title = app.screen().layout("text:Session 93")?.unwrap();
     assert!(!title.clipped && title.bounds.size.height > px(0.));
     app.press("id:chat-open-93")?;

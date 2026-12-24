@@ -8,6 +8,44 @@ fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
     merged.into_values().collect()
 }
 
+// Older daemons and full list frames may omit previews. Only reuse text from
+// the same session revision; a newer row must never show a stale reply.
+fn fill_previews(
+    rows: &mut [Session],
+    previous: &[Session],
+    current: Option<&Session>,
+    messages: &[Message],
+) {
+    for row in rows {
+        if row
+            .last_message
+            .as_ref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            continue;
+        }
+        row.last_message = None;
+        let same_revision = |other: &Session| {
+            other.id == row.id
+                && other.agent == row.agent
+                && other.updated_at_ms == row.updated_at_ms
+        };
+        if current.is_some_and(same_revision) {
+            row.last_message = messages.iter().rev().find_map(|message| match message {
+                Message::User { text, .. } | Message::Assistant { text, .. } => {
+                    peno_chat_presentation::message_preview(text)
+                }
+                _ => None,
+            });
+        } else if row.updated_at_ms.is_some_and(|time| time > 0) {
+            row.last_message = previous
+                .iter()
+                .find(|old| same_revision(old))
+                .and_then(|old| old.last_message.clone());
+        }
+    }
+}
+
 impl Chat {
     pub(super) fn reset_view(self) {
         self.close_approval_notice();
@@ -110,7 +148,7 @@ impl Chat {
                 agent,
                 agents,
                 agent_icons,
-                sessions,
+                mut sessions,
                 truncated,
                 capabilities,
             } => {
@@ -131,6 +169,14 @@ impl Chat {
                     .with_untracked(|current| *current != workspace)
                 {
                     self.query.set(None);
+                } else {
+                    self.sessions.with_untracked(|previous| {
+                        self.current.with_untracked(|current| {
+                            self.messages.with_untracked(|messages| {
+                                fill_previews(&mut sessions, previous, current.as_ref(), messages);
+                            });
+                        });
+                    });
                 }
                 self.name_desktop(&workspace);
                 self.workspace.set(workspace);

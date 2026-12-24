@@ -247,6 +247,7 @@ impl Chat {
                 .test_id("chat-sessions")
                 .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
                 .estimated_item_size(px(64.))
+                .separator(ui::session_separator)
                 .keyboard_taps(KeyboardTaps::Handled)
                 .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
                 .header(self.session_list_header(searching))

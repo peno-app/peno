@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::command::{access, eligible_agents, member, new_agent};
 use super::conversation::conversation;
-use super::{CAPABILITIES, MISSING, SharedWorkspace};
+use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
 use crate::agent::icons::provider_icon;
@@ -14,7 +14,10 @@ use peno_relay_probe::app::{
     SlashOption, Update, View, Workspace,
 };
 
-use crate::state::{ProviderKind, SessionModel, Store, WorkspaceId, WorkspaceModel, skills};
+use crate::compat::{blocking, spawn};
+use crate::state::{
+    ItemData, ProviderKind, SessionModel, Store, WorkspaceId, WorkspaceModel, skills,
+};
 
 /// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
 /// option, leaving room for the array, envelope and maximum-width numeric IDs.
@@ -109,6 +112,73 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
         writable,
         pinned: meta.pinned,
         updated_at_ms: (meta.updated_at != 0).then_some(meta.updated_at),
+        last_message: None,
+    })
+}
+
+fn message_preview(data: &ItemData) -> Option<String> {
+    let text = match data {
+        ItemData::User { text, attachments } if text.trim().is_empty() => {
+            // Use only the display name, never the local preview path or image data.
+            attachments.first()?.name.rsplit(['/', '\\']).next()?
+        }
+        ItemData::User { text, .. } | ItemData::Assistant { text, .. } => text,
+        _ => return None,
+    };
+    peno_chat_presentation::message_preview(text)
+}
+
+fn last_message(store: Store, id: u64) -> Option<String> {
+    let model = store.session_model(id)?;
+    let live = model.items.with_untracked(|items| {
+        items
+            .iter()
+            .rev()
+            .find_map(|slot| slot.data.with_untracked(message_preview))
+    });
+    if live.is_some() {
+        return live;
+    }
+
+    // Restored timelines are lazy. Read only a few at a time off the engine thread,
+    // without opening sessions or retaining their history in desktop snapshots.
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    store.inner.with(|inner| {
+        let rt = inner.runtime.get_mut(&id)?;
+        if rt.history_loaded || rt.history_loading {
+            return None;
+        }
+        match &rt.history_preview {
+            HistoryPreview::Ready(preview) => return preview.clone(),
+            HistoryPreview::Loading => return None,
+            HistoryPreview::Unread => {}
+        }
+        // Later snapshots pick up remaining rows in list order.
+        let permit = READS.try_acquire().ok()?;
+        let stored_id = model.meta.with_untracked(|meta| meta.session_id.clone())?;
+        let provider = rt.provider;
+        let cwd = rt.cwd.clone();
+        rt.history_preview = HistoryPreview::Loading;
+        spawn(async move {
+            let preview = blocking(move || {
+                let _permit = permit;
+                provider
+                    .load_history(&cwd, &stored_id)?
+                    .items
+                    .into_iter()
+                    .rev()
+                    .find_map(|item| message_preview(&ItemData::from_item(item)))
+            })
+            .await
+            .ok()
+            .flatten();
+            store.inner.with(|inner| {
+                if let Some(rt) = inner.runtime.get_mut(&id) {
+                    rt.history_preview = HistoryPreview::Ready(preview);
+                }
+            });
+        });
+        None
     })
 }
 
@@ -182,7 +252,7 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
             name: kind.display_name().to_owned(),
         })
         .collect();
-    with_agent_icons(View::Sessions {
+    let list = View::Sessions {
         workspace: label(name, &mut truncated),
         workspace_count: store
             .workspaces_signal()
@@ -193,12 +263,13 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         sessions,
         truncated,
         capabilities: CAPABILITIES,
-    })
+    };
+    with_list_details(list, |id| last_message(store, id))
 }
 
-fn with_agent_icons(view: View) -> View {
-    // Account for JSON escaping and the widest reply ID. Keep the most recent
-    // rows first; icons only get the space left after the list itself fits.
+fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> View {
+    // Charge escaped JSON and the widest reply ID. Reserve rows first, then
+    // icons, so a long reply never displaces a session or its agent mark.
     let mut update = Update {
         reply: u64::MAX,
         view,
@@ -240,6 +311,22 @@ fn with_agent_icons(view: View) -> View {
         if cost <= remaining {
             remaining -= cost;
             agent_icons.insert(id.to_owned(), svg.to_owned());
+        }
+    }
+    for row in sessions {
+        const FIELD: usize = r#","last_message":"#.len();
+        if remaining <= FIELD + 2 {
+            break;
+        }
+        if let Some(message) = preview(row.id) {
+            let cost = FIELD
+                + serde_json::to_vec(&message)
+                    .expect("serialize preview")
+                    .len();
+            if cost <= remaining {
+                remaining -= cost;
+                row.last_message = Some(message);
+            }
         }
     }
     update.view
@@ -334,9 +421,10 @@ mod tests {
                 writable: false,
                 pinned: false,
                 updated_at_ms: Some(u64::MAX),
+                last_message: None,
             })
             .collect();
-        let view = with_agent_icons(View::Sessions {
+        let list = View::Sessions {
             workspace: "Demo".into(),
             workspace_count: 1,
             agent: None,
@@ -345,13 +433,61 @@ mod tests {
             sessions,
             truncated: false,
             capabilities: CAPABILITIES,
-        });
+        };
+        let view = with_list_details(list, |_| Some("\0".repeat(MAX_LABEL_CHARS)));
         let update = Update {
             reply: u64::MAX,
             view,
         };
         assert!(serde_json::to_vec(&update).unwrap().len() <= MAX_FRAME_BYTES);
         update.view
+    }
+
+    #[test]
+    fn previews_skip_non_messages_and_bound_multiline_text() {
+        let history = [
+            ItemData::User {
+                text: " Earlier question ".into(),
+                attachments: vec![],
+            },
+            ItemData::Assistant {
+                text: format!("  First\n\t line  {}", "界".repeat(100)),
+                streaming: true,
+            },
+            ItemData::Thinking {
+                text: "private reasoning".into(),
+                streaming: true,
+                started_at: None,
+                duration_ms: None,
+            },
+            ItemData::Notice {
+                text: "Disconnected".into(),
+                tone: crate::agent::reducer::NoticeTone::Warning,
+            },
+            ItemData::Assistant {
+                text: "\n".into(),
+                streaming: true,
+            },
+        ];
+        assert_eq!(
+            message_preview(&history[0]).as_deref(),
+            Some("Earlier question")
+        );
+        let preview = history.iter().rev().find_map(message_preview).unwrap();
+        assert_eq!(
+            preview,
+            format!("First line {}…", "界".repeat(MAX_LABEL_CHARS - 11))
+        );
+        let mut file = crate::agent::events::image_attachment(
+            0,
+            &crate::agent::events::ToolImage::new("image/png", "AAAA"),
+        );
+        file.name = "/tmp/photo.png".into();
+        let image = ItemData::User {
+            text: String::new(),
+            attachments: vec![file],
+        };
+        assert_eq!(message_preview(&image).as_deref(), Some("photo.png"));
     }
 
     #[test]
@@ -366,6 +502,8 @@ mod tests {
         };
         assert_eq!(sessions.len(), MAX_SESSIONS);
         assert_eq!(agent_icons.len(), ALL_PROVIDERS.len());
+        assert!(sessions.first().unwrap().last_message.is_some());
+        assert!(sessions.last().unwrap().last_message.is_none());
         for &kind in ALL_PROVIDERS {
             assert_eq!(agent_icons[kind.as_str()], provider_icon(kind));
         }

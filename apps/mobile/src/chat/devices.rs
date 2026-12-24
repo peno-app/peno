@@ -240,8 +240,8 @@ mod tests {
         assert!(bounds("id:chat-devices").origin.y > bounds("id:workspace-2").bottom());
         assert!(app.screen().selected("id:workspace-1")?);
         assert!(!app.screen().selected("id:workspace-2")?);
-        assert_eq!(app.screen().count("text:Current folder")?, 1);
-        assert!(!app.shows("text:Switch to this folder"));
+        assert_eq!(app.screen().count("text:Current workstation")?, 1);
+        assert!(!app.shows("text:Switch to this workstation"));
         app.press("role:button[kiroTest]")?;
         app.wait_for("Selected 2")?;
         assert!(!app.screen().enabled("id:workspace-1")?);
@@ -288,7 +288,7 @@ mod tests {
         config.environment.font_scale = 1.6;
         config.viewport = Size::new(px(320.), px(640.));
         let mut app = nsh_testing::Headless::start(config).unwrap();
-        app.wait_for("id:workspace-1 >> text:当前文件夹")?;
+        app.wait_for("id:workspace-1 >> text:当前工作站")?;
         assert!(!app.screen().layout("text:切换或添加电脑")?.unwrap().clipped);
         app.press("Many")?;
         app.scroll("id:chat-folders", px(10000.))?;

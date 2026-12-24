@@ -94,13 +94,25 @@ pub(crate) fn session_row(
                 .flex_row()
                 .flex_wrap()
                 .gap_x_2()
-                .child(
-                    text(move || session.with(|s| s.agent.clone()))
+                .child(when(
+                    move || session.with(|s| s.last_message.is_some() || s.status == Status::Idle),
+                    move || {
+                        text(move || {
+                            session.with(|s| {
+                                s.last_message
+                                    .as_deref()
+                                    .unwrap_or_else(|| i18n::preview_unavailable())
+                                    .to_owned()
+                            })
+                        })
+                        .test_id("chat-last-message")
+                        .flex_auto()
                         .min_w_0()
                         .truncate()
                         .text_sm()
-                        .text_color(MUTED),
-                )
+                        .text_color(MUTED)
+                    },
+                ))
                 .child(when(
                     move || session.with(|s| !s.writable || s.status != Status::Idle),
                     move || text(status).text_sm().text_color(tint),
@@ -128,7 +140,11 @@ pub(crate) fn session_row(
         .items_stretch()
         .accessibility_label(move || {
             session.with(|s| {
-                let mut parts = vec![s.title.clone(), s.agent.clone(), status().into()];
+                let mut parts = vec![s.title.clone(), s.agent.clone()];
+                if let Some(preview) = &s.last_message {
+                    parts.push(preview.clone());
+                }
+                parts.push(status().into());
                 if s.pinned {
                     parts.push(tr("Pinned", "已置顶").into());
                 }
@@ -142,11 +158,22 @@ pub(crate) fn session_row(
         .child(details)
 }
 
-pub(crate) fn separator() -> impl IntoElement {
+fn hairline() -> View {
     view()
-        .ms_5()
-        .h(move || px(1. / pixel_ratio().max(1.)))
+        .accessibility_elements_hidden(true)
+        .h(|| px(1. / pixel_ratio().max(1.)))
         .bg(MUTED.opacity(0.35))
+}
+
+pub(crate) fn separator() -> impl IntoElement {
+    hairline().ms_5()
+}
+
+pub(crate) fn session_separator() -> impl IntoElement {
+    // Match the row insets and start after the status dot, at the title edge.
+    view()
+        .px_5()
+        .child(hairline().ms_6().test_id("chat-session-divider"))
 }
 
 pub(crate) fn workspace(
@@ -158,12 +185,12 @@ pub(crate) fn workspace(
     let title = move || {
         let title = name.get();
         if title.is_empty() {
-            i18n::current_folder().to_owned()
+            i18n::current_workstation().to_owned()
         } else {
             title
         }
     };
-    let folders = computed(move || i18n::folder_count(count.get()));
+    let workstations = computed(move || i18n::workstation_count(count.get()));
     let large = move || font_scale() > 1.3;
     control("chat-devices")
         .w_full()
@@ -172,9 +199,12 @@ pub(crate) fn workspace(
         .gap_2()
         .bg(PAPER)
         .accessibility_label(move || {
-            Some(i18n::workspace_label(&title(), sessions.get().as_deref(), &folders.get()).into())
+            Some(
+                i18n::workspace_label(&title(), sessions.get().as_deref(), &workstations.get())
+                    .into(),
+            )
         })
-        .accessibility_hint(i18n::view_folders())
+        .accessibility_hint(i18n::view_workstations())
         .on_press(open)
         .child(
             view()
@@ -227,7 +257,7 @@ pub(crate) fn workspace(
                         ),
                 )
                 .child(
-                    text(move || folders.get())
+                    text(move || workstations.get())
                         .flex_none()
                         .tabular_nums()
                         .text_sm()

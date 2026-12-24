@@ -27,6 +27,10 @@ fn session_activity_is_optional_and_unsigned() {
     let legacy: Session = serde_json::from_value(row.clone()).unwrap();
     assert_eq!(legacy.updated_at_ms, None);
     assert_eq!(legacy.agent_id, None);
+    assert_eq!(legacy.last_message, None);
+    let mut invalid = row.clone();
+    invalid["last_message"] = Value::from(5);
+    assert!(serde_json::from_value::<Session>(invalid).is_err());
     let mut invalid = row;
     invalid["updated_at_ms"] = Value::from(-1);
     assert!(serde_json::from_value::<Session>(invalid).is_err());

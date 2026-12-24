@@ -40,6 +40,8 @@ pub(crate) struct SessionRuntime {
     pub history_loaded: bool,
     /// Whether a background history load is in flight.
     pub(crate) history_loading: bool,
+    /// The phone can preview a restored session before its timeline is opened.
+    pub(super) history_preview: super::mobile::HistoryPreview,
     /// Model selected before a process exists; applied right after spawn.
     pub pending_model: Option<ModelInfo>,
     /// User messages waiting for a session id before they can be sent (Codex).

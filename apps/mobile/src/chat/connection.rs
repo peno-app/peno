@@ -562,6 +562,8 @@ impl Chat {
     ) -> ServeEnd {
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
+        // A restarted daemon can reuse numeric session IDs on a new link.
+        self.sessions.set(Vec::new());
         self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));

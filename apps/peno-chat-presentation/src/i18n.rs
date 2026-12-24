@@ -1,15 +1,26 @@
 use super::{ProcessStats, ToolAction, ToolStatus, tool_action};
 
-/// Bound only the label, never the selectable action in the expanded card.
-fn tool_header(action: &str) -> String {
-    let mut chars = action
+fn single_line(text: &str, limit: usize) -> String {
+    let mut chars = text
         .split_whitespace()
         .flat_map(|word| std::iter::once(' ').chain(word.chars()))
         .skip(1);
-    let mut header: String = chars.by_ref().take(160).collect();
+    let mut header: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         header.push('…');
     }
+    header
+}
+
+/// Use the same bounded subtitle for host snapshots and conversations read on the phone.
+pub fn message_preview(text: &str) -> Option<String> {
+    let preview = single_line(text, 80);
+    (!preview.is_empty()).then_some(preview)
+}
+
+/// Bound only the label, never the selectable action in the expanded card.
+fn tool_header(action: &str) -> String {
+    let header = single_line(action, 160);
     match header.as_str() {
         "{}" | "null" | "[]" => String::new(),
         _ => header,

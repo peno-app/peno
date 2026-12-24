@@ -156,8 +156,13 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   monochrome SVG markup (`currentColor`), once per distinct agent in the list, including
   read-only agents. It does not grant permission to create sessions. Icons are omitted before
   dropping rows to fit the frame budget and never sent in conversation updates. Replace the
-  map on each snapshot; show the name alone when the ID or icon is absent. Upgrade strict
-  v1 clients and the desktop daemon before deploying a host that sends these fields.
+  map on each snapshot. The phone uses `agent` for search and accessibility, not the subtitle.
+  A `sessions` row may carry `last_message`, a single-line preview of the latest nonblank
+  user or assistant message (first attachment name for an attachment-only prompt). The host
+  collapses whitespace and sends up to 80 characters plus an optional ellipsis. Skip tools,
+  thoughts and notices. Missing means no preview is available yet or it did not fit after
+  rows and icons; clipping a preview does not set `truncated`. Conversation headers omit it.
+  Upgrade strict v1 readers before deploying a host that sends these fields.
   The optional `updated_at_ms` on a session is its last activity in Unix milliseconds;
   missing or zero means unknown. For older hosts, an absent `attachments` capability is false.
   `sessions` also carries `workspace_count`, the number of currently open desktop workspaces.

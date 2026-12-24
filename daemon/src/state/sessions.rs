@@ -236,6 +236,7 @@ impl Store {
                     generation,
                     history_loaded,
                     history_loading: false,
+                    history_preview: mobile::HistoryPreview::Unread,
                     pending_model,
                     pending_texts: Vec::new(),
                     mobile_uploads: Vec::new(),

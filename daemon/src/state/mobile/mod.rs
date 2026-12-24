@@ -17,6 +17,13 @@ mod tests;
 
 use attachments::IncomingAttachments;
 
+/// Cache misses too: repeated phone snapshots must not reopen the same transcript.
+pub(super) enum HistoryPreview {
+    Unread,
+    Loading,
+    Ready(Option<String>),
+}
+
 pub(crate) struct SharedWorkspace {
     id: WorkspaceId,
     open: Option<SessionId>,
