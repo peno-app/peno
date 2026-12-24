@@ -206,6 +206,8 @@ jobs:
               file.write("\n")
           PY
       - name: Package Android APK
+        env:
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
@@ -216,9 +218,10 @@ jobs:
               echo "::error::Set ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD together with ANDROID_KEYSTORE_BASE64."
               exit 1
             fi
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.jks"
             args+=(--keystore "$RUNNER_TEMP/release.jks" --key-alias "$ANDROID_KEY_ALIAS")
-            echo "NSH_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            keytool -list -keystore "$RUNNER_TEMP/release.jks" \
+              -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
           else
             echo "::warning::No Android release keystore is configured; the APK is signed with a debug key. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD to ship upgradeable builds."
           fi
