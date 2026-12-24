@@ -210,10 +210,7 @@ jobs:
       contents: write
     env:
       TAG: ${{ github.ref_name }}
-      VERSION: ${{ needs.prepare.outputs.version }}
-      BUILD: ${{ needs.prepare.outputs.build }}
       GH_TOKEN: ${{ github.token }}
-      NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -225,29 +222,9 @@ jobs:
         uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: ${{ steps.nsh-version.outputs.version }}
-      - name: Stamp desktop metadata for the manifest
-        run: |
-          python3 - "$VERSION" "$BUILD" <<'PY'
-          import json, sys
-          path = "apps/desktop/nsh.json"
-          with open(path) as file:
-              data = json.load(file)
-          data["version"], data["build"] = sys.argv[1], int(sys.argv[2])
-          with open(path, "w") as file:
-              json.dump(data, file, indent=2)
-              file.write("\n")
-          PY
-      - name: Download release assets
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          gh release download "$TAG" \
-            --pattern "Peno-${VERSION}-macos-aarch64.tar.gz" \
-            --pattern "Peno-${VERSION}-macos-arm64.zip" \
-            --pattern "peno-mobile-${VERSION}-android.apk" \
-            --dir dist
-          ls -lh dist
-      - name: Write signed update manifest
+      - name: Publish release
+        env:
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
         run: |
           set -euo pipefail
           if [[ -z "$NSH_UPDATE_KEY" ]]; then
@@ -258,54 +235,4 @@ jobs:
           printf '%s' "$NSH_UPDATE_KEY" | tr -d '\r\n' > "$key"
           chmod 600 "$key"
           trap 'rm -f "$key"' EXIT
-          notes="$RUNNER_TEMP/notes.md"
-          gh release view "$TAG" --json body --jq '.body // ""' > "$notes"
-          notes_args=()
-          if [[ -s "$notes" ]]; then
-            notes_args=(--notes "$notes")
-          fi
-          nsh update-manifest "$PWD/dist/Peno-${VERSION}-macos-aarch64.tar.gz" \
-            --entry apps/desktop \
-            --key "$key" \
-            "${notes_args[@]}" \
-            --base-url "https://github.com/${{ github.repository }}/releases/download/$TAG" \
-            -o "$PWD/dist"
-          test -s dist/latest.json
-          test -s dist/latest.json.sig
-          python3 - "$VERSION" <<'PY'
-          import json, os, sys
-          manifest = json.load(open("dist/latest.json"))
-          assert manifest["version"] == os.environ["VERSION"] == sys.argv[1], manifest
-          asset = manifest["platforms"]["macos-aarch64"]
-          assert asset["sha256"], asset
-          assert os.environ["TAG"] in asset["url"], asset
-          PY
-      - name: Checksums
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum \
-            "Peno-${VERSION}-macos-aarch64.tar.gz" \
-            "Peno-${VERSION}-macos-arm64.zip" \
-            "peno-mobile-${VERSION}-android.apk" \
-            latest.json latest.json.sig > SHA256SUMS
-          cat SHA256SUMS
-      - name: Upload manifest and checksums
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" dist/latest.json dist/latest.json.sig dist/SHA256SUMS --clobber
-      - name: Publish release
-        run: |
-          set -euo pipefail
-          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          for expected in \
-            "Peno-${VERSION}-macos-aarch64.tar.gz" \
-            "Peno-${VERSION}-macos-arm64.zip" \
-            "peno-mobile-${VERSION}-android.apk" \
-            latest.json latest.json.sig SHA256SUMS; do
-            if ! grep -qxF "$expected" <<< "$assets"; then
-              echo "::error::Missing release asset: $expected"
-              exit 1
-            fi
-          done
-          gh release edit "$TAG" --draft=false --latest
+          scripts/publish-release "$TAG" --key "$key"

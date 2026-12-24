@@ -66,7 +66,8 @@ scripts/release-macos-local v1.2.3 --key keys/update.secret
 ```
 
 Both local scripts are project tooling; `scripts/package-macos-release` is the shared macOS
-packaging step used by CI and the local fallback. Never print or commit secret values.
+packaging step and `scripts/publish-release` is the shared manifest-signing and publishing step,
+used by both CI and the local fallback. Never print or commit secret values.
 
 ## Run on the iOS simulator
 

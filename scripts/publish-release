@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Sign the update manifest, publish a Peno draft release and verify the result.
+# Requires a vX.Y.Z draft release with the macOS arm64 archives and the Android
+# APK already uploaded.
+# Usage: scripts/publish-release <tag> --key <update-secret-file>
+#        [--apk-cert-sha256 <sha256>]
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    echo "usage: scripts/publish-release <tag> --key <update-secret-file> [--apk-cert-sha256 <sha256>]" >&2
+    exit 2
+}
+
+tag=
+key=
+expected_cert=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --key)
+            [[ $# -ge 2 ]] || usage
+            key=$2
+            shift 2
+            ;;
+        --apk-cert-sha256)
+            [[ $# -ge 2 ]] || usage
+            expected_cert=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            [[ -z "$tag" ]] || fail "unexpected argument: $1"
+            tag=$1
+            shift
+            ;;
+    esac
+done
+
+[[ -n "$tag" && -n "$key" ]] || usage
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like vX.Y.Z (got: $tag)"
+version=${tag#v}
+build=$(python3 - "$tag" <<'PY'
+import re, sys
+m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+print(int(m.group(1)) * 1000000 + int(m.group(2)) * 1000 + int(m.group(3)))
+PY
+)
+
+if [[ -n "$expected_cert" ]]; then
+    expected_cert=$(printf '%s' "$expected_cert" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+    [[ "$expected_cert" =~ ^[0-9a-f]{64}$ ]] || fail "--apk-cert-sha256 must be a 64-digit hex SHA-256 fingerprint"
+fi
+
+for tool in gh nsh node python3; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+[[ -f "$key" && -s "$key" ]] || fail "update signing key file not found or empty: $key"
+key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
+
+apk="peno-mobile-${version}-android.apk"
+archive="Peno-${version}-macos-aarch64.tar.gz"
+zip="Peno-${version}-macos-arm64.zip"
+
+state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null) \
+    || fail "draft release $tag not found; let the Release workflow open it first"
+[[ "$state" == "true false" ]] || fail "release $tag must be an unpublished non-prerelease draft (got: $state)"
+
+assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
+    || fail "cannot read draft release assets"
+for required in "$archive" "$zip" "$apk"; do
+    if ! grep -qxF "$required" <<< "$assets"; then
+        case "$required" in
+            "$apk") fail "draft release $tag is missing $required; let the Android job finish and upload it first" ;;
+            *) fail "draft release $tag is missing $required; upload the macOS assets first" ;;
+        esac
+    fi
+done
+
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || fail "cannot determine GitHub repository"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/peno-publish.XXXXXX")
+orig_nsh="$work/nsh.json.orig"
+cp "$root/apps/desktop/nsh.json" "$orig_nsh"
+cleanup() {
+    cp "$orig_nsh" "$root/apps/desktop/nsh.json" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+python3 - "$root/apps/desktop/nsh.json" "$version" "$build" <<'PY'
+import json, sys
+path, version, build = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with open(path) as file:
+    data = json.load(file)
+data["version"], data["build"] = version, build
+with open(path, "w") as file:
+    json.dump(data, file, indent=2)
+    file.write("\n")
+PY
+
+dist="$work/dist"
+mkdir -p "$dist"
+gh release download "$tag" \
+    --pattern "$archive" \
+    --pattern "$zip" \
+    --pattern "$apk" \
+    --dir "$dist"
+
+notes="$work/notes.md"
+gh release view "$tag" --json body --jq '.body // ""' > "$notes"
+if [[ -s "$notes" ]]; then
+    nsh update-manifest "$dist/$archive" \
+        --entry "$root/apps/desktop" \
+        --key "$key" \
+        --notes "$notes" \
+        --base-url "https://github.com/${repo}/releases/download/${tag}" \
+        -o "$dist"
+else
+    nsh update-manifest "$dist/$archive" \
+        --entry "$root/apps/desktop" \
+        --key "$key" \
+        --base-url "https://github.com/${repo}/releases/download/${tag}" \
+        -o "$dist"
+fi
+
+test -s "$dist/latest.json" || fail "update-manifest did not create latest.json"
+test -s "$dist/latest.json.sig" || fail "update-manifest did not create latest.json.sig"
+
+python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" <<'PY'
+import hashlib, json, pathlib, sys
+manifest_path, version, tag, repo, archive_path = sys.argv[1:]
+manifest = json.load(open(manifest_path))
+assert manifest["id"] == "app.peno.desktop", manifest
+assert manifest["version"] == version, manifest
+asset = manifest["platforms"]["macos-aarch64"]
+expected_url = f"https://github.com/{repo}/releases/download/{tag}/Peno-{version}-macos-aarch64.tar.gz"
+assert asset["url"] == expected_url, asset
+data = pathlib.Path(archive_path).read_bytes()
+assert asset["size"] == len(data), asset
+assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
+PY
+
+python3 - "$dist" "$version" "$apk" <<'PY'
+import hashlib, pathlib, sys
+dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+names = [
+    f"Peno-{version}-macos-aarch64.tar.gz",
+    f"Peno-{version}-macos-arm64.zip",
+    apk,
+    "latest.json",
+    "latest.json.sig",
+]
+lines = []
+for name in names:
+    digest = hashlib.sha256((dist / name).read_bytes()).hexdigest()
+    lines.append(f"{digest}  {name}")
+(dist / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+PY
+
+gh release upload "$tag" "$dist/latest.json" "$dist/latest.json.sig" "$dist/SHA256SUMS" --clobber
+
+assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
+    || fail "cannot read draft release assets"
+for expected in \
+    "$archive" \
+    "$zip" \
+    "$apk" \
+    latest.json latest.json.sig SHA256SUMS; do
+    grep -qxF "$expected" <<< "$assets" || fail "missing release asset: $expected"
+done
+
+gh release edit "$tag" --draft=false --latest
+
+if [[ -n "$expected_cert" ]]; then
+    "$root/scripts/verify-release" "$tag" --apk-cert-sha256 "$expected_cert"
+else
+    "$root/scripts/verify-release" "$tag"
+fi

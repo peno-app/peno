@@ -48,7 +48,7 @@ print(int(m.group(1)) * 1000000 + int(m.group(2)) * 1000 + int(m.group(3)))
 PY
 )
 
-for tool in gh git nsh node python3; do
+for tool in gh git python3; do
     command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
 done
 [[ "$(uname -s)" == "Darwin" ]] || fail "local macOS release fallback runs on macOS only"
@@ -72,8 +72,6 @@ assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
     || fail "cannot read draft release assets"
 grep -qxF "$apk" <<< "$assets" \
     || fail "draft release $tag is missing $apk; let the Android job finish and upload it first"
-
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || fail "cannot determine GitHub repository"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/peno-release.XXXXXX")
 orig_nsh="$work/nsh.json.orig"
@@ -101,73 +99,4 @@ archive="$work/out/Peno-${version}-macos-aarch64.tar.gz"
 zip="$work/out/Peno-${version}-macos-arm64.zip"
 gh release upload "$tag" "$archive" "$zip" --clobber
 
-dist="$work/dist"
-mkdir -p "$dist"
-gh release download "$tag" \
-    --pattern "Peno-${version}-macos-aarch64.tar.gz" \
-    --pattern "Peno-${version}-macos-arm64.zip" \
-    --pattern "$apk" \
-    --dir "$dist"
-
-notes="$work/notes.md"
-gh release view "$tag" --json body --jq '.body // ""' > "$notes"
-if [[ -s "$notes" ]]; then
-    nsh update-manifest "$dist/Peno-${version}-macos-aarch64.tar.gz" \
-        --entry "$root/apps/desktop" \
-        --key "$key" \
-        --notes "$notes" \
-        --base-url "https://github.com/${repo}/releases/download/${tag}" \
-        -o "$dist"
-else
-    nsh update-manifest "$dist/Peno-${version}-macos-aarch64.tar.gz" \
-        --entry "$root/apps/desktop" \
-        --key "$key" \
-        --base-url "https://github.com/${repo}/releases/download/${tag}" \
-        -o "$dist"
-fi
-
-python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/Peno-${version}-macos-aarch64.tar.gz" <<'PY'
-import hashlib, json, pathlib, sys
-manifest_path, version, tag, repo, archive_path = sys.argv[1:]
-manifest = json.load(open(manifest_path))
-assert manifest["id"] == "app.peno.desktop", manifest
-assert manifest["version"] == version, manifest
-asset = manifest["platforms"]["macos-aarch64"]
-expected_url = f"https://github.com/{repo}/releases/download/{tag}/Peno-{version}-macos-aarch64.tar.gz"
-assert asset["url"] == expected_url, asset
-data = pathlib.Path(archive_path).read_bytes()
-assert asset["size"] == len(data), asset
-assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
-PY
-
-python3 - "$dist" "$version" "$apk" <<'PY'
-import hashlib, pathlib, sys
-dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-names = [
-    f"Peno-{version}-macos-aarch64.tar.gz",
-    f"Peno-{version}-macos-arm64.zip",
-    apk,
-    "latest.json",
-    "latest.json.sig",
-]
-lines = []
-for name in names:
-    digest = hashlib.sha256((dist / name).read_bytes()).hexdigest()
-    lines.append(f"{digest}  {name}")
-(dist / "SHA256SUMS").write_text("\n".join(lines) + "\n")
-PY
-
-gh release upload "$tag" "$dist/latest.json" "$dist/latest.json.sig" "$dist/SHA256SUMS" --clobber
-
-assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
-    || fail "cannot read draft release assets"
-for expected in \
-    "Peno-${version}-macos-aarch64.tar.gz" \
-    "Peno-${version}-macos-arm64.zip" \
-    "$apk" \
-    latest.json latest.json.sig SHA256SUMS; do
-    grep -qxF "$expected" <<< "$assets" || fail "missing release asset: $expected"
-done
-
-gh release edit "$tag" --draft=false --latest
-"$root/scripts/verify-release" "$tag"
+"$root/scripts/publish-release" "$tag" --key "$key"

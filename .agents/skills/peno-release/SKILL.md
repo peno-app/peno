@@ -60,5 +60,6 @@ scripts/release-macos-local vX.Y.Z --key <path-to-ignored-update-secret>
 ## Local scripts
 
 - `scripts/package-macos-release <version> <build> <out>`: build the daemon, package macOS arm64, inject and re-sign the daemon, and create both archives. Shared by CI and the local fallback; needs no secrets.
-- `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally and reusing the draft Android APK.
+- `scripts/publish-release <tag> --key <file>`: sign `latest.json`, write `SHA256SUMS`, publish the draft Release, and verify it. Shared by the CI `publish` job and the local fallback.
+- `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally, then reusing `scripts/publish-release` with the draft Android APK.
 - `scripts/verify-release <tag>`: read-only verification of published macOS and Android assets.
