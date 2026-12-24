@@ -48,15 +48,21 @@ gh secret set NSH_UPDATE_KEY < keys/update.secret
 its public half is committed in `apps/desktop/nsh.json` under `updater.publicKey`. Keep the secret
 private and never commit it.
 
-Android APKs use a debug signing key unless `ANDROID_KEYSTORE_BASE64` (base64 of a release
-keystore), `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` are set as repository secrets.
-Releases signed with different keys cannot upgrade one another.
+Android release builds require `ANDROID_KEYSTORE_BASE64` (base64 of a release keystore),
+`ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` as repository secrets; the workflow fails
+instead of publishing a debug-signed APK. The keystore certificate must match the pinned release
+fingerprint in `scripts/apk-release-cert.sha256`, and the packaged APK is checked against it before
+upload. Releases signed with different keys cannot upgrade one another.
 
 Verify a published release (macOS arm64 and Android) after the workflow finishes:
 
 ```sh
 scripts/verify-release v1.2.3
 ```
+
+`verify-release` checks the APK signer certificate against `scripts/apk-release-cert.sha256` (pass
+`--apk-cert-sha256` to override), and finds `apksigner` on `PATH`, under `ANDROID_HOME` /
+`ANDROID_SDK_ROOT`, or in `~/Library/Android/sdk`.
 
 When GitHub's macOS runners are unavailable, the macOS assets can be built locally and used to
 complete an existing draft Release whose Android APK is already uploaded:

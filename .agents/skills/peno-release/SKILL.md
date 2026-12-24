@@ -16,7 +16,7 @@ Peno publishes one GitHub Release per `vX.Y.Z` tag with macOS arm64 desktop asse
 ## Before tagging
 
 - Confirm the target commit is on `main` and CI is green.
-- Never commit, print, or paste secret values. Use repository Secrets only: `NSH_UPDATE_KEY`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`.
+- Never commit, print, or paste secret values. Use repository Secrets only: `NSH_UPDATE_KEY`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`. The Release workflow fails without the Android secrets and asserts the keystore and packaged APK signer match `scripts/apk-release-cert.sha256`.
 - When writing a Secret from a local file, strip CR/LF and pass it via stdin; never echo it. Do not rotate the Android keystore without an explicit request: a different signing key breaks upgrades.
 - See `docs/development.md` for setup. Use a new tag for a new release.
 
@@ -36,7 +36,7 @@ gh run watch <run-id> --exit-status --interval 30
 scripts/verify-release vX.Y.Z
 ```
 
-`verify-release` needs `gh`, `python3`, and `node`. APK certificate verification also needs `apksigner` on `PATH` or under `ANDROID_HOME`; if unavailable it prints a warning instead of silently passing. Pass `--apk-cert-sha256 <fingerprint>` to compare against an expected release certificate.
+`verify-release` needs `gh`, `python3`, and `node`. It checks the APK signer certificate against `scripts/apk-release-cert.sha256` using `apksigner` from `PATH`, `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or `~/Library/Android/sdk`, and prints a warning when `apksigner` is unavailable. Pass `--apk-cert-sha256 <fingerprint>` to compare against a different expected certificate.
 
 ## Recovery
 

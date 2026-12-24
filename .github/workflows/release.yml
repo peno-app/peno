@@ -184,18 +184,24 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD repository secrets; release APKs must be signed with the release keystore to stay upgradeable."
+            exit 1
+          fi
           args=(--target android --app-version "$VERSION" --build "$BUILD" -o "$out")
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            if [[ -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
-              echo "::error::Set ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD together with ANDROID_KEYSTORE_BASE64."
-              exit 1
-            fi
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.jks"
-            args+=(--keystore "$RUNNER_TEMP/release.jks" --key-alias "$ANDROID_KEY_ALIAS")
-            keytool -list -keystore "$RUNNER_TEMP/release.jks" \
-              -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
-          else
-            echo "::warning::No Android release keystore is configured; the APK is signed with a debug key. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD to ship upgradeable builds."
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          args+=(--keystore "$RUNNER_TEMP/release.jks" --key-alias "$ANDROID_KEY_ALIAS")
+          keytool -list -v -keystore "$RUNNER_TEMP/release.jks" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/keystore-info.txt"
+          keystore_sha256=$(awk -F'SHA256: ' '/SHA256:/ { print $2; exit }' "$RUNNER_TEMP/keystore-info.txt" | tr -d ':' | tr 'A-F' 'a-f')
+          [[ "$keystore_sha256" =~ ^[0-9a-f]{64}$ ]] || {
+            echo "::error::Could not read the release keystore certificate SHA-256 fingerprint."
+            exit 1
+          }
+          pinned_sha256=$(tr -d '[:space:]:' < scripts/apk-release-cert.sha256 | tr 'A-F' 'a-f')
+          if [[ "$keystore_sha256" != "$pinned_sha256" ]]; then
+            echo "::error::Android release keystore certificate ($keystore_sha256) does not match scripts/apk-release-cert.sha256 ($pinned_sha256); a different signing key breaks upgrades."
+            exit 1
           fi
           (cd apps/mobile && nsh package "${args[@]}")
           shopt -s nullglob
@@ -206,7 +212,13 @@ jobs:
             exit 1
           fi
           apk="${apks[0]}"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apksigner.txt"
+          cat "$RUNNER_TEMP/apksigner.txt"
+          apk_sha256=$(awk '/certificate SHA-256 digest: / { sub(/^.*digest: /, ""); print; exit }' "$RUNNER_TEMP/apksigner.txt" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+          if [[ "$apk_sha256" != "$pinned_sha256" ]]; then
+            echo "::error::Packaged APK signer certificate ($apk_sha256) does not match scripts/apk-release-cert.sha256 ($pinned_sha256)."
+            exit 1
+          fi
           cp "$apk" "$out/peno-mobile-${VERSION}-android.apk"
           ls -lh "$out/peno-mobile-${VERSION}-android.apk"
       - name: Upload Android asset to draft
@@ -237,6 +249,27 @@ jobs:
         uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: ${{ steps.nsh-version.outputs.version }}
+      - name: Ensure apksigner is available
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if ! compgen -G "$sdk/build-tools/*/apksigner" >/dev/null; then
+            sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$sdkmanager" ]]; then
+              sdkmanager="$(find "$sdk/cmdline-tools" "$sdk/tools" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+            fi
+            if [[ ! -x "$sdkmanager" ]]; then
+              echo "::error::Android sdkmanager not found in $sdk; cannot install apksigner"
+              exit 1
+            fi
+            yes | "$sdkmanager" --licenses >/dev/null || true
+            "$sdkmanager" "build-tools;36.0.0" >/dev/null
+          fi
+          compgen -G "$sdk/build-tools/*/apksigner" >/dev/null || {
+            echo "::error::apksigner is still unavailable under $sdk; cannot verify the APK certificate"
+            exit 1
+          }
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
       - name: Publish release
         env:
           NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
