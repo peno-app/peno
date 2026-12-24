@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::events::{
@@ -17,7 +18,8 @@ use super::composer::ComposerDraft;
 use super::{SessionId, WorkspaceId};
 use super::git::GitCheckout;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
     Idle,
     Running,
@@ -25,7 +27,8 @@ pub enum SessionStatus {
 }
 
 /// Where a session's displayed title came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TitleSource {
     /// Still the default title (no message sent yet).
     #[default]
@@ -55,7 +58,8 @@ impl TitleSource {
 }
 
 /// How far automatic title generation has progressed for a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TitleStage {
     /// Heuristic seed title from the first message.
     #[default]
@@ -82,7 +86,7 @@ impl TitleStage {
 }
 
 /// One known agent provider and its local detection / enable state.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentStatus {
     pub kind: ProviderKind,
     /// Whether the provider's CLI executable was found on this machine.
@@ -102,7 +106,7 @@ impl AgentStatus {
 }
 
 /// Model catalog shared by Settings and sessions, per provider.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentModelCatalog {
     pub models: Vec<ModelInfo>,
     /// Provider/model effort options reported alongside the catalog (ACP).
@@ -131,7 +135,8 @@ pub struct AgentModelCatalog {
 }
 
 /// Where a session's model catalog came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CatalogSource {
     #[default]
     None,
@@ -142,7 +147,7 @@ pub enum CatalogSource {
 }
 
 /// Token speed and usage statistics for one session (resets when the app restarts).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionStats {
     pub turns: u64,
     pub input_tokens: u64,
@@ -197,7 +202,7 @@ pub(super) struct FinishedTurnMetrics {
 }
 
 /// Session-level metadata (read by the sidebar, header and composer).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub title: String,
     /// Where the displayed title came from (guards history reload and renaming).
@@ -316,7 +321,7 @@ impl PartialEq for ItemSlot {
 }
 
 /// A pending permission request.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingPermission {
     pub request_id: String,
     /// Raw JSON-RPC id for providers that need it echoed back (Codex/ACP).
@@ -484,7 +489,8 @@ pub enum SettingsTab {
 }
 
 /// Appearance preference chosen in Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
     System,
     Light,

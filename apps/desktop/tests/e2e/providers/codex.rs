@@ -269,6 +269,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     assert!(state.contains("\"id\": \"fake-codex-two\""), "{state}");
 
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Codex Two");

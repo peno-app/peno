@@ -1,7 +1,7 @@
 //! The app's Rust UI: its root component, which `nsh run`, `nsh package`
 //! and `cargo run` mount.
 
-pub mod agent;
+pub use peno_daemon::agent;
 pub mod i18n;
 pub mod state;
 pub mod ui;

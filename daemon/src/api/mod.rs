@@ -1,2 +1,443 @@
-//! Transport-agnostic command/event dispatcher shared by the local and relay
-//! transports.
+//! Transport-agnostic command dispatcher shared by the local desktop transport
+//! and the relay link. The daemon owns a headless `Store`; this module maps
+//! method-style calls to its operations and returns JSON results.
+
+pub mod engine;
+
+use serde_json::{Value, json};
+
+use crate::agent::events::ModelInfo;
+use crate::agent::provider::ProviderKind;
+use crate::state::composer::ComposerDraft;
+use crate::state::{
+    AutomationInput, BotInput, PermissionDecision, Store, WorkspaceId, WorkspaceModel,
+    SessionId, SessionModel,
+};
+use crate::i18n::LanguagePreference;
+use crate::state::ThemePreference;
+
+fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
+    let value = args
+        .get(key)
+        .cloned()
+        .ok_or_else(|| format!("missing argument `{key}`"))?;
+    serde_json::from_value(value).map_err(|error| format!("invalid argument `{key}`: {error}"))
+}
+
+fn opt_arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<Option<T>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|error| format!("invalid argument `{key}`: {error}")),
+    }
+}
+
+fn workspace(store: &Store, args: &Value) -> Result<WorkspaceModel, String> {
+    let id: WorkspaceId = arg(args, "workspace")?;
+    store
+        .workspace_by_id(id)
+        .ok_or_else(|| format!("unknown workspace {id}"))
+}
+
+fn session(store: &Store, args: &Value) -> Result<SessionModel, String> {
+    let id: SessionId = arg(args, "session")?;
+    store
+        .session_model(id)
+        .ok_or_else(|| format!("unknown session {id}"))
+}
+
+fn ok() -> Result<Value, String> {
+    Ok(Value::Null)
+}
+
+fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+/// Execute one state call. Unknown methods return an error rather than
+/// panicking so a misbehaving client cannot take the daemon down.
+pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, String> {
+    let args = if args.is_null() { json!({}) } else { args };
+    match method {
+        // Workspaces
+        "add_workspace" => {
+            let path: String = arg(&args, "path")?;
+            store.add_workspace(std::path::PathBuf::from(path));
+            ok()
+        }
+        "rename_workspace" => {
+            let workspace = workspace(store, &args)?;
+            let name: Option<String> = opt_arg(&args, "name")?;
+            store.rename_workspace(workspace.id, name);
+            ok()
+        }
+        "set_workspace_collapsed" => {
+            let workspace = workspace(store, &args)?;
+            let collapsed: bool = arg(&args, "collapsed")?;
+            store.set_workspace_collapsed(workspace.id, collapsed);
+            ok()
+        }
+        "set_all_workspaces_collapsed" => {
+            let collapsed: bool = arg(&args, "collapsed")?;
+            store.set_all_workspaces_collapsed(collapsed);
+            ok()
+        }
+        "set_workspace_icon_builtin" => {
+            let workspace = workspace(store, &args)?;
+            let icon: String = arg(&args, "icon")?;
+            store.set_workspace_icon_builtin(workspace.id, &icon);
+            ok()
+        }
+        "set_workspace_icon_from_file" => {
+            let workspace = workspace(store, &args)?;
+            let path: String = arg(&args, "path")?;
+            store.set_workspace_icon_from_file(workspace.id, std::path::Path::new(&path))?;
+            ok()
+        }
+        "clear_workspace_icon" => {
+            let workspace = workspace(store, &args)?;
+            store.clear_workspace_icon(workspace.id);
+            ok()
+        }
+        "refresh_git_checkout" => {
+            let workspace = workspace(store, &args)?;
+            store.refresh_git_checkout(workspace);
+            ok()
+        }
+        "refresh_workspace_icon_from_github" => {
+            let workspace = workspace(store, &args)?;
+            // The notification arrives through the state snapshot.
+            let _ = store.refresh_workspace_icon_from_github(workspace.id);
+            to_value(false)
+        }
+        "workspace_github_owner" => {
+            let workspace = workspace(store, &args)?;
+            to_value(store.workspace_github_owner(workspace.id))
+        }
+        "workspace_files" => {
+            let workspace = workspace(store, &args)?;
+            to_value(store.workspace_files(workspace))
+        }
+        "search_workspace_files" => {
+            let workspace = workspace(store, &args)?;
+            let query: String = arg(&args, "query")?;
+            to_value(store.search_workspace_files(workspace, &query))
+        }
+        "agent_skills" => {
+            let workspace = workspace(store, &args)?;
+            let kind: ProviderKind = arg(&args, "provider")?;
+            to_value(store.agent_skills(workspace, kind))
+        }
+        "workspace_has_running_agent" => {
+            let workspace = workspace(store, &args)?;
+            to_value(store.workspace_has_running_agent(workspace))
+        }
+        "any_workspace_expanded" => to_value(store.any_workspace_expanded()),
+
+        // Sessions and chat
+        "new_session" => {
+            store.new_session();
+            ok()
+        }
+        "new_session_in_workspace" => {
+            let workspace = workspace(store, &args)?;
+            store.new_session_in_workspace(workspace);
+            ok()
+        }
+        "select_in_workspace" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            store.select_in_workspace(workspace, session.id);
+            ok()
+        }
+        "focus_session" => {
+            let session: SessionId = arg(&args, "session")?;
+            to_value(store.focus_session(session))
+        }
+        "delete_session_in" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            store.delete_session_in(workspace, session.id);
+            ok()
+        }
+        "rename_session" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            let title: String = arg(&args, "title")?;
+            store.rename_session(workspace, session.id, title);
+            ok()
+        }
+        "regenerate_session_title" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            to_value(store.regenerate_session_title(workspace, session.id))
+        }
+        "set_session_pinned" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            let pinned: bool = arg(&args, "pinned")?;
+            store.set_session_pinned(workspace, session.id, pinned);
+            ok()
+        }
+        "set_session_archived" => {
+            let workspace = workspace(store, &args)?;
+            let session = session(store, &args)?;
+            let archived: bool = arg(&args, "archived")?;
+            store.set_session_archived(workspace, session.id, archived);
+            ok()
+        }
+        "ensure_history_loaded" => {
+            let session = session(store, &args)?;
+            store.ensure_history_loaded(session.id);
+            ok()
+        }
+        "session_cwd" => {
+            let session = session(store, &args)?;
+            to_value(
+                store
+                    .session_cwd(session.id)
+                    .map(|path| path.to_string_lossy().into_owned()),
+            )
+        }
+        "set_draft" => {
+            let session = session(store, &args)?;
+            let draft: ComposerDraft = arg(&args, "draft")?;
+            session.draft.set(draft);
+            ok()
+        }
+        "send_composer" => {
+            let draft: ComposerDraft = arg(&args, "draft")?;
+            let sent = send_composer(store, draft);
+            to_value(sent)
+        }
+        "send_message" => {
+            let session = session(store, &args)?;
+            let text: String = arg(&args, "text")?;
+            to_value(store.send_message(session.id, &text))
+        }
+        "queue_message" => {
+            let session = session(store, &args)?;
+            let text: String = arg(&args, "text")?;
+            to_value(store.queue_message(session.id, &text))
+        }
+        "stop_active" => {
+            store.stop_active();
+            ok()
+        }
+        "stop_session" => {
+            let session = session(store, &args)?;
+            store.stop_session(session.id);
+            ok()
+        }
+        "respond_permission" => {
+            let session = session(store, &args)?;
+            let decision: String = arg(&args, "decision")?;
+            let decision = match decision.as_str() {
+                "allow_once" => PermissionDecision::AllowOnce,
+                "allow_always" => PermissionDecision::AllowAlways,
+                "deny" => PermissionDecision::Deny,
+                other => return Err(format!("unknown decision `{other}`")),
+            };
+            store.respond_permission(session.id, decision);
+            ok()
+        }
+        "set_session_permission_mode" => {
+            let session = session(store, &args)?;
+            let mode: String = arg(&args, "mode")?;
+            let mode = crate::agent::events::PermissionMode::from_name(&mode)
+                .ok_or_else(|| format!("unknown permission mode `{mode}`"))?;
+            store.set_session_permission_mode(session.id, mode);
+            ok()
+        }
+        "request_session_permission_mode" => {
+            let session = session(store, &args)?;
+            let mode: String = arg(&args, "mode")?;
+            let mode = crate::agent::events::PermissionMode::from_name(&mode)
+                .ok_or_else(|| format!("unknown permission mode `{mode}`"))?;
+            store.request_session_permission_mode(session.id, mode);
+            ok()
+        }
+        "set_session_model" => {
+            let session = session(store, &args)?;
+            let chosen: ModelInfo = arg(&args, "model")?;
+            store.set_session_model(session.id, chosen);
+            ok()
+        }
+        "set_session_effort" => {
+            let session = session(store, &args)?;
+            let effort: Option<String> = opt_arg(&args, "effort")?;
+            store.set_session_effort(session.id, effort);
+            ok()
+        }
+        "set_session_provider" => {
+            let session = session(store, &args)?;
+            let kind: ProviderKind = arg(&args, "provider")?;
+            store.set_session_provider(session.id, kind);
+            ok()
+        }
+        "ensure_models_loaded" => {
+            let session = session(store, &args)?;
+            store.ensure_models_loaded(session.id);
+            ok()
+        }
+        "ensure_agent_models_loaded" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            store.ensure_agent_models_loaded(kind);
+            ok()
+        }
+        "ensure_agent_model_efforts_loaded" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let model: ModelInfo = arg(&args, "model")?;
+            store.ensure_agent_model_efforts_loaded(kind, &model);
+            ok()
+        }
+
+        // Settings and agent detection
+        "refresh_agents" => {
+            store.refresh_agents();
+            ok()
+        }
+        "toggle_agent" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            store.toggle_agent(kind);
+            ok()
+        }
+        "set_agent_enabled" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_agent_enabled(kind, enabled);
+            ok()
+        }
+        "set_default_agent" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            store.set_default_agent(kind);
+            ok()
+        }
+        "set_default_model" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let model: Option<ModelInfo> = opt_arg(&args, "model")?;
+            store.set_default_model(kind, model);
+            ok()
+        }
+        "set_agent_launch_command" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let value: String = arg(&args, "value")?;
+            store.set_agent_launch_command(kind, value);
+            ok()
+        }
+        "set_agent_launch_arguments" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let value: String = arg(&args, "value")?;
+            store.set_agent_launch_arguments(kind, value);
+            ok()
+        }
+        "set_agent_launch_env" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let value: String = arg(&args, "value")?;
+            store.set_agent_launch_env(kind, value);
+            ok()
+        }
+        "set_agent_launch_effort" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let value: String = arg(&args, "value")?;
+            store.set_agent_launch_effort(kind, value);
+            ok()
+        }
+        "set_theme" => {
+            let value: String = arg(&args, "theme")?;
+            let theme = ThemePreference::from_name(&value)
+                .ok_or_else(|| format!("unknown theme `{value}`"))?;
+            store.set_theme(theme);
+            ok()
+        }
+        "set_language" => {
+            let value: String = arg(&args, "language")?;
+            let language = LanguagePreference::from_name(&value)
+                .ok_or_else(|| format!("unknown language `{value}`"))?;
+            store.set_language(language);
+            ok()
+        }
+        "set_auto_title_summary" => {
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_auto_title_summary(enabled);
+            ok()
+        }
+        "set_sidebar_width" => {
+            let width: f32 = arg(&args, "width")?;
+            store.set_sidebar_width(width);
+            ok()
+        }
+
+        // Automations
+        "create_automation" => {
+            let input: AutomationInput = arg(&args, "input")?;
+            to_value(store.create_automation(input)?)
+        }
+        "update_automation" => {
+            let id: u64 = arg(&args, "id")?;
+            let input: AutomationInput = arg(&args, "input")?;
+            store.update_automation(id, input)?;
+            ok()
+        }
+        "delete_automation" => {
+            let id: u64 = arg(&args, "id")?;
+            store.delete_automation(id);
+            ok()
+        }
+        "set_automation_enabled" => {
+            let id: u64 = arg(&args, "id")?;
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_automation_enabled(id, enabled);
+            ok()
+        }
+        "run_automation_now" => {
+            let id: u64 = arg(&args, "id")?;
+            to_value(store.run_automation_now(id)?)
+        }
+
+        // Bots
+        "save_bot" => {
+            let id: Option<u64> = opt_arg(&args, "id")?;
+            let input: BotInput = arg(&args, "input")?;
+            to_value(store.save_bot(id, &input)?)
+        }
+        "delete_bot" => {
+            let id: u64 = arg(&args, "id")?;
+            store.delete_bot(id);
+            ok()
+        }
+        "open_bot" => {
+            let id: u64 = arg(&args, "id")?;
+            to_value(store.open_bot(id))
+        }
+        "bot_docs" => {
+            let id: u64 = arg(&args, "id")?;
+            let (soul, memory) = store.bot_docs(id);
+            to_value(json!([soul, memory]))
+        }
+        "suggested_bot_avatar" => to_value(store.suggested_bot_avatar()),
+
+        other => Err(format!("unknown method `{other}`")),
+    }
+}
+
+fn send_composer(store: &Store, draft: ComposerDraft) -> bool {
+    let Some(workspace) = store.active_workspace() else {
+        return false;
+    };
+    let Some(session) = store.active_session() else {
+        store.new_session();
+        return false;
+    };
+    let empty = draft.is_empty();
+    if empty {
+        return false;
+    }
+    session.draft.set(draft);
+    store.send_composer();
+    let remaining = session.draft.get_untracked();
+    let consumed = remaining.is_empty();
+    let _ = workspace;
+    consumed
+}

@@ -402,6 +402,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
 
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         app.wait_for("Hello, I'm fake fx.").unwrap();

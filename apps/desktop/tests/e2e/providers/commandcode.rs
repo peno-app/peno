@@ -319,6 +319,7 @@ fn command_code_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
 
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();

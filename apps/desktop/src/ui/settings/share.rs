@@ -1,20 +1,15 @@
-//! Mobile sharing UI. The relay host and saved pairing live in `peno-daemon`;
-//! this window connects over local IPC and bridges workspace commands.
+//! Mobile sharing UI. The daemon owns the relay host, pairing and session
+//! dispatch; this window connects over local IPC for pairing controls and
+//! status updates.
+
 use super::{panel_button, qr, settings_card};
-use crate::{
-    i18n::tr,
-    state::{Store, mobile::SharedWorkspace},
-    ui::sidebar::workspace_display_name,
-};
-use peno_daemon::local::{
-    DesktopMessage, HostStatus, ServerMessage, connect_or_spawn, has_saved_link, send_line,
-};
+use crate::{i18n::tr, state::Store, ui::sidebar::workspace_display_name};
 use nsh_base::theme;
 use nsh_core::prelude::*;
-use peno_relay_probe::{
-    Failure,
-    app::{Problem, View},
+use peno_daemon::local::{
+    DesktopMessage, HostStatus, ServerMessage, connect_or_spawn_in, send_line,
 };
+use peno_relay_probe::Failure;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::tcp::OwnedWriteHalf;
@@ -46,11 +41,6 @@ enum BridgeCommand {
     },
     Confirm,
     Forget,
-}
-
-struct Attached {
-    path: String,
-    shared: SharedWorkspace,
 }
 
 async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> std::io::Result<()> {
@@ -102,9 +92,7 @@ impl Share {
         if std::env::var_os("NSH_PENO_NO_STATE").is_some() {
             return;
         }
-        if has_saved_link() {
-            self.ensure_bridge(store);
-        }
+        self.ensure_bridge(store);
     }
 
     fn start(self, store: Store) {
@@ -185,12 +173,10 @@ impl Share {
     }
 
     async fn run_bridge(self, store: Store, mut commands: mpsc::UnboundedReceiver<BridgeCommand>) {
-        let (stream, token) = match connect_or_spawn().await {
+        let (stream, token) = match connect_or_spawn_in(store.daemon_dir()).await {
             Ok(found) => found,
             Err(_) => {
-                self.bridge.replace(None);
-                self.started.replace(false);
-                self.phase.set(Phase::Failed(Failure::Transport));
+                self.bridge_failed();
                 return;
             }
         };
@@ -216,56 +202,47 @@ impl Share {
             self.bridge_failed();
             return;
         };
-        let mut attached = None;
-        if let (Some(path), Some(name)) = (saved_workspace, saved_workspace_name)
+        if let Some(name) = saved_workspace_name.as_ref().filter(|name| !name.is_empty()) {
+            self.workspace.set(name.clone());
+        }
+        if let Some(address) = saved_address {
+            self.address.set(address);
+        }
+        if let Some(path) = saved_workspace
             && let Some(workspace) = store.workspace_by_path(&path)
         {
-            let name = if name.is_empty() {
-                workspace_display_name(&workspace).to_string()
-            } else {
-                name
-            };
+            let name = saved_workspace_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| workspace_display_name(&workspace).to_string());
             self.workspace.set(name.clone());
-            if let Some(address) = saved_address {
-                self.address.set(address);
-            }
             self.phase.set(Phase::Reconnecting);
-            attached = Some(Attached {
-                path: path.clone(),
-                shared: SharedWorkspace::new(workspace.id),
-            });
-            if send_desktop(
+            let _ = send_desktop(
                 &mut writer,
                 DesktopMessage::Attach {
                     workspace: path,
                     workspace_name: name,
                 },
             )
-            .await
-            .is_err()
-            {
-                self.bridge_failed();
-                return;
-            }
+            .await;
         }
-        let mut ticker = tokio::time::interval(Duration::from_millis(160));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 command = commands.recv() => match command {
-                    Some(BridgeCommand::Begin { address, workspace, workspace_name }) => {
-                        if let Some(found) = store.workspace_by_path(&workspace) {
-                            attached = Some(Attached {
-                                path: workspace.clone(),
-                                shared: SharedWorkspace::new(found.id),
-                            });
-                        }
+                    Some(BridgeCommand::Begin {
+                        address,
+                        workspace,
+                        workspace_name,
+                    }) => {
                         self.ticket.replace(String::new());
                         self.phase.set(Phase::Connecting);
                         if send_desktop(
                             &mut writer,
-                            DesktopMessage::Begin { address, workspace, workspace_name },
+                            DesktopMessage::Begin {
+                                address,
+                                workspace,
+                                workspace_name,
+                            },
                         )
                         .await
                         .is_err()
@@ -273,31 +250,22 @@ impl Share {
                             break;
                         }
                     }
-                    Some(BridgeCommand::SwitchWorkspace { workspace, workspace_name }) => {
-                        if store.workspace_by_path(&workspace).is_some() {
-                            if let Some(attached) = &attached {
-                                attached.shared.clear_incoming_attachments();
-                            }
-                            if let Some(found) = store.workspace_by_path(&workspace) {
-                                attached = Some(Attached {
-                                    path: workspace.clone(),
-                                    shared: SharedWorkspace::new(found.id),
-                                });
-                            }
-                            self.workspace.set(workspace_name.clone());
-                            self.phase.set(Phase::Online);
-                            if send_desktop(
-                                &mut writer,
-                                DesktopMessage::Switch {
-                                    workspace,
-                                    workspace_name,
-                                },
-                            )
-                            .await
-                            .is_err()
-                            {
-                                break;
-                            }
+                    Some(BridgeCommand::SwitchWorkspace {
+                        workspace,
+                        workspace_name,
+                    }) => {
+                        self.workspace.set(workspace_name.clone());
+                        if send_desktop(
+                            &mut writer,
+                            DesktopMessage::Switch {
+                                workspace,
+                                workspace_name,
+                            },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
                         }
                     }
                     Some(BridgeCommand::Confirm) => {
@@ -309,22 +277,13 @@ impl Share {
                         if send_desktop(&mut writer, DesktopMessage::Forget).await.is_err() {
                             break;
                         }
-                        attached = None;
                     }
                     None => break,
                 },
                 line = lines.next_line() => match line {
                     Ok(Some(line)) => match serde_json::from_str::<ServerMessage>(&line) {
                         Ok(ServerMessage::Welcome { .. }) => {}
-                        Ok(ServerMessage::Status { status }) => {
-                            if matches!(status, HostStatus::Off | HostStatus::Failed { .. }) {
-                                attached = None;
-                            }
-                            if status == HostStatus::Reconnecting && let Some(attached) = &attached {
-                                attached.shared.clear_incoming_attachments();
-                            }
-                            self.apply_status(status);
-                        }
+                        Ok(ServerMessage::Status { status }) => self.apply_status(status),
                         Ok(ServerMessage::Invitation { ticket }) => {
                             self.ticket.replace(ticket);
                             self.phase.set(Phase::Invite);
@@ -333,94 +292,11 @@ impl Share {
                             self.ticket.replace(String::new());
                             self.phase.set(Phase::Verify(code));
                         }
-                        Ok(ServerMessage::AttachmentStart { meta, total }) => {
-                            if let Some(attached) = &attached {
-                                let frame = peno_relay_probe::app::PhoneFrame::AttachmentStart { meta, total };
-                                if attached.shared.receive_phone_frame(frame).is_err() {
-                                    attached.shared.clear_incoming_attachments();
-                                }
-                            }
-                        }
-                        Ok(ServerMessage::AttachmentChunk { id, index, total, data }) => {
-                            if let Some(attached) = &attached {
-                                let frame = peno_relay_probe::app::PhoneFrame::AttachmentChunk { id, index, total, data };
-                                if attached.shared.receive_phone_frame(frame).is_err() {
-                                    attached.shared.clear_incoming_attachments();
-                                }
-                            }
-                        }
-                        Ok(ServerMessage::Request { id, command }) => {
-                            if let peno_relay_probe::app::Command::SelectWorkspace { workspace } = &command {
-                                let view = match store.workspace_by_id(*workspace) {
-                                    Some(target) => {
-                                        let workspace_path = target.path.get_untracked().to_string();
-                                        let workspace_name = workspace_display_name(&target).to_string();
-                                        if let Some(attached) = &attached {
-                                            attached.shared.clear_incoming_attachments();
-                                        }
-                                        let sent = self.bridge.with(|sender| {
-                                            sender.as_ref().is_some_and(|sender| {
-                                                sender
-                                                    .send(BridgeCommand::SwitchWorkspace {
-                                                        workspace: workspace_path.clone(),
-                                                        workspace_name: workspace_name.clone(),
-                                                    })
-                                                    .is_ok()
-                                            })
-                                        });
-                                        if !sent {
-                                            View::Error { reason: Problem::Unavailable }
-                                        } else {
-                                            attached = Some(Attached {
-                                                path: workspace_path,
-                                                shared: SharedWorkspace::new(target.id),
-                                            });
-                                            self.workspace.set(workspace_name);
-                                            self.phase.set(Phase::Online);
-                                            attached
-                                                .as_ref()
-                                                .map(|attached| attached.shared.snapshot(store))
-                                                .unwrap_or(View::Error { reason: Problem::Missing })
-                                        }
-                                    }
-                                    None => View::Error { reason: Problem::Missing },
-                                };
-                                if send_desktop(&mut writer, DesktopMessage::Reply { id, view })
-                                    .await
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                continue;
-                            }
-                            let view = match &mut attached {
-                                Some(attached) => attached.shared.dispatch(store, command),
-                                None => View::Error { reason: Problem::Missing },
-                            };
-                            if send_desktop(&mut writer, DesktopMessage::Reply { id, view })
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
+                        Ok(_) => {}
                         Err(_) => break,
                     },
                     _ => break,
                 },
-                _ = ticker.tick(), if attached.is_some() => {
-                    if let Some(attached) = &attached
-                        && store.workspace_by_path(&attached.path).is_some()
-                    {
-                        let view = attached.shared.snapshot(store);
-                        if send_desktop(&mut writer, DesktopMessage::Snapshot { view })
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
             }
         }
         self.bridge_failed();
@@ -429,8 +305,9 @@ impl Share {
     fn bridge_failed(self) {
         self.bridge.replace(None);
         self.started.replace(false);
-        self.ticket.replace(String::new());
-        self.phase.set(Phase::Failed(Failure::Transport));
+        if self.phase.get() != Phase::Off {
+            self.phase.set(Phase::Failed(Failure::Transport));
+        }
     }
 
     fn status(self) -> String {
@@ -462,7 +339,7 @@ impl Share {
                 "连接中断，正在使用已保存的配对自动重连…",
             ),
             Phase::Online => tr(
-                "Phone paired. You can close Settings. Keep the desktop app running.",
+                "Phone paired. You can close Settings; the daemon keeps sessions running.",
                 "手机已配对。可以关闭设置，请保持桌面应用运行。",
             ),
             Phase::Failed(Failure::Address) => tr(

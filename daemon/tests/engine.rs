@@ -1,0 +1,384 @@
+//! Daemon-owned runtime integration tests: a turn keeps running without any
+//! desktop client, and phone commands dispatch against the daemon directly.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use peno_daemon::api::engine::EngineHandle;
+use peno_daemon::local::{
+    DesktopMessage, ServerMessage, read_endpoint, send_line,
+};
+use peno_protocol::app::{Command as PhoneCommand, View};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::TcpStream;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nsh-daemon-engine-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn configure_fakes(home: &Path, log: &Path) {
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fixture("fake-claude.py"));
+        std::env::set_var("NSH_PENO_HOME", home);
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
+        std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+    }
+}
+
+fn draft(text: &str) -> serde_json::Value {
+    json!({
+        "text": text,
+        "caret": text.len(),
+        "attachments": [],
+        "picked_skill": null
+    })
+}
+
+async fn connect(endpoint: &peno_daemon::local::Endpoint) -> (tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>, tokio::net::tcp::OwnedWriteHalf) {
+    let stream = TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .unwrap();
+    let (reader, mut writer) = stream.into_split();
+    send_line(
+        &mut writer,
+        &DesktopMessage::Hello {
+            token: endpoint.token.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut lines = BufReader::new(reader).lines();
+    let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let welcome: ServerMessage = serde_json::from_str(&line).unwrap();
+    assert!(matches!(welcome, ServerMessage::Welcome { .. }));
+    (lines, writer)
+}
+
+async fn wait_endpoint(dir: &Path) -> peno_daemon::local::Endpoint {
+    for _ in 0..100 {
+        if let Some(endpoint) = read_endpoint(dir) {
+            return endpoint;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("daemon endpoint not written");
+}
+
+#[tokio::test]
+async fn daemon_keeps_working_after_local_clients_disconnect() {
+    let dir = temp_dir("survive");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    configure_fakes(&dir, &log);
+    let daemon = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+
+    let (mut lines, mut writer) = connect(&endpoint).await;
+    send_line(&mut writer, &DesktopMessage::Subscribe)
+        .await
+        .unwrap();
+    let mut initial = None;
+    while initial.is_none() {
+        let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ServerMessage::State { snapshot } = serde_json::from_str(&line).unwrap() {
+            initial = Some(snapshot);
+        }
+    }
+
+    send_line(
+        &mut writer,
+        &DesktopMessage::Call {
+            id: 1,
+            method: "add_workspace".into(),
+            args: json!({ "path": project.to_string_lossy() }),
+        },
+    )
+    .await
+    .unwrap();
+    let mut workspace_id = 0;
+    let mut session_id = 0;
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let message: ServerMessage = serde_json::from_str(&line).unwrap();
+        if let ServerMessage::CallResult { id: 1, snapshot, .. } = message {
+            workspace_id = snapshot.workspaces[0].id;
+            session_id = snapshot.workspaces[0]
+                .sessions
+                .first()
+                .copied()
+                .unwrap_or_else(|| snapshot.sessions[0].id);
+            break;
+        }
+    }
+    send_line(
+        &mut writer,
+        &DesktopMessage::Call {
+            id: 2,
+            method: "select_in_workspace".into(),
+            args: json!({ "workspace": workspace_id, "session": session_id }),
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ServerMessage::CallResult { id: 2, .. } =
+            serde_json::from_str::<ServerMessage>(&line).unwrap()
+        {
+            break;
+        }
+    }
+    send_line(
+        &mut writer,
+        &DesktopMessage::Call {
+            id: 3,
+            method: "send_composer".into(),
+            args: json!({ "draft": draft("hello") }),
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ServerMessage::CallResult { id: 3, .. } =
+            serde_json::from_str::<ServerMessage>(&line).unwrap()
+        {
+            break;
+        }
+    }
+    // Simulate the desktop UI quitting before the agent finishes.
+    drop(lines);
+    drop(writer);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+
+    let (mut lines, mut _writer) = connect(&endpoint).await;
+    send_line(&mut _writer, &DesktopMessage::Subscribe)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let mut saw_reply = false;
+    while tokio::time::Instant::now() < deadline {
+        let Ok(Ok(Some(line))) =
+            tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await
+        else {
+            continue;
+        };
+        let Ok(ServerMessage::State { snapshot }) = serde_json::from_str::<ServerMessage>(&line)
+        else {
+            continue;
+        };
+        saw_reply = snapshot.sessions.iter().any(|session| {
+            session.items.iter().any(|item| {
+                matches!(
+                    &item.data,
+                    peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                        if text.contains("Hello, I'm fake claude.")
+                )
+            })
+        });
+        if saw_reply {
+            break;
+        }
+    }
+    assert!(saw_reply, "the turn completed with no desktop client attached");
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn mobile_commands_dispatch_against_daemon_without_desktop() {
+    let dir = temp_dir("mobile");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    configure_fakes(&dir, &log);
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+
+    let reply = engine
+        .call(
+            "add_workspace".into(),
+            json!({ "path": project.to_string_lossy() }),
+        )
+        .await
+        .expect("engine reply");
+    let workspace_id = reply.snapshot.workspaces[0].id;
+    let workspace_path = reply.snapshot.workspaces[0].path.clone();
+    engine.bind_mobile(1, workspace_path);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let workspaces = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap()
+        .view;
+    let View::Workspaces { workspaces, active } = workspaces else {
+        panic!("expected workspaces view");
+    };
+    assert_eq!(active, workspace_id);
+    assert_eq!(workspaces.len(), 1);
+
+    let list = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SelectWorkspace {
+                workspace: workspace_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Sessions { sessions, .. } = list else {
+        panic!("expected sessions view");
+    };
+    assert!(sessions.iter().any(|session| session.writable));
+
+    let created = engine
+        .mobile_command(1, PhoneCommand::New { agent: None })
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation {
+        session, capabilities, ..
+    } = created
+    else {
+        panic!("expected conversation view");
+    };
+    assert!(capabilities.queue);
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session.id,
+                text: "hello from phone".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let mut replies = String::new();
+    while tokio::time::Instant::now() < deadline {
+        let view = engine.mobile_snapshot(1).await.ok().flatten();
+        if let Some(View::Conversation { messages, .. }) = view {
+            replies = messages
+                .iter()
+                .filter_map(|message| match message {
+                    peno_protocol::app::Message::Assistant { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            if replies.contains("Hello, I'm fake claude.") {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        replies.contains("Hello, I'm fake claude."),
+        "phone prompt streamed a reply: {replies}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn daemon_persists_sessions_and_restores_them_after_restart() {
+    let dir = temp_dir("persist");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    configure_fakes(&dir, &log);
+    {
+        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        let reply = engine
+            .call(
+                "add_workspace".into(),
+                json!({ "path": project.to_string_lossy() }),
+            )
+            .await
+            .unwrap();
+        let workspace_id = reply.snapshot.workspaces[0].id;
+        let session_id = reply.snapshot.workspaces[0]
+            .sessions
+            .first()
+            .copied()
+            .unwrap_or_else(|| reply.snapshot.sessions[0].id);
+        engine
+            .call(
+                "select_in_workspace".into(),
+                json!({ "workspace": workspace_id, "session": session_id }),
+            )
+            .await
+            .unwrap();
+        engine
+            .call("send_composer".into(), json!({ "draft": draft("hello") }))
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+        let mut done = false;
+        while tokio::time::Instant::now() < deadline {
+            let snapshot = engine.latest().await;
+            if let Some(snapshot) = snapshot
+                && snapshot.sessions.iter().any(|session| {
+                    session.items.iter().any(|item| {
+                        matches!(&item.data, peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. } if text.contains("Hello, I'm fake claude."))
+                    })
+                })
+            {
+                done = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        assert!(done, "first engine completed a turn");
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = std::fs::read_to_string(dir.join("state.json")).expect("state.json persisted");
+    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+
+    let restarted = EngineHandle::spawn(dir.clone()).unwrap();
+    let snapshot = restarted.latest().await.expect("restarted snapshot");
+    assert!(
+        snapshot.workspaces.iter().any(|workspace| {
+            workspace.path.ends_with("project") && !workspace.sessions.is_empty()
+        }),
+        "workspace and session restored"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

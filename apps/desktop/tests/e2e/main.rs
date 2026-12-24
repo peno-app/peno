@@ -333,6 +333,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
 
     // Second run: same data directory, workspace and session still there; next send uses --resume.
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Sonnet");

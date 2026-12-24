@@ -1,12 +1,13 @@
 # Peno Architecture
 
-> Status: current implementation and target architecture, 2026-12-22.
-> The desktop UI still runs as an NSH Rust app and owns workspace/agent state. A background
-> `peno-daemon` process now owns the relay session host, saved pairing credentials, reconnect loop
-> and push wake requests; the desktop connects to it over loopback IPC and bridges session
-> commands/snapshots. The standalone [Go relay](../relay/README.md) and
+> Status: current implementation and target architecture, 2026-12-24.
+> The background `peno-daemon` process owns agent subprocesses, authoritative session/workspace
+> state, persistence, approvals, automations, bots, skills and the relay session host. The
+> desktop UI is a local-IPC client that mirrors daemon snapshots into NSH signals and sends
+> commands; drafts, dialogs and window state stay in the UI. Phone commands and snapshots
+> dispatch directly against the daemon engine, so turns keep running and remote control remains
+> available when the desktop app is closed. The standalone [Go relay](../relay/README.md) and
 > [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
-> Full agent/session extraction into the daemon remains planned (Phase 1).
 
 ## Goals
 
@@ -152,9 +153,12 @@ Rationale:
 
 ### Phase 1 — Rust daemon extraction and desktop cut-over (local only)
 
-**Status:** The daemon binary, authenticated loopback IPC, relay host and desktop bridge are
-implemented. Agent subprocesses and authoritative session state still belong to the desktop; the
-full extraction and desktop cut-over below remain planned.
+**Status:** Implemented. Agent harnesses and process supervision live in `daemon/src/agent`;
+authoritative state, persistence, workspace/settings ownership, approvals, mobile views and the
+command dispatcher live in `daemon/src/state` and `daemon/src/api`. The desktop store is a
+snapshot/command client over authenticated loopback IPC; provider/golden fixtures are daemon
+tests and e2e runs through the daemon. Closing the desktop window leaves the daemon and running
+turns alive.
 
 1. Create the daemon crate; move `src/agent/` in as the harness layer; extract session,
    approval, persistence and process supervision from `src/state/`.
@@ -172,8 +176,9 @@ full extraction and desktop cut-over below remain planned.
 
 **Status:** The Go relay, one-time mutually confirmed foreground pairing, reconnect, session
 commands, timeline snapshots, approval handling, foreground push registration and bounded
-attachment upload are implemented. Durable daemon-owned agent sessions, delivery while the
-desktop app is closed, and broader production operations remain planned.
+attachment upload are implemented. Session commands and snapshots now dispatch in the daemon
+over daemon-owned sessions, including while the desktop app is closed; broader production
+operations remain planned.
 
 1. Build the Go relay: control envelope, pairing, splice/backpressure, store, push capability,
    config, deployment docs and self-host kit.
@@ -193,8 +198,7 @@ desktop app is closed, and broader production operations remain planned.
   live conversations, approvals, queued text, photo and document uploads, foreground resync,
   local notifications, iOS Keychain storage and APNs wake handling.
 - **Remaining:** Android Keystore and FCM integration, physical-device verification of
-  permissions, background delivery and native interactions, and the Phase 1 work needed
-  to run agents independently of the desktop app.
+  permissions, background delivery and native interactions.
 - **Exit criteria:** daily-use remote control with reliable reconnect and resync, including
   background notifications on supported builds. See [Mobile app](#mobile-app).
 
@@ -624,14 +628,15 @@ refresh or notification navigation until the reply arrives. It does not replay m
 
 ### Session ownership and synchronization
 
-The background `peno-daemon` process owns the relay
-host link, saved pairing credentials, reconnect loop and push wake requests; the desktop UI
-connects to it over local loopback IPC and acts as the workspace bridge for session commands
-and snapshots in this stage (agent processes and session state still live in the desktop
-process). The desktop bridge checks membership and Ask policy against `Store`, uses the existing
-provider-neutral history and send paths and sends bounded snapshots (sampled every 160 ms). Selection and drafts are independent on the phone. The host
-advertises stop, approval and allow-always capabilities; the phone can stop the active turn and
-answer the single pending approval request (allowing once or for the session, or denying).
+The background `peno-daemon` process owns agent subprocesses, authoritative session state,
+persistence, the relay host link, saved pairing credentials, reconnect loop and push wake
+requests. The desktop UI connects over local loopback IPC, subscribes to state snapshots and
+sends commands; it no longer needs to be running for sessions or phone control. Mobile link
+commands dispatch directly against the daemon session engine, which checks membership and Ask
+policy, uses the provider-neutral history and send paths and sends bounded snapshots (sampled
+every 160 ms). Selection and drafts are independent on the phone. The host advertises stop,
+approval and allow-always capabilities; the phone can stop the active turn and answer the
+single pending approval request (allowing once or for the session, or denying).
 Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)
 with Markdown rendering on the phone and older-page history loading instead of a fixed
 96-item/24 KiB text window. The phone can queue prompts while a turn is running, switch the
@@ -658,9 +663,9 @@ Text drafts persist across app launches. Unsent photos and documents stay in mem
 session, including while switching desktops. The system pickers return only selected files.
 The phone prepares photo-library images at up to 2048 pixels on the longest side. Document
 picks retain the original bytes. The phone sends [encrypted upload frames](../protocol/frames.md#attachment-uploads)
-only for an idle, writable session. The daemon forwards the decrypted frames over local IPC.
-The desktop validates the batch and passes temporary files to its normal provider-neutral
-send path. Live uploads return names and sizes. Replayed clipboard photos can carry bounded
+only for an idle, writable session. The daemon stages the decrypted frames in its session
+engine, validates the batch and passes temporary files to its normal provider-neutral send
+path. Live uploads return names and sizes. Replayed clipboard photos can carry bounded
 JPEG thumbnails in the encrypted conversation or history page. The phone prefers its paired
 local image cache over these previews. The phone clears the draft on
 a successful command reply, not when the last chunk leaves the phone.
@@ -673,7 +678,7 @@ only when the relay advertises push support. The daemon can request a content-fr
 an offline phone. A wake triggers synchronization, not approval or automatic prompt submission.
 Overlapping wakes share a refresh; the mobile bridge completes system wake handling after refresh
 or a 20-second fallback.
-Remote control still requires the desktop app to be running.
+Remote control requires `peno-daemon` to be running, but not the desktop app window.
 
 Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
 phone. Both diagnostic endpoints register disposable identities,

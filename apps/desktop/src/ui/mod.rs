@@ -47,6 +47,13 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .child(sidebar::sidebar(store))
                 .child(main_pane(store)),
         )
+        // Keep a zero-height reactive anchor so daemon snapshot arrivals
+        // produce a commit even when only non-visual session state changed.
+        .child(
+            view()
+                .h(px(0.0))
+                .w(move || px(if store.revision_signal().get() % 2 == 0 { 0.0 } else { 0.01 })),
+        )
         .child(
             nsh_core::element::desktop::window()
                 .id("settings")

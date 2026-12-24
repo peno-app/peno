@@ -1,29 +1,32 @@
 # daemon
 
-`peno-daemon` is the background host for paired mobile sessions.
+`peno-daemon` is the background host for Peno agents, sessions and paired phones.
 
-Implemented now:
+Implemented:
 
-- loopback TCP local IPC authenticated by a per-launch bearer token in `endpoint.json`
-- saved host relay credentials in the daemon's user-private state directory (mode 0600 on Unix)
+- loopback TCP local IPC authenticated by a per-launch bearer token in `endpoint.json`, with
+  multi-client snapshot subscriptions, synchronous command calls and an explicit shutdown frame
+- a single-threaded session engine (`api::engine`) owning the headless state store: provider
+  detection, model catalogs, workspaces, sessions, timeline reducers, approvals, model/effort
+  settings, titles, attachments, skills, automations, bots and `state.json` persistence
+- agent harness adapters and child-process supervision moved from the desktop into
+  `daemon/src/agent` (Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code,
+  OpenCode, DeepSeek Harness, fx and shared ACP)
+- desktop UI as a client: `apps/desktop/src/state` mirrors daemon snapshots into NSH signals,
+  sends commands over local IPC, and keeps drafts, dialogs, image preview and window state local
+- saved host relay credentials in the daemon's private state directory (`link.json`, mode 0600)
 - pairing, reconnect/backoff, approval push wake requests and relay session hosting via
-  `peno-relay-probe`
-- foreground session command/reply forwarding, bounded desktop snapshots and attachment
-  upload frame forwarding to the desktop bridge
-
-Agent subprocesses, authoritative session state, workspace management and approval policy
-still live in `apps/desktop`. The daemon does not yet keep agent sessions running after the
-desktop app exits.
+  `peno-relay-probe`; phone commands, snapshots and attachment frames dispatch directly against
+  the daemon session engine without a connected desktop client
 
 The daemon hosts one shared workspace and phone pairing at a time. A phone can save several
-such hosts and switch between them without revocation. The desktop validates and stages
-uploads, dispatches prompts, and owns approvals and agent processes. **Quitting the desktop
-app interrupts remote control** even if `peno-daemon` is still running.
+such hosts and switch between them without revocation. Agent processes keep running after the
+desktop app disconnects; closing the desktop window does not stop turns.
 
-The desktop UI connects to the daemon at `NSH_PENO_DAEMON_DIR` (or the platform state
-directory), bridges workspace sessions over local IPC, and automatically reconnects a saved
-pairing when the daemon is already running or has saved state. `daemon/target/debug/peno-daemon`
-is located automatically in development builds, or set `NSH_DAEMON_BIN`.
+The desktop UI connects to the daemon at `NSH_PENO_DAEMON_DIR` (or the app data directory),
+bridges state snapshots and commands over local IPC, and automatically resumes a saved pairing
+when its workspace is open. `daemon/target/debug/peno-daemon` is located automatically in
+development builds, or set `NSH_DAEMON_BIN`.
 
 Run and test:
 
@@ -32,7 +35,6 @@ cargo test --manifest-path daemon/Cargo.toml
 cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon
 ```
 
-Remaining daemon extraction: provider harness adapters and subprocess supervision (`agent/`),
-authoritative session state and persistence (`session/`), a shared command dispatcher (`api/`),
-workspace/settings ownership, and approval policy. The existing `local/` and `link/` modules
-already provide the current authenticated IPC and relay host.
+`daemon/tests/engine.rs` covers turns completing with no desktop client attached and phone
+commands dispatching directly against the daemon. Provider fixtures live in
+`daemon/tests/fixtures/` for harness contract tests.

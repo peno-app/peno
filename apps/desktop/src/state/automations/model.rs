@@ -107,7 +107,7 @@ pub struct AutomationRun {
 }
 
 /// What creating or editing an automation needs from the UI.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationInput {
     pub name: String,
     pub prompt: String,

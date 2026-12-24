@@ -81,7 +81,7 @@ impl Bot {
 }
 
 /// What creating or editing a bot needs from settings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BotInput {
     pub name: String,
     pub summary: String,

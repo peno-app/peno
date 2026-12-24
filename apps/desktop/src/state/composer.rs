@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::agent::events::AttachmentKind;
+use serde::{Deserialize, Serialize};
 use crate::i18n::{chinese, tr};
 
 pub const MAX_ATTACHMENTS: usize = 20;
@@ -16,7 +17,7 @@ const MAX_INDEXED_FILES: usize = 5000;
 const MENTION_LIMIT: usize = 8;
 
 /// Per-session composer draft.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ComposerDraft {
     pub text: String,
     /// Caret in UTF-16 code units (what the input's selection events report).
@@ -44,7 +45,7 @@ impl ComposerDraft {
 }
 
 /// One attached file or pasted image held by the composer.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: u64,
     pub name: String,

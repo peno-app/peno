@@ -279,6 +279,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
     assert!(state.contains("\"provider\": \"dsh\""), "{state}");
 
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         app.wait_for("Hello, I'm fake dsh.").unwrap();

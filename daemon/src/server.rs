@@ -1,25 +1,30 @@
-//! Loopback TCP server for the local desktop bridge.
+//! Loopback TCP server for local desktop clients and the background daemon.
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use peno_protocol::app::View;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::link::{Channels, Control, Reply};
+use crate::api::engine::EngineHandle;
+use crate::link::{Channels, Control};
 use crate::local::{
     DesktopMessage, Endpoint, ServerMessage, endpoint_path, random_token, send_line, write_endpoint,
 };
 use crate::state;
 
+#[derive(Clone)]
 struct Shared {
     dir: PathBuf,
-    token: String,
-    active: Mutex<Option<oneshot::Sender<()>>>,
+    token: Arc<String>,
+    engine: EngineHandle,
+    link_control: mpsc::UnboundedSender<Control>,
+    link_events: broadcast::Sender<ServerMessage>,
+    shutdown: watch::Sender<bool>,
 }
 
 pub async fn serve(dir: PathBuf) -> std::io::Result<()> {
@@ -42,29 +47,60 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             pid: std::process::id(),
         },
     )?;
-    let shared = Arc::new(Shared {
+
+    let engine = EngineHandle::spawn(dir.clone()).map_err(std::io::Error::other)?;
+    let (link_control_tx, link_control_rx) = mpsc::unbounded_channel::<Control>();
+    let (link_events_tx, _) = broadcast::channel::<ServerMessage>(128);
+    let initial = state::load_saved_link(&dir);
+    let link_task = tokio::spawn(crate::link::run_host(
+        dir.clone(),
+        initial,
+        Channels {
+            out: link_events_tx.clone(),
+            control: link_control_rx,
+            engine: engine.clone(),
+        },
+    ));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let shared = Shared {
         dir: dir.clone(),
-        token,
-        active: Mutex::new(None),
-    });
+        token: Arc::new(token),
+        engine,
+        link_control: link_control_tx,
+        link_events: link_events_tx,
+        shutdown: shutdown_tx.clone(),
+    };
+    let mut shutdown_watch = shutdown_rx.clone();
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
             _ = &mut shutdown => break,
+            changed = shutdown_watch.changed() => {
+                if changed.is_err() || *shutdown_watch.borrow() { break; }
+            },
             accepted = listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue; };
                 let shared = shared.clone();
+                let shutdown_rx = shutdown_rx.clone();
                 tokio::spawn(async move {
-                    let _ = handle_connection(stream, shared).await;
+                    if let Err(error) = handle_connection(stream, shared, shutdown_rx).await {
+                        eprintln!("peno-daemon: local connection ended: {error}");
+                    }
                 });
             }
         }
     }
+    let _ = shutdown_tx.send(true);
+    link_task.abort();
     let _ = std::fs::remove_file(endpoint_path(&dir));
     Ok(())
 }
 
-async fn handle_connection(stream: TcpStream, shared: Arc<Shared>) -> Result<(), String> {
+async fn handle_connection(
+    stream: TcpStream,
+    shared: Shared,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let first = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
@@ -75,18 +111,8 @@ async fn handle_connection(stream: TcpStream, shared: Arc<Shared>) -> Result<(),
         return Err("connection closed".to_owned());
     };
     match serde_json::from_str::<DesktopMessage>(&line) {
-        Ok(DesktopMessage::Hello { token }) if token == shared.token => {}
+        Ok(DesktopMessage::Hello { token }) if token == *shared.token => {}
         _ => return Err("unauthorized".to_owned()),
-    }
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
-    {
-        let mut active = shared
-            .active
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(previous) = active.replace(shutdown_tx) {
-            let _ = previous.send(());
-        }
     }
     let saved = state::load_saved_link(&shared.dir);
     let welcome = ServerMessage::Welcome {
@@ -98,58 +124,104 @@ async fn handle_connection(stream: TcpStream, shared: Arc<Shared>) -> Result<(),
     let _ = out_tx.send(welcome);
     let write_task = tokio::spawn(async move {
         while let Some(message) = out_rx.recv().await {
-            if send_line(&mut writer, &message).await.is_err() {
+            if let Err(error) = send_line(&mut writer, &message).await {
+                eprintln!("peno-daemon: failed to write local frame: {error}");
                 break;
             }
         }
     });
-    let (control_tx, control_rx) = mpsc::unbounded_channel::<Control>();
-    let (reply_tx, reply_rx) = mpsc::unbounded_channel::<Reply>();
-    let (snapshot_tx, snapshot_rx) = watch::channel::<Option<View>>(None);
-    let supervisor = tokio::spawn(crate::link::run_host(
-        shared.dir.clone(),
-        saved,
-        Channels {
-            out: out_tx.clone(),
-            control: control_rx,
-            replies: reply_rx,
-            snapshots: snapshot_rx,
-        },
-    ));
+    let mut snaps = shared.engine.subscribe();
+    let mut link_rx = shared.link_events.subscribe();
+    let mut subscribed = false;
     loop {
         tokio::select! {
-            _ = &mut shutdown_rx => break,
+            biased;
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() { break; }
+            }
             next = lines.next_line() => match next {
                 Ok(Some(line)) => match serde_json::from_str::<DesktopMessage>(&line) {
+                    Ok(DesktopMessage::Subscribe) => {
+                        subscribed = true;
+                        if let Some(snapshot) = snaps.borrow().clone() {
+                            let _ = out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() });
+                        }
+                    }
+                    Ok(DesktopMessage::Environment { vars }) => {
+                        // Keep the daemon's child-process environment aligned with
+                        // the desktop (launch overrides and test fixtures can
+                        // change after the daemon starts).
+                        unsafe {
+                            for (key, value) in &vars {
+                                std::env::set_var(key, value);
+                            }
+                            let stale: Vec<String> = std::env::vars()
+                                .map(|(key, _)| key)
+                                .filter(|key| !vars.contains_key(key))
+                                .collect();
+                            for key in stale {
+                                std::env::remove_var(key);
+                            }
+                        }
+                    }
+                    Ok(DesktopMessage::Shutdown) => {
+                        let _ = shared.shutdown.send(true);
+                        break;
+                    }
+                    Ok(DesktopMessage::Call { id, method, args }) => {
+                        let Some(reply) = shared.engine.call(method, args).await else {
+                            break;
+                        };
+                        let result = reply.result;
+                        let snapshot = (*reply.snapshot).clone();
+                        if out_tx.send(ServerMessage::CallResult { id, result, snapshot }).is_err() {
+                            break;
+                        }
+                    }
                     Ok(DesktopMessage::Begin { address, workspace, workspace_name }) => {
-                        let _ = control_tx.send(Control::Begin { address, workspace, workspace_name });
+                        let _ = shared.link_control.send(Control::Begin { address, workspace, workspace_name });
                     }
                     Ok(DesktopMessage::Attach { workspace, workspace_name }) => {
-                        let _ = control_tx.send(Control::Attach { workspace, workspace_name });
+                        let _ = shared.link_control.send(Control::Attach { workspace, workspace_name });
                     }
                     Ok(DesktopMessage::Switch { workspace, workspace_name }) => {
-                        let _ = control_tx.send(Control::Switch { workspace, workspace_name });
+                        let _ = shared.link_control.send(Control::Switch { workspace, workspace_name });
                     }
-                    Ok(DesktopMessage::Confirm) => { let _ = control_tx.send(Control::Confirm); }
-                    Ok(DesktopMessage::Forget) => { let _ = control_tx.send(Control::Forget); }
-                    Ok(DesktopMessage::Reply { id, view }) => {
-                        let _ = reply_tx.send(Reply { id, view });
+                    Ok(DesktopMessage::Confirm) => { let _ = shared.link_control.send(Control::Confirm); }
+                    Ok(DesktopMessage::Forget) => { let _ = shared.link_control.send(Control::Forget); }
+                    Ok(DesktopMessage::Reply { id: _, view }) => {
+                        // Legacy desktop bridge frame; the daemon now dispatches mobile commands.
+                        let _ = view;
                     }
-                    Ok(DesktopMessage::Snapshot { view }) => {
-                        let _ = snapshot_tx.send(Some(view));
-                    }
+                    Ok(DesktopMessage::Snapshot { view: _ }) => {}
                     Ok(DesktopMessage::Hello { .. }) => {}
                     Err(_) => break,
                 },
                 _ => break,
+            },
+            changed = snaps.changed(), if subscribed => {
+                if changed.is_err() { continue; }
+                let snapshot = snaps.borrow_and_update().clone();
+                if let Some(snapshot) = snapshot {
+                    if out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() }).is_err() {
+                        break;
+                    }
+                }
             }
+            event = link_rx.recv() => match event {
+                Ok(message) => {
+                    if out_tx.send(message).is_err() { break; }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
         }
     }
-    drop(control_tx);
-    drop(reply_tx);
-    drop(snapshot_tx);
     drop(out_tx);
-    let _ = supervisor.await;
     let _ = write_task.await;
     Ok(())
 }
+
+// Keep the legacy View type referenced for old frame decoding.
+#[allow(dead_code)]
+fn _legacy_view(_: View) {}

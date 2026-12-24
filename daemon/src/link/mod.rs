@@ -9,11 +9,14 @@ use peno_relay_probe::{
     Failure,
     sessions::{self, Credentials, Host},
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 
+use crate::api::engine::EngineHandle;
 use crate::local::{HostStatus, ServerMessage};
 use crate::state::{self, SavedLink};
+
+const MOBILE_LINK_ID: u64 = 1;
 
 pub enum Control {
     Begin {
@@ -33,16 +36,10 @@ pub enum Control {
     Forget,
 }
 
-pub struct Reply {
-    pub id: u64,
-    pub view: View,
-}
-
 pub struct Channels {
-    pub out: mpsc::UnboundedSender<ServerMessage>,
+    pub out: broadcast::Sender<ServerMessage>,
     pub control: mpsc::UnboundedReceiver<Control>,
-    pub replies: mpsc::UnboundedReceiver<Reply>,
-    pub snapshots: watch::Receiver<Option<View>>,
+    pub engine: EngineHandle,
 }
 
 enum Flow {
@@ -90,8 +87,12 @@ fn approval_key(view: &View) -> Option<String> {
     }
 }
 
-fn send_status(out: &mpsc::UnboundedSender<ServerMessage>, status: HostStatus) {
+fn send_status(out: &broadcast::Sender<ServerMessage>, status: HostStatus) {
     let _ = out.send(ServerMessage::Status { status });
+}
+
+fn send_message(out: &broadcast::Sender<ServerMessage>, message: ServerMessage) {
+    let _ = out.send(message);
 }
 
 fn switch_saved_workspace(
@@ -112,10 +113,12 @@ async fn forget(
     dir: &Path,
     saved: &mut Option<SavedLink>,
     credentials: &Credentials,
-    out: &mpsc::UnboundedSender<ServerMessage>,
+    out: &broadcast::Sender<ServerMessage>,
+    engine: &EngineHandle,
 ) {
     let _ = state::save_saved_link(dir, None);
     *saved = None;
+    engine.clear_mobile(MOBILE_LINK_ID);
     let _ = timeout(
         Duration::from_secs(2),
         sessions::revoke_host_credentials(credentials),
@@ -124,11 +127,8 @@ async fn forget(
     send_status(out, HostStatus::Off);
 }
 
-pub async fn run_host(
-    dir: std::path::PathBuf,
-    mut saved: Option<SavedLink>,
-    mut channels: Channels,
-) {
+pub async fn run_host(dir: std::path::PathBuf, initial: Option<SavedLink>, mut channels: Channels) {
+    let mut saved = initial;
     loop {
         let Some(control) = channels.control.recv().await else {
             return;
@@ -187,6 +187,7 @@ pub async fn run_host(
             Control::Forget => {
                 if let Some(info) = saved.take() {
                     let _ = state::save_saved_link(&dir, None);
+                    channels.engine.clear_mobile(MOBILE_LINK_ID);
                     let _ = timeout(
                         Duration::from_secs(2),
                         sessions::revoke_host_credentials(&info.credentials),
@@ -222,13 +223,13 @@ async fn begin(
     let pair = sessions::host_pair(
         address,
         move |ticket| {
-            let _ = publish_out.send(ServerMessage::Invitation { ticket });
+            send_message(&publish_out, ServerMessage::Invitation { ticket });
         },
         move |code, tx| {
             *confirm_callback
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = Some(tx);
-            let _ = verify_out.send(ServerMessage::Verify { code });
+            send_message(&verify_out, ServerMessage::Verify { code });
         },
     );
     tokio::pin!(pair);
@@ -286,12 +287,11 @@ async fn connect_and_serve(
     let credentials = info.credentials.clone();
     let out = channels.out.clone();
     let control = &mut channels.control;
-    let replies = &mut channels.replies;
-    let snapshots = &mut channels.snapshots;
+    let engine = &channels.engine;
     let mut initial = initial;
+    let mut initial_workspace = info.workspace.clone();
     let mut retry = Duration::from_millis(500);
     let mut last_pushed: Option<String> = None;
-    let mut next_request_id = 0u64;
     loop {
         let mut link = match initial.take() {
             Some(link) => link,
@@ -304,8 +304,15 @@ async fn connect_and_serve(
                 };
                 match outcome {
                     Attempt::Control(Some(Control::Forget)) => {
-                        forget(dir, saved, &credentials, &out).await;
+                        forget(dir, saved, &credentials, &out, engine).await;
                         return Flow::Idle;
+                    }
+                    Attempt::Control(Some(Control::Switch {
+                        workspace,
+                        workspace_name,
+                    })) => {
+                        let _ = switch_saved_workspace(dir, saved, workspace, workspace_name);
+                        continue;
                     }
                     Attempt::Control(Some(_)) => continue,
                     Attempt::Control(None) => return Flow::Detached,
@@ -313,6 +320,7 @@ async fn connect_and_serve(
                     Attempt::Resumed(Err(err)) if is_permanent(err) => {
                         let _ = state::save_saved_link(dir, None);
                         *saved = None;
+                        engine.clear_mobile(MOBILE_LINK_ID);
                         send_status(
                             &out,
                             HostStatus::Failed {
@@ -327,7 +335,7 @@ async fn connect_and_serve(
                             saved,
                             control,
                             &out,
-                            snapshots,
+                            engine,
                             &credentials,
                             &mut retry,
                             &mut last_pushed,
@@ -344,9 +352,17 @@ async fn connect_and_serve(
         };
         send_status(&out, HostStatus::Online);
         retry = Duration::from_millis(500);
+        // Bind the engine's phone projection to the selected workspace.
+        let workspace = saved
+            .as_ref()
+            .map(|info| info.workspace.clone())
+            .unwrap_or_else(|| initial_workspace.clone());
+        initial_workspace = workspace.clone();
+        engine.bind_mobile(MOBILE_LINK_ID, workspace);
         let mut last_phone_id = 0u64;
         let mut last_view: Option<View> = None;
-        let mut pending: Option<(u64, u64)> = None;
+        let mut ticker = tokio::time::interval(Duration::from_millis(160));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let end = loop {
             tokio::select! {
                 biased;
@@ -355,65 +371,57 @@ async fn connect_and_serve(
                         let _ = timeout(Duration::from_secs(1), link.revoke()).await;
                         let _ = state::save_saved_link(dir, None);
                         *saved = None;
+                        engine.clear_mobile(MOBILE_LINK_ID);
                         send_status(&out, HostStatus::Off);
                         return Flow::Idle;
                     }
                     Some(Control::Switch { workspace, workspace_name }) => {
-                        let _ = switch_saved_workspace(dir, saved, workspace, workspace_name);
+                        let _ = switch_saved_workspace(dir, saved, workspace.clone(), workspace_name);
+                        engine.bind_mobile(MOBILE_LINK_ID, workspace);
+                        last_view = None;
                     }
                     Some(_) => continue,
                     None => return Flow::Detached,
                 },
-                reply = replies.recv(), if pending.is_some() => {
-                    let Some(reply) = reply else { return Flow::Detached; };
-                    let Some((phone_id, request_id)) = pending else { continue; };
-                    if reply.id != request_id {
-                        continue;
-                    }
-                    pending = None;
-                    let update = Update { reply: phone_id, view: reply.view.clone() };
-                    if let Err(err) = link.send(&update).await {
-                        break LinkEnd::Failed(err);
-                    }
-                    if matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
-                        last_view = Some(reply.view);
-                    }
-                },
-                result = link.recv(), if pending.is_none() => {
+                result = link.recv() => {
                     let frame = match result {
                         Ok(frame) => frame,
                         Err(err) => break LinkEnd::Failed(err),
                     };
-                    let query = match frame {
+                    match frame {
                         peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentStart { meta, total }) => {
-                            if out.send(ServerMessage::AttachmentStart { meta, total }).is_err() {
-                                return Flow::Detached;
-                            }
+                            let frame = peno_protocol::app::PhoneFrame::AttachmentStart { meta, total };
+                            let _ = engine.mobile_frame(MOBILE_LINK_ID, frame).await;
                             continue;
                         }
                         peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data }) => {
-                            if out.send(ServerMessage::AttachmentChunk { id, index, total, data }).is_err() {
-                                return Flow::Detached;
-                            }
+                            let frame = peno_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data };
+                            let _ = engine.mobile_frame(MOBILE_LINK_ID, frame).await;
                             continue;
                         }
-                        peno_protocol::app::HostFrame::Query(query) => query,
-                    };
-                    if query.id <= last_phone_id {
-                        break LinkEnd::Failed(Failure::Protocol);
-                    }
-                    last_phone_id = query.id;
-                    next_request_id += 1;
-                    pending = Some((query.id, next_request_id));
-                    if out.send(ServerMessage::Request { id: next_request_id, command: query.command }).is_err() {
-                        return Flow::Detached;
+                        peno_protocol::app::HostFrame::Query(query) => {
+                            if query.id <= last_phone_id {
+                                break LinkEnd::Failed(Failure::Protocol);
+                            }
+                            last_phone_id = query.id;
+                            let Ok(reply) = engine.mobile_command(MOBILE_LINK_ID, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
+                            let update = Update { reply: query.id, view: reply.view.clone() };
+                            if let Err(err) = link.send(&update).await {
+                                break LinkEnd::Failed(err);
+                            }
+                            if let Some((path, name)) = reply.workspace {
+                                if saved.as_ref().is_some_and(|saved| saved.workspace != path) {
+                                    let _ = switch_saved_workspace(dir, saved, path, name);
+                                }
+                            }
+                            if matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
+                                last_view = Some(reply.view);
+                            }
+                        }
                     }
                 },
-                changed = snapshots.changed(), if pending.is_none() => {
-                    if changed.is_err() {
-                        return Flow::Detached;
-                    }
-                    let view = snapshots.borrow_and_update().clone();
+                _ = ticker.tick() => {
+                    let view = engine.mobile_snapshot(MOBILE_LINK_ID).await.ok().flatten();
                     if let Some(view) = view
                         && last_view.as_ref() != Some(&view)
                     {
@@ -446,7 +454,7 @@ async fn connect_and_serve(
                     saved,
                     control,
                     &out,
-                    snapshots,
+                    engine,
                     &credentials,
                     &mut retry,
                     &mut last_pushed,
@@ -466,16 +474,15 @@ async fn wait_disconnected(
     dir: &Path,
     saved: &mut Option<SavedLink>,
     control: &mut mpsc::UnboundedReceiver<Control>,
-    out: &mpsc::UnboundedSender<ServerMessage>,
-    snapshots: &watch::Receiver<Option<View>>,
+    out: &broadcast::Sender<ServerMessage>,
+    engine: &EngineHandle,
     credentials: &Credentials,
     retry: &mut Duration,
     last_pushed: &mut Option<String>,
 ) -> WaitEnd {
     let deadline = tokio::time::Instant::now() + *retry;
     loop {
-        let snapshot = snapshots.borrow().clone();
-        if let Some(view) = snapshot
+        if let Some(view) = engine.mobile_snapshot(MOBILE_LINK_ID).await.ok().flatten()
             && let Some(key) = approval_key(&view)
             && last_pushed.as_ref() != Some(&key)
         {
@@ -492,7 +499,7 @@ async fn wait_disconnected(
             biased;
             control = control.recv() => match control {
                 Some(Control::Forget) => {
-                    forget(dir, saved, credentials, out).await;
+                    forget(dir, saved, credentials, out, engine).await;
                     return WaitEnd::Forget;
                 }
                 Some(Control::Switch { workspace, workspace_name }) => {

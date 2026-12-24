@@ -16,11 +16,13 @@ pub use branch::{
 };
 
 use crate::i18n::tr;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What the workspace's `HEAD` currently points at.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum GitCheckout {
     /// A branch (`ref: refs/heads/<name>`).
     Branch(String),

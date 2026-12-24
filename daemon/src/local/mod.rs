@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use peno_protocol::app::{Command as SessionCommand, View};
+use crate::state::snapshot::StateSnapshot;
+use serde_json::Value;
 use peno_relay_probe::Failure;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -86,7 +88,7 @@ pub enum HostStatus {
     Failed { failure: FailureKind },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopMessage {
     Hello {
@@ -114,9 +116,19 @@ pub enum DesktopMessage {
     Snapshot {
         view: View,
     },
+    Subscribe,
+    Call {
+        id: u64,
+        method: String,
+        args: Value,
+    },
+    Environment {
+        vars: std::collections::HashMap<String, String>,
+    },
+    Shutdown,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServerMessage {
     Welcome {
@@ -149,6 +161,14 @@ pub enum ServerMessage {
     Request {
         id: u64,
         command: SessionCommand,
+    },
+    State {
+        snapshot: StateSnapshot,
+    },
+    CallResult {
+        id: u64,
+        result: Result<Value, String>,
+        snapshot: StateSnapshot,
     },
 }
 
@@ -210,6 +230,41 @@ pub fn has_saved_link() -> bool {
     crate::state::has_saved_link(&state_dir())
 }
 
+/// Ask a daemon for an explicit state directory to shut down (tests/tools).
+pub fn shutdown_blocking(dir: &Path) {
+    use std::io::Write as _;
+    let Some(endpoint) = read_endpoint(dir) else {
+        return;
+    };
+    if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", endpoint.port)) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+        let mut hello = serde_json::to_vec(&DesktopMessage::Hello { token: endpoint.token.clone() })
+            .unwrap_or_default();
+        hello.push(b'\n');
+        if stream.write_all(&hello).is_err() || stream.flush().is_err() {
+            return;
+        }
+        let mut shut = serde_json::to_vec(&DesktopMessage::Shutdown).unwrap_or_default();
+        shut.push(b'\n');
+        let _ = stream.write_all(&shut);
+        let _ = stream.flush();
+        use std::io::Read;
+        let mut sink = [0u8; 64];
+        let _ = stream.read(&mut sink);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !endpoint_path(dir).exists() {
+            return;
+        }
+        if std::net::TcpStream::connect(("127.0.0.1", endpoint.port)).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 async fn connect_endpoint(dir: &Path) -> Option<(TcpStream, String)> {
     let endpoint = read_endpoint(dir)?;
     let connection = tokio::time::timeout(
@@ -247,25 +302,15 @@ pub async fn read_line<R: tokio::io::AsyncRead + Unpin, T: for<'de> Deserialize<
 
 /// Connect to a running daemon, or spawn `peno-daemon` for this state directory.
 pub async fn connect_or_spawn() -> Result<(TcpStream, String), String> {
-    let dir = state_dir();
+    connect_or_spawn_in(state_dir()).await
+}
+
+/// Connect to a daemon for an explicit state directory, spawning it when needed.
+pub async fn connect_or_spawn_in(dir: PathBuf) -> Result<(TcpStream, String), String> {
     if let Some(found) = connect_endpoint(&dir).await {
         return Ok(found);
     }
-    let binary = daemon_binary().ok_or_else(|| "peno-daemon binary not found".to_owned())?;
-    let mut command = Command::new(&binary);
-    command.arg("--dir").arg(&dir);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", binary.display()))?;
+    let mut child = spawn_daemon_process(&dir)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(found) = connect_endpoint(&dir).await {
@@ -279,6 +324,54 @@ pub async fn connect_or_spawn() -> Result<(TcpStream, String), String> {
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
+}
+
+fn spawn_daemon_process(dir: &Path) -> Result<std::process::Child, String> {
+    let binary = daemon_binary().ok_or_else(|| "peno-daemon binary not found".to_owned())?;
+    let mut command = Command::new(&binary);
+    command.arg("--dir").arg(dir);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", binary.display()))
+}
+
+/// Synchronous variant used by the desktop UI during startup and for RPC.
+pub fn connect_or_spawn_blocking(dir: &Path) -> Result<(std::net::TcpStream, String), String> {
+    if let Some(found) = connect_endpoint_blocking(dir) {
+        return Ok(found);
+    }
+    let mut child = spawn_daemon_process(dir)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(found) = connect_endpoint_blocking(dir) {
+            return Ok(found);
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            return Err("peno-daemon exited during startup".to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err("peno-daemon did not start in time".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn connect_endpoint_blocking(dir: &Path) -> Option<(std::net::TcpStream, String)> {
+    let endpoint = read_endpoint(dir)?;
+    let stream = std::net::TcpStream::connect(("127.0.0.1", endpoint.port)).ok()?;
+    let timeout = Some(Duration::from_secs(2));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    Some((stream, endpoint.token))
 }
 
 fn daemon_binary() -> Option<PathBuf> {

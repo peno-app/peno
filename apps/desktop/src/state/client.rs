@@ -1,0 +1,1867 @@
+//! Desktop daemon client and reactive mirror of daemon-owned state.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use nsh_core::file_dialog::OpenDialog;
+use nsh_core::prelude::*;
+use nsh_core::{DialogButton, DialogButtonStyle};
+use peno_daemon::local::{DesktopMessage, ServerMessage};
+use peno_daemon::state::snapshot::{
+    ItemSnapshot as DaemonItemSnapshot, SessionSnapshot as DaemonSessionSnapshot,
+    StateSnapshot as DaemonStateSnapshot, TimelineItemData as DaemonTimelineItemData,
+    WorkspaceSnapshot as DaemonWorkspaceSnapshot,
+};
+use serde_json::{json, Value};
+
+use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
+use crate::agent::provider::{self, DEFAULT_PROVIDER, LaunchConfig, ProviderKind};
+use crate::agent::reducer::ToolStatus;
+use crate::agent::title::{TITLE_MAX_CHARS, seed_title};
+use crate::i18n::{LanguagePreference, apply_language, tr};
+
+use super::automations::{Automation, AutomationInput, AutomationRun};
+use super::bots::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
+use super::composer::{self, ComposerDraft};
+use super::git::GitCheckout;
+use super::types::*;
+use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId};
+
+static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn set_if_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
+    if signal.with_untracked(|current| current != &value) {
+        signal.set(value);
+    }
+}
+
+fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
+    match peno_daemon::local::connect_or_spawn_blocking(dir) {
+        Ok(found) => Ok(found),
+        Err(error) if error.contains("binary not found") => {
+            let background = peno_daemon::local::spawn_background(dir.to_path_buf())?;
+            IN_PROCESS_DAEMONS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(background);
+            peno_daemon::local::connect_or_spawn_blocking(dir)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn write_frame(stream: &mut TcpStream, message: &impl serde::Serialize) -> std::io::Result<()> {
+    let mut bytes = serde_json::to_vec(message)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes)?;
+    stream.flush()
+}
+
+fn read_frame(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<ServerMessage>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    serde_json::from_str::<ServerMessage>(&line)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        text.chars().take(max).collect()
+    }
+}
+
+fn draft_preview_title(draft: &ComposerDraft) -> String {
+    let text = draft.text.trim();
+    let title = if !text.is_empty() {
+        seed_title(text, TITLE_MAX_CHARS).or_else(|| {
+            text.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| truncate_chars(line, TITLE_MAX_CHARS))
+        })
+    } else {
+        draft.attachments.first().and_then(|attachment| {
+            seed_title(&attachment.name, TITLE_MAX_CHARS)
+                .or_else(|| Some(truncate_chars(&attachment.name, TITLE_MAX_CHARS)))
+        })
+    };
+    title.unwrap_or_else(|| tr("New Session", "新建会话").to_owned())
+}
+
+fn convert_status(status: peno_daemon::state::SessionStatus) -> SessionStatus {
+    match status {
+        peno_daemon::state::SessionStatus::Idle => SessionStatus::Idle,
+        peno_daemon::state::SessionStatus::Running => SessionStatus::Running,
+        peno_daemon::state::SessionStatus::WaitingPermission => {
+            SessionStatus::WaitingPermission
+        }
+    }
+}
+
+fn convert_title_source(source: peno_daemon::state::TitleSource) -> TitleSource {
+    match source {
+        peno_daemon::state::TitleSource::Default => TitleSource::Default,
+        peno_daemon::state::TitleSource::Auto => TitleSource::Auto,
+        peno_daemon::state::TitleSource::User => TitleSource::User,
+    }
+}
+
+fn convert_title_stage(stage: peno_daemon::state::TitleStage) -> TitleStage {
+    match stage {
+        peno_daemon::state::TitleStage::Seed => TitleStage::Seed,
+        peno_daemon::state::TitleStage::Refined => TitleStage::Refined,
+    }
+}
+
+fn convert_meta(meta: peno_daemon::state::SessionMeta) -> SessionMeta {
+    SessionMeta {
+        title: meta.title,
+        title_source: convert_title_source(meta.title_source),
+        title_stage: convert_title_stage(meta.title_stage),
+        status: convert_status(meta.status),
+        provider: meta.provider,
+        session_id: meta.session_id,
+        started: meta.started,
+        draft: meta.draft,
+        model: meta.model,
+        permission_mode: meta.permission_mode,
+        cost_usd: meta.cost_usd,
+        context_tokens: meta.context_tokens,
+        context_window: meta.context_window,
+        context_ratio: meta.context_ratio,
+        updated_at: meta.updated_at,
+        pinned: meta.pinned,
+        archived: meta.archived,
+        automation_id: meta.automation_id,
+        bot_id: meta.bot_id,
+        bot_home: meta.bot_home,
+    }
+}
+
+fn convert_stats(stats: peno_daemon::state::SessionStats) -> SessionStats {
+    SessionStats {
+        turns: stats.turns,
+        input_tokens: stats.input_tokens,
+        output_tokens: stats.output_tokens,
+        cache_read_tokens: stats.cache_read_tokens,
+        cache_creation_tokens: stats.cache_creation_tokens,
+        generation_ms: stats.generation_ms,
+        last_output_tokens: stats.last_output_tokens,
+        last_generation_ms: stats.last_generation_ms,
+        last_speed_tps: stats.last_speed_tps,
+        peak_speed_tps: stats.peak_speed_tps,
+        live_output_tokens: stats.live_output_tokens,
+        live_active_ms: stats.live_active_ms,
+        live_speed_tps: stats.live_speed_tps,
+    }
+}
+
+fn convert_agent_status(status: peno_daemon::state::AgentStatus) -> AgentStatus {
+    AgentStatus {
+        kind: status.kind,
+        installed: status.installed,
+        path: status.path,
+        enabled: status.enabled,
+        version: status.version,
+    }
+}
+
+fn convert_catalog(
+    catalog: peno_daemon::state::AgentModelCatalog,
+) -> AgentModelCatalog {
+    AgentModelCatalog {
+        models: catalog.models,
+        efforts: catalog.efforts,
+        effort_config_id: catalog.effort_config_id,
+        effort_selected: catalog.effort_selected,
+        effort_allow_default: catalog.effort_allow_default,
+        model_efforts: catalog.model_efforts,
+        loaded: catalog.loaded,
+        loading: catalog.loading,
+        fetched_at: catalog.fetched_at,
+        input_stamp: catalog.input_stamp,
+        cli_version: catalog.cli_version,
+        failed_at: catalog.failed_at,
+    }
+}
+
+fn convert_checkout(checkout: peno_daemon::state::GitCheckout) -> GitCheckout {
+    match checkout {
+        peno_daemon::state::GitCheckout::Branch(name) => GitCheckout::Branch(name),
+        peno_daemon::state::GitCheckout::Detached(short) => GitCheckout::Detached(short),
+    }
+}
+
+fn convert_serde<T: serde::Serialize, U: for<'de> serde::Deserialize<'de>>(value: T) -> U {
+    serde_json::from_value(
+        serde_json::to_value(value).expect("serialize daemon snapshot value"),
+    )
+    .expect("deserialize client snapshot value")
+}
+
+fn convert_item_data(
+    data: DaemonTimelineItemData,
+    base: Instant,
+) -> ItemData {
+    match data {
+        DaemonTimelineItemData::User { text, attachments } => {
+            ItemData::User { text, attachments }
+        }
+        DaemonTimelineItemData::Assistant { text, streaming } => {
+            ItemData::Assistant { text, streaming }
+        }
+        DaemonTimelineItemData::Thinking {
+            text,
+            streaming,
+            started_ago_ms,
+            duration_ms,
+        } => ItemData::Thinking {
+            text,
+            streaming,
+            started_at: started_ago_ms.map(|ms| base - Duration::from_millis(ms)),
+            duration_ms,
+        },
+        DaemonTimelineItemData::Tool(tool) => ItemData::Tool(tool),
+        DaemonTimelineItemData::Notice { text, tone } => ItemData::Notice { text, tone },
+        DaemonTimelineItemData::TurnResult(summary) => ItemData::TurnResult(summary),
+    }
+}
+
+pub(crate) struct StoreInner {
+    pub workspaces: Signal<Vec<WorkspaceModel>>,
+    pub active_workspace: Signal<Option<usize>>,
+    pub file_index: RefCell<HashMap<PathBuf, Vec<String>>>,
+    pub skill_index: RefCell<HashMap<(PathBuf, ProviderKind), Vec<super::skills::AgentSkill>>>,
+    pub agents: Signal<Vec<AgentStatus>>,
+    pub settings_open: Signal<bool>,
+    pub settings_tab: Signal<SettingsTab>,
+    pub session_rename_request: Signal<Option<SessionId>>,
+    pub sidebar_search_focus_request: Signal<bool>,
+    pub workspace_settings: Signal<Option<WorkspaceId>>,
+    pub automations: Signal<Vec<Automation>>,
+    pub automation_runs: Signal<Vec<AutomationRun>>,
+    pub automations_open: Signal<bool>,
+    pub bots: Signal<Vec<Bot>>,
+    pub bot_settings: Signal<Option<BotSettingsTarget>>,
+    pub image_preview: Signal<Option<ImagePreview>>,
+    pub default_agent: Signal<Option<ProviderKind>>,
+    pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
+    pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
+    pub theme: Signal<ThemePreference>,
+    pub language: Signal<LanguagePreference>,
+    pub auto_title_summary: Signal<bool>,
+    pub sidebar_width: Signal<f32>,
+    pub clock: Signal<Instant>,
+    pub revision: Signal<u64>,
+    pub data_dir: Option<PathBuf>,
+    pub daemon_dir: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub(super) inner: Stored<StoreInner>,
+    pub(super) owner: Owner,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn clamp_sidebar_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+    } else {
+        DEFAULT_SIDEBAR_WIDTH
+    }
+}
+
+impl Store {
+    pub fn new() -> Self {
+        let owner = Owner::current();
+        let env_dir = std::env::var_os("NSH_PENO_DAEMON_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let no_state = std::env::var_os("NSH_PENO_NO_STATE").is_some();
+        let app_dir = data_dir();
+        let daemon_dir = env_dir
+            .clone()
+            .or_else(|| app_dir.clone())
+            .unwrap_or_else(peno_daemon::local::state_dir);
+        let clock = signal(Instant::now());
+        let store = Store {
+            owner,
+            inner: stored(StoreInner {
+                workspaces: signal(Vec::new()),
+                active_workspace: signal(None),
+                file_index: RefCell::new(HashMap::new()),
+                skill_index: RefCell::new(HashMap::new()),
+                agents: signal(Vec::new()),
+                settings_open: signal(false),
+                settings_tab: signal(SettingsTab::General),
+                session_rename_request: signal(None),
+                sidebar_search_focus_request: signal(false),
+                workspace_settings: signal(None),
+                automations: signal(Vec::new()),
+                automation_runs: signal(Vec::new()),
+                automations_open: signal(false),
+                bots: signal(Vec::new()),
+                bot_settings: signal(None),
+                image_preview: signal(None),
+                default_agent: signal(None),
+                default_models: signal(HashMap::new()),
+                agent_launch: signal(HashMap::new()),
+                agent_models: signal(HashMap::new()),
+                theme: signal(ThemePreference::System),
+                language: signal(LanguagePreference::Auto),
+                auto_title_summary: signal(false),
+                sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
+                clock,
+                revision: signal(0),
+                data_dir: if no_state { None } else { app_dir },
+                daemon_dir,
+            }),
+        };
+        if let Err(error) = store.connect_initial() { eprintln!("peno desktop: cannot connect daemon: {error}"); }
+        set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
+        store
+    }
+
+    fn connect_initial(&self) -> Result<(), String> {
+        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
+        let (stream, token) = connect_daemon(&dir)?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|error| error.to_string())?;
+        let mut stream = stream;
+        write_frame(&mut stream, &DesktopMessage::Hello { token })
+            .map_err(|error| error.to_string())?;
+        let mut reader = BufReader::new(stream);
+        loop {
+            match read_frame(&mut reader).map_err(|error| error.to_string())? {
+                Some(ServerMessage::Welcome { .. }) => break,
+                Some(_) => continue,
+                None => return Err("daemon closed before welcome".to_owned()),
+            }
+        }
+        {
+            let stream = reader.get_mut();
+            write_frame(stream, &DesktopMessage::Subscribe)
+                .map_err(|error| error.to_string())?;
+        }
+        let initial = loop {
+            match read_frame(&mut reader).map_err(|error| error.to_string())? {
+                Some(ServerMessage::State { snapshot }) => break snapshot,
+                Some(_) => continue,
+                None => return Err("daemon closed before initial snapshot".to_owned()),
+            }
+        };
+        reader
+            .get_mut()
+            .set_read_timeout(None)
+            .map_err(|error| error.to_string())?;
+        self.apply_daemon_snapshot(initial);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DaemonStateSnapshot>();
+        std::thread::Builder::new()
+            .name("peno-daemon-client".to_owned())
+            .spawn(move || loop {
+                match read_frame(&mut reader) {
+                    Ok(Some(ServerMessage::State { snapshot })) => {
+                        if tx.send(snapshot).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        let store = *self;
+        spawn(async move {
+            let mut rx = rx;
+            while let Some(snapshot) = rx.recv().await {
+                store.apply_daemon_snapshot(snapshot);
+            }
+        });
+        Ok(())
+    }
+
+    fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
+        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
+        let (mut stream, token) = connect_daemon(&dir)?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .map_err(|error| error.to_string())?;
+        write_frame(&mut stream, &DesktopMessage::Hello { token })
+            .map_err(|error| error.to_string())?;
+        let mut reader = BufReader::new(stream);
+        loop {
+            match read_frame(&mut reader).map_err(|error| error.to_string())? {
+                Some(ServerMessage::Welcome { .. }) => break,
+                Some(_) => continue,
+                None => return Err("daemon closed before welcome".to_owned()),
+            }
+        }
+        let vars: HashMap<String, String> = std::env::vars().collect();
+        write_frame(reader.get_mut(), &DesktopMessage::Environment { vars })
+            .map_err(|error| error.to_string())?;
+        write_frame(
+            reader.get_mut(),
+            &DesktopMessage::Call {
+                id: 1,
+                method: method.to_owned(),
+                args,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        loop {
+            match read_frame(&mut reader).map_err(|error| error.to_string())? {
+                Some(ServerMessage::CallResult {
+                    id: 1,
+                    result,
+                    snapshot,
+                }) => {
+                    self.apply_daemon_snapshot(snapshot);
+                    return result;
+                }
+                Some(_) => continue,
+                None => return Err("daemon closed before reply".to_owned()),
+            }
+        }
+    }
+
+    fn call_or_log(&self, method: &str, args: Value) {
+        if let Err(error) = self.call_method(method, args) {
+            eprintln!("peno-daemon call {method} failed: {error}");
+        }
+    }
+
+    fn call_bool(&self, method: &str, args: Value) -> bool {
+        self.call_method(method, args)
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    fn apply_daemon_snapshot(&self, snapshot: DaemonStateSnapshot) {
+        let base = Instant::now();
+        // Collect existing session models, keeping their per-session draft and
+        // slot expansion signals alive across snapshots.
+        let mut existing_sessions: HashMap<SessionId, SessionModel> = HashMap::new();
+        let existing_workspaces = self
+            .inner
+            .with(|inner| inner.workspaces.with_untracked(|list| list.clone()));
+        for workspace in &existing_workspaces {
+            let sessions = workspace
+                .sessions
+                .with_untracked(|list| list.iter().map(|entry| entry.model).collect::<Vec<_>>());
+            for model in sessions {
+                existing_sessions.insert(model.id, model);
+            }
+        }
+        let existing_workspaces_by_id: HashMap<WorkspaceId, WorkspaceModel> =
+            existing_workspaces
+                .iter()
+                .map(|workspace| (workspace.id, *workspace))
+                .collect();
+
+        let mut models: HashMap<SessionId, SessionModel> = HashMap::new();
+        for session in snapshot.sessions {
+            let DaemonSessionSnapshot {
+                id,
+                meta,
+                items,
+                permission,
+                attention,
+                models: catalog,
+                models_loaded,
+                permission_modes,
+                slash_commands,
+                stats,
+                effort,
+                title_pending,
+                active_output,
+                queued,
+                history_loading: _,
+            } = session;
+            let meta = convert_meta(meta);
+            let converted_permission = permission.map(|pending| PendingPermission {
+                request_id: pending.request_id,
+                raw_id: pending.raw_id,
+                tool_name: pending.tool_name,
+                summary: pending.summary,
+                input: pending.input,
+                tool_use_id: pending.tool_use_id,
+                options: pending.options,
+            });
+            let model = if let Some(existing) = existing_sessions.remove(&id) {
+                // Preserve the locally composed draft title for unsent drafts.
+                let mut meta = meta;
+                let preserve_title = existing.meta.with_untracked(|old| {
+                    old.draft
+                        && old.title_source == TitleSource::Default
+                        && !existing.draft.with_untracked(ComposerDraft::is_empty)
+                });
+                if preserve_title {
+                    let old = existing.meta.get_untracked();
+                    meta.title = old.title;
+                    meta.title_source = old.title_source;
+                    meta.title_stage = old.title_stage;
+                }
+                set_if_changed(existing.meta, meta);
+                set_if_changed(existing.permission, converted_permission);
+                set_if_changed(existing.attention, attention);
+                set_if_changed(existing.models, catalog);
+                set_if_changed(existing.models_loaded, models_loaded);
+                set_if_changed(existing.permission_modes, permission_modes);
+                set_if_changed(existing.slash_commands, slash_commands);
+                set_if_changed(existing.stats, convert_stats(stats));
+                set_if_changed(existing.effort, effort);
+                set_if_changed(existing.title_pending, title_pending);
+                set_if_changed(existing.active_output, active_output);
+                set_if_changed(existing.queued, queued);
+                existing
+            } else {
+                let model = self.owner.run(|| SessionModel {
+                    id,
+                    meta: signal(meta),
+                    items: signal(Vec::new()),
+                    permission: signal(converted_permission),
+                    attention: signal(attention),
+                    models: signal(catalog),
+                    models_loaded: signal(models_loaded),
+                    permission_modes: signal(permission_modes),
+                    draft: signal(ComposerDraft::default()),
+                    slash_commands: signal(slash_commands),
+                    stats: signal(convert_stats(stats)),
+                    effort: signal(effort),
+                    title_pending: signal(title_pending),
+                    active_output: signal(active_output),
+                    queued: signal(queued),
+                });
+                model
+            };
+            reconcile_items(self.owner, model, items, base);
+            models.insert(id, model);
+        }
+
+        let mut next_workspaces = Vec::with_capacity(snapshot.workspaces.len());
+        for workspace in snapshot.workspaces {
+            let DaemonWorkspaceSnapshot {
+                id,
+                path,
+                bot_owner,
+                sessions,
+                active,
+                git,
+                icon,
+                name,
+                collapsed,
+            } = workspace;
+            let entries = sessions
+                .into_iter()
+                .filter_map(|session_id| {
+                    models.get(&session_id).copied().map(|model| SessionEntry {
+                        id: session_id,
+                        model,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let checkout = git.map(convert_checkout);
+            let icon = WorkspaceIcon::from_persisted(icon.as_deref());
+            let workspace = if let Some(workspace) = existing_workspaces_by_id.get(&id).copied() {
+                set_if_changed(workspace.path, SharedString::from(path));
+                set_if_changed(workspace.sessions, entries);
+                set_if_changed(workspace.active, active);
+                set_if_changed(workspace.git, checkout);
+                set_if_changed(workspace.icon, icon);
+                set_if_changed(
+                    workspace.name,
+                    name.map(SharedString::from),
+                );
+                set_if_changed(workspace.collapsed, collapsed);
+                workspace
+            } else {
+                self.owner.run(|| WorkspaceModel {
+                    id,
+                    path: signal(SharedString::from(path)),
+                    bot_owner,
+                    sessions: signal(entries),
+                    active: signal(active),
+                    git: signal(checkout),
+                    icon: signal(icon),
+                    name: signal(name.map(SharedString::from)),
+                    collapsed: signal(collapsed),
+                })
+            };
+            next_workspaces.push(workspace);
+        }
+        set_if_changed(
+            self.inner.with(|inner| inner.workspaces),
+            next_workspaces,
+        );
+        {
+            let active = self.inner.with(|inner| inner.active_workspace);
+            let candidate = snapshot.active_workspace;
+            let valid = candidate.filter(|&index| {
+                self.inner.with(|inner| {
+                    inner
+                        .workspaces
+                        .with_untracked(|list| index < list.len())
+                })
+            });
+            set_if_changed(active, valid);
+        }
+
+        let agents = snapshot.agents.into_iter().map(convert_agent_status).collect();
+        set_if_changed(self.inner.with(|inner| inner.agents), agents);
+        set_if_changed(
+            self.inner.with(|inner| inner.default_agent),
+            snapshot.default_agent,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.default_models),
+            snapshot.default_models.into_iter().collect(),
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.agent_launch),
+            snapshot.agent_launch.into_iter().collect(),
+        );
+        let catalogs = snapshot
+            .agent_models
+            .into_iter()
+            .map(|(kind, catalog)| (kind, convert_catalog(catalog)))
+            .collect();
+        set_if_changed(self.inner.with(|inner| inner.agent_models), catalogs);
+        let automations: Vec<Automation> = snapshot
+            .automations
+            .into_iter()
+            .map(convert_serde)
+            .collect();
+        set_if_changed(self.inner.with(|inner| inner.automations), automations);
+        let runs: Vec<AutomationRun> = snapshot
+            .automation_runs
+            .into_iter()
+            .map(convert_serde)
+            .collect();
+        set_if_changed(self.inner.with(|inner| inner.automation_runs), runs);
+        let bots: Vec<Bot> = snapshot.bots.into_iter().map(convert_serde).collect();
+        set_if_changed(self.inner.with(|inner| inner.bots), bots);
+
+        let revision = self.inner.with(|inner| inner.revision);
+        revision.update(|value| *value = value.wrapping_add(1));
+        let theme = ThemePreference::from_name(&snapshot.theme)
+            .unwrap_or(ThemePreference::System);
+        let theme_signal = self.inner.with(|inner| inner.theme);
+        if theme_signal.with_untracked(|current| *current != theme) {
+            theme_signal.set(theme);
+            set_color_scheme(theme.appearance());
+        }
+        let language = LanguagePreference::from_name(&snapshot.language)
+            .unwrap_or(LanguagePreference::Auto);
+        let language_signal = self.inner.with(|inner| inner.language);
+        if language_signal.with_untracked(|current| *current != language) {
+            language_signal.set(language);
+            apply_language(language);
+        }
+        set_if_changed(
+            self.inner.with(|inner| inner.auto_title_summary),
+            snapshot.auto_title_summary,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.sidebar_width),
+            clamp_sidebar_width(snapshot.sidebar_width),
+        );
+    }
+
+    pub fn daemon_dir(&self) -> PathBuf {
+        self.inner.with(|inner| inner.daemon_dir.clone())
+    }
+
+    pub fn revision_signal(&self) -> Signal<u64> {
+        self.inner.with(|inner| inner.revision)
+    }
+
+    pub fn clock_signal(&self) -> Signal<Instant> {
+        self.inner.with(|inner| inner.clock)
+    }
+
+    pub fn workspaces_signal(&self) -> Signal<Vec<WorkspaceModel>> {
+        self.inner.with(|inner| inner.workspaces)
+    }
+
+    pub fn active_workspace_signal(&self) -> Signal<Option<usize>> {
+        self.inner.with(|inner| inner.active_workspace)
+    }
+
+    pub fn active_workspace_index_signal(&self) -> Signal<Option<usize>> {
+        self.active_workspace_signal()
+    }
+
+    pub fn active_workspace_index(&self) -> Option<usize> {
+        self.active_workspace_signal().get()
+    }
+
+    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+        let index = self.active_workspace_index()?;
+        self.workspaces_signal()
+            .with_untracked(|list| list.get(index).copied())
+    }
+
+    pub fn active_session(&self) -> Option<SessionModel> {
+        let workspace = self.active_workspace()?;
+        let active = workspace.active.get();
+        workspace
+            .sessions
+            .with_untracked(|list| {
+                list.iter()
+                    .find(|entry| Some(entry.id) == active)
+                    .map(|entry| entry.model)
+            })
+            .or_else(|| {
+                workspace
+                    .sessions
+                    .with_untracked(|list| list.first().map(|entry| entry.model))
+            })
+    }
+
+    pub fn active_session_id(&self) -> Option<String> {
+        self.active_session()
+            .and_then(|model| model.meta.get().session_id)
+    }
+
+    pub fn image_preview_signal(&self) -> Signal<Option<ImagePreview>> {
+        self.inner.with(|inner| inner.image_preview)
+    }
+
+    pub fn open_image_preview(&self, src: impl Into<String>, alt: impl Into<String>) {
+        self.image_preview_signal().set(Some(ImagePreview {
+            src: src.into(),
+            alt: alt.into(),
+        }));
+    }
+
+    pub fn close_image_preview(&self) {
+        self.image_preview_signal().set(None);
+    }
+
+    pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
+        self.workspaces_signal()
+            .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))
+    }
+
+    pub fn workspace_by_path(&self, path: &str) -> Option<WorkspaceModel> {
+        self.workspaces_signal().with_untracked(|list| {
+            list.iter()
+                .copied()
+                .filter(|workspace| workspace.bot_owner.is_none())
+                .find(|workspace| workspace.path.with_untracked(|p| p.as_ref() == path))
+        })
+    }
+
+    pub fn session_cwd(&self, session_id: SessionId) -> Option<PathBuf> {
+        self.workspaces_signal().with_untracked(|list| {
+            list.iter().find_map(|workspace| {
+                workspace
+                    .sessions
+                    .with_untracked(|sessions| {
+                        sessions.iter().any(|entry| entry.id == session_id)
+                    })
+                    .then(|| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            })
+        })
+    }
+
+    pub fn open_folder_dialog(&self) {
+        let store = *self;
+        spawn(async move {
+            let dialog = OpenDialog::folders().title(if crate::i18n::chinese() {
+                "选择项目文件夹"
+            } else {
+                "Choose Project Folder"
+            });
+            if let Ok(Some(paths)) = pick_paths(dialog).await
+                && let Some(path) = paths.into_iter().next()
+            {
+                store.add_workspace(path);
+            }
+        });
+    }
+
+    pub fn add_workspace(&self, path: PathBuf) {
+        self.call_or_log(
+            "add_workspace",
+            json!({ "path": path.to_string_lossy() }),
+        );
+    }
+
+    pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {
+        self.call_or_log(
+            "rename_workspace",
+            json!({ "workspace": id, "name": name }),
+        );
+    }
+
+    pub fn set_workspace_collapsed(&self, id: WorkspaceId, collapsed: bool) {
+        self.call_or_log(
+            "set_workspace_collapsed",
+            json!({ "workspace": id, "collapsed": collapsed }),
+        );
+    }
+
+    pub fn set_all_workspaces_collapsed(&self, collapsed: bool) {
+        self.call_or_log(
+            "set_all_workspaces_collapsed",
+            json!({ "collapsed": collapsed }),
+        );
+    }
+
+    pub fn any_workspace_expanded(&self) -> bool {
+        self.workspaces_signal()
+            .get()
+            .iter()
+            .filter(|workspace| workspace.bot_owner.is_none())
+            .any(|workspace| !workspace.collapsed.get())
+    }
+
+    pub fn set_workspace_icon_builtin(&self, id: WorkspaceId, icon_id: &str) {
+        self.call_or_log(
+            "set_workspace_icon_builtin",
+            json!({ "workspace": id, "icon": icon_id }),
+        );
+    }
+
+    pub fn set_workspace_icon_from_file(
+        &self,
+        id: WorkspaceId,
+        source: &Path,
+    ) -> Result<(), String> {
+        self.call_method(
+            "set_workspace_icon_from_file",
+            json!({ "workspace": id, "path": source.to_string_lossy() }),
+        )
+        .map(|_| ())
+    }
+
+    pub fn clear_workspace_icon(&self, id: WorkspaceId) {
+        self.call_or_log("clear_workspace_icon", json!({ "workspace": id }));
+    }
+
+    pub fn refresh_git_checkout(&self, workspace: WorkspaceModel) {
+        self.call_or_log(
+            "refresh_git_checkout",
+            json!({ "workspace": workspace.id }),
+        );
+    }
+
+    pub fn workspace_github_owner(&self, id: WorkspaceId) -> Option<String> {
+        let workspace = self.workspace_by_id(id)?;
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        super::git::read_github_owner(&path)
+    }
+
+    pub async fn refresh_workspace_icon_from_github(
+        &self,
+        id: WorkspaceId,
+    ) -> Result<bool, String> {
+        self.call_method(
+            "refresh_workspace_icon_from_github",
+            json!({ "workspace": id }),
+        )
+        .map(|value| value.as_bool().unwrap_or(false))
+    }
+
+    pub fn workspace_has_running_agent(&self, workspace: WorkspaceModel) -> bool {
+        workspace.sessions.with(|sessions| {
+            sessions.iter().any(|entry| {
+                entry
+                    .model
+                    .meta
+                    .with(|meta| meta.status != SessionStatus::Idle)
+            })
+        })
+    }
+
+    pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        if let Some(files) = self
+            .inner
+            .with(|inner| inner.file_index.borrow().get(&path).cloned())
+        {
+            return files;
+        }
+        let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+        self.inner.with(|inner| {
+            inner
+                .file_index
+                .borrow_mut()
+                .insert(path, files.clone());
+        });
+        files
+    }
+
+    pub fn search_workspace_files(&self, workspace: WorkspaceModel, query: &str) -> Vec<String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let indexed = self
+            .inner
+            .with(|inner| inner.file_index.borrow().contains_key(&path));
+        if !indexed {
+            let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+            self.inner.with(|inner| {
+                inner.file_index.borrow_mut().insert(path.clone(), files);
+            });
+        }
+        self.inner.with(|inner| {
+            inner
+                .file_index
+                .borrow()
+                .get(&path)
+                .map(|files| composer::mention_candidates(files, query))
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn agent_skills(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+    ) -> Vec<super::skills::AgentSkill> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let key = (path, kind);
+        if let Some(found) = self
+            .inner
+            .with(|inner| inner.skill_index.borrow().get(&key).cloned())
+        {
+            return found;
+        }
+        let found = super::skills::discover_skills(&key.0, kind);
+        self.inner.with(|inner| {
+            inner
+                .skill_index
+                .borrow_mut()
+                .insert(key, found.clone());
+        });
+        found
+    }
+
+    pub fn new_session(&self) {
+        self.call_or_log("new_session", json!({}));
+    }
+
+    pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
+        self.call_or_log(
+            "new_session_in_workspace",
+            json!({ "workspace": workspace.id }),
+        );
+    }
+
+    pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
+        self.call_or_log(
+            "select_in_workspace",
+            json!({ "workspace": workspace.id, "session": session_id }),
+        );
+    }
+
+    pub fn focus_session(&self, session_id: SessionId) -> bool {
+        let focused = self.call_bool("focus_session", json!({ "session": session_id }));
+        if focused {
+            self.close_automations();
+        }
+        focused
+    }
+
+    pub fn delete_session_in(&self, workspace: WorkspaceModel, id: SessionId) {
+        self.call_or_log(
+            "delete_session_in",
+            json!({ "workspace": workspace.id, "session": id }),
+        );
+    }
+
+    pub fn delete_session(&self, id: SessionId) {
+        if let Some(workspace) = self.active_workspace() {
+            self.delete_session_in(workspace, id);
+        }
+    }
+
+    pub fn delete_active_session(&self) {
+        if let (Some(workspace), Some(session)) = (self.active_workspace(), self.active_session()) {
+            self.delete_session_in(workspace, session.id);
+        }
+    }
+
+    pub fn confirm_delete_active_session(&self) {
+        let Some(workspace) = self.active_workspace() else {
+            return;
+        };
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        let session_id = session.id;
+        let title = session.meta.with_untracked(|meta| meta.title.clone());
+        let store = *self;
+        spawn(async move {
+            let answer = nsh_core::element::dialog(AlertDialogRequest {
+                id: 0,
+                title: Some(tr("Delete session?", "删除会话？")),
+                message: Some(if crate::i18n::chinese() {
+                    format!("“{title}”将被永久删除，此操作无法撤销。")
+                } else {
+                    format!("“{title}” will be permanently deleted. This cannot be undone.")
+                }),
+                buttons: vec![
+                    DialogButton {
+                        text: tr("Cancel", "取消"),
+                        style: DialogButtonStyle::Cancel,
+                    },
+                    DialogButton {
+                        text: tr("Delete", "删除"),
+                        style: DialogButtonStyle::Destructive,
+                    },
+                ],
+                cancelable: true,
+                sheet: false,
+                input: None,
+            })
+            .await;
+            if answer.index == 1 {
+                store.delete_session_in(workspace, session_id);
+            }
+        });
+    }
+
+    pub fn rename_session(&self, workspace: WorkspaceModel, id: SessionId, title: String) {
+        self.call_or_log(
+            "rename_session",
+            json!({ "workspace": workspace.id, "session": id, "title": title }),
+        );
+    }
+
+    pub fn regenerate_session_title(&self, workspace: WorkspaceModel, id: SessionId) -> bool {
+        self.call_bool(
+            "regenerate_session_title",
+            json!({ "workspace": workspace.id, "session": id }),
+        )
+    }
+
+    pub fn set_session_pinned(&self, workspace: WorkspaceModel, id: SessionId, pinned: bool) {
+        self.call_or_log(
+            "set_session_pinned",
+            json!({ "workspace": workspace.id, "session": id, "pinned": pinned }),
+        );
+    }
+
+    pub fn set_session_archived(&self, workspace: WorkspaceModel, id: SessionId, archived: bool) {
+        self.call_or_log(
+            "set_session_archived",
+            json!({ "workspace": workspace.id, "session": id, "archived": archived }),
+        );
+    }
+
+    pub fn ensure_history_loaded(&self, id: SessionId) {
+        self.call_or_log("ensure_history_loaded", json!({ "session": id }));
+    }
+
+    pub fn sync_draft_title(&self, session_id: SessionId) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let eligible = model.meta.with_untracked(|meta| {
+            meta.draft && meta.title_source == TitleSource::Default
+        });
+        if !eligible {
+            return;
+        }
+        let draft = model.draft.get_untracked();
+        // Keep the daemon's copy of draft content in sync so switching away
+        // does not discard a nonempty draft as empty.
+        self.call_or_log(
+            "set_draft",
+            json!({ "session": session_id, "draft": draft }),
+        );
+        let preview = draft_preview_title(&draft);
+        if model.meta.with_untracked(|meta| meta.title != preview) {
+            model.meta.update(|meta| meta.title = preview);
+        }
+    }
+
+    pub(super) fn session_model(&self, id: SessionId) -> Option<SessionModel> {
+        self.workspaces_signal().with_untracked(|list| {
+            list.iter().find_map(|workspace| {
+                workspace.sessions.with_untracked(|sessions| {
+                    sessions
+                        .iter()
+                        .find(|entry| entry.id == id)
+                        .map(|entry| entry.model)
+                })
+            })
+        })
+    }
+
+    pub fn send_composer(&self) {
+        let Some(session) = self.active_session() else {
+            self.new_session();
+            return;
+        };
+        let draft = session.draft.get_untracked();
+        if draft.is_empty() {
+            return;
+        }
+        let consumed = self.call_bool("send_composer", json!({ "draft": draft }));
+        if consumed {
+            session.draft.update(ComposerDraft::clear);
+        }
+    }
+
+    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.call_bool(
+            "send_message",
+            json!({ "session": session_id, "text": text }),
+        )
+    }
+
+    pub fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.call_bool(
+            "queue_message",
+            json!({ "session": session_id, "text": text }),
+        )
+    }
+
+    pub fn stop_active(&self) {
+        self.call_or_log("stop_active", json!({}));
+    }
+
+    pub fn stop_session(&self, session_id: SessionId) {
+        self.call_or_log("stop_session", json!({ "session": session_id }));
+    }
+
+    pub fn respond_permission(&self, session_id: SessionId, decision: PermissionDecision) {
+        let decision = match decision {
+            PermissionDecision::AllowOnce => "allow_once",
+            PermissionDecision::AllowAlways => "allow_always",
+            PermissionDecision::Deny => "deny",
+        };
+        self.call_or_log(
+            "respond_permission",
+            json!({ "session": session_id, "decision": decision }),
+        );
+    }
+
+    pub fn request_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
+        let Some(model) = self.session_model(session_id) else {
+            return;
+        };
+        let meta = model.meta.get_untracked();
+        if !model.permission_modes.with_untracked(|modes| modes.contains(&mode))
+            || meta.permission_mode == mode
+        {
+            return;
+        }
+        if mode != PermissionMode::FullAccess {
+            self.set_session_permission_mode(session_id, mode);
+            return;
+        }
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = nsh_core::element::dialog(AlertDialogRequest {
+                    id: 0,
+                    title: Some(tr("Enable Full access?", "开启完全访问？")),
+                    message: Some(tr(
+                        "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
+                        "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
+                    )),
+                    buttons: vec![
+                        DialogButton {
+                            text: tr("Cancel", "取消"),
+                            style: DialogButtonStyle::Cancel,
+                        },
+                        DialogButton {
+                            text: tr("Enable Full access", "开启完全访问"),
+                            style: DialogButtonStyle::Destructive,
+                        },
+                    ],
+                    cancelable: true,
+                    sheet: false,
+                    input: None,
+                })
+                .await;
+                if answer.index == 1 {
+                    store.set_session_permission_mode(session_id, PermissionMode::FullAccess);
+                }
+            });
+        });
+    }
+
+    pub fn set_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {
+        self.call_or_log(
+            "set_session_permission_mode",
+            json!({ "session": session_id, "mode": mode.as_str() }),
+        );
+    }
+
+    pub fn set_session_model(&self, session_id: SessionId, chosen: ModelInfo) {
+        self.call_or_log(
+            "set_session_model",
+            json!({ "session": session_id, "model": chosen }),
+        );
+    }
+
+    pub fn set_session_effort(&self, session_id: SessionId, effort: Option<String>) {
+        self.call_or_log(
+            "set_session_effort",
+            json!({ "session": session_id, "effort": effort }),
+        );
+    }
+
+    pub fn set_session_provider(&self, session_id: SessionId, kind: ProviderKind) {
+        self.call_or_log(
+            "set_session_provider",
+            json!({ "session": session_id, "provider": kind }),
+        );
+    }
+
+    pub fn ensure_models_loaded(&self, session_id: SessionId) {
+        self.call_or_log("ensure_models_loaded", json!({ "session": session_id }));
+    }
+
+    pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
+        self.call_or_log(
+            "ensure_agent_models_loaded",
+            json!({ "provider": kind }),
+        );
+    }
+
+    pub fn ensure_agent_model_efforts_loaded(&self, kind: ProviderKind, model: &ModelInfo) {
+        self.call_or_log(
+            "ensure_agent_model_efforts_loaded",
+            json!({ "provider": kind, "model": model }),
+        );
+    }
+
+    pub fn on_window_focus(&self, focused: bool) {
+        if !focused {
+            return;
+        }
+        self.inner.with(|inner| {
+            inner.file_index.borrow_mut().clear();
+            inner.skill_index.borrow_mut().clear();
+        });
+        if let Some(workspace) = self.active_workspace() {
+            self.refresh_git_checkout(workspace);
+        }
+        self.call_or_log("on_window_focus", json!({ "focused": true }));
+    }
+
+    pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
+        self.inner.with(|inner| inner.agents)
+    }
+
+    pub fn settings_open_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.settings_open)
+    }
+
+    pub fn default_agent_signal(&self) -> Signal<Option<ProviderKind>> {
+        self.inner.with(|inner| inner.default_agent)
+    }
+
+    pub fn default_models_signal(&self) -> Signal<HashMap<ProviderKind, ModelInfo>> {
+        self.inner.with(|inner| inner.default_models)
+    }
+
+    pub fn agent_launch_signal(&self) -> Signal<HashMap<ProviderKind, LaunchConfig>> {
+        self.inner.with(|inner| inner.agent_launch)
+    }
+
+    pub fn agent_launch_config(&self, kind: ProviderKind) -> LaunchConfig {
+        self.agent_launch_signal()
+            .get()
+            .get(&kind)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_agent_launch_command(&self, kind: ProviderKind, command: String) {
+        self.call_or_log(
+            "set_agent_launch_command",
+            json!({ "provider": kind, "value": command }),
+        );
+    }
+
+    pub fn set_agent_launch_arguments(&self, kind: ProviderKind, arguments: String) {
+        self.call_or_log(
+            "set_agent_launch_arguments",
+            json!({ "provider": kind, "value": arguments }),
+        );
+    }
+
+    pub fn set_agent_launch_env(&self, kind: ProviderKind, env: String) {
+        self.call_or_log(
+            "set_agent_launch_env",
+            json!({ "provider": kind, "value": env }),
+        );
+    }
+
+    pub fn set_agent_launch_effort(&self, kind: ProviderKind, effort: String) {
+        self.call_or_log(
+            "set_agent_launch_effort",
+            json!({ "provider": kind, "value": effort }),
+        );
+    }
+
+    pub fn agent_default_effort(&self, kind: ProviderKind) -> Option<String> {
+        let effort = self.agent_launch_config(kind).effort;
+        let trimmed = effort.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    pub fn agent_model_effort_options(
+        &self,
+        kind: ProviderKind,
+        model: Option<&ModelInfo>,
+    ) -> Vec<EffortOption> {
+        if let Some(model) = model
+            && !model.reasoning_efforts.is_empty()
+        {
+            return model.reasoning_efforts.clone();
+        }
+        if kind == ProviderKind::Codex {
+            if let Some(model) = model {
+                return model.reasoning_efforts.clone();
+            }
+            let catalog = self.agent_model_catalog(kind);
+            let default_model = self
+                .default_model_for(kind)
+                .map(|configured| {
+                    catalog
+                        .models
+                        .iter()
+                        .find(|option| configured.same_model(option))
+                        .cloned()
+                        .unwrap_or(configured)
+                })
+                .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+            return default_model
+                .map(|model| model.reasoning_efforts)
+                .or_else(|| {
+                    catalog
+                        .models
+                        .into_iter()
+                        .find(|model| !model.reasoning_efforts.is_empty())
+                        .map(|model| model.reasoning_efforts)
+                })
+                .unwrap_or_default();
+        }
+        let provider_options = provider::provider(kind).default_effort_state().options;
+        let catalog = self.agent_model_catalog(kind);
+        if provider::provider(kind).effort_tracks_model_config() {
+            if let Some(model) = model {
+                if let Some(options) = catalog
+                    .model_efforts
+                    .get(&model.key())
+                    .and_then(|entry| entry.as_ref())
+                {
+                    return options.clone();
+                }
+                if catalog
+                    .models
+                    .iter()
+                    .any(|option| option.is_default && model.same_model(option))
+                {
+                    return catalog.efforts;
+                }
+                return Vec::new();
+            }
+            return catalog.efforts;
+        }
+        if !catalog.efforts.is_empty() && kind != ProviderKind::Claude {
+            return catalog.efforts;
+        }
+        if !provider_options.is_empty() {
+            return provider_options;
+        }
+        if !catalog.efforts.is_empty() {
+            return catalog.efforts;
+        }
+        let default_model = self
+            .default_model_for(kind)
+            .map(|configured| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|option| configured.same_model(option))
+                    .cloned()
+                    .unwrap_or(configured)
+            })
+            .or_else(|| catalog.models.iter().find(|model| model.is_default).cloned());
+        if let Some(model) = default_model
+            && !model.reasoning_efforts.is_empty()
+        {
+            return model.reasoning_efforts;
+        }
+        catalog
+            .models
+            .into_iter()
+            .find(|model| !model.reasoning_efforts.is_empty())
+            .map(|model| model.reasoning_efforts)
+            .unwrap_or_default()
+    }
+
+    pub fn agent_model_effort_options_known(
+        &self,
+        kind: ProviderKind,
+        model: Option<&ModelInfo>,
+    ) -> bool {
+        if model.is_some_and(|model| !model.reasoning_efforts.is_empty()) {
+            return true;
+        }
+        if kind == ProviderKind::Codex {
+            return model.is_some()
+                || self.default_model_for(kind).is_some()
+                || self.agent_model_catalog(kind).loaded;
+        }
+        if matches!(kind, ProviderKind::Claude | ProviderKind::Pi) {
+            return true;
+        }
+        let catalog = self.agent_model_catalog(kind);
+        if provider::provider(kind).effort_tracks_model_config() {
+            return match model {
+                Some(model) => {
+                    catalog
+                        .model_efforts
+                        .get(&model.key())
+                        .is_some_and(|entry| entry.is_some())
+                        || catalog
+                            .models
+                            .iter()
+                            .any(|option| option.is_default && model.same_model(option))
+                }
+                None => catalog.loaded,
+            };
+        }
+        if model.is_none() && self.default_model_for(kind).is_some() {
+            return true;
+        }
+        catalog.loaded || !catalog.efforts.is_empty()
+    }
+
+    pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<EffortOption> {
+        self.agent_model_effort_options(kind, None)
+    }
+
+    pub fn agent_models_signal(&self) -> Signal<HashMap<ProviderKind, AgentModelCatalog>> {
+        self.inner.with(|inner| inner.agent_models)
+    }
+
+    pub fn default_model_for(&self, kind: ProviderKind) -> Option<ModelInfo> {
+        self.default_models_signal().get().get(&kind).cloned()
+    }
+
+    pub fn agent_model_catalog(&self, kind: ProviderKind) -> AgentModelCatalog {
+        self.agent_models_signal()
+            .get()
+            .get(&kind)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_default_model(&self, kind: ProviderKind, model: Option<ModelInfo>) {
+        self.call_or_log(
+            "set_default_model",
+            json!({ "provider": kind, "model": model }),
+        );
+    }
+
+    pub fn theme_signal(&self) -> Signal<ThemePreference> {
+        self.inner.with(|inner| inner.theme)
+    }
+
+    pub fn language_signal(&self) -> Signal<LanguagePreference> {
+        self.inner.with(|inner| inner.language)
+    }
+
+    pub fn auto_title_summary_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.auto_title_summary)
+    }
+
+    pub fn sidebar_width_signal(&self) -> Signal<f32> {
+        self.inner.with(|inner| inner.sidebar_width)
+    }
+
+    pub fn set_auto_title_summary(&self, enabled: bool) {
+        self.call_or_log("set_auto_title_summary", json!({ "enabled": enabled }));
+    }
+
+    pub fn set_sidebar_width(&self, width: f32) {
+        let width = clamp_sidebar_width(width);
+        self.sidebar_width_signal().set(width);
+        self.call_or_log("set_sidebar_width", json!({ "width": width }));
+    }
+
+    pub fn set_language(&self, language: LanguagePreference) {
+        self.call_or_log(
+            "set_language",
+            json!({ "language": language.as_str() }),
+        );
+    }
+
+    pub fn set_theme(&self, theme: ThemePreference) {
+        self.call_or_log("set_theme", json!({ "theme": theme.as_str() }));
+    }
+
+    pub fn refresh_agents(&self) {
+        self.call_or_log("refresh_agents", json!({}));
+    }
+
+    pub fn toggle_agent(&self, kind: ProviderKind) {
+        self.call_or_log("toggle_agent", json!({ "provider": kind }));
+    }
+
+    pub fn set_agent_enabled(&self, kind: ProviderKind, enabled: bool) {
+        self.call_or_log(
+            "set_agent_enabled",
+            json!({ "provider": kind, "enabled": enabled }),
+        );
+    }
+
+    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
+        status.enabled
+            && (status.installed
+                || self
+                    .agent_launch_signal()
+                    .get()
+                    .get(&status.kind)
+                    .is_some_and(LaunchConfig::has_command))
+    }
+
+    pub fn is_agent_available(&self, kind: ProviderKind) -> bool {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .any(|status| status.kind == kind && self.is_status_selectable(status))
+        })
+    }
+
+    pub fn selectable_agents(&self) -> Vec<ProviderKind> {
+        self.agents_signal().with_untracked(|list| {
+            list.iter()
+                .filter(|status| self.is_status_selectable(status))
+                .map(|status| status.kind)
+                .collect()
+        })
+    }
+
+    fn resolve_default_agent(
+        available: Vec<ProviderKind>,
+        preferred: Option<ProviderKind>,
+    ) -> ProviderKind {
+        if let Some(preferred) = preferred
+            && available.contains(&preferred)
+        {
+            return preferred;
+        }
+        if available.contains(&DEFAULT_PROVIDER) {
+            DEFAULT_PROVIDER
+        } else {
+            available.first().copied().unwrap_or(DEFAULT_PROVIDER)
+        }
+    }
+
+    pub fn effective_default_agent(&self) -> ProviderKind {
+        let available: Vec<ProviderKind> = self
+            .agents_signal()
+            .get()
+            .into_iter()
+            .filter(|status| self.is_status_selectable(status))
+            .map(|status| status.kind)
+            .collect();
+        let preferred = self.default_agent_signal().get();
+        Self::resolve_default_agent(available, preferred)
+    }
+
+    pub fn set_default_agent(&self, kind: ProviderKind) {
+        self.call_or_log("set_default_agent", json!({ "provider": kind }));
+    }
+
+    pub fn settings_tab_signal(&self) -> Signal<SettingsTab> {
+        self.inner.with(|inner| inner.settings_tab)
+    }
+
+    pub fn set_settings_tab(&self, tab: SettingsTab) {
+        self.settings_tab_signal().set(tab);
+    }
+
+    pub fn open_settings(&self) {
+        self.settings_tab_signal().set(SettingsTab::General);
+        self.settings_open_signal().set(true);
+    }
+
+    pub fn open_settings_at(&self, tab: SettingsTab) {
+        self.settings_tab_signal().set(tab);
+        self.settings_open_signal().set(true);
+    }
+
+    pub fn close_settings(&self) {
+        self.settings_open_signal().set(false);
+        self.settings_tab_signal().set(SettingsTab::General);
+    }
+
+    pub fn toggle_settings(&self) {
+        let open = self.settings_open_signal().with_untracked(|open| *open);
+        if open {
+            self.close_settings();
+        } else {
+            self.open_settings();
+        }
+    }
+
+    pub fn session_rename_request_signal(&self) -> Signal<Option<SessionId>> {
+        self.inner.with(|inner| inner.session_rename_request)
+    }
+
+    pub fn request_rename_active_session(&self) {
+        if let Some(session) = self.active_session() {
+            self.session_rename_request_signal().set(Some(session.id));
+        }
+    }
+
+    pub fn clear_session_rename_request(&self) {
+        self.session_rename_request_signal().set(None);
+    }
+
+    pub fn sidebar_search_focus_request_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.sidebar_search_focus_request)
+    }
+
+    pub fn request_sidebar_search_focus(&self) {
+        self.sidebar_search_focus_request_signal().set(true);
+    }
+
+    pub fn clear_sidebar_search_focus_request(&self) {
+        self.sidebar_search_focus_request_signal().set(false);
+    }
+
+    pub fn workspace_settings_signal(&self) -> Signal<Option<WorkspaceId>> {
+        self.inner.with(|inner| inner.workspace_settings)
+    }
+
+    pub fn open_workspace_settings(&self, id: WorkspaceId) {
+        self.workspace_settings_signal().set(Some(id));
+    }
+
+    pub fn close_workspace_settings(&self) {
+        self.workspace_settings_signal().set(None);
+    }
+
+    pub fn automations_signal(&self) -> Signal<Vec<Automation>> {
+        self.inner.with(|inner| inner.automations)
+    }
+
+    pub fn automation_runs_signal(&self) -> Signal<Vec<AutomationRun>> {
+        self.inner.with(|inner| inner.automation_runs)
+    }
+
+    pub fn automations_open_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.automations_open)
+    }
+
+    pub fn open_automations(&self) {
+        self.automations_open_signal().set(true);
+    }
+
+    pub fn close_automations(&self) {
+        self.automations_open_signal().set(false);
+    }
+
+    pub fn toggle_automations(&self) {
+        let open = self.automations_open_signal().with_untracked(|open| *open);
+        self.automations_open_signal().set(!open);
+    }
+
+    pub fn automation_runs_for(&self, id: u64) -> Vec<AutomationRun> {
+        self.automation_runs_signal().with_untracked(|runs| {
+            runs.iter()
+                .rev()
+                .filter(|run| run.automation_id == id)
+                .cloned()
+                .collect()
+        })
+    }
+
+    pub fn create_automation(&self, input: AutomationInput) -> Result<u64, String> {
+        let result = self.call_method("create_automation", json!({ "input": input }))?;
+        serde_json::from_value(result).map_err(|error| error.to_string())
+    }
+
+    pub fn update_automation(&self, id: u64, input: AutomationInput) -> Result<(), String> {
+        self.call_method(
+            "update_automation",
+            json!({ "id": id, "input": input }),
+        )
+        .map(|_| ())
+    }
+
+    pub fn delete_automation(&self, id: u64) {
+        self.call_or_log("delete_automation", json!({ "id": id }));
+    }
+
+    pub fn set_automation_enabled(&self, id: u64, enabled: bool) {
+        self.call_or_log(
+            "set_automation_enabled",
+            json!({ "id": id, "enabled": enabled }),
+        );
+    }
+
+    pub fn run_automation_now(&self, id: u64) -> Result<u64, String> {
+        let result = self.call_method("run_automation_now", json!({ "id": id }))?;
+        serde_json::from_value(result).map_err(|error| error.to_string())
+    }
+
+    pub fn bots_signal(&self) -> Signal<Vec<Bot>> {
+        self.inner.with(|inner| inner.bots)
+    }
+
+    pub fn bot(&self, id: BotId) -> Option<Bot> {
+        self.bots_signal()
+            .with_untracked(|list| list.iter().find(|bot| bot.id == id).cloned())
+    }
+
+    pub fn suggested_bot_avatar(&self) -> String {
+        self.call_method("suggested_bot_avatar", json!({}))
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "bunny".to_owned())
+    }
+
+    pub fn bot_settings_signal(&self) -> Signal<Option<BotSettingsTarget>> {
+        self.inner.with(|inner| inner.bot_settings)
+    }
+
+    pub fn open_new_bot(&self) {
+        self.bot_settings_signal().set(Some(BotSettingsTarget::New));
+    }
+
+    pub fn open_bot_settings(&self, id: BotId) {
+        if self.bot(id).is_some() {
+            self.bot_settings_signal().set(Some(BotSettingsTarget::Bot(id)));
+        }
+    }
+
+    pub fn close_bot_settings(&self) {
+        self.bot_settings_signal().set(None);
+    }
+
+    pub fn bot_docs(&self, id: BotId) -> (String, String) {
+        self.call_method("bot_docs", json!({ "id": id }))
+            .ok()
+            .and_then(|value| serde_json::from_value::<(String, String)>(value).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
+        let result = self.call_method("save_bot", json!({ "id": id, "input": input }))?;
+        serde_json::from_value(result).map_err(|error| error.to_string())
+    }
+
+    pub fn delete_bot(&self, id: BotId) {
+        self.call_or_log("delete_bot", json!({ "id": id }));
+    }
+
+    pub fn open_bot(&self, bot_id: BotId) -> bool {
+        self.call_bool("open_bot", json!({ "id": bot_id }))
+    }
+
+    pub fn bot_sessions(&self, bot_id: BotId) -> Vec<BotSessionRef> {
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().copied().enumerate().collect::<Vec<_>>());
+        let mut chats = Vec::new();
+        for (workspace_index, workspace) in workspaces {
+            let entries = workspace.sessions.with_untracked(|list| list.clone());
+            for entry in entries {
+                let (is_bot, home, archived) = entry.model.meta.with_untracked(|meta| {
+                    (meta.bot_id == Some(bot_id), meta.bot_home, meta.archived)
+                });
+                if is_bot && !archived {
+                    chats.push(BotSessionRef {
+                        workspace,
+                        workspace_index,
+                        entry,
+                        home,
+                    });
+                }
+            }
+        }
+        chats
+    }
+}
+
+fn reconcile_items(
+    owner: Owner,
+    model: SessionModel,
+    items: Vec<DaemonItemSnapshot>,
+    base: Instant,
+) {
+    let existing = model.items.with_untracked(|slots| slots.clone());
+    let mut by_key: HashMap<u64, ItemSlot> = existing
+        .iter()
+        .copied()
+        .map(|slot| (slot.key, slot))
+        .collect();
+    let mut slots = Vec::with_capacity(items.len());
+    for item in items {
+        let DaemonItemSnapshot {
+            key,
+            id,
+            data,
+            started_ago_ms,
+            finished_ago_ms,
+            created_at_ms,
+        } = item;
+        let data = convert_item_data(data, base);
+        let slot = if let Some(slot) = by_key.remove(&key)
+            && slot.id == id
+        {
+            set_if_changed(slot.data, data);
+            if let Some(ms) = finished_ago_ms {
+                let finished = base - Duration::from_millis(ms);
+                if slot.finished_at.with_untracked(|current| current.is_none()) {
+                    slot.finished_at.set(Some(finished));
+                }
+            }
+            slot
+        } else {
+            let started_at = started_ago_ms.map(|ms| base - Duration::from_millis(ms));
+            let finished_at = finished_ago_ms.map(|ms| base - Duration::from_millis(ms));
+            let open = matches!(
+                &data,
+                ItemData::Tool(tool)
+                    if !tool.images.is_empty() && tool.status != ToolStatus::Failed
+            );
+            owner.run(|| ItemSlot {
+                key,
+                id,
+                data: signal(data),
+                open: signal(open),
+                fold: signal(None),
+                started_at,
+                finished_at: signal(finished_at),
+                created_at_ms,
+            })
+        };
+        slots.push(slot);
+    }
+    set_if_changed(model.items, slots);
+}

@@ -1,0 +1,278 @@
+//! Daemon-side session engine: owns the headless `Store` and serializes all
+//! access on one runtime thread. Local and relay clients submit commands and
+//! receive snapshots from a watch channel.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use peno_protocol::app::{Command as PhoneCommand, PhoneFrame, View};
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::api;
+use crate::state::mobile::SharedWorkspace;
+use crate::state::snapshot::StateSnapshot;
+use crate::state::Store;
+
+pub struct CallReply {
+    pub result: Result<Value, String>,
+    pub snapshot: Arc<StateSnapshot>,
+}
+
+pub struct MobileReply {
+    pub view: View,
+    pub workspace: Option<(String, String)>,
+}
+
+pub enum EngineCommand {
+    Call {
+        method: String,
+        args: Value,
+        reply: oneshot::Sender<CallReply>,
+    },
+    Snapshot {
+        reply: oneshot::Sender<Arc<StateSnapshot>>,
+    },
+    MobileBind {
+        link: u64,
+        workspace: String,
+        reply: oneshot::Sender<()>,
+    },
+    MobileCommand {
+        link: u64,
+        command: PhoneCommand,
+        reply: oneshot::Sender<MobileReply>,
+    },
+    MobileFrame {
+        link: u64,
+        frame: PhoneFrame,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    MobileSnapshot {
+        link: u64,
+        reply: oneshot::Sender<Option<View>>,
+    },
+    MobileClear {
+        link: u64,
+    },
+}
+
+#[derive(Clone)]
+pub struct EngineHandle {
+    tx: mpsc::UnboundedSender<EngineCommand>,
+    snapshots: watch::Receiver<Option<Arc<StateSnapshot>>>,
+}
+
+impl EngineHandle {
+    pub fn spawn(dir: PathBuf) -> Result<Self, String> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (snap_tx, snap_rx) = watch::channel(None);
+        std::thread::Builder::new()
+            .name("peno-engine".to_owned())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        log::error!("peno-daemon: cannot start engine runtime: {error}");
+                        return;
+                    }
+                };
+                let local = tokio::task::LocalSet::new();
+                local.block_on(&runtime, async move {
+                    crate::compat::set_data_dir(Some(dir));
+                    let store = Store::new();
+                    let initial = Arc::new(store.snapshot());
+                    let _ = snap_tx.send(Some(initial));
+                    let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
+                    let mut ticker = tokio::time::interval(Duration::from_millis(16));
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            command = rx.recv() => {
+                                let Some(command) = command else { break };
+                                handle_command(&store, &mut mobile, command, &snap_tx);
+                            }
+                            _ = ticker.tick() => {
+                                if crate::compat::take_dirty() {
+                                    let snapshot = Arc::new(store.snapshot());
+                                    let _ = snap_tx.send(Some(snapshot));
+                                }
+                            }
+                        }
+                    }
+                });
+            })
+            .map_err(|error| format!("cannot start engine thread: {error}"))?;
+        Ok(Self {
+            tx,
+            snapshots: snap_rx,
+        })
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Option<Arc<StateSnapshot>>> {
+        self.snapshots.clone()
+    }
+
+    pub async fn latest(&self) -> Option<Arc<StateSnapshot>> {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(EngineCommand::Snapshot { reply: tx }).is_err() {
+            return None;
+        }
+        rx.await.ok()
+    }
+
+    pub async fn call(&self, method: String, args: Value) -> Option<CallReply> {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(EngineCommand::Call {
+                method,
+                args,
+                reply: tx,
+            })
+            .is_err()
+        {
+            return None;
+        }
+        rx.await.ok()
+    }
+
+    pub fn bind_mobile(&self, link: u64, workspace: String) {
+        let _ = self.tx.send(EngineCommand::MobileBind { link, workspace, reply: none() });
+    }
+
+    pub fn mobile_command(
+        &self,
+        link: u64,
+        command: PhoneCommand,
+    ) -> oneshot::Receiver<MobileReply> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.tx.send(EngineCommand::MobileCommand {
+            link,
+            command,
+            reply: tx,
+        });
+        rx
+    }
+
+    pub fn mobile_frame(&self, link: u64, frame: PhoneFrame) -> oneshot::Receiver<Result<(), String>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.tx.send(EngineCommand::MobileFrame {
+            link,
+            frame,
+            reply: tx,
+        });
+        rx
+    }
+
+    pub fn mobile_snapshot(&self, link: u64) -> oneshot::Receiver<Option<View>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.tx.send(EngineCommand::MobileSnapshot { link, reply: tx });
+        rx
+    }
+
+    pub fn clear_mobile(&self, link: u64) {
+        let _ = self.tx.send(EngineCommand::MobileClear { link });
+    }
+}
+
+fn none<T>() -> oneshot::Sender<T> {
+    // A reply channel whose receiver is dropped: senders ignore errors.
+    let (tx, _rx) = oneshot::channel();
+    tx
+}
+
+fn publish(store: &Store, snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>) -> Arc<StateSnapshot> {
+    crate::compat::mark_dirty();
+    let snapshot = Arc::new(store.snapshot());
+    let _ = snap_tx.send(Some(snapshot.clone()));
+    snapshot
+}
+
+fn handle_command(
+    store: &Store,
+    mobile: &mut HashMap<u64, SharedWorkspace>,
+    command: EngineCommand,
+    snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
+) {
+    match command {
+        EngineCommand::Call {
+            method,
+            args,
+            reply,
+        } => {
+            let result = api::dispatch(store, &method, args);
+            let snapshot = publish(store, snap_tx);
+            let _ = reply.send(CallReply { result, snapshot });
+        }
+        EngineCommand::Snapshot { reply } => {
+            let _ = reply.send(Arc::new(store.snapshot()));
+        }
+        EngineCommand::MobileBind {
+            link,
+            workspace,
+            reply,
+        } => {
+            let id = store
+                .workspace_by_path(&workspace)
+                .map(|workspace| workspace.id)
+                .unwrap_or(0);
+            mobile.insert(link, SharedWorkspace::new(id));
+            let _ = reply.send(());
+        }
+        EngineCommand::MobileCommand {
+            link,
+            command,
+            reply,
+        } => {
+            let entry = mobile.entry(link).or_insert_with(|| SharedWorkspace::new(0));
+            let view = entry.dispatch(*store, command);
+            let workspace = store.workspace_by_id(entry.workspace_id()).map(|workspace| {
+                let path = workspace.path.get_untracked().to_string();
+                let name = workspace
+                    .name
+                    .get_untracked()
+                    .filter(|name| !name.is_empty())
+                    .map(|name| name.to_string())
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(&path)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("/")
+                            .to_owned()
+                    });
+                (path, name)
+            });
+            if !matches!(view, View::Error { .. }) {
+                publish(store, snap_tx);
+            }
+            let _ = reply.send(MobileReply { view, workspace });
+        }
+        EngineCommand::MobileFrame { link, frame, reply } => {
+            let entry = mobile.entry(link).or_insert_with(|| SharedWorkspace::new(0));
+            let result = match entry.receive_phone_frame(frame) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    entry.clear_incoming_attachments();
+                    Err(format!("{error:?}"))
+                }
+            };
+            let _ = reply.send(result);
+        }
+        EngineCommand::MobileSnapshot { link, reply } => {
+            let view = mobile
+                .get(&link)
+                .map(|entry| entry.snapshot(*store));
+            let _ = reply.send(view);
+        }
+        EngineCommand::MobileClear { link } => {
+            mobile.remove(&link);
+        }
+    }
+}

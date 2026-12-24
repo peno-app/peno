@@ -226,6 +226,7 @@ fn restored_history_loads_in_background() {
         "context usage saved: {saved}"
     );
     drop(app);
+    peno_daemon::local::shutdown_blocking(&data_dir);
 
     // The persisted context usage restores even when the transcript has no
     // token_count event (older rollouts).

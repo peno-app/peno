@@ -1,14 +1,16 @@
 //! Local daemon for peno.
 //!
-//! Owns the persistent mobile host link: pairing credentials, relay
-//! reconnection and push wake requests. The desktop UI connects over local
-//! IPC and bridges workspace session commands/snapshots; harness processes
-//! and session state still live in the desktop process in this stage.
+//! Owns agent processes, authoritative session state and persistence, the
+//! persistent mobile host link, pairing credentials and relay reconnection.
+//! Desktop and mobile clients connect over local IPC / the relay link.
 
 pub mod agent;
 pub mod api;
 pub mod approval;
+pub mod compat;
+pub mod i18n;
 pub mod link;
+mod link_state;
 pub mod local;
 pub mod server;
 pub mod session;

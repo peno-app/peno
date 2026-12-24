@@ -244,6 +244,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
 
     // Second run: same data dir restores the Pi session; next send uses --session <id>.
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Pi Two");

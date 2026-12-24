@@ -1,12 +1,18 @@
 # Protocol frames (draft)
 
-> Status: relay control v1 and foreground sessions v1. The persistent daemon protocol
-> is still a draft. This is the wire specification for [`docs/architecture.md`](../docs/architecture.md);
-> the Rust/TS types and golden fixtures in this directory must follow it.
+> Status: relay control v1, foreground sessions v1 and local daemon IPC. The persistent remote
+> daemon protocol (multi-client subscriber commands over the relay) is still a draft. This is
+> the wire specification for [`docs/architecture.md`](../docs/architecture.md); the Rust/TS
+> types and golden fixtures in this directory must follow it.
 
 ## Transport overview
 
-- Desktop UI ↔ daemon: local IPC (`local/`, Unix domain socket / named pipe), plaintext.
+- Desktop UI ↔ daemon: local IPC (`daemon/src/local/`, authenticated loopback TCP with a
+  per-launch token in a 0600 `endpoint.json`), newline-delimited UTF-8 JSON frames. After
+  `hello`, clients send `subscribe` for `state` snapshots or `call { id, method, args }` for
+  command dispatch (`call_result { id, result, snapshot }`), plus pairing controls
+  (`begin`, `attach`, `switch`, `confirm`, `forget`) and `environment` sync. Snapshots are
+  serialized `peno_daemon::state::snapshot::StateSnapshot` values; shutdown is explicit.
 - Daemon ↔ relay ↔ mobile: WSS to the relay. The relay forwards frames between a spliced
   daemon and mobile device.
 - Two layers: **envelope/control** (visible to the relay) and **application** (end-to-end

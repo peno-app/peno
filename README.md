@@ -25,9 +25,9 @@ CLIs: they use the fake CLIs in `apps/desktop/tests/fixtures/`; `NSH_CLAUDE_BIN`
 
 ## Mobile app
 
-Use your phone to work in a project shared from your computer. **Keep the desktop app
-running and the computer awake.** You can close Settings after pairing. The background
-service maintains the connection, but the desktop app still runs the agents.
+Use your phone to work in a project shared from your computer. The background `peno-daemon`
+process runs the agents and owns session state, so you can close the desktop app after pairing
+as long as the daemon and computer stay awake. You can close Settings after pairing.
 
 ### Pair a desktop
 
@@ -39,10 +39,10 @@ For a local development setup, see [Run on the iOS simulator](#run-on-the-ios-si
    camera so the app opens automatically, or paste the invitation and tap **Connect**, within
    five minutes. Check that the codes on both screens match before confirming on both devices.
    The pairing is saved on both sides (the desktop pairing lives in `peno-daemon`); network drops
-   reconnect automatically without a new invitation, and reopening the desktop app resumes a
-   saved pairing when its workspace is still open.
+   reconnect automatically without a new invitation, and the daemon resumes a saved pairing when
+   its workspace is still open. Closing the desktop app does not stop sessions or the link.
 3. Open a session or choose an agent and tap **New session**. To send messages, the agent
-   must be enabled and available on the desktop, support approvals and be in **Ask** mode.
+   must be enabled and available on this computer, support approvals and be in **Ask** mode.
    Sessions in **Full access** mode cannot receive phone prompts.
 
 ### Work from your phone
@@ -118,9 +118,9 @@ by name or UDID, run `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test`.
 For manual startup, build the background daemon with
 `cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon`, then run `nsh run --target macos`
 from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`. The desktop spawns
-`daemon/target/debug/peno-daemon` when sharing starts (or uses `NSH_DAEMON_BIN`); the daemon owns
-the relay host, saved pairing and reconnect loop, while the desktop window connects to it over
-local loopback IPC. Desktop and phone apps default to the official relay
+`daemon/target/debug/peno-daemon` on startup (or uses `NSH_DAEMON_BIN`); the daemon owns the
+agent processes, session state and persistence, relay host, saved pairing and reconnect loop,
+while the desktop window connects to it over local loopback IPC. Desktop and phone apps default to the official relay
 (`wss://agent-relay.isaced.com/v1/ws`); override it in the Relay address field or with
 `NSH_RELAY_URL`. For optional local diagnostics, run `go run ./cmd/relayd` from `relay/`
 and select `ws://127.0.0.1:8080/v1/ws` on both the Mac and simulator. A physical phone
@@ -180,15 +180,17 @@ NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e m
 
 ```
 apps/desktop/src/lib.rs    Root component App (window, Store context)
-apps/desktop/src/agent/    Provider-neutral AgentEvent/Provider trait, reducer, process runtime;
-                           per-provider modules (claude, pi, codex, qoder, codebuddy, antigravity, commandcode, opencode, dsh, fx) + shared acp/
-apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approvals, drafts, persistence
+apps/desktop/src/state/    Client mirror of daemon state, drafts/dialogs, and UI-local preferences
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
-apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
+apps/desktop/tests/        e2e.rs end-to-end flow through the daemon using fake CLIs (tests/fixtures/)
+daemon/src/agent/          Provider adapters, reducer, process runtime and detection
+                           (claude, pi, codex, qoder, codebuddy, antigravity, commandcode, opencode, dsh, fx) + shared acp/
+daemon/src/state/          Authoritative workspaces, sessions, timeline, approvals, persistence, mobile views
+daemon/src/api/            Command dispatch and the single-threaded session engine
 apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions, attachments and relay diagnostics
 apps/peno-chat-presentation/  Shared process grouping, action summaries and en/zh chat labels
 apps/peno-relay-probe/     Shared relay transport, diagnostics and encrypted foreground links
-daemon/                    Rust relay host, saved pairing, reconnect, push requests and local IPC
+daemon/                    Rust session/agent daemon, relay link, saved pairing, reconnect and local IPC
 relay/                     Go WebSocket relay for integration (see relay/README.md)
 protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures
 tests/                     Cross-process tests, including the relay binary smoke test
@@ -203,12 +205,12 @@ docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
   trait; each provider decodes its own CLI protocol and history format.
 - Timeline items own fine-grained signals, so streaming deltas update only the affected node;
   the message list is virtualized with `follow_end` scrolling.
-- Session metadata (workspaces, provider session ids, titles, agent settings) is saved in
-  `state.json`; provider transcripts are loaded for resume/history.
+- The daemon owns agent processes, session metadata (workspaces, provider session ids, titles,
+  agent settings, automations, bots), `state.json` persistence and provider transcripts;
+  the desktop mirrors daemon snapshots and sends commands for user actions.
 
 ## Roadmap
 
-The [architecture guide](docs/architecture.md#mobile-app) describes the current desktop bridge
-and the planned move of agent processes and session state into the daemon. Other planned work: git worktree isolation, diff review
-panel, embedded terminal, multi-agent orchestration, MCP management UI, Windows/Linux desktop
-support.
+The [architecture guide](docs/architecture.md#mobile-app) describes the daemon/session split,
+mobile link and relay. Other planned work: git worktree isolation, diff review panel, embedded
+terminal, multi-agent orchestration, MCP management UI, Windows/Linux desktop support.

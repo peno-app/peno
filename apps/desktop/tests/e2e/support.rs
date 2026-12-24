@@ -116,6 +116,7 @@ pub(super) fn start_app_with_os(
         width: px(1180.0),
         height: px(780.0),
     };
+    config.data_dir = Some(home.clone());
     if let Some(os) = os {
         config.environment.os = os;
     }

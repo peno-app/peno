@@ -297,6 +297,7 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     assert!(state.contains("\"permission_mode\": \"auto\""), "{state}");
 
     {
+        peno_daemon::local::shutdown_blocking(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake CB Two · 1.20x");

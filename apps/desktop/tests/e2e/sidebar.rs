@@ -450,6 +450,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
             "draft session should not be persisted: {state}"
         );
     }
+    peno_daemon::local::shutdown_blocking(&data_dir);
     {
         let mut app = start();
         app.wait_for("New Session").unwrap();

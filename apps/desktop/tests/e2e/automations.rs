@@ -149,6 +149,7 @@ fn scheduled_catch_up_runs_after_restart() {
     open_folder(&mut app, &project);
     create_automation_via_ui(&mut app, "Scheduled Check", "scheduled hello");
     drop(app);
+    peno_daemon::local::shutdown_blocking(&data_dir);
 
     // Rewrite the stored schedule into a missed every-minute occurrence inside
     // the grace window, as if the app had been closed when it was due.

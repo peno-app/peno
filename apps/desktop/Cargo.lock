@@ -3407,12 +3407,23 @@ name = "peno-daemon"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "croner",
  "getrandom 0.4.4",
+ "iana-time-zone",
+ "image",
+ "log",
+ "peno-chat-presentation",
  "peno-protocol",
  "peno-relay-probe",
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "tokio",
+ "zstd",
 ]
 
 [[package]]

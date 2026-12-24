@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Fake Claude Code CLI for tests: speaks the protocol in docs/claude-stream-json.md.
+
+Usage (the app points NSH_CLAUDE_BIN at this script):
+  fake-claude.py --print --verbose --input-format stream-json ...
+
+Behavior:
+- On a user message: emit system/init, stream token by token as stream_event,
+  then emit assistant and result;
+- If the message contains "write" (and not "noperm"): emit a Write tool call and
+  control_request(can_use_tool), wait for control_response: allow returns a
+  tool_result, deny returns a rejection tool_result.
+
+Environment variables:
+  NSH_FAKE_CLAUDE_LOG   if set, append argv and cwd to this file (tests --resume)
+  NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
+  NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
+"""
+import json
+import os
+import sys
+import time
+
+SESSION_ID = "11111111-2222-4333-8444-555555555555"
+MODEL = "fake-claude-model"
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def emit(event):
+    send({"type": "stream_event", "event": event})
+
+
+def text_turn(text, slow=0.0):
+    message_id = "msg_fake_text"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    # two characters per chunk to mimic a token stream
+    chunks = [text[i : i + 2] for i in range(0, len(text), 2)]
+    for chunk in chunks:
+        emit(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": chunk},
+            }
+        )
+        if slow:
+            time.sleep(slow)
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+
+
+def tool_image_turn(tool_use_id):
+    message_id = "msg_fake_image"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": tool_use_id, "name": "Read", "input": {}},
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "Read",
+                        "input": {"file_path": "shot.png"},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": [
+                            {"type": "text", "text": "Read image shot.png"},
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": "image/png",
+                                    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==",
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    text_turn("Here is the screenshot.", slow=0.0)
+
+
+def tool_turn(tool_use_id, auto_approved=False):
+    message_id = "msg_fake_tool"
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "Write",
+                "input": {},
+            },
+        }
+    )
+    partial = json.dumps({"file_path": "/example/project/note.txt", "content": "banana"})
+    for i in range(0, len(partial), 12):
+        emit(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": partial[i : i + 12]},
+            }
+        )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "Write",
+                        "input": {"file_path": "/example/project/note.txt", "content": "banana"},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    if auto_approved:
+        send(
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_use_id,
+                            "content": "File created successfully at: /example/project/note.txt",
+                            "is_error": False,
+                        }
+                    ],
+                },
+                "session_id": SESSION_ID,
+            }
+        )
+        text_turn("Created note.txt.")
+        return
+    request_id = "req-fake-1"
+    send(
+        {
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Write",
+                "display_name": "Write",
+                "input": {"file_path": "/example/project/note.txt", "content": "banana"},
+                "description": "note.txt",
+                "tool_use_id": tool_use_id,
+            },
+        }
+    )
+    # wait for the approval response
+    allowed = None
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == request_id:
+            allowed = msg["response"].get("response", {}).get("behavior") == "allow"
+            break
+    if allowed:
+        result_text = "File created successfully at: /example/project/note.txt"
+        is_error = False
+    else:
+        result_text = "The user declined this action."
+        is_error = True
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": result_text,
+                        "is_error": is_error,
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    if allowed:
+        text_turn("Created note.txt.")
+    else:
+        text_turn("Okay, cancelled the write.")
+
+
+def permission_mode_from_argv(argv):
+    mode = "default"
+    for index, arg in enumerate(argv):
+        if arg == "--permission-mode" and index + 1 < len(argv):
+            mode = argv[index + 1]
+        elif arg.startswith("--permission-mode="):
+            mode = arg.split("=", 1)[1]
+    return mode
+
+
+def main():
+    if "--version" in sys.argv[1:]:
+        print("fake-claude 1.4.2 (Claude Code)")
+        return
+    permission_mode = permission_mode_from_argv(sys.argv[1:])
+    auto_approved = permission_mode in ("acceptEdits", "auto", "bypassPermissions")
+    log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
+    if log:
+        with open(log, "a") as file:
+            file.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    # One-shot title mode: --print without the stream-json input protocol.
+    if "--print" in sys.argv[1:] and "--input-format" not in sys.argv[1:]:
+        if os.environ.get("NSH_FAKE_TITLE_FAIL"):
+            sys.stderr.write("fake title failure\n")
+            sys.exit(2)
+        print("Refined fake claude title")
+        return
+    slow = float(os.environ.get("NSH_FAKE_CLAUDE_SLOW", "0.15") or "0.15")
+    model = MODEL
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_request":
+            request = msg.get("request", {})
+            subtype = request.get("subtype")
+            if subtype == "interrupt":
+                # interrupt request: acknowledge per protocol and end the turn
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {"still_queued": []},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "type": "result",
+                        "subtype": "error_during_execution",
+                        "is_error": True,
+                        "result": "",
+                        "session_id": SESSION_ID,
+                        "total_cost_usd": 0.001,
+                        "num_turns": 1,
+                        "duration_ms": 120,
+                        "usage": {"input_tokens": 10, "output_tokens": 2},
+                    }
+                )
+            elif subtype == "list_models":
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {
+                                "models": [
+                                    {
+                                        "value": "default",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Default (recommended)",
+                                    },
+                                    {
+                                        "value": "sonnet",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Sonnet",
+                                    },
+                                    {
+                                        "value": "haiku",
+                                        "resolvedModel": MODEL,
+                                        "displayName": "Haiku",
+                                    },
+                                ]
+                            },
+                        },
+                    }
+                )
+            elif subtype == "set_model":
+                if log:
+                    with open(log, "a") as file:
+                        file.write(
+                            json.dumps({"control": "set_model", "model": request.get("model")})
+                            + "\n"
+                        )
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {"model": request.get("model")},
+                        },
+                    }
+                )
+            else:
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {},
+                        },
+                    }
+                )
+            continue
+        if msg.get("type") != "user":
+            continue
+        content = msg.get("message", {}).get("content", [])
+        if log:
+            with open(log, "a") as file:
+                file.write(json.dumps({"user": msg.get("message")}) + "\n")
+        first_delay = float(os.environ.get("NSH_FAKE_CLAUDE_FIRST_DELAY", "0") or "0")
+        if first_delay > 0:
+            time.sleep(first_delay)
+        text = " ".join(
+            block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
+        )
+        send(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": SESSION_ID,
+                "cwd": os.getcwd(),
+                "model": model,
+                "permissionMode": permission_mode,
+                "tools": ["Read", "Write", "Bash"],
+                "slash_commands": ["review"],
+            }
+        )
+        send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
+        reply = "Done"
+        if "write" in text.lower() and "noperm" not in text.lower():
+            tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
+        elif "screenshot" in text.lower():
+            tool_image_turn("toolu_fake_image_1")
+            reply = "Here is the screenshot."
+        elif "diagram" in text.lower():
+            reply = "Here is the diagram:\n\n![diagram](shot.png)\n\nDone."
+            text_turn(reply, slow=0.0)
+        else:
+            if "codeblock" in text.lower():
+                reply = "Here is the code:\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\nDone."
+            else:
+                reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
+            text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
+        send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": reply if "write" not in text.lower() else "Done",
+                "session_id": SESSION_ID,
+                "total_cost_usd": 0.0012,
+                "num_turns": 1,
+                "duration_ms": 250,
+                "usage": {
+                    "input_tokens": 12000,
+                    "output_tokens": 500,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                },
+                "modelUsage": {
+                    model: {
+                        "inputTokens": 12000,
+                        "outputTokens": 500,
+                        "contextWindow": 200000,
+                    }
+                },
+            }
+        )
+
+
+if __name__ == "__main__":
+    main()

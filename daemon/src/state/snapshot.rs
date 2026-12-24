@@ -1,0 +1,263 @@
+//! Serializable snapshots of authoritative daemon state for local clients.
+
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+use crate::agent::events::{EffortState, ModelInfo, PermissionMode, SlashCommand};
+use crate::agent::provider::{LaunchConfig, ProviderKind};
+use crate::agent::reducer::{ItemId, NoticeTone, ToolItem, TurnSummary};
+
+use super::types::{
+    AgentModelCatalog, AgentStatus, ItemData, PendingPermission, SessionMeta, SessionStats,
+};
+use super::git::GitCheckout;
+use super::bots::Bot;
+use super::automations::{Automation, AutomationRun};
+use super::{Store, SessionId, SessionModel};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateSnapshot {
+    pub workspaces: Vec<WorkspaceSnapshot>,
+    pub active_workspace: Option<usize>,
+    pub sessions: Vec<SessionSnapshot>,
+    pub agents: Vec<AgentStatus>,
+    pub default_agent: Option<ProviderKind>,
+    pub default_models: Vec<(ProviderKind, ModelInfo)>,
+    pub agent_launch: Vec<(ProviderKind, LaunchConfig)>,
+    pub agent_models: Vec<(ProviderKind, AgentModelCatalog)>,
+    pub automations: Vec<Automation>,
+    pub automation_runs: Vec<AutomationRun>,
+    pub bots: Vec<Bot>,
+    pub theme: String,
+    pub language: String,
+    pub auto_title_summary: bool,
+    pub sidebar_width: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceSnapshot {
+    pub id: u64,
+    pub path: String,
+    pub bot_owner: Option<u64>,
+    pub sessions: Vec<SessionId>,
+    pub active: Option<SessionId>,
+    pub git: Option<GitCheckout>,
+    pub icon: Option<String>,
+    pub name: Option<String>,
+    pub collapsed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSnapshot {
+    pub id: SessionId,
+    pub meta: SessionMeta,
+    pub items: Vec<ItemSnapshot>,
+    pub permission: Option<PendingPermission>,
+    pub attention: bool,
+    pub models: Vec<ModelInfo>,
+    pub models_loaded: bool,
+    pub permission_modes: Vec<PermissionMode>,
+    pub slash_commands: Vec<SlashCommand>,
+    pub stats: SessionStats,
+    pub effort: EffortState,
+    pub title_pending: bool,
+    pub active_output: bool,
+    pub queued: Vec<String>,
+    pub history_loading: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemSnapshot {
+    pub key: u64,
+    pub id: ItemId,
+    pub data: TimelineItemData,
+    pub started_ago_ms: Option<u64>,
+    pub finished_ago_ms: Option<u64>,
+    pub created_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum TimelineItemData {
+    User {
+        text: String,
+        attachments: Vec<crate::agent::events::MessageAttachment>,
+    },
+    Assistant {
+        text: String,
+        streaming: bool,
+    },
+    Thinking {
+        text: String,
+        streaming: bool,
+        started_ago_ms: Option<u64>,
+        duration_ms: Option<u64>,
+    },
+    Tool(ToolItem),
+    Notice {
+        text: String,
+        tone: NoticeTone,
+    },
+    TurnResult(TurnSummary),
+}
+
+fn ago_ms(instant: Instant) -> u64 {
+    Instant::now()
+        .saturating_duration_since(instant)
+        .as_millis() as u64
+}
+
+fn timeline_data(data: &ItemData) -> TimelineItemData {
+    match data {
+        ItemData::User { text, attachments } => TimelineItemData::User {
+            text: text.clone(),
+            attachments: attachments.clone(),
+        },
+        ItemData::Assistant { text, streaming } => TimelineItemData::Assistant {
+            text: text.clone(),
+            streaming: *streaming,
+        },
+        ItemData::Thinking {
+            text,
+            streaming,
+            started_at,
+            duration_ms,
+        } => TimelineItemData::Thinking {
+            text: text.clone(),
+            streaming: *streaming,
+            started_ago_ms: started_at.map(ago_ms),
+            duration_ms: *duration_ms,
+        },
+        ItemData::Tool(tool) => TimelineItemData::Tool(tool.clone()),
+        ItemData::Notice { text, tone } => TimelineItemData::Notice {
+            text: text.clone(),
+            tone: *tone,
+        },
+        ItemData::TurnResult(summary) => TimelineItemData::TurnResult(summary.clone()),
+    }
+}
+
+fn session_snapshot(store: &Store, model: SessionModel) -> SessionSnapshot {
+    let meta = model.meta.get_untracked();
+    let items = model.items.with_untracked(|slots| {
+        slots
+            .iter()
+            .map(|slot| ItemSnapshot {
+                key: slot.key,
+                id: slot.id,
+                data: slot.data.with_untracked(|data| timeline_data(data)),
+                started_ago_ms: slot.started_at.map(ago_ms),
+                finished_ago_ms: slot
+                    .finished_at
+                    .with_untracked(|finished| finished.map(ago_ms)),
+                created_at_ms: slot.created_at_ms,
+            })
+            .collect()
+    });
+    let history_loading = store.history_loading(model.id);
+    SessionSnapshot {
+        id: model.id,
+        meta,
+        items,
+        permission: model.permission.get_untracked(),
+        attention: model.attention.get_untracked(),
+        models: model.models.get_untracked(),
+        models_loaded: model.models_loaded.get_untracked(),
+        permission_modes: model.permission_modes.get_untracked(),
+        slash_commands: model.slash_commands.get_untracked(),
+        stats: model.stats.get_untracked(),
+        effort: model.effort.get_untracked(),
+        title_pending: model.title_pending.get_untracked(),
+        active_output: model.active_output.get_untracked(),
+        queued: model.queued.get_untracked(),
+        history_loading,
+    }
+}
+
+impl Store {
+    pub fn history_loading(&self, id: SessionId) -> bool {
+        self.inner
+            .with(|inner| inner.runtime.get(&id).is_some_and(|rt| rt.history_loading))
+    }
+
+    pub fn snapshot(&self) -> StateSnapshot {
+        let mut sessions = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let workspaces = self
+            .workspaces_signal()
+            .with_untracked(|list| {
+                list.iter()
+                    .map(|workspace| {
+                        let session_ids = workspace.sessions.with_untracked(|entries| {
+                            entries
+                                .iter()
+                                .map(|entry| {
+                                    if seen.insert(entry.id) {
+                                        sessions.push(session_snapshot(self, entry.model));
+                                    }
+                                    entry.id
+                                })
+                                .collect::<Vec<_>>()
+                        });
+                        WorkspaceSnapshot {
+                            id: workspace.id,
+                            path: workspace.path.get_untracked().to_string(),
+                            bot_owner: workspace.bot_owner,
+                            sessions: session_ids,
+                            active: workspace.active.get_untracked(),
+                            git: workspace.git.get_untracked(),
+                            icon: workspace.icon.get_untracked().to_persisted(),
+                            name: workspace
+                                .name
+                                .get_untracked()
+                                .map(|name| name.to_string()),
+                            collapsed: workspace.collapsed.get_untracked(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
+        let agents = self.agents_signal().get_untracked();
+        let default_agent = self.default_agent_signal().get_untracked();
+        let default_models = self
+            .default_models_signal()
+            .get_untracked()
+            .into_iter()
+            .collect();
+        let agent_launch = self
+            .agent_launch_signal()
+            .get_untracked()
+            .into_iter()
+            .collect();
+        let agent_models = self
+            .agent_models_signal()
+            .get_untracked()
+            .into_iter()
+            .collect();
+        let automations = self.automations_signal().get_untracked();
+        let automation_runs = self.automation_runs_signal().get_untracked();
+        let bots = self.bots_signal().get_untracked();
+        let theme = self.theme_signal().get_untracked();
+        let language = self.language_signal().get_untracked();
+        let auto_title_summary = self.auto_title_summary_signal().get_untracked();
+        let sidebar_width = self.sidebar_width_signal().get_untracked();
+        let active_workspace = self.active_workspace_index();
+        StateSnapshot {
+            workspaces,
+            active_workspace,
+            sessions,
+            agents,
+            default_agent,
+            default_models,
+            agent_launch,
+            agent_models,
+            automations,
+            automation_runs,
+            bots,
+            theme: theme.as_str().to_owned(),
+            language: language.as_str().to_owned(),
+            auto_title_summary,
+            sidebar_width,
+        }
+    }
+}
