@@ -12,10 +12,10 @@
 - The folder switcher is one full-width button on a contrasting surface above the session rows. Group the current folder name, session count and connection status beside the folder icon; put the number of open folders beside the disclosure arrow. Name both counts, and describe a partial list as the number shown. Updates replace the labels in place without animation. Search hides the switcher. Keep the same press wash, focus outline and native navigation as the rows, including with reduced motion.
 - Filter, session status, age, pin, empty, loading, error and unavailable-agent messages update in place, without moving or animating recycled cells. No sound.
 
-The desktop supplies the agent name and optional monochrome SVG. Keep the mark and name together on the secondary line, before status and pin state. The title and activity time share a baseline at normal sizes. At larger text sizes, the time moves below the title, which can use two lines. The whole row remains one button for touch, keyboard and screen readers; its label includes the name once.
+Each session is one full-width button. A status dot leads the title. The second line starts at the title edge and names the agent, with read-only, activity and pin labels when relevant. Align the desktop's optional monochrome mark and the compact activity time to the trailing edge of their respective lines. Use space instead of dividers and disclosure arrows. The title can use two lines at larger text sizes. The accessible name includes the agent once, the full status and the spoken relative time.
 
-- A new snapshot or search result updates each keyed row in place without an entrance animation. Update the icon and name together, or show only the name when no icon is available. Reduced motion uses the same immediate updates.
-- The mark sits on a compact rounded square using the desktop tile's muted surface and foreground tokens. The tile follows the phone's appearance immediately, without its own animation. It adds no action or focus stop; the row keeps its existing hover and press wash, keyboard focus outline and native navigation.
+- New snapshots, search results and minute ticks update the dot, labels, mark and time in place, without animating recycled cells. Missing marks and times leave their positions empty. Reduced motion uses the same immediate updates.
+- Center each available agent mark on the desktop's compact 24 pt rounded tile, using the same muted background and foreground. The dot and tile follow the phone's appearance without animation or additional focus stops. The row keeps its existing press wash, keyboard focus outline and native navigation.
 
 ## Folders
 

@@ -30,7 +30,7 @@ fn snapshot(id: &str) -> View {
             status: Status::Idle,
             writable: false,
             pinned: true,
-            updated_at_ms: None,
+            updated_at_ms: Some(chrono::Utc::now().timestamp_millis() as u64 - 150_000),
         }],
         truncated: false,
         capabilities: Capabilities::default(),
@@ -122,16 +122,16 @@ fn start(scheme: ColorScheme, scale: f32) -> Headless {
 }
 
 #[test]
-fn session_agent_uses_the_desktop_icon_without_a_local_provider() -> Result<(), String> {
-    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
-        let mut app = start(scheme, 1.);
+fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> {
+    for (scheme, scale) in [(ColorScheme::Light, 1.), (ColorScheme::Dark, 1.5)] {
+        let mut app = start(scheme, scale);
         let icon = "id:chat-open-7 >> id:chat-agent-icon";
         let name = "id:chat-open-7 >> text:Future Agent";
+        let age = "id:chat-open-7 >> text:2m";
         app.wait_for(icon)?;
-        let bounds = app.screen().layout(icon)?.unwrap().bounds;
-        let label = app.screen().layout(name)?.unwrap().bounds;
-        assert_eq!(label.origin.x - bounds.right(), px(4.));
-        assert_eq!(bounds.size, Size::new(px(24.), px(24.)));
+        let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
+        let mark = bounds(icon);
+        assert_eq!(mark.size, Size::new(px(24.), px(24.)));
         let tile = app.screen().view_style(icon)?.unwrap();
         let muted = nsh_base::Theme::default().muted.opacity(0.8);
         let background = if scheme == ColorScheme::Dark {
@@ -144,9 +144,23 @@ fn session_agent_uses_the_desktop_icon_without_a_local_provider() -> Result<(), 
             Some(nsh_core::Color::from(background).0)
         );
         assert_eq!(tile.corner_radii, [px(24. * 0.28); 4]);
+        let title = bounds("id:chat-open-7 >> text:Review");
+        let label = bounds(name);
+        let time = bounds(age);
+        assert_eq!(title.origin.x, label.origin.x);
+        assert!(title.right() <= mark.origin.x && label.right() <= time.origin.x);
+        let dot = bounds("id:chat-open-7 >> id:chat-status-dot");
+        assert!(dot.right() < title.origin.x);
+        assert_eq!(dot.center().y, title.center().y);
+        assert_eq!(mark.center().y, title.center().y);
+        assert_eq!(mark.right(), time.right());
+        assert!(mark.bottom() <= time.origin.y);
+        assert_eq!(time.origin.y, label.origin.y);
         let row = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
-        assert_eq!(row.name.matches("Future Agent").count(), 1);
-        assert!(row.name.contains("Read-only"));
+        assert_eq!(
+            row.name,
+            "Review, Future Agent, Read-only, Pinned, 2 minutes ago"
+        );
         app.press("id:chat-search-open")?;
         app.type_text("id:chat-search", "future")?;
         app.wait_for(icon)?;
@@ -156,7 +170,11 @@ fn session_agent_uses_the_desktop_icon_without_a_local_provider() -> Result<(), 
         assert_eq!(app.screen().input_text("id:chat-search")?, Some("future"));
         assert_eq!(
             app.screen().layout(name)?.unwrap().bounds.origin.x,
-            bounds.origin.x
+            label.origin.x
+        );
+        assert_eq!(
+            app.screen().layout(age)?.unwrap().bounds.right(),
+            time.right()
         );
     }
     Ok(())
@@ -281,7 +299,8 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     app.press_key("r")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("r"));
     app.press("role:button[取消]")?;
-    app.wait_for("role:button[Review, Future Agent, 只读, 已置顶]")
+    app.wait_for("id:chat-open-7 >> text:2m")?;
+    app.wait_for("role:button[Review, Future Agent, 只读, 已置顶, 2 分钟前]")
 }
 
 #[test]

@@ -7,83 +7,14 @@ fn session_row(
     clock: Signal<u64>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let status = move || row.with(|s| i18n::session_access(s.status, s.writable));
-    let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
-    let large = move || font_scale() > 1.3;
-    ui::row(&format!("chat-open-{}", row.get_untracked().id))
-        .accessibility_label(move || {
-            row.with(|s| {
-                let mut parts = vec![s.title.clone(), s.agent.clone(), status().into()];
-                if s.pinned {
-                    parts.push(tr("Pinned", "已置顶").into());
-                }
-                if !age.with(String::is_empty) {
-                    parts.push(age.get());
-                }
-                Some(SharedString::from(parts.join(", ")))
-            })
+    let source = computed(move || {
+        row.with(|s| {
+            let id = s.agent_id.as_ref()?;
+            agent_icons.with(|icons| icons.get(id).cloned())
         })
-        .on_press(open)
-        .child(
-            view()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_baseline()
-                        .gap_2()
-                        .style_when(large, |s| s.flex_col().items_start().gap_1())
-                        .child(
-                            text(move || row.with(|s| s.title.clone()))
-                                .flex_auto()
-                                .min_w_0()
-                                .truncate()
-                                .style_when(large, |s| s.flex_none().w_full().number_of_lines(2))
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(INK),
-                        )
-                        .child(when(
-                            move || !age.with(String::is_empty),
-                            move || {
-                                text(move || age.get())
-                                    .flex_none()
-                                    .tabular_nums()
-                                    .text_sm()
-                                    .text_color(MUTED)
-                            },
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(crate::ui::session_agent(
-                            move || row.with(|s| s.agent.clone()),
-                            move || {
-                                row.with(|s| {
-                                    let id = s.agent_id.as_ref()?;
-                                    agent_icons.with(|icons| icons.get(id).cloned())
-                                })
-                            },
-                        ))
-                        .child(
-                            text(move || format!("· {}", status()))
-                                .text_sm()
-                                .text_color(move || row.with(|s| tint(s.status))),
-                        )
-                        .child(when(
-                            move || row.with(|s| s.pinned),
-                            || text(|| tr("Pinned", "已置顶")).text_sm().text_color(BLUE),
-                        )),
-                ),
-        )
-        .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED))
+    });
+    let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
+    ui::session_row(row, source, age).on_press(open)
 }
 
 impl Chat {
@@ -315,11 +246,10 @@ impl Chat {
                 )
                 .test_id("chat-sessions")
                 .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
-                .estimated_item_size(px(72.))
+                .estimated_item_size(px(64.))
                 .keyboard_taps(KeyboardTaps::Handled)
                 .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
                 .header(self.session_list_header(searching))
-                .separator(ui::separator)
                 .empty(self.empty_list())
                 .footer(view().pb_safe_area())
                 .flex_1()
