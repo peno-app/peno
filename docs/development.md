@@ -1,0 +1,138 @@
+# Development
+
+This guide covers local development, testing, mobile simulator setup and the repository layout.
+For product behavior, start with the [README](../README.md).
+
+## Run and test
+
+Run desktop commands from `apps/desktop/` (or use `scripts/desktop` from the repo root):
+
+```sh
+scripts/desktop nsh run                      # launch the desktop app (AppKit window on macOS)
+scripts/desktop cargo test                   # unit tests + e2e tests against fake CLIs
+scripts/desktop nsh test                     # Rust tests plus the App.test.tsx TSX smoke test
+scripts/desktop nsh check                    # cargo check + TypeScript type check
+scripts/desktop nsh package --target macos   # package the app
+```
+
+Run daemon tests separately:
+
+```sh
+cargo test --manifest-path daemon/Cargo.toml
+cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon
+```
+
+Tests never invoke real agent CLIs. Desktop e2e tests use the fake CLIs in
+`apps/desktop/tests/fixtures/`; provider/golden fixtures live in `daemon/tests/fixtures/`.
+Executable paths can be overridden with `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`,
+`NSH_QODER_BIN`, `NSH_CODEBUDDY_BIN`, `NSH_ANTIGRAVITY_BIN`, `NSH_COMMAND_CODE_BIN`,
+`NSH_OPENCODE_BIN`, `NSH_DSH_BIN` and `NSH_FX_BIN`.
+
+The desktop connects to `peno-daemon` at `NSH_PENO_DAEMON_DIR` (or the app data directory) and
+starts `daemon/target/debug/peno-daemon` automatically when needed; `NSH_DAEMON_BIN` overrides
+the binary path.
+
+## Run on the iOS simulator
+
+From the repository root on macOS, run:
+
+```sh
+scripts/mobile-test
+```
+
+The script builds `peno-daemon`, then starts and verifies the desktop app before building and
+starting the iPhone simulator app. It prints the pairing steps only after both app runners report
+ready. It uses `wss://agent-relay.isaced.com/v1/ws` by default and does not start a local relay.
+It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for
+Apple silicon. At least 8 GiB of free disk space is required for the native builds; the script
+checks this before starting.
+
+The script preserves its test daemon directory across runs so the phone can resume the same
+pairing and reuse its sent image cache. Unpair explicitly to remove the saved link.
+
+NSH's verbose build output is streamed to the terminal so you can see crate compilation and
+runner startup; the full output is also saved under `.nsh/mobile-test/`. The script confirms iOS
+launch through the simulator's app process because NSH does not print a separate iOS ready line.
+Keep the terminal open; press `Ctrl+C` to stop both app runners.
+
+The script skips iPhone Duo simulators, even if already booted. To choose a different simulator
+by name or UDID, run `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test`.
+
+For manual startup, build the background daemon with
+`cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon`, then run
+`nsh run --target macos` from `apps/desktop/` and `nsh run --target ios` from `apps/mobile/`.
+The desktop spawns `daemon/target/debug/peno-daemon` on startup (or uses `NSH_DAEMON_BIN`); the
+daemon owns the agent processes, session state and persistence, relay host, saved pairing and
+reconnect loop, while the desktop window connects to it over local loopback IPC. Desktop and
+phone apps default to the official relay (`wss://agent-relay.isaced.com/v1/ws`); override it in
+the Relay address field or with `NSH_RELAY_URL`. For optional local diagnostics, run
+`go run ./cmd/relayd` from `relay/` and select `ws://127.0.0.1:8080/v1/ws` on both the Mac and
+simulator. A physical phone needs a reachable `wss://host/v1/ws` address with a valid certificate.
+
+**Diagnostics only:** on the phone, **Test connection only** opens the self-test and the
+original **Desktop test**. Expand **Connection diagnostics only** on the desktop and use
+**Start test** for a diagnostic invitation (`test1:`) and its QR code; it cannot replace a
+`chat1:` invitation.
+These disposable probes exchange only random packets, never sessions. A successful probe
+closes its sockets; it cannot grant access. Session links instead use
+[session v1](../protocol/frames.md).
+
+With the local relay running, exercise both headless UIs with fake providers:
+
+```sh
+scripts/desktop cargo test --test e2e mobile_sessions_share -- --ignored
+```
+
+Run the transport and mobile suites with a local relay on `127.0.0.1:8080`:
+
+```sh
+cargo test --manifest-path apps/peno-relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
+cargo test --manifest-path apps/mobile/Cargo.toml -- --include-ignored
+```
+
+Mobile tests cover migration of a saved pairing, two-computer switching and draft isolation,
+local notifications, file picker cancellation and upload through an injected fake picker.
+The cross-client e2e test also stages and sends a multi-chunk fake file. The suites do not
+validate physical-device Keychain, background permissions or remote push delivery. On macOS,
+with the development app installed in a booted iPhone simulator, run the following from the
+repo root to exercise the desktop settings UI headlessly against the simulator app. It relaunches
+the app and supplies a one-use invitation without touching the system clipboard:
+
+```sh
+NSH_TEST_SIMULATOR="your-simulator-udid" scripts/desktop cargo test --test e2e mobile_test_with_ios_simulator -- --ignored
+```
+
+## Layout
+
+```
+apps/desktop/src/lib.rs    Root component App (window, Store context)
+apps/desktop/src/state/    Client mirror of daemon state, drafts/dialogs, and UI-local preferences
+apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
+apps/desktop/tests/        e2e tests through the daemon using fake CLIs (tests/fixtures/)
+daemon/src/agent/          Provider adapters, reducer, process runtime and detection
+                           (claude, pi, codex, qoder, codebuddy, antigravity, commandcode,
+                           opencode, dsh, fx) + shared acp/
+daemon/src/state/          Authoritative workspaces, sessions, timeline, approvals, persistence,
+                           mobile views
+daemon/src/api/            Command dispatch and the single-threaded session engine
+apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions,
+                           attachments and relay diagnostics
+apps/peno-chat-presentation/  Shared process grouping, action summaries and en/zh chat labels
+apps/peno-relay-probe/     Shared relay transport, diagnostics and encrypted foreground links
+relay/                     Go WebSocket relay for integration (see relay/README.md)
+protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures
+tests/                     Cross-process tests, including the relay binary smoke test
+scripts/desktop            Run a command inside apps/desktop
+docs/architecture.md       Architecture, process boundaries and protocol decisions
+docs/claude-stream-json.md Observed Claude Code stream-json protocol notes
+```
+
+## Design notes
+
+- Everything above `daemon/src/agent/` speaks the provider-neutral `AgentEvent` stream and
+  `Provider` trait; each provider decodes its own CLI protocol and history format.
+- Timeline items own fine-grained signals, so streaming deltas update only the affected node; the
+  message list is virtualized with `follow_end` scrolling.
+- The daemon owns agent processes, session metadata (workspaces, provider session ids, titles,
+  agent settings, automations, bots), `state.json` persistence and provider transcripts; the
+  desktop mirrors daemon snapshots and sends commands for user actions.
