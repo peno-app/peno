@@ -55,11 +55,20 @@ scripts/release-macos-local vX.Y.Z --key <path-to-ignored-update-secret>
 
 `release-macos-local` requires a clean checkout at the tag, an unpublished draft with the Android APK, and macOS tools. It reuses `scripts/package-macos-release`, signs the manifest, publishes, and verifies. Never print or copy the key contents.
 
+- To keep publishing in CI instead, upload the local macOS assets to the draft and trigger the publish-only run:
+
+```sh
+scripts/release-macos-local vX.Y.Z --upload-only
+gh workflow run release.yml --ref vX.Y.Z -f publish_only=true
+```
+
+`publish_only=true` skips the macOS and Android jobs and runs only `prepare` and `publish` against the existing draft; it also recovers a cancelled or failed `publish` job without rebuilding.
+
 - Build or signing failure: fix the cause, commit, push, and run CI. Re-publishing the same version requires explicit confirmation: delete the old Release and tag (`gh release delete vX.Y.Z --yes --cleanup-tag`), then create and push the tag again. Never move a published tag as a routine retry.
 
 ## Local scripts
 
 - `scripts/package-macos-release <version> <build> <out>`: build the daemon, package macOS arm64, inject and re-sign the daemon, and create both archives. Shared by CI and the local fallback; needs no secrets.
 - `scripts/publish-release <tag> --key <file>`: sign `latest.json`, write `SHA256SUMS`, publish the draft Release, and verify it. Shared by the CI `publish` job and the local fallback.
-- `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally, then reusing `scripts/publish-release` with the draft Android APK.
+- `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally, then reusing `scripts/publish-release` with the draft Android APK. Add `--upload-only` (instead of `--key`) to upload the macOS assets without publishing.
 - `scripts/verify-release <tag>`: read-only verification of published macOS and Android assets.

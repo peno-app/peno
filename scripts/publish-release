@@ -82,7 +82,7 @@ for required in "$archive" "$zip" "$apk"; do
     if ! grep -qxF "$required" <<< "$assets"; then
         case "$required" in
             "$apk") fail "draft release $tag is missing $required; let the Android job finish and upload it first" ;;
-            *) fail "draft release $tag is missing $required; upload the macOS assets first" ;;
+            *) fail "draft release $tag is missing $required; upload the macOS assets first (scripts/release-macos-local $tag --upload-only)" ;;
         esac
     fi
 done

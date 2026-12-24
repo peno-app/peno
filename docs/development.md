@@ -65,6 +65,16 @@ complete an existing draft Release whose Android APK is already uploaded:
 scripts/release-macos-local v1.2.3 --key keys/update.secret
 ```
 
+To keep signing and publishing on CI, upload only the macOS assets and run the publish-only job:
+
+```sh
+scripts/release-macos-local v1.2.3 --upload-only
+gh workflow run release.yml --ref v1.2.3 -f publish_only=true
+```
+
+`publish_only=true` skips the macOS and Android jobs and only publishes the existing draft; it also
+recovers a failed or cancelled `publish` job without rebuilding.
+
 Both local scripts are project tooling; `scripts/package-macos-release` is the shared macOS
 packaging step and `scripts/publish-release` is the shared manifest-signing and publishing step,
 used by both CI and the local fallback. Never print or commit secret values.

@@ -3,6 +3,9 @@
 # Requires an unpublished draft created by the Release workflow with the
 # release-signed Android APK already uploaded.
 # Usage: scripts/release-macos-local <tag> --key <update-secret-file>
+#        scripts/release-macos-local <tag> --upload-only
+# --upload-only stops after uploading the macOS assets to the draft; publish
+# them with: gh workflow run release.yml --ref <tag> -f publish_only=true
 set -euo pipefail
 
 fail() {
@@ -12,17 +15,23 @@ fail() {
 
 usage() {
     echo "usage: scripts/release-macos-local <tag> --key <update-secret-file>" >&2
+    echo "       scripts/release-macos-local <tag> --upload-only" >&2
     exit 2
 }
 
 tag=
 key=
+upload_only=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --key)
             [[ $# -ge 2 ]] || usage
             key=$2
             shift 2
+            ;;
+        --upload-only)
+            upload_only=1
+            shift
             ;;
         -h|--help)
             usage
@@ -38,7 +47,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-[[ -n "$tag" && -n "$key" ]] || usage
+[[ -n "$tag" ]] || usage
+if [[ "$upload_only" -eq 1 ]]; then
+    [[ -z "$key" ]] || fail "--upload-only does not take --key"
+else
+    [[ -n "$key" ]] || usage
+fi
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like vX.Y.Z (got: $tag)"
 version=${tag#v}
 build=$(python3 - "$tag" <<'PY'
@@ -54,8 +68,10 @@ done
 [[ "$(uname -s)" == "Darwin" ]] || fail "local macOS release fallback runs on macOS only"
 
 root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
-[[ -f "$key" && -s "$key" ]] || fail "update signing key file not found or empty: $key"
-key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
+if [[ "$upload_only" -eq 0 ]]; then
+    [[ -f "$key" && -s "$key" ]] || fail "update signing key file not found or empty: $key"
+    key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
+fi
 
 [[ -z "$(git -C "$root" status --porcelain)" ]] || fail "working tree must be clean"
 head=$(git -C "$root" rev-parse HEAD)
@@ -98,5 +114,11 @@ PY
 archive="$work/out/Peno-${version}-macos-aarch64.tar.gz"
 zip="$work/out/Peno-${version}-macos-arm64.zip"
 gh release upload "$tag" "$archive" "$zip" --clobber
+
+if [[ "$upload_only" -eq 1 ]]; then
+    echo "uploaded macOS assets to draft $tag; publish with:"
+    echo "  gh workflow run release.yml --ref $tag -f publish_only=true"
+    exit 0
+fi
 
 "$root/scripts/publish-release" "$tag" --key "$key"

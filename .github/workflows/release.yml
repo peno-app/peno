@@ -1,6 +1,8 @@
 # Builds the macOS desktop app and the Android APK for a `vX.Y.Z` tag, then
 # publishes the release with the signed NSH update manifest (`latest.json`).
 # Run `workflow_dispatch` on a tag ref (`gh workflow run release.yml --ref v1.2.3`).
+# With `publish_only=true`, skip the builds and only publish assets already
+# uploaded to the draft release.
 
 name: Release
 
@@ -8,6 +10,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish_only:
+        description: "Publish assets already uploaded to the draft release (skip macOS and Android builds)"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -41,6 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
+          PUBLISH_ONLY: ${{ inputs.publish_only }}
         run: |
           set -euo pipefail
           if [[ "$REF_TYPE" != "tag" || ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -58,12 +66,17 @@ jobs:
             exit 1
           fi
           if [[ "$state" == "none" ]]; then
+            if [[ "$PUBLISH_ONLY" == "true" ]]; then
+              echo "::error::$TAG has no draft release; publish_only=true requires a draft created by an earlier run."
+              exit 1
+            fi
             gh release create "$TAG" --draft --verify-tag \
               --title "Peno $version" --generate-notes
           fi
 
   macos:
     needs: prepare
+    if: ${{ !inputs.publish_only }}
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -101,6 +114,7 @@ jobs:
 
   android:
     needs: prepare
+    if: ${{ !inputs.publish_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -204,6 +218,7 @@ jobs:
 
   publish:
     needs: [prepare, macos, android]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (inputs.publish_only || (needs.macos.result == 'success' && needs.android.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
