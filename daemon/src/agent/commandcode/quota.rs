@@ -151,6 +151,7 @@ pub(crate) fn parse_quota(
             let spent = (pool - monthly_credits).max(0.0);
             QuotaWindow {
                 id: CREDITS_WINDOW.to_owned(),
+                label: None,
                 used_percent: Some(percent(spent, pool)),
                 used: Some(spent),
                 limit: Some(pool),
@@ -165,6 +166,7 @@ pub(crate) fn parse_quota(
             let spent = (pool - remaining).max(0.0);
             QuotaWindow {
                 id: CREDITS_WINDOW.to_owned(),
+                label: None,
                 used_percent: Some(percent(spent, pool)),
                 used: Some(spent),
                 limit: Some(pool),
@@ -247,6 +249,7 @@ fn parse_window(value: Option<&Value>, id: &str) -> Option<QuotaWindow> {
     let used = used.max(0.0);
     Some(QuotaWindow {
         id: id.to_owned(),
+        label: None,
         used_percent: Some(percent(used, cap)),
         used: Some(used),
         limit: Some(cap),

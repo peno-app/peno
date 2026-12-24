@@ -4,6 +4,7 @@
 pub mod adapter;
 pub mod history;
 pub mod protocol;
+pub mod quota;
 
 use std::path::Path;
 

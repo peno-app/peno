@@ -1,4 +1,4 @@
-//! Command Code quota refresh through the daemon engine and snapshots.
+//! Provider quota refresh through the daemon engine and snapshots.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,12 +17,27 @@ struct QuotaEnv {
     _guard: tokio::sync::MutexGuard<'static, ()>,
 }
 
+const ISOLATED_ENV: &[&str] = &[
+    "NSH_PENO_HOME",
+    "NSH_PENO_NO_STATE",
+    "NSH_PENO_COMMANDCODE_API",
+    "NSH_PENO_COMMANDCODE_AUTH",
+    "NSH_PENO_QODER_AUTH_DIR",
+    "NSH_PENO_CODEBUDDY_AUTH",
+    "NSH_PENO_CLAUDE_AUTH",
+    "NSH_PENO_CODEX_AUTH",
+    "NSH_ANTIGRAVITY_BIN",
+    "NSH_PENO_OPENCODE_AUTH",
+    "NSH_PENO_DSH_CREDENTIALS",
+];
+
 impl Drop for QuotaEnv {
     fn drop(&mut self) {
         // SAFETY: tests holding ENV are serialized.
         unsafe {
-            std::env::remove_var("NSH_PENO_COMMANDCODE_API");
-            std::env::remove_var("NSH_PENO_COMMANDCODE_AUTH");
+            for name in ISOLATED_ENV {
+                std::env::remove_var(name);
+            }
         }
     }
 }
@@ -177,11 +192,21 @@ impl Drop for MockServer {
 
 async fn configure_quota_env(auth_path: &Path, api_base: &str) -> QuotaEnv {
     let guard = ENV.lock().await;
+    let home = auth_path.parent().unwrap().join("home");
+    std::fs::create_dir_all(&home).unwrap();
     // SAFETY: tests holding ENV are serialized.
     unsafe {
         std::env::set_var("NSH_PENO_NO_STATE", "1");
+        std::env::set_var("NSH_PENO_HOME", &home);
         std::env::set_var("NSH_PENO_COMMANDCODE_AUTH", auth_path);
         std::env::set_var("NSH_PENO_COMMANDCODE_API", api_base);
+        std::env::set_var("NSH_PENO_QODER_AUTH_DIR", home.join("missing-qoder"));
+        std::env::set_var("NSH_PENO_CODEBUDDY_AUTH", home.join("missing-codebuddy"));
+        std::env::set_var("NSH_PENO_CLAUDE_AUTH", home.join("missing-claude"));
+        std::env::set_var("NSH_PENO_CODEX_AUTH", home.join("missing-codex"));
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", home.join("missing-agy"));
+        std::env::set_var("NSH_PENO_OPENCODE_AUTH", home.join("missing-opencode"));
+        std::env::set_var("NSH_PENO_DSH_CREDENTIALS", home.join("missing-dsh"));
     }
     QuotaEnv { _guard: guard }
 }
@@ -281,16 +306,36 @@ async fn engine_refreshes_quota_keeps_stale_windows_on_error_and_recovers() {
 }
 
 #[tokio::test]
-async fn engine_reports_command_code_signed_out() {
+async fn engine_omits_command_code_signed_out_card() {
     let dir = temp_dir("signed-out");
     let auth = dir.join("missing-auth.json");
     let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
     let _env = configure_quota_env(&auth, &server.base).await;
     let engine = EngineHandle::spawn(dir.clone()).unwrap();
 
-    let failed = wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Error).await;
-    assert_eq!(failed.error, Some(QuotaError::NotSignedIn));
-    assert!(failed.windows.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut last = None;
+    loop {
+        if let Some(snapshot) = engine.latest().await {
+            let missing = snapshot
+                .quotas
+                .iter()
+                .all(|quota| quota.provider != ProviderKind::CommandCode);
+            let no_signed_out_errors = snapshot
+                .quotas
+                .iter()
+                .all(|quota| quota.error != Some(QuotaError::NotSignedIn));
+            if missing && no_signed_out_errors {
+                break;
+            }
+            last = Some(snapshot.quotas.clone());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "signed-out quota cards were not removed; last={last:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 
     drop(engine);
     let _ = std::fs::remove_dir_all(dir);

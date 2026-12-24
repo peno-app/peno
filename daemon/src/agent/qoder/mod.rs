@@ -1,6 +1,7 @@
 //! Qoder provider: launches `qodercli --acp` and speaks ACP over stdio.
 
 pub mod history;
+pub mod quota;
 
 use std::path::Path;
 

@@ -68,6 +68,8 @@ impl MockServer {
                                     Reply::Ok(body) => (200, body),
                                     Reply::Status(status, body) => (status, body),
                                 }
+                            } else if path.ends_with("/user/balance") {
+                                (200, dsh_balance_fixture())
                             } else {
                                 (404, json!({"error": "not found"}))
                             };
@@ -127,6 +129,16 @@ fn credits_fixture(monthly_credits: f64) -> Value {
     })
 }
 
+fn dsh_balance_fixture() -> Value {
+    json!({
+        "is_available": true,
+        "balance_infos": [
+            {"currency": "CNY", "total_balance": "3.35", "granted_balance": "0.00", "topped_up_balance": "3.35"},
+            {"currency": "USD", "total_balance": "5.00", "granted_balance": "0.00", "topped_up_balance": "5.00"}
+        ]
+    })
+}
+
 fn subscription_fixture() -> Value {
     json!({
         "success": true,
@@ -148,6 +160,16 @@ fn write_auth(dir: &Path) -> PathBuf {
     path
 }
 
+fn write_dsh_credentials(dir: &Path) -> PathBuf {
+    let path = dir.join("dsh-credentials.yaml");
+    std::fs::write(
+        &path,
+        "version: 1\nrefs:\n  DEEPSEEK_API_KEY: test-dsh-key\n",
+    )
+    .unwrap();
+    path
+}
+
 struct EnvCleanup;
 
 impl Drop for EnvCleanup {
@@ -156,6 +178,8 @@ impl Drop for EnvCleanup {
         unsafe {
             std::env::remove_var("NSH_PENO_COMMANDCODE_API");
             std::env::remove_var("NSH_PENO_COMMANDCODE_AUTH");
+            std::env::remove_var("NSH_PENO_DEEPSEEK_API");
+            std::env::remove_var("NSH_PENO_DSH_CREDENTIALS");
         }
     }
 }
@@ -221,6 +245,54 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
     app.wait_for_gone("id:usage-window", Duration::from_secs(2))
         .unwrap();
     app.wait_for("New Session").unwrap();
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn usage_page_shows_multiple_provider_cards() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("usage-multi");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "nsh-peno-usage-multi-fixture-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let auth = write_auth(&dir);
+    let dsh_credentials = write_dsh_credentials(&dir);
+    let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
+    let _env = EnvCleanup;
+    // SAFETY: tests hold ENV_LOCK.
+    unsafe {
+        std::env::set_var("NSH_PENO_COMMANDCODE_API", &server.base);
+        std::env::set_var("NSH_PENO_COMMANDCODE_AUTH", &auth);
+        std::env::set_var("NSH_PENO_DEEPSEEK_API", &server.base);
+        std::env::set_var("NSH_PENO_DSH_CREDENTIALS", &dsh_credentials);
+    }
+
+    app.press("id:usage-open").unwrap();
+    app.wait_for("id:usage-window").unwrap();
+    app.wait_for("id:usage-card-commandcode").unwrap();
+    app.wait_for("id:usage-card-dsh").unwrap();
+    app.wait_for("id:usage-window-commandcode-credits").unwrap();
+    app.wait_for("id:usage-window-dsh-balance_cny").unwrap();
+
+    let texts = app.screen().texts();
+    assert!(texts.contains(&"DeepSeek Harness"), "{texts:?}");
+    assert!(texts.contains(&"Balance (CNY)"), "{texts:?}");
+    assert!(texts.contains(&"¥3.35"), "{texts:?}");
+    assert!(texts.contains(&"Balance (USD)"), "{texts:?}");
+    assert!(texts.contains(&"$5"), "{texts:?}");
+    assert!(texts.contains(&"3.9975 / 10 credits"), "{texts:?}");
+    assert!(
+        texts.contains(&"60%"),
+        "sidebar headline max percent: {texts:?}"
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }

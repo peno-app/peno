@@ -6,8 +6,9 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use peno_daemon::quota::{
-    CREDITS_WINDOW, FIVE_HOUR_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
-    WEEKLY_WINDOW,
+    ADD_ON_CREDITS_WINDOW, CREDITS_WINDOW, EXTRA_CREDITS_WINDOW, FIVE_HOUR_WINDOW, MONTHLY_WINDOW,
+    PREPAID_CREDITS_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
+    SHARED_CREDITS_WINDOW, TOTAL_CREDITS_WINDOW, WEEKLY_WINDOW,
 };
 
 use super::controls::{
@@ -19,21 +20,14 @@ use crate::state::Store;
 
 const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>"#;
 
-/// Highest used percentage of the primary window, for the sidebar badge.
+/// Highest used percentage across all visible windows, for the sidebar badge.
 pub(crate) fn headline_percent(quotas: &[ProviderQuota]) -> Option<u8> {
     quotas
         .iter()
-        .find(|quota| quota.provider == ProviderKind::CommandCode)
-        .or_else(|| quotas.first())
-        .and_then(|quota| {
-            quota
-                .windows
-                .iter()
-                .find(|window| window.id == CREDITS_WINDOW)
-                .or_else(|| quota.windows.first())
-                .and_then(|window| window.used_percent)
-                .map(percent_int)
-        })
+        .flat_map(|quota| quota.windows.iter())
+        .filter_map(|window| window.used_percent)
+        .map(percent_int)
+        .max()
 }
 
 pub(crate) fn usage_window(store: Store) -> impl IntoElement {
@@ -220,7 +214,14 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
         )
         .child(icon_button(
             &format!("usage-card-refresh-{}", provider.as_str()),
-            move || tr("Refresh Command Code usage", "刷新 Command Code 用量").to_owned(),
+            move || {
+                format!(
+                    "{} {} {}",
+                    tr("Refresh", "刷新"),
+                    provider.display_name(),
+                    tr("usage", "用量")
+                )
+            },
             28.0,
             move || store.refresh_quotas(),
             control_icon(REFRESH_ICON, 14.0),
@@ -263,22 +264,27 @@ fn updated_label(store: Store, updated_at_ms: u64) -> impl IntoElement {
 fn windows_block(store: Store, quota: &ProviderQuota) -> impl IntoElement {
     let mut block = view().w_full().flex_col().gap(px(16.0));
     if quota.status == QuotaStatus::Error {
-        block = block.child(error_banner(store, quota.error.as_ref()));
+        block = block.child(error_banner(store, quota.provider, quota.error.as_ref()));
     }
     let mut rows = view().w_full().flex_col().gap(px(14.0));
     for window in quota.windows.clone() {
-        rows = rows.child(window_row(store, window));
+        rows = rows.child(window_row(store, quota.provider, window));
     }
     block.child(rows)
 }
 
-fn window_row(store: Store, window: QuotaWindow) -> impl IntoElement {
+fn window_row(store: Store, provider: ProviderKind, window: QuotaWindow) -> impl IntoElement {
     let id = window.id.clone();
-    let label = window_label(&window.id);
+    let label = window_label(&window);
     let pct = window.used_percent.map(percent_int);
     let resets_at = window.resets_at_ms;
     let amount = amount_label(&window);
+    let balance_amount = amount.clone();
     let has_amount = amount.is_some();
+    let balance_only = window.used_percent.is_none()
+        && window.used.is_none()
+        && window.limit.is_none()
+        && window.remaining.is_some();
     let used_fraction = (window.used_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32;
     let tone = move || match pct {
         Some(pct) if pct >= 90 => theme().destructive,
@@ -286,8 +292,8 @@ fn window_row(store: Store, window: QuotaWindow) -> impl IntoElement {
         _ => theme().primary,
     };
     let clock = store.clock_signal();
-    let row_test_id = format!("usage-window-{id}");
-    view()
+    let row_test_id = format!("usage-window-{}-{id}", provider.as_str());
+    let mut row = view()
         .test_id(&row_test_id)
         .w_full()
         .flex_col()
@@ -300,13 +306,15 @@ fn window_row(store: Store, window: QuotaWindow) -> impl IntoElement {
                 .gap(px(8.0))
                 .child(
                     text(move || label.clone())
+                        .flex_1()
+                        .min_w(px(0.0))
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground),
+                        .text_color(move || theme().foreground)
+                        .truncate(),
                 )
-                .child(view().flex_1())
                 .child(when(
-                    move || resets_at.is_some(),
+                    move || !balance_only && resets_at.is_some(),
                     move || {
                         text(move || {
                             let _ = clock.get();
@@ -315,10 +323,20 @@ fn window_row(store: Store, window: QuotaWindow) -> impl IntoElement {
                         .text_size(px(11.0))
                         .text_color(move || theme().muted_foreground)
                     },
+                ))
+                .child(when(
+                    move || balance_only && has_amount,
+                    move || {
+                        let value = balance_amount.clone();
+                        text(move || value.clone().unwrap_or_default())
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().foreground)
+                    },
                 )),
-        )
-        .child(progress_bar(used_fraction, tone))
-        .child(
+        );
+    if !balance_only {
+        row = row.child(progress_bar(used_fraction, tone)).child(
             view()
                 .w_full()
                 .flex_row()
@@ -350,7 +368,9 @@ fn window_row(store: Store, window: QuotaWindow) -> impl IntoElement {
                             .text_color(move || theme().foreground)
                     },
                 )),
-        )
+        );
+    }
+    row
 }
 
 fn progress_bar(fraction: f32, color: impl Fn() -> AdaptiveColor + 'static) -> impl IntoElement {
@@ -399,11 +419,15 @@ fn skeleton_bar() -> impl IntoElement {
 }
 
 fn error_state(store: Store, quota: &ProviderQuota) -> impl IntoElement {
-    error_banner(store, quota.error.as_ref())
+    error_banner(store, quota.provider, quota.error.as_ref())
 }
 
-fn error_banner(store: Store, error: Option<&QuotaError>) -> impl IntoElement {
-    let message = error_message(error);
+fn error_banner(
+    store: Store,
+    provider: ProviderKind,
+    error: Option<&QuotaError>,
+) -> impl IntoElement {
+    let message = error_message(provider, error);
     view()
         .test_id("usage-error")
         .w_full()
@@ -466,84 +490,125 @@ fn empty_state(store: Store) -> impl IntoElement {
         ))
 }
 
-fn window_label(id: &str) -> String {
-    match id {
+fn window_label(window: &QuotaWindow) -> String {
+    match window.id.as_str() {
         FIVE_HOUR_WINDOW => tr("5-hour limit", "5 小时限额"),
         WEEKLY_WINDOW => tr("Weekly limit", "每周限额"),
+        MONTHLY_WINDOW => tr("Monthly limit", "每月限额"),
         CREDITS_WINDOW => tr("Credits", "额度"),
-        other => other.to_owned(),
+        ADD_ON_CREDITS_WINDOW => tr("Add-on credits", "附加额度"),
+        SHARED_CREDITS_WINDOW => tr("Shared credits", "共享额度"),
+        TOTAL_CREDITS_WINDOW => tr("Total credits", "总额度"),
+        EXTRA_CREDITS_WINDOW => tr("Extra credits", "额外额度"),
+        PREPAID_CREDITS_WINDOW => tr("Prepaid credits", "预付费额度"),
+        "extra_usage" => tr("Extra usage", "额外用量"),
+        "fable_weekly" => tr("Fable weekly", "Fable 每周限额"),
+        _ => window.label.clone().unwrap_or_else(|| window.id.clone()),
     }
 }
 
 fn amount_label(window: &QuotaWindow) -> Option<String> {
     let remaining = window.remaining?;
-    let limit = window.limit?;
-    match window.unit.as_deref() {
-        Some("credits") => Some(format!(
-            "{} / {} credits",
-            format_amount(remaining),
-            format_amount(limit)
-        )),
-        Some("usd") => Some(format!(
-            "${} / ${}",
-            format_amount(remaining),
-            format_amount(limit)
-        )),
-        Some(unit) => Some(format!(
-            "{} / {} {unit}",
-            format_amount(remaining),
-            format_amount(limit)
-        )),
-        None => None,
+    let unit = window.unit.as_deref()?;
+    if let Some(limit) = window.limit {
+        return Some(match unit {
+            "credits" => format!(
+                "{} / {} credits",
+                format_amount(remaining),
+                format_amount(limit)
+            ),
+            "usd" => format!("${} / ${}", format_amount(remaining), format_amount(limit)),
+            "cny" => format!("¥{} / ¥{}", format_amount(remaining), format_amount(limit)),
+            other => format!(
+                "{} / {} {other}",
+                format_amount(remaining),
+                format_amount(limit)
+            ),
+        });
     }
+    Some(match unit {
+        "credits" => format!("{} credits", format_amount(remaining)),
+        "usd" => format!("${}", format_amount(remaining)),
+        "cny" => format!("¥{}", format_amount(remaining)),
+        "eur" => format!("€{}", format_amount(remaining)),
+        other => format!(
+            "{} {}",
+            format_amount(remaining),
+            other.to_ascii_uppercase()
+        ),
+    })
 }
 
-fn error_message(error: Option<&QuotaError>) -> String {
+fn error_message(provider: ProviderKind, error: Option<&QuotaError>) -> String {
     let chinese = crate::i18n::chinese();
+    let name = provider.display_name();
     match error {
-        Some(QuotaError::NotSignedIn) => tr(
-            "Command Code is not signed in on this machine. Sign in with the Command Code CLI, then refresh.",
-            "本机尚未登录 Command Code。请先使用 Command Code CLI 登录，然后刷新。",
-        ),
-        Some(QuotaError::Unauthorized) => tr(
-            "Command Code rejected the saved sign-in. Sign in again with the CLI, then refresh.",
-            "Command Code 拒绝了已保存的登录状态，请重新通过 CLI 登录后刷新。",
-        ),
-        Some(QuotaError::NoSubscription) => tr(
-            "No active Command Code subscription was found for this account.",
-            "未找到此账号有效的 Command Code 订阅。",
-        ),
-        Some(QuotaError::UnsupportedPlan { plan_id }) => {
+        Some(QuotaError::NotSignedIn) => {
             if chinese {
-                format!("暂不支持此 Command Code 套餐（{plan_id}）。")
+                format!("本机尚未登录 {name}。请先使用 {name} CLI 登录，然后刷新。")
             } else {
-                format!("This Command Code plan ({plan_id}) isn't supported yet.")
+                format!(
+                    "{name} is not signed in on this machine. Sign in with the {name} CLI, then refresh."
+                )
             }
         }
-        Some(QuotaError::RateLimited { .. }) => tr(
-            "Command Code is rate limiting usage checks. Try again shortly.",
-            "Command Code 暂时限制了用量查询，请稍后重试。",
-        ),
+        Some(QuotaError::Unauthorized) => {
+            if chinese {
+                format!("{name} 拒绝了已保存的登录状态，请重新通过 CLI 登录后刷新。")
+            } else {
+                format!(
+                    "{name} rejected the saved sign-in. Sign in again with the CLI, then refresh."
+                )
+            }
+        }
+        Some(QuotaError::NoSubscription) => {
+            if chinese {
+                format!("未找到此账号有效的 {name} 订阅。")
+            } else {
+                format!("No active {name} subscription was found for this account.")
+            }
+        }
+        Some(QuotaError::UnsupportedPlan { plan_id }) => {
+            if chinese {
+                format!("暂不支持此 {name} 套餐（{plan_id}）。")
+            } else {
+                format!("This {name} plan ({plan_id}) isn't supported yet.")
+            }
+        }
+        Some(QuotaError::RateLimited { .. }) => {
+            if chinese {
+                format!("{name} 暂时限制了用量查询，请稍后重试。")
+            } else {
+                format!("{name} is rate limiting usage checks. Try again shortly.")
+            }
+        }
         Some(QuotaError::Http { status }) => {
             if chinese {
-                format!("Command Code 返回错误（HTTP {status}），请稍后重试。")
+                format!("{name} 返回错误（HTTP {status}），请稍后重试。")
             } else {
-                format!("Command Code returned an error (HTTP {status}). Try again later.")
+                format!("{name} returned an error (HTTP {status}). Try again later.")
             }
         }
         Some(QuotaError::Timeout) => tr(
             "Usage check timed out. Try again.",
             "用量查询超时，请重试。",
-        ),
-        Some(QuotaError::Network) => tr(
-            "Couldn't reach Command Code. Check your connection and try again.",
-            "无法连接 Command Code，请检查网络后重试。",
-        ),
-        Some(QuotaError::InvalidResponse) => tr(
-            "Command Code returned an unexpected usage response.",
-            "Command Code 返回了无法识别的用量数据。",
-        ),
-        None => tr("Couldn't refresh usage.", "无法刷新用量。"),
+        )
+        .to_owned(),
+        Some(QuotaError::Network) => {
+            if chinese {
+                format!("无法连接 {name}，请检查网络后重试。")
+            } else {
+                format!("Couldn't reach {name}. Check your connection and try again.")
+            }
+        }
+        Some(QuotaError::InvalidResponse) => {
+            if chinese {
+                format!("{name} 返回了无法识别的用量数据。")
+            } else {
+                format!("{name} returned an unexpected usage response.")
+            }
+        }
+        None => tr("Couldn't refresh usage.", "无法刷新用量。").to_owned(),
     }
 }
 

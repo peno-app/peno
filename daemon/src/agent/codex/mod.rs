@@ -4,6 +4,7 @@
 
 pub mod adapter;
 pub mod history;
+pub mod quota;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};

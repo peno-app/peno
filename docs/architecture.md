@@ -399,13 +399,15 @@ fields are migrated once during Phase 1.
 
 ### Provider usage and quotas
 
-The daemon owns provider usage cards (`quotas` in `StateSnapshot`). Provider adapters read existing
-local CLI sign-ins — Command Code reads `~/.commandcode/auth.json` — and credentials never appear in
-snapshots or logs. A background worker refreshes cards on startup and every five minutes, honoring
-`Retry-After` for rate limits; clients can request an immediate refresh through `refresh_quotas`.
-Transient failures keep the last successful windows and timestamp beside a provider-neutral error code
-so the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
-inside the provider module (`daemon/src/agent/commandcode/quota.rs`); the desktop **Usage** pane
+The daemon owns provider usage cards (`quotas` in `StateSnapshot`). Quota adapters read existing
+local sign-ins for Claude Code, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and
+DeepSeek Harness (Pi and fx have no usage source); credentials are read in-process and never appear
+in snapshots or logs. A background worker fetches all supported providers concurrently on startup
+and every five minutes, honoring `Retry-After` for rate limits; clients can request an immediate
+refresh through `refresh_quotas`. Providers without a local sign-in are omitted from snapshots.
+Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
+the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
+inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane
 renders the cards and all user-facing copy is localized through `src/i18n.rs`.
 
 ### Persistence and resync

@@ -351,7 +351,7 @@ impl Store {
                 auto_title_summary: signal(auto_title_summary),
                 prevent_sleep: signal(prevent_sleep),
                 sidebar_width: signal(sidebar_width),
-                quotas: signal(vec![ProviderQuota::loading(ProviderKind::CommandCode)]),
+                quotas: signal(crate::quota::initial_cards()),
                 quota_refresh_request: signal(0),
                 clock,
                 data_dir: dir,

@@ -1,8 +1,7 @@
 //! Quota state transitions on the daemon store.
 
-use crate::agent::provider::ProviderKind;
 use crate::compat::prelude::*;
-use crate::quota::{ProviderQuota, QuotaStatus};
+use crate::quota::{ProviderQuota, QuotaError, QuotaStatus, SUPPORTED_PROVIDERS};
 
 use super::Store;
 
@@ -25,7 +24,7 @@ impl Store {
         let signal = self.quotas_signal();
         let mut quotas = signal.get_untracked();
         if quotas.is_empty() {
-            quotas.push(ProviderQuota::loading(ProviderKind::CommandCode));
+            quotas = crate::quota::initial_cards();
         }
         for quota in &mut quotas {
             quota.status = QuotaStatus::Loading;
@@ -43,6 +42,11 @@ impl Store {
         let signal = self.quotas_signal();
         let mut quotas = signal.get_untracked();
         for result in results {
+            if result.status == QuotaStatus::Error && result.error == Some(QuotaError::NotSignedIn)
+            {
+                quotas.retain(|quota| quota.provider != result.provider);
+                continue;
+            }
             let merged = if result.status == QuotaStatus::Error
                 && let Some(previous) = quotas
                     .iter()
@@ -68,6 +72,12 @@ impl Store {
                 quotas.push(merged);
             }
         }
+        quotas.sort_by_key(|quota| {
+            SUPPORTED_PROVIDERS
+                .iter()
+                .position(|provider| *provider == quota.provider)
+                .unwrap_or(usize::MAX)
+        });
         signal.set(quotas);
     }
 }

@@ -1,6 +1,7 @@
 //! CodeBuddy provider: launches `codebuddy --acp` and speaks ACP over stdio.
 
 pub mod history;
+pub mod quota;
 
 use std::path::Path;
 

@@ -21,6 +21,7 @@ impl Drop for HelperEnv {
         unsafe {
             std::env::remove_var("NSH_KEEP_AWAKE_BIN");
             std::env::remove_var("NSH_FAKE_KEEP_AWAKE_LOG");
+            std::env::remove_var("NSH_PENO_HOME");
         }
     }
 }
@@ -45,6 +46,7 @@ async fn configure_helper(log: &Path) -> HelperEnv {
     unsafe {
         std::env::set_var("NSH_KEEP_AWAKE_BIN", fixture());
         std::env::set_var("NSH_FAKE_KEEP_AWAKE_LOG", log);
+        std::env::set_var("NSH_PENO_HOME", log.parent().expect("helper log directory"));
     }
     HelperEnv { _guard: guard }
 }

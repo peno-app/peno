@@ -11,7 +11,6 @@ use peno_protocol::app::{Command as PhoneCommand, PhoneFrame, View};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::agent::provider::ProviderKind;
 use crate::api;
 use crate::quota::{self, ProviderQuota, QuotaError};
 use crate::state::Store;
@@ -281,8 +280,11 @@ impl QuotaRuntime {
             });
         if spawned.is_err() {
             self.in_flight = false;
-            let card = ProviderQuota::error(ProviderKind::CommandCode, QuotaError::Network);
-            store.apply_quota_results(vec![card]);
+            let cards = quota::SUPPORTED_PROVIDERS
+                .iter()
+                .map(|provider| ProviderQuota::error(*provider, QuotaError::Network))
+                .collect();
+            store.apply_quota_results(cards);
             return false;
         }
         true

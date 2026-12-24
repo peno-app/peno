@@ -1,6 +1,7 @@
 //! Antigravity provider: launches `agy acp` and speaks ACP over stdio.
 
 pub mod history;
+pub mod quota;
 
 use std::path::Path;
 

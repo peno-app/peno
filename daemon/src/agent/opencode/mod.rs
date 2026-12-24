@@ -1,6 +1,7 @@
 //! OpenCode provider: launches `opencode acp` and speaks ACP over stdio.
 
 pub mod history;
+pub mod quota;
 pub mod tools;
 
 use std::path::Path;

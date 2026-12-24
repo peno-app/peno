@@ -1,6 +1,7 @@
 //! DeepSeek Harness (dsh) provider: launches `dsh --profile acp` and speaks ACP over stdio.
 
 pub mod history;
+pub mod quota;
 
 use std::fs;
 use std::path::Path;
