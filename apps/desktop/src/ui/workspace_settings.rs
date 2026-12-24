@@ -4,7 +4,7 @@ use nsh_base::theme;
 use nsh_base::button;
 use nsh_base::{radio, radio_group};
 use nsh_core::element::{ImageSrc, svg};
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
 
@@ -163,8 +163,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                 CompactButtonTone::Outline,
                                                 move || {
                                                     spawn(async move {
-                                                        let dialog = OpenDialog::files()
-                                                            .multiple(false)
+                                                        let picked = file_dialog()
                                                             .filter(FileFilter::new(
                                                                 "Images",
                                                                 [
@@ -175,24 +174,20 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                             .title(tr(
                                                                 "Choose Workspace Icon",
                                                                 "选择工作区图标",
-                                                            ));
-                                                        match pick_paths(dialog).await {
-                                                            Ok(Some(paths)) => {
-                                                                if let Some(path) =
-                                                                    paths.into_iter().next()
-                                                                {
-                                                                    match store
-                                                                        .set_workspace_icon_from_file(
-                                                                            workspace.id,
-                                                                            &path,
-                                                                        ) {
-                                                                        Ok(()) => notice.set(None),
-                                                                        Err(error) => {
-                                                                            notice.set(Some(error))
-                                                                        }
-                                                                    }
+                                                            ))
+                                                            .open_file()
+                                                            .await;
+                                                        match picked {
+                                                            Ok(Some(path)) => match store
+                                                                .set_workspace_icon_from_file(
+                                                                    workspace.id,
+                                                                    &path,
+                                                                ) {
+                                                                Ok(()) => notice.set(None),
+                                                                Err(error) => {
+                                                                    notice.set(Some(error))
                                                                 }
-                                                            }
+                                                            },
                                                             Ok(None) => {}
                                                             Err(error) => notice.set(Some(
                                                                 if crate::i18n::chinese() {

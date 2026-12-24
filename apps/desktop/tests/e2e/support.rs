@@ -143,7 +143,7 @@ fn start_app_with_root(
         config.environment.os = os;
     }
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project.clone()]).unwrap();
+    app.on_open_dialog(vec![project.clone()]).unwrap();
     (app, project, log)
 }
 

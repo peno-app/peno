@@ -833,11 +833,12 @@ fn pick_attachments(
 ) {
     owner.run(|| {
         spawn(async move {
-            let dialog = OpenDialog::files()
-                .multiple(true)
-                .title(tr("Attach Files", "添加文件"));
-            match pick_paths(dialog).await {
-                Ok(Some(paths)) => {
+            match file_dialog()
+                .title(tr("Attach Files", "添加文件"))
+                .open_files()
+                .await
+            {
+                Ok(paths) => {
                     let workspace = active_workspace_path(store);
                     let mut errors = Vec::new();
                     draft_sig.update(|draft| {
@@ -851,7 +852,6 @@ fn pick_attachments(
                         notice.set(Some(errors.join(" ")));
                     }
                 }
-                Ok(None) => {}
                 Err(error) => {
                     notice.set(Some(if chinese() {
                         format!("无法打开文件选择器：{error}")

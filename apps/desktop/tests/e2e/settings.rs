@@ -429,7 +429,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -521,7 +521,7 @@ fn disabled_agent_persists_across_restarts() {
 
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -582,7 +582,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -657,7 +657,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -767,7 +767,7 @@ fn switching_agent_applies_configured_default_model() {
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
 
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -847,7 +847,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
 
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -927,7 +927,7 @@ fn appearance_setting_switches_and_persists() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-appearance").unwrap();
@@ -986,7 +986,7 @@ fn language_switching_and_auto_persist() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("id:settings-open").unwrap();
         app.wait_for("Settings").unwrap();

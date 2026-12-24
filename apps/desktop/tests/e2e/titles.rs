@@ -48,7 +48,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -200,7 +200,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -324,7 +324,7 @@ fn session_rename_from_menu_persists() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();

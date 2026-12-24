@@ -162,7 +162,7 @@ fn workspace_more_menu_renames_and_collapses() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -227,7 +227,7 @@ fn sidebar_search_collapse_all_and_session_menu() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -435,7 +435,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();

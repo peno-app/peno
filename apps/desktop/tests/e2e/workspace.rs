@@ -43,7 +43,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
     };
     {
         let mut app = start();
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
@@ -120,7 +120,7 @@ fn workspace_icon_uploads_a_local_image() {
     };
     config.data_dir = Some(data_dir.clone());
     let mut app = Headless::start(config).expect("start headless app");
-    app.on_pick_paths(vec![project]).unwrap();
+    app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -128,7 +128,7 @@ fn workspace_icon_uploads_a_local_image() {
     app.wait_for("Workspace settings").unwrap();
     app.press("Workspace settings").unwrap();
     app.wait_for("Workspace icon").unwrap();
-    app.on_pick_paths(vec![image]).unwrap();
+    app.on_open_dialog(vec![image]).unwrap();
     app.press("id:workspace-icon-upload").unwrap();
     app.wait_for("Clear").unwrap();
     app.press("id:workspace-settings-close").unwrap();

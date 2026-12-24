@@ -24,7 +24,6 @@ use nsh_core::AccessibilityValue;
 use nsh_core::ClipInset;
 use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 

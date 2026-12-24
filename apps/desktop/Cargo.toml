@@ -18,8 +18,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 sha2 = "0.11"
 tempfile = "3"
 peno-daemon = { path = "../../daemon" }
-nsh-core = "0.10.1"
-nsh-base = "0.10.1"
+nsh-core = "0.11"
+nsh-base = "0.11"
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 env_logger = "0.11"
@@ -31,14 +31,14 @@ zstd = "0.14"
 
 [dev-dependencies]
 nsh-app-peno-mobile = { path = "../mobile" }
-nsh-engine = "0.10.1"
-nsh-testing = "0.10.1"
+nsh-engine = "0.11"
+nsh-testing = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.10.1", default-features = false, features = ["svg", "net"] }
+nsh-platform-linux = { version = "0.11", default-features = false, features = ["svg", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.10.1", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "0.11", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "0.10.1", default-features = false, features = ["svg", "net"] }
+nsh-platform-windows = { version = "0.11", default-features = false, features = ["svg", "net"] }

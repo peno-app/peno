@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 use peno_daemon::local::{DesktopMessage, ServerMessage};
@@ -795,13 +794,14 @@ impl Store {
     pub fn open_folder_dialog(&self) {
         let store = *self;
         spawn(async move {
-            let dialog = OpenDialog::folders().title(if crate::i18n::chinese() {
-                "选择项目文件夹"
-            } else {
-                "Choose Project Folder"
-            });
-            if let Ok(Some(paths)) = pick_paths(dialog).await
-                && let Some(path) = paths.into_iter().next()
+            if let Ok(Some(path)) = file_dialog()
+                .title(if crate::i18n::chinese() {
+                    "选择项目文件夹"
+                } else {
+                    "Choose Project Folder"
+                })
+                .open_folder()
+                .await
             {
                 store.add_workspace(path);
             }

@@ -529,7 +529,7 @@ fn composer_attachments_send_paths_and_images() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    app.on_pick_paths(vec![notes.clone(), image.clone()])
+    app.on_open_dialog(vec![notes.clone(), image.clone()])
         .unwrap();
     app.press("id:composer-add").unwrap();
     app.wait_for("id:add-menu-files").unwrap();
@@ -575,7 +575,7 @@ fn images_open_in_full_window_viewer() {
     app.wait_for("New Session").unwrap();
 
     // A composer thumbnail opens the full-window viewer before sending.
-    app.on_pick_paths(vec![image]).unwrap();
+    app.on_open_dialog(vec![image]).unwrap();
     app.press("id:composer-add").unwrap();
     app.wait_for("id:add-menu-files").unwrap();
     app.press("id:add-menu-files").unwrap();

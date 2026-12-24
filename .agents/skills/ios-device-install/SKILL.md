@@ -31,7 +31,7 @@ Optional overrides:
   --sign "Apple Development: <name>" --profile /path/to/profile.mobileprovision
 ```
 
-Requirements: Xcode command line tools, Python 3, `nsh` (0.10.1) on `PATH` or in
+Requirements: Xcode command line tools, Python 3, `nsh` (0.11.0) on `PATH` or in
 `~/.local/bin`, and a paired unlocked iPhone with Developer Mode enabled.
 
 If no profile matches, open the app in Xcode once or add the device to the App ID so automatic

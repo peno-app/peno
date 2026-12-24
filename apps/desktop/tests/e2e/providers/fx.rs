@@ -375,7 +375,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
 
     {
         let mut app = start(&log1);
-        app.on_pick_paths(vec![project.clone()]).unwrap();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
         app.wait_for("Open Folder").unwrap();
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
