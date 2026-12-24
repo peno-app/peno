@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::events::{EffortState, ModelInfo, PermissionMode, SlashCommand};
 use crate::agent::provider::{LaunchConfig, ProviderKind};
 use crate::agent::reducer::{ItemId, NoticeTone, ToolItem, TurnSummary};
+use crate::quota::ProviderQuota;
 
 use super::automations::{Automation, AutomationRun};
 use super::bots::Bot;
@@ -35,6 +36,8 @@ pub struct StateSnapshot {
     /// Older daemons omit this field; absent means off.
     #[serde(default)]
     pub prevent_sleep: bool,
+    #[serde(default)]
+    pub quotas: Vec<ProviderQuota>,
     pub sidebar_width: f32,
 }
 
@@ -239,6 +242,7 @@ impl Store {
         let language = self.language_signal().get_untracked();
         let auto_title_summary = self.auto_title_summary_signal().get_untracked();
         let prevent_sleep = self.prevent_sleep_signal().get_untracked();
+        let quotas = self.quotas_signal().get_untracked();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
         let active_workspace = self.active_workspace_index();
         StateSnapshot {
@@ -257,6 +261,7 @@ impl Store {
             language: language.as_str().to_owned(),
             auto_title_summary,
             prevent_sleep,
+            quotas,
             sidebar_width,
         }
     }

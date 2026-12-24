@@ -20,6 +20,7 @@ use nsh_core::element::input;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
+use super::controls::USAGE_ICON;
 use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_sidebar_width};
 
@@ -39,6 +40,75 @@ fn session_visible(model: SessionModel) -> bool {
         .meta
         .with(|meta| (meta.archived, meta.draft, meta.bot_id.is_some()));
     !archived && !is_bot && (!draft || !model.draft.with(|draft| draft.is_empty()))
+}
+
+fn usage_entry(store: Store) -> impl IntoElement {
+    view().w_full().child(
+        button()
+            .test_id("usage-open")
+            .accessibility_label(move || Some(SharedString::from(tr("Usage", "用量"))))
+            .w_full()
+            .h(px(34.0))
+            .flex_row()
+            .items_center()
+            .gap(px(9.0))
+            .px(px(11.0))
+            .rounded(px(11.0))
+            .border_curve(BorderCurve::Continuous)
+            .selected(move || store.usage_open_signal().get())
+            .bg(move || {
+                if store.usage_open_signal().get() {
+                    theme().sidebar_foreground.opacity(0.09)
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+            .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+            .active(|s| s.opacity(0.65))
+            .transition_colors()
+            .cursor_pointer()
+            .on_press(move || store.toggle_usage())
+            .child(
+                view()
+                    .text_color(move || {
+                        if store.usage_open_signal().get() {
+                            theme().sidebar_foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    })
+                    .child(icon_sized(USAGE_ICON, 15.0)),
+            )
+            .child(
+                text(move || tr("Usage", "用量"))
+                    .flex_1()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if store.usage_open_signal().get() {
+                            theme().sidebar_foreground
+                        } else {
+                            theme().sidebar_foreground.opacity(0.82)
+                        }
+                    }),
+            )
+            .child(
+                text(
+                    move || match super::usage::headline_percent(&store.quotas_signal().get()) {
+                        Some(pct) => format!("{pct}%"),
+                        None => String::new(),
+                    },
+                )
+                .text_size(px(11.0))
+                .text_color(move || {
+                    match super::usage::headline_percent(&store.quotas_signal().get()) {
+                        Some(pct) if pct >= 90 => theme().destructive,
+                        Some(pct) if pct >= 70 => theme().chart_2,
+                        _ => theme().muted_foreground,
+                    }
+                }),
+            ),
+    )
 }
 
 pub fn sidebar(store: Store) -> impl IntoElement {
@@ -277,75 +347,82 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 ),
         )
         .child(
-            view().flex_none().px(px(12.0)).pb(px(8.0)).child(
-                button()
-                    .test_id("automations-open")
-                    .accessibility_label(move || {
-                        Some(SharedString::from(tr("Automations", "定时任务")))
-                    })
-                    .w_full()
-                    .h(px(34.0))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(9.0))
-                    .px(px(11.0))
-                    .rounded(px(11.0))
-                    .border_curve(BorderCurve::Continuous)
-                    .selected(move || store.automations_open_signal().get())
-                    .bg(move || {
-                        if store.automations_open_signal().get() {
-                            theme().sidebar_foreground.opacity(0.09)
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    })
-                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                    .active(|s| s.opacity(0.65))
-                    .transition_colors()
-                    .cursor_pointer()
-                    .on_press(move || store.open_automations())
-                    .child(
-                        view()
-                            .text_color(move || {
-                                if store.automations_open_signal().get() {
-                                    theme().sidebar_foreground
-                                } else {
-                                    theme().muted_foreground
-                                }
-                            })
-                            .child(icon_sized(CLOCK_ICON, 15.0)),
-                    )
-                    .child(
-                        text(move || tr("Automations", "定时任务"))
-                            .flex_1()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                if store.automations_open_signal().get() {
-                                    theme().sidebar_foreground
-                                } else {
-                                    theme().sidebar_foreground.opacity(0.82)
-                                }
-                            }),
-                    )
-                    .child(
-                        text(move || {
-                            let count = store
-                                .automations_signal()
-                                .get()
-                                .into_iter()
-                                .filter(|automation| automation.enabled)
-                                .count();
-                            if count == 0 {
-                                String::new()
+            view()
+                .flex_none()
+                .px(px(12.0))
+                .pb(px(8.0))
+                .flex_col()
+                .gap(px(2.0))
+                .child(usage_entry(store))
+                .child(
+                    button()
+                        .test_id("automations-open")
+                        .accessibility_label(move || {
+                            Some(SharedString::from(tr("Automations", "定时任务")))
+                        })
+                        .w_full()
+                        .h(px(34.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(9.0))
+                        .px(px(11.0))
+                        .rounded(px(11.0))
+                        .border_curve(BorderCurve::Continuous)
+                        .selected(move || store.automations_open_signal().get())
+                        .bg(move || {
+                            if store.automations_open_signal().get() {
+                                theme().sidebar_foreground.opacity(0.09)
                             } else {
-                                count.to_string()
+                                AdaptiveColor::TRANSPARENT
                             }
                         })
-                        .text_size(px(11.0))
-                        .text_color(move || theme().muted_foreground),
-                    ),
-            ),
+                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
+                        .active(|s| s.opacity(0.65))
+                        .transition_colors()
+                        .cursor_pointer()
+                        .on_press(move || store.open_automations())
+                        .child(
+                            view()
+                                .text_color(move || {
+                                    if store.automations_open_signal().get() {
+                                        theme().sidebar_foreground
+                                    } else {
+                                        theme().muted_foreground
+                                    }
+                                })
+                                .child(icon_sized(CLOCK_ICON, 15.0)),
+                        )
+                        .child(
+                            text(move || tr("Automations", "定时任务"))
+                                .flex_1()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || {
+                                    if store.automations_open_signal().get() {
+                                        theme().sidebar_foreground
+                                    } else {
+                                        theme().sidebar_foreground.opacity(0.82)
+                                    }
+                                }),
+                        )
+                        .child(
+                            text(move || {
+                                let count = store
+                                    .automations_signal()
+                                    .get()
+                                    .into_iter()
+                                    .filter(|automation| automation.enabled)
+                                    .count();
+                                if count == 0 {
+                                    String::new()
+                                } else {
+                                    count.to_string()
+                                }
+                            })
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground),
+                        ),
+                ),
         )
         .child(
             scroll()

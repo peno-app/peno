@@ -397,6 +397,17 @@ UI preferences stay on the device. Anything that must look the same from the pho
 desktop lives in the daemon. Existing `state.json` fields are split along these lines; daemon-owned
 fields are migrated once during Phase 1.
 
+### Provider usage and quotas
+
+The daemon owns provider usage cards (`quotas` in `StateSnapshot`). Provider adapters read existing
+local CLI sign-ins — Command Code reads `~/.commandcode/auth.json` — and credentials never appear in
+snapshots or logs. A background worker refreshes cards on startup and every five minutes, honoring
+`Retry-After` for rate limits; clients can request an immediate refresh through `refresh_quotas`.
+Transient failures keep the last successful windows and timestamp beside a provider-neutral error code
+so the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
+inside the provider module (`daemon/src/agent/commandcode/quota.rs`); the desktop **Usage** pane
+renders the cards and all user-facing copy is localized through `src/i18n.rs`.
+
 ### Persistence and resync
 
 - Daemon persistence is the authority for session metadata, timelines and settings. Provider

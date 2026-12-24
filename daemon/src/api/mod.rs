@@ -377,6 +377,12 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             ok()
         }
 
+        // Usage and quotas
+        "refresh_quotas" => {
+            store.request_quota_refresh();
+            ok()
+        }
+
         // Automations
         "create_automation" => {
             let input: AutomationInput = arg(&args, "input")?;

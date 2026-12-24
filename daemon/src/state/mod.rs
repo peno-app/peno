@@ -22,6 +22,7 @@ mod events;
 mod helpers;
 mod permission;
 pub mod persist;
+mod quotas;
 mod sessions;
 mod settings;
 pub mod snapshot;

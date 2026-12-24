@@ -17,6 +17,7 @@ mod providers;
 mod settings;
 mod sidebar;
 mod titles;
+mod usage;
 mod workspace;
 
 mod support;

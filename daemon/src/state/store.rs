@@ -12,6 +12,7 @@ use crate::agent::provider::{DEFAULT_PROVIDER, LaunchConfig, Provider, ProviderK
 use crate::agent::reducer::Reducer;
 use crate::agent::runtime::ChildHandle;
 use crate::i18n::LanguagePreference;
+use crate::quota::ProviderQuota;
 
 use super::settings::detect_agent_statuses;
 use super::types::*;
@@ -130,6 +131,10 @@ pub(crate) struct StoreInner {
     pub prevent_sleep: Signal<bool>,
     /// Left sidebar width in points.
     pub sidebar_width: Signal<f32>,
+    /// Provider usage and quota cards refreshed in the background.
+    pub quotas: Signal<Vec<ProviderQuota>>,
+    /// Monotonic counter bumped when a client requests a quota refresh.
+    pub quota_refresh_request: Signal<u64>,
     /// One-second wall clock for live elapsed labels.
     pub clock: Signal<Instant>,
     pub data_dir: Option<PathBuf>,
@@ -346,6 +351,8 @@ impl Store {
                 auto_title_summary: signal(auto_title_summary),
                 prevent_sleep: signal(prevent_sleep),
                 sidebar_width: signal(sidebar_width),
+                quotas: signal(vec![ProviderQuota::loading(ProviderKind::CommandCode)]),
+                quota_refresh_request: signal(0),
                 clock,
                 data_dir: dir,
                 runtime: HashMap::new(),

@@ -5,13 +5,15 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use peno_protocol::app::{Command as PhoneCommand, PhoneFrame, View};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::agent::provider::ProviderKind;
 use crate::api;
+use crate::quota::{self, ProviderQuota, QuotaError};
 use crate::state::Store;
 use crate::state::mobile::SharedWorkspace;
 use crate::state::snapshot::StateSnapshot;
@@ -88,6 +90,9 @@ impl EngineHandle {
                     let store = Store::new();
                     let mut keep_awake = crate::power::KeepAwake::new();
                     keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
+                    let (quota_tx, mut quota_rx) = mpsc::unbounded_channel();
+                    let mut quota = QuotaRuntime::new(quota_tx);
+                    quota.start(&store);
                     let initial = Arc::new(store.snapshot());
                     let _ = snap_tx.send(Some(initial));
                     let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
@@ -97,14 +102,24 @@ impl EngineHandle {
                         tokio::time::interval(crate::power::TICK_INTERVAL);
                     keep_awake_tick
                         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut quota_tick = tokio::time::interval(Duration::from_secs(1));
+                    quota_tick
+                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     loop {
                         tokio::select! {
                             biased;
                             command = rx.recv() => {
                                 let Some(command) = command else { break };
-                                handle_command(&store, &mut mobile, &mut keep_awake, command, &snap_tx);
+                                handle_command(&store, &mut mobile, &mut keep_awake, &mut quota, command, &snap_tx);
+                            }
+                            results = quota_rx.recv() => {
+                                if let Some(results) = results {
+                                    quota.finish(&store, results);
+                                    let _ = publish(&store, &snap_tx);
+                                }
                             }
                             _ = keep_awake_tick.tick() => keep_awake.tick(),
+                            _ = quota_tick.tick() => quota.tick(&store),
                             _ = ticker.tick() => {
                                 if crate::compat::take_dirty() {
                                     let snapshot = Arc::new(store.snapshot());
@@ -215,10 +230,89 @@ fn publish(
     snapshot
 }
 
+struct QuotaRuntime {
+    done: mpsc::UnboundedSender<Vec<ProviderQuota>>,
+    in_flight: bool,
+    next_refresh: Instant,
+    handled_request: u64,
+}
+
+impl QuotaRuntime {
+    fn new(done: mpsc::UnboundedSender<Vec<ProviderQuota>>) -> Self {
+        Self {
+            done,
+            in_flight: false,
+            next_refresh: Instant::now(),
+            handled_request: 0,
+        }
+    }
+
+    fn start(&mut self, store: &Store) {
+        self.try_start(store);
+    }
+
+    fn tick(&mut self, store: &Store) {
+        self.try_start(store);
+    }
+
+    fn pump(&mut self, store: &Store) {
+        self.try_start(store);
+    }
+
+    fn try_start(&mut self, store: &Store) -> bool {
+        let requested = store.quota_refresh_request_signal().get_untracked();
+        if self.in_flight {
+            self.handled_request = requested;
+            return false;
+        }
+        let due = Instant::now() >= self.next_refresh;
+        if requested <= self.handled_request && !due {
+            return false;
+        }
+        self.handled_request = requested;
+        self.in_flight = true;
+        self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
+        store.begin_quota_refresh();
+        let done = self.done.clone();
+        let spawned = std::thread::Builder::new()
+            .name("peno-quota".to_owned())
+            .spawn(move || {
+                let _ = done.send(quota::fetch_all());
+            });
+        if spawned.is_err() {
+            self.in_flight = false;
+            let card = ProviderQuota::error(ProviderKind::CommandCode, QuotaError::Network);
+            store.apply_quota_results(vec![card]);
+            return false;
+        }
+        true
+    }
+
+    fn finish(&mut self, store: &Store, results: Vec<ProviderQuota>) {
+        self.in_flight = false;
+        let retry_after_ms = results.iter().filter_map(|card| card.retry_after_ms).max();
+        let retry_after = retry_after_ms.map(Duration::from_millis).or_else(|| {
+            results
+                .iter()
+                .any(|card| {
+                    card.error
+                        .as_ref()
+                        .is_some_and(|error| matches!(error, QuotaError::RateLimited { .. }))
+                })
+                .then_some(Duration::from_secs(60))
+        });
+        if let Some(delay) = retry_after {
+            self.next_refresh = self.next_refresh.max(Instant::now() + delay);
+        }
+        store.apply_quota_results(results);
+    }
+}
+
 fn handle_command(
     store: &Store,
     mobile: &mut HashMap<u64, SharedWorkspace>,
     keep_awake: &mut crate::power::KeepAwake,
+    quota: &mut QuotaRuntime,
     command: EngineCommand,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
 ) {
@@ -229,6 +323,7 @@ fn handle_command(
             reply,
         } => {
             let result = api::dispatch(store, &method, args);
+            quota.pump(store);
             keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
             let snapshot = publish(store, snap_tx);
             let _ = reply.send(CallReply { result, snapshot });

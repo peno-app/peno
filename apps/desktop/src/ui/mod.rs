@@ -10,6 +10,7 @@ mod labels;
 mod menu;
 mod settings;
 mod sidebar;
+mod usage;
 mod workspace_settings;
 
 use nsh_base::button;
@@ -386,11 +387,15 @@ fn main_pane(store: Store) -> impl IntoElement {
         .flex_col()
         .bg(move || theme().background)
         .child(when(
-            move || store.automations_open_signal().get(),
+            move || store.usage_open_signal().get(),
+            move || usage::usage_window(store),
+        ))
+        .child(when(
+            move || store.automations_open_signal().get() && !store.usage_open_signal().get(),
             move || automations::automations_window(store),
         ))
         .child(when(
-            move || !store.automations_open_signal().get(),
+            move || !store.automations_open_signal().get() && !store.usage_open_signal().get(),
             move || chat_pane(store),
         ))
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 use peno_daemon::local::{DesktopMessage, ServerMessage};
+use peno_daemon::quota::ProviderQuota;
 use peno_daemon::state::snapshot::{
     ItemSnapshot as DaemonItemSnapshot, SessionSnapshot as DaemonSessionSnapshot,
     StateSnapshot as DaemonStateSnapshot, TimelineItemData as DaemonTimelineItemData,
@@ -242,6 +243,8 @@ pub(crate) struct StoreInner {
     pub automations: Signal<Vec<Automation>>,
     pub automation_runs: Signal<Vec<AutomationRun>>,
     pub automations_open: Signal<bool>,
+    pub quotas: Signal<Vec<ProviderQuota>>,
+    pub usage_open: Signal<bool>,
     pub bots: Signal<Vec<Bot>>,
     pub bot_settings: Signal<Option<BotSettingsTarget>>,
     pub image_preview: Signal<Option<ImagePreview>>,
@@ -321,6 +324,8 @@ impl Store {
                 automations: signal(Vec::new()),
                 automation_runs: signal(Vec::new()),
                 automations_open: signal(false),
+                quotas: signal(Vec::new()),
+                usage_open: signal(false),
                 bots: signal(Vec::new()),
                 bot_settings: signal(None),
                 image_preview: signal(None),
@@ -671,6 +676,7 @@ impl Store {
         set_if_changed(self.inner.with(|inner| inner.automation_runs), runs);
         let bots: Vec<Bot> = snapshot.bots.into_iter().map(convert_serde).collect();
         set_if_changed(self.inner.with(|inner| inner.bots), bots);
+        set_if_changed(self.inner.with(|inner| inner.quotas), snapshot.quotas);
 
         let revision = self.inner.with(|inner| inner.revision);
         revision.update(|value| *value = value.wrapping_add(1));
@@ -956,6 +962,8 @@ impl Store {
     }
 
     pub fn add_workspace(&self, path: PathBuf) {
+        self.close_automations();
+        self.close_usage();
         self.call_or_log("add_workspace", json!({ "path": path.to_string_lossy() }));
     }
 
@@ -1097,10 +1105,14 @@ impl Store {
     }
 
     pub fn new_session(&self) {
+        self.close_automations();
+        self.close_usage();
         self.call_or_log("new_session", json!({}));
     }
 
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
+        self.close_automations();
+        self.close_usage();
         self.call_or_log(
             "new_session_in_workspace",
             json!({ "workspace": workspace.id }),
@@ -1108,6 +1120,8 @@ impl Store {
     }
 
     pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
+        self.close_automations();
+        self.close_usage();
         self.call_or_log(
             "select_in_workspace",
             json!({ "workspace": workspace.id, "session": session_id }),
@@ -1118,6 +1132,7 @@ impl Store {
         let focused = self.call_bool("focus_session", json!({ "session": session_id }));
         if focused {
             self.close_automations();
+            self.close_usage();
         }
         focused
     }
@@ -1831,7 +1846,39 @@ impl Store {
         self.inner.with(|inner| inner.automations_open)
     }
 
+    pub fn quotas_signal(&self) -> Signal<Vec<ProviderQuota>> {
+        self.inner.with(|inner| inner.quotas)
+    }
+
+    pub fn usage_open_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.usage_open)
+    }
+
+    pub fn open_usage(&self) {
+        self.automations_open_signal().set(false);
+        self.usage_open_signal().set(true);
+        self.refresh_quotas();
+    }
+
+    pub fn close_usage(&self) {
+        self.usage_open_signal().set(false);
+    }
+
+    pub fn toggle_usage(&self) {
+        let open = self.usage_open_signal().with_untracked(|open| *open);
+        if open {
+            self.close_usage();
+        } else {
+            self.open_usage();
+        }
+    }
+
+    pub fn refresh_quotas(&self) {
+        self.call_or_log("refresh_quotas", json!({}));
+    }
+
     pub fn open_automations(&self) {
+        self.usage_open_signal().set(false);
         self.automations_open_signal().set(true);
     }
 
@@ -1841,7 +1888,11 @@ impl Store {
 
     pub fn toggle_automations(&self) {
         let open = self.automations_open_signal().with_untracked(|open| *open);
-        self.automations_open_signal().set(!open);
+        if open {
+            self.close_automations();
+        } else {
+            self.open_automations();
+        }
     }
 
     pub fn automation_runs_for(&self, id: u64) -> Vec<AutomationRun> {
