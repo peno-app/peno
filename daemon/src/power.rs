@@ -149,14 +149,14 @@ fn helper_override() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", test))]
 fn macos_args(pid: u32) -> Vec<String> {
     // -i prevents idle sleep only (the display may still turn off); -w ties
     // the assertion to this process so an abrupt daemon exit releases it.
     vec!["-i".to_owned(), "-w".to_owned(), pid.to_string()]
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "linux", test))]
 fn linux_args() -> Vec<String> {
     // Piped stdin stays open while the child lives; EOF releases the inhibitor
     // if the daemon exits without running cleanup.

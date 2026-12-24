@@ -124,9 +124,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
     )
     .await
     .unwrap();
-    let mut workspace_id = 0;
-    let mut session_id = 0;
-    loop {
+    let (workspace_id, session_id) = loop {
         let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
             .await
             .unwrap()
@@ -137,15 +135,16 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
             id: 1, snapshot, ..
         } = message
         {
-            workspace_id = snapshot.workspaces[0].id;
-            session_id = snapshot.workspaces[0]
-                .sessions
-                .first()
-                .copied()
-                .unwrap_or_else(|| snapshot.sessions[0].id);
-            break;
+            break (
+                snapshot.workspaces[0].id,
+                snapshot.workspaces[0]
+                    .sessions
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| snapshot.sessions[0].id),
+            );
         }
-    }
+    };
     send_line(
         &mut writer,
         &DesktopMessage::Call {

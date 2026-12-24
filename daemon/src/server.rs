@@ -228,10 +228,10 @@ async fn handle_connection(
             changed = snaps.changed(), if subscribed => {
                 if changed.is_err() { continue; }
                 let snapshot = snaps.borrow_and_update().clone();
-                if let Some(snapshot) = snapshot {
-                    if out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() }).is_err() {
-                        break;
-                    }
+                if let Some(snapshot) = snapshot
+                    && out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() }).is_err()
+                {
+                    break;
                 }
             }
             event = link_rx.recv() => match event {

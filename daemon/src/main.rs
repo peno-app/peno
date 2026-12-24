@@ -6,9 +6,8 @@ fn main() {
     let mut dir = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--dir" => dir = args.next().map(PathBuf::from),
-            _ => {}
+        if arg.as_str() == "--dir" {
+            dir = args.next().map(PathBuf::from);
         }
     }
     let dir = dir.unwrap_or_else(peno_daemon::local::state_dir);

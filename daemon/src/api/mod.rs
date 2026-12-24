@@ -111,7 +111,7 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
         "refresh_workspace_icon_from_github" => {
             let workspace = workspace(store, &args)?;
             // The notification arrives through the state snapshot.
-            let _ = store.refresh_workspace_icon_from_github(workspace.id);
+            drop(store.refresh_workspace_icon_from_github(workspace.id));
             to_value(false)
         }
         "workspace_github_owner" => {

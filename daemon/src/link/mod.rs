@@ -48,7 +48,7 @@ enum Flow {
 }
 
 enum Attempt {
-    Resumed(Result<Host, Failure>),
+    Resumed(Result<Box<Host>, Failure>),
     Control(Option<Control>),
 }
 
@@ -60,6 +60,11 @@ enum WaitEnd {
     Retry,
     Forget,
     Detached,
+}
+
+struct RetryState {
+    delay: Duration,
+    last_pushed: Option<String>,
 }
 
 fn is_permanent(failure: Failure) -> bool {
@@ -290,8 +295,10 @@ async fn connect_and_serve(
     let engine = &channels.engine;
     let mut initial = initial;
     let mut initial_workspace = info.workspace.clone();
-    let mut retry = Duration::from_millis(500);
-    let mut last_pushed: Option<String> = None;
+    let mut retry = RetryState {
+        delay: Duration::from_millis(500),
+        last_pushed: None,
+    };
     loop {
         let mut link = match initial.take() {
             Some(link) => link,
@@ -300,7 +307,7 @@ async fn connect_and_serve(
                 let outcome = tokio::select! {
                     biased;
                     control = control.recv() => Attempt::Control(control),
-                    result = sessions::host_resume(&credentials) => Attempt::Resumed(result),
+                    result = sessions::host_resume(&credentials) => Attempt::Resumed(result.map(Box::new)),
                 };
                 match outcome {
                     Attempt::Control(Some(Control::Forget)) => {
@@ -316,7 +323,7 @@ async fn connect_and_serve(
                     }
                     Attempt::Control(Some(_)) => continue,
                     Attempt::Control(None) => return Flow::Detached,
-                    Attempt::Resumed(Ok(link)) => link,
+                    Attempt::Resumed(Ok(link)) => *link,
                     Attempt::Resumed(Err(err)) if is_permanent(err) => {
                         let _ = state::save_saved_link(dir, None);
                         *saved = None;
@@ -338,7 +345,6 @@ async fn connect_and_serve(
                             engine,
                             &credentials,
                             &mut retry,
-                            &mut last_pushed,
                         )
                         .await
                         {
@@ -351,7 +357,7 @@ async fn connect_and_serve(
             }
         };
         send_status(&out, HostStatus::Online);
-        retry = Duration::from_millis(500);
+        retry.delay = Duration::from_millis(500);
         // Bind the engine's phone projection to the selected workspace.
         let workspace = saved
             .as_ref()
@@ -411,10 +417,10 @@ async fn connect_and_serve(
                             if let Err(err) = link.send(&update).await {
                                 break LinkEnd::Failed(err);
                             }
-                            if let Some((path, name)) = reply.workspace {
-                                if saved.as_ref().is_some_and(|saved| saved.workspace != path) {
-                                    let _ = switch_saved_workspace(dir, saved, path, name);
-                                }
+                            if let Some((path, name)) = reply.workspace
+                                && saved.as_ref().is_some_and(|saved| saved.workspace != path)
+                            {
+                                let _ = switch_saved_workspace(dir, saved, path, name);
                             }
                             if !preview && matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
                                 last_view = Some(reply.view);
@@ -451,17 +457,8 @@ async fn connect_and_serve(
             LinkEnd::Failed(_) => {
                 drop(link);
                 send_status(&out, HostStatus::Reconnecting);
-                match wait_disconnected(
-                    dir,
-                    saved,
-                    control,
-                    &out,
-                    engine,
-                    &credentials,
-                    &mut retry,
-                    &mut last_pushed,
-                )
-                .await
+                match wait_disconnected(dir, saved, control, &out, engine, &credentials, &mut retry)
+                    .await
                 {
                     WaitEnd::Retry => {}
                     WaitEnd::Forget => return Flow::Idle,
@@ -479,21 +476,20 @@ async fn wait_disconnected(
     out: &broadcast::Sender<ServerMessage>,
     engine: &EngineHandle,
     credentials: &Credentials,
-    retry: &mut Duration,
-    last_pushed: &mut Option<String>,
+    retry: &mut RetryState,
 ) -> WaitEnd {
-    let deadline = tokio::time::Instant::now() + *retry;
+    let deadline = tokio::time::Instant::now() + retry.delay;
     loop {
         if let Some(view) = engine.mobile_snapshot(MOBILE_LINK_ID).await.ok().flatten()
             && let Some(key) = approval_key(&view)
-            && last_pushed.as_ref() != Some(&key)
+            && retry.last_pushed.as_ref() != Some(&key)
         {
             let _ = timeout(Duration::from_secs(2), sessions::host_push(credentials)).await;
-            *last_pushed = Some(key);
+            retry.last_pushed = Some(key);
         }
         let now = tokio::time::Instant::now();
         if now >= deadline {
-            *retry = (*retry * 2).min(Duration::from_secs(4));
+            retry.delay = (retry.delay * 2).min(Duration::from_secs(4));
             return WaitEnd::Retry;
         }
         let step = (deadline - now).min(Duration::from_millis(250));
@@ -506,7 +502,7 @@ async fn wait_disconnected(
                 }
                 Some(Control::Switch { workspace, workspace_name }) => {
                     if switch_saved_workspace(dir, saved, workspace, workspace_name) {
-                        *retry = Duration::from_millis(500);
+                        retry.delay = Duration::from_millis(500);
                         return WaitEnd::Retry;
                     }
                 }

@@ -14,8 +14,10 @@ use std::rc::Rc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+type CellHandle = Rc<RefCell<Box<dyn Any>>>;
+
 thread_local! {
-    static CELLS: RefCell<Vec<Rc<RefCell<Box<dyn Any>>>>> = const { RefCell::new(Vec::new()) };
+    static CELLS: RefCell<Vec<CellHandle>> = const { RefCell::new(Vec::new()) };
     static DIRTY: Cell<bool> = const { Cell::new(false) };
     static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }

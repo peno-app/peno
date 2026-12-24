@@ -42,6 +42,14 @@ impl ChildHandle {
     }
 }
 
+struct ProcessSpec {
+    program: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    env_unset: Vec<String>,
+    cwd: PathBuf,
+}
+
 /// Start a provider process (safe to call on the engine thread, during render,
 /// or from an event handler). Returns the write handle and the event stream.
 pub fn spawn_process(
@@ -56,22 +64,34 @@ pub fn spawn_process(
     let (lines_tx, lines_rx) = unbounded_channel::<String>();
 
     tokio::spawn(supervise(
-        program, args, env, env_unset, cwd, adapter, events_tx, lines_rx,
+        ProcessSpec {
+            program,
+            args,
+            env,
+            env_unset,
+            cwd,
+        },
+        adapter,
+        events_tx,
+        lines_rx,
     ));
 
     (ChildHandle { to_child: lines_tx }, events_rx)
 }
 
 async fn supervise(
-    program: String,
-    args: Vec<String>,
-    env: Vec<(String, String)>,
-    env_unset: Vec<String>,
-    cwd: PathBuf,
+    spec: ProcessSpec,
     mut adapter: Box<dyn SessionAdapter>,
     events_tx: UnboundedSender<RuntimeEvent>,
     mut lines_rx: UnboundedReceiver<String>,
 ) {
+    let ProcessSpec {
+        program,
+        args,
+        env,
+        env_unset,
+        cwd,
+    } = spec;
     let child_path = child_path_env(&env, &env_unset);
     log::info!("spawning {program} {args:?} in {}", cwd.display());
     let mut command = Command::new(&program);

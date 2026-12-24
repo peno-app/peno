@@ -149,7 +149,7 @@ fn session_snapshot(store: &Store, model: SessionModel) -> SessionSnapshot {
             .map(|slot| ItemSnapshot {
                 key: slot.key,
                 id: slot.id,
-                data: slot.data.with_untracked(|data| timeline_data(data)),
+                data: slot.data.with_untracked(timeline_data),
                 started_ago_ms: slot.started_at.map(ago_ms),
                 finished_ago_ms: slot
                     .finished_at
