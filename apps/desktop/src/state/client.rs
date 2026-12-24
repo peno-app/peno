@@ -1834,7 +1834,17 @@ fn reconcile_items(
         let slot = if let Some(slot) = by_key.remove(&key)
             && slot.id == id
         {
+            let reveal_image = matches!(
+                &data,
+                ItemData::Tool(tool)
+                    if !tool.images.is_empty() && tool.status != ToolStatus::Failed
+            ) && !slot.data.with_untracked(|item| {
+                matches!(item, ItemData::Tool(tool) if !tool.images.is_empty())
+            });
             set_if_changed(slot.data, data);
+            if reveal_image {
+                slot.open.set(true);
+            }
             if let Some(ms) = finished_ago_ms {
                 let finished = base - Duration::from_millis(ms);
                 if slot.finished_at.with_untracked(|current| current.is_none()) {
