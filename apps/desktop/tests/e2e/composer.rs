@@ -310,7 +310,7 @@ fn token_speed_is_shown_for_completed_turns() {
         "token speed chip or turn footer: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| t.contains("500 out")),
+        texts.iter().any(|t| t.contains("Output 500 tokens")),
         "turn output token count: {texts:?}"
     );
     assert!(texts.contains(&"2000 tok/s"), "speed chip: {texts:?}");

@@ -912,7 +912,7 @@ fn turn_stats_line(summary: &TurnSummary) -> String {
     }
     if let Some(tokens) = summary.output_tokens
         && tokens > 0 {
-            parts.push(format!("{tokens} {}", tr("out", "输出")));
+            parts.push(format!("{} {tokens} tokens", tr("Output", "输出")));
         }
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
