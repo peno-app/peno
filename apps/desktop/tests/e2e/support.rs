@@ -129,6 +129,12 @@ pub(super) fn input_selector() -> &'static str {
     "id:composer-input"
 }
 
+pub(super) fn choose_option(app: &mut Headless, option: &str) {
+    app.press(option).unwrap();
+    app.wait_for_gone(option, std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
 pub(super) fn open_session_picker(app: &mut Headless) {
     app.press("id:session-config-picker").unwrap();
 }

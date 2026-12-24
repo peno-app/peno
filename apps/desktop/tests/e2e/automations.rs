@@ -215,7 +215,7 @@ fn automation_thinking_levels_follow_selected_model() {
 
     app.press("id:automation-agent").unwrap();
     app.wait_for("id:automation-agent-option-codex").unwrap();
-    app.press("id:automation-agent-option-codex").unwrap();
+    choose_option(&mut app, "id:automation-agent-option-codex");
     app.wait_for("id:automation-effort").unwrap();
 
     app.press("id:automation-effort").unwrap();
@@ -226,24 +226,24 @@ fn automation_thinking_levels_follow_selected_model() {
         !texts.iter().any(|text| text.contains("Extra high")),
         "default model has no xhigh option: {texts:?}"
     );
-    app.press("id:automation-effort-option-high").unwrap();
+    choose_option(&mut app, "id:automation-effort-option-high");
     app.wait_for("High").unwrap();
 
     // Switching to a wider model keeps the supported effort and adds its level.
     app.press("id:automation-model").unwrap();
     app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
-    app.press("id:automation-model-option-fake-codex-two").unwrap();
+    choose_option(&mut app, "id:automation-model-option-fake-codex-two");
     app.wait_for("Fake Codex Two").unwrap();
     app.wait_for("High").unwrap();
     app.press("id:automation-effort").unwrap();
     app.wait_for("id:automation-effort-option-xhigh").unwrap();
-    app.press("id:automation-effort-option-xhigh").unwrap();
+    choose_option(&mut app, "id:automation-effort-option-xhigh");
     app.wait_for("Extra high").unwrap();
 
     // A model without thinking levels hides the selector and drops the effort.
     app.press("id:automation-model").unwrap();
     app.wait_for("id:automation-model-option-fake-codex-three").unwrap();
-    app.press("id:automation-model-option-fake-codex-three").unwrap();
+    choose_option(&mut app, "id:automation-model-option-fake-codex-three");
     app.wait_for_gone("id:automation-effort", Duration::from_secs(2))
         .unwrap();
     app.wait_for_gone("Extra high", Duration::from_secs(2))
@@ -252,7 +252,7 @@ fn automation_thinking_levels_follow_selected_model() {
     // Switching to a model with levels again returns to Default, not xhigh.
     app.press("id:automation-model").unwrap();
     app.wait_for("id:automation-model-option-fake-codex-two").unwrap();
-    app.press("id:automation-model-option-fake-codex-two").unwrap();
+    choose_option(&mut app, "id:automation-model-option-fake-codex-two");
     app.wait_for("id:automation-effort").unwrap();
     app.type_text("id:automation-name", "Model effort reset")
         .unwrap();
@@ -286,19 +286,18 @@ fn automation_thinking_levels_follow_qoder_models() {
 
     app.press("id:automation-agent").unwrap();
     app.wait_for("id:automation-agent-option-qoder").unwrap();
-    app.press("id:automation-agent-option-qoder").unwrap();
+    choose_option(&mut app, "id:automation-agent-option-qoder");
     app.wait_for("id:automation-effort").unwrap();
     app.press("id:automation-effort").unwrap();
     app.wait_for("id:automation-effort-option-high").unwrap();
-    app.press("id:automation-effort-option-high").unwrap();
+    choose_option(&mut app, "id:automation-effort-option-high");
     app.wait_for("High").unwrap();
 
     // Qoder's non-reasoning model does not advertise thinking levels.
     app.press("id:automation-model").unwrap();
     app.wait_for("id:automation-model-option-fake-qoder-one")
         .unwrap();
-    app.press("id:automation-model-option-fake-qoder-one")
-        .unwrap();
+    choose_option(&mut app, "id:automation-model-option-fake-qoder-one");
     app.wait_for_gone("id:automation-effort", Duration::from_secs(5))
         .unwrap();
 
@@ -306,8 +305,7 @@ fn automation_thinking_levels_follow_qoder_models() {
     app.press("id:automation-model").unwrap();
     app.wait_for("id:automation-model-option-fake-qoder-two")
         .unwrap();
-    app.press("id:automation-model-option-fake-qoder-two")
-        .unwrap();
+    choose_option(&mut app, "id:automation-model-option-fake-qoder-two");
     app.wait_for("id:automation-effort").unwrap();
     app.type_text("id:automation-name", "Qoder effort reset")
         .unwrap();

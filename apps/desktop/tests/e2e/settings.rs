@@ -415,6 +415,9 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::set_var("NSH_FX_BIN", fake_fx());
+        std::env::set_var("NSH_GIT_BIN", fake_git());
+        std::env::set_var("NSH_PENO_HOME", &data_dir);
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -452,7 +455,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.press("id:agent-launch-effort-claude").unwrap();
     app.wait_for("id:agent-launch-effort-option-claude-high")
         .unwrap();
-    app.press("id:agent-launch-effort-option-claude-high").unwrap();
+    choose_option(&mut app, "id:agent-launch-effort-option-claude-high");
     app.press("id:settings-open").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
