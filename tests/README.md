@@ -21,7 +21,7 @@ Build the relay once, then run each command from the repository root with a Rust
 ```sh
 cargo test --manifest-path apps/mobile/Cargo.toml -- --include-ignored
 scripts/desktop cargo test --test e2e mobile_sessions_share -- --ignored
-cargo test --manifest-path apps/relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
+cargo test --manifest-path apps/peno-relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
 ```
 
 The mobile tests cover saved pairing migration, desktop switching, draft isolation, picker

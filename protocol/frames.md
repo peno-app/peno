@@ -239,7 +239,7 @@ and code. Clients validate the relay endpoint and invitation after scanning and 
 as untrusted input. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`) so
 the system camera can open the link directly. Persistent device enrollment, rekeying and
 background QR scanning remain open. Use the foreground session protocol above or synthetic
-packets; never send plaintext app data. The disposable `apps/relay-probe` diagnostic uses
+packets; never send plaintext app data. The disposable `apps/peno-relay-probe` diagnostic uses
 synthetic identities in the desktop and mobile apps or on the same device. Its local invitation
 format (`test1:<synthetic_host_key>:<code>`) is not a wire frame. The diagnostic marker and
 automatic confirmations are not authentication and must never be used for real pairings. Only

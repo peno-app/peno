@@ -138,7 +138,7 @@ With the local relay running, exercise both headless UIs with fake providers:
 Run the transport and mobile suites with a local relay on `127.0.0.1:8080`:
 
 ```sh
-cargo test --manifest-path apps/relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
+cargo test --manifest-path apps/peno-relay-probe/Cargo.toml --test sessions -- --include-ignored --test-threads=1
 cargo test --manifest-path apps/mobile/Cargo.toml -- --include-ignored
 ```
 
@@ -185,7 +185,7 @@ apps/desktop/src/state/    Store: workspaces, sessions, timeline items, approval
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
 apps/desktop/tests/        e2e.rs end-to-end flow using fake CLIs (tests/fixtures/)
 apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions, attachments and relay diagnostics
-apps/relay-probe/          Shared relay transport, diagnostics and encrypted foreground links
+apps/peno-relay-probe/          Shared relay transport, diagnostics and encrypted foreground links
 daemon/                    Rust relay host, saved pairing, reconnect, push requests and local IPC
 relay/                     Go WebSocket relay for integration (see relay/README.md)
 protocol/                  Protocol spec, Rust/TS relay v1 control types and fixtures

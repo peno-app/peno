@@ -74,8 +74,8 @@ peno/
       tsconfig.json
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
-    chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
-    relay-probe/            # shared WebSocket plumbing, session links and isolated probes
+    peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
+    peno-relay-probe/            # shared WebSocket plumbing, session links and isolated probes
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
       agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, antigravity, acp
@@ -603,7 +603,7 @@ session list, and opening a session or relay diagnostics pushes a page (popping 
 session or resets the probe). Invitations are shown as QR codes encoding `peno://pair?v=1&relay=…&ticket=…` links; the
 mobile app claims that URL scheme and listens for links at launch and while running, so scanning
 with the system camera opens the app and fills both the relay address and invitation.
-`apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
+`apps/peno-relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
 invitation pairing, both sides save their device credentials, pinned peer key and PSK. The iOS
 client uses the device-only Keychain; the desktop daemon uses its private state directory. They
 reconnect automatically with backoff when the link drops; the desktop
@@ -638,7 +638,7 @@ with Markdown rendering on the phone and older-page history loading instead of a
 session model/effort/permission mode, create sessions with a chosen agent, rename, pin,
 archive, delete or search sessions. Raw tool input objects stay on the desktop. The phone
 receives the selected action text (such as the command or file path) and tool output. Both
-clients use `apps/chat-presentation` for grouping adjacent thinking and tool steps, counting
+clients use `apps/peno-chat-presentation` for grouping adjacent thinking and tool steps, counting
 actions, and formatting localized single-line headers. Expanded cards retain the action's
 whitespace and line breaks. Fold choices are local to each client and independent of individual step details.
 The phone shows per-thought durations when provided; group elapsed time needs desktop-only
