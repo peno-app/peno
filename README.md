@@ -1,9 +1,19 @@
-# Peno
+<p align="center">
+  <img src="assets/logo.png" alt="Peno logo" width="160" />
+</p>
 
-Peno is a desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI, no Electron or WebView),
-inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness and fx — in
-workspaces, with streaming Markdown, tool-call cards, approvals, attachments, session resume and a
-mobile remote-control app.
+<h1 align="center">Peno</h1>
+
+<p align="center">
+  A local Agent IDE built with <a href="https://nsh.dev">nsh</a> — Rust native UI, no Electron or WebView.
+</p>
+
+<p align="center">
+  Claude Code · Pi · Codex · Qoder · CodeBuddy · Antigravity · Command Code · OpenCode · DeepSeek Harness · fx
+</p>
+
+Peno is inspired by Orca and drives local agent CLIs in workspaces, with streaming Markdown,
+tool-call cards, approvals, attachments, session resume and a mobile remote-control app.
 
 ## Run and test
 
