@@ -101,6 +101,7 @@ pub(super) fn start_app_with_os(
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+        std::env::remove_var("NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY");
         std::env::remove_var("NSH_CLAUDE_BIN_UNUSED");
         std::env::remove_var("FX_PERMISSION_MODE");
         std::env::remove_var("FX_MODEL");

@@ -15,6 +15,7 @@ Environment variables:
   NSH_FAKE_CLAUDE_LOG   if set, append argv and cwd to this file (tests --resume)
   NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
   NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
+  NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY  seconds between a tool call and its image result
 """
 import json
 import os
@@ -95,6 +96,9 @@ def tool_image_turn(tool_use_id):
     )
     emit({"type": "content_block_stop", "index": 0})
     emit({"type": "message_stop"})
+    result_delay = float(os.environ.get("NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY", "0") or "0")
+    if result_delay > 0:
+        time.sleep(result_delay)
     send(
         {
             "type": "user",
