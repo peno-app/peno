@@ -87,10 +87,45 @@ jobs:
       - name: Test
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
 
+  desktop-check:
+    name: Desktop type check (Linux)
+    # nsh check type-checks TSX and Rust; it runs separately from the test job
+    # so the slower test suite stays on the critical path alone.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install GTK 4
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop -> target
+          shared-key: desktop
+          save-if: false
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Type check
+        run: scripts/desktop nsh check
+
   desktop:
-    name: Desktop (Linux)
-    # nsh check type-checks TSX; cargo nextest runs the Rust suites in parallel.
-    # nsh-platform-linux builds against GTK 4.
+    name: Desktop tests (Linux)
+    # nsh-platform-linux builds against GTK 4; cargo nextest runs the Rust
+    # suites in parallel.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -99,12 +134,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          sudo apt-get clean
-          df -h /
       - name: Install GTK 4
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
@@ -116,13 +145,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop -> target
-      - name: Read NSH version
-        id: nsh-version
-        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
-      - name: Set up NSH
-        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
-        with:
-          version: ${{ steps.nsh-version.outputs.version }}
+          shared-key: desktop
       - name: Install cargo-nextest
         run: |
           set -euo pipefail
@@ -136,12 +159,10 @@ jobs:
           (cd "$dir" && sha256sum -c "${asset%.tar.gz}.sha256")
           tar -xzf "$dir/$asset" -C "$dir"
           echo "$dir" >> "$GITHUB_PATH"
-      - name: Type check
-        run: scripts/desktop nsh check
       # Headless UI steps wait up to 2s for the engine; cap parallel tests so
       # 4-core runners do not starve them.
       - name: Test
-        run: scripts/desktop cargo nextest run --locked --all-targets --test-threads 2
+        run: scripts/desktop cargo nextest run --locked --all-targets --test-threads 3
 
   relay:
     name: Relay (Go)
@@ -224,7 +245,7 @@ jobs:
 
   check:
     name: CI gate
-    needs: [changes, rust, desktop, relay, protocol-ts, ci-meta]
+    needs: [changes, rust, desktop-check, desktop, relay, protocol-ts, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -234,6 +255,7 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           RUST: ${{ needs.rust.result }}
+          DESKTOP_CHECK: ${{ needs.desktop-check.result }}
           DESKTOP: ${{ needs.desktop.result }}
           RELAY: ${{ needs.relay.result }}
           PROTOCOL_TS: ${{ needs.protocol-ts.result }}
@@ -247,12 +269,13 @@ jobs:
             echo "| --- | --- |"
             echo "| \`changes\` | \`$CHANGES\` |"
             echo "| \`rust\` | \`$RUST\` |"
+            echo "| \`desktop-check\` | \`$DESKTOP_CHECK\` |"
             echo "| \`desktop\` | \`$DESKTOP\` |"
             echo "| \`relay\` | \`$RELAY\` |"
             echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
             echo "| \`ci-meta\` | \`$META\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
+          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$DESKTOP" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
             echo "::error::One or more CI jobs did not pass."
             exit 1
           fi
