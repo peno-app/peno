@@ -2,6 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+nsh_version=$(tr -d '[:space:]' < "$ROOT/.nsh_version")
 STATE_DIR="$ROOT/.nsh/mobile-test"
 export NSH_RELAY_URL="${NSH_RELAY_URL:-wss://agent-relay.isaced.com/v1/ws}"
 DESKTOP_PID=
@@ -107,9 +108,9 @@ install_nsh() {
     install_tmp=$(mktemp -d "${TMPDIR:-/tmp}/nsh-mobile-test.XXXXXX")
     release_json="$install_tmp/release.json"
     archive="$install_tmp/nsh-macos-arm64.tar.gz"
-    api_url='https://api.github.com/repos/longbridge/nsh/releases/tags/v0.10.1'
+    api_url="https://api.github.com/repos/longbridge/nsh/releases/tags/v${nsh_version#v}"
 
-    printf 'Reading the NSH 0.10.1 release metadata...\n'
+    printf 'Reading the NSH %s release metadata...\n' "$nsh_version"
     curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$api_url" -o "$release_json" \
         || fail 'Could not read NSH release metadata from GitHub.'
     set -- $(python3 -c '
@@ -130,7 +131,7 @@ else:
     archive_url=$1
     archive_digest=$2
 
-    printf 'Downloading the NSH 0.10.1 command line...\n'
+    printf 'Downloading the NSH %s command line...\n' "$nsh_version"
     curl --http1.1 -fL --retry 2 --retry-delay 2 --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 600 "$archive_url" -o "$archive" \
         || fail 'Could not download NSH from GitHub. Check access to GitHub release assets and retry.'
     printf '%s  %s\n' "$archive_digest" "$archive" | shasum -a 256 -c - \
@@ -150,7 +151,7 @@ else:
 }
 
 if ! command -v nsh >/dev/null 2>&1; then
-    printf 'NSH CLI was not found. Installing the project version, NSH 0.10.1...\n'
+    printf 'NSH CLI was not found. Installing the project version, NSH %s...\n' "$nsh_version"
     install_nsh
 fi
 command -v nsh >/dev/null 2>&1 || fail 'NSH installation completed, but nsh is not available in ~/.local/bin or ~/.nsh/bin.'

@@ -43,9 +43,9 @@ scripts/mobile-test
 The script builds `peno-daemon`, then starts and verifies the desktop app before building and
 starting the iPhone simulator app. It prints the pairing steps only after both app runners report
 ready. It uses `wss://agent-relay.isaced.com/v1/ws` by default and does not start a local relay.
-It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies NSH 0.10.1 for
-Apple silicon. At least 8 GiB of free disk space is required for the native builds; the script
-checks this before starting.
+It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies the NSH release
+pinned in `.nsh_version` for Apple silicon. At least 8 GiB of free disk space is required for the
+native builds; the script checks this before starting.
 
 The script preserves its test daemon directory across runs so the phone can resume the same
 pairing and reuse its sent image cache. Unpair explicitly to remove the saved link.

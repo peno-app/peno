@@ -1,0 +1,7 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # First-party actions stay on major release tags; everything else is pinned by SHA.
+        "actions/*": ref-pin
+        "*": hash-pin

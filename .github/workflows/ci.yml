@@ -1,0 +1,234 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  # CI builds each crate once: no incremental state or debug info keeps caches small.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  changes:
+    name: Detect workflow changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      meta: ${{ steps.check.outputs.meta }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for .github changes
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          case "$EVENT_NAME" in
+            pull_request) base="$BASE_SHA" ;;
+            push) base="$BEFORE_SHA" ;;
+          esac
+          if [[ -z "$base" || "$base" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "meta=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$(git diff --name-only "$base" HEAD -- .github/)" ]]; then
+            echo "meta=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "meta=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    name: Rust (${{ matrix.crate }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - crate: protocol/rust
+            cargo_args: ""
+          - crate: apps/peno-chat-presentation
+            cargo_args: --locked
+          - crate: apps/peno-relay-probe
+            cargo_args: --locked
+          - crate: daemon
+            cargo_args: --locked
+          - crate: apps/mobile
+            cargo_args: --locked
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.crate }} -> target
+      - name: Test
+        run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
+
+  desktop:
+    name: Desktop (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop -> target
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Type check
+        run: scripts/desktop nsh check
+      - name: Test
+        run: scripts/desktop nsh test
+
+  relay:
+    name: Relay (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: relay/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Vet
+        working-directory: relay
+        run: go vet ./...
+      - name: Test
+        working-directory: relay
+        run: go test -race ./...
+      - name: Build
+        working-directory: relay
+        run: CGO_ENABLED=0 go build -trimpath -o relayd ./cmd/relayd
+      - name: Smoke test
+        run: node --test tests/relay-smoke.mjs
+
+  protocol-ts:
+    name: Protocol (TypeScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Conformance tests
+        working-directory: protocol/ts
+        run: npx --yes --package typescript -- node --test relay-v1.test.mjs
+
+  ci-meta:
+    name: CI meta (actionlint + zizmor)
+    needs: changes
+    if: needs.changes.outputs.meta == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          version=1.7.12
+          archive="actionlint_${version}_linux_amd64.tar.gz"
+          dir="$RUNNER_TEMP/actionlint"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "$dir/$archive"
+          tar -xzf "$dir/$archive" -C "$dir" actionlint
+          "$dir/actionlint"
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github
+          config: .github/zizmor.yml
+          online-audits: false
+          advanced-security: false
+          annotations: true
+          min-severity: medium
+          min-confidence: medium
+
+  check:
+    name: CI gate
+    needs: [changes, rust, desktop, relay, protocol-ts, ci-meta]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify all jobs passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUST: ${{ needs.rust.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+          RELAY: ${{ needs.relay.result }}
+          PROTOCOL_TS: ${{ needs.protocol-ts.result }}
+          META: ${{ needs.ci-meta.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## CI results"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| \`changes\` | \`$CHANGES\` |"
+            echo "| \`rust\` | \`$RUST\` |"
+            echo "| \`desktop\` | \`$DESKTOP\` |"
+            echo "| \`relay\` | \`$RELAY\` |"
+            echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
+            echo "| \`ci-meta\` | \`$META\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
+            echo "::error::One or more CI jobs did not pass."
+            exit 1
+          fi
+          if [[ "$META" != "success" && "$META" != "skipped" ]]; then
+            echo "::error::CI meta checks did not pass ($META)."
+            exit 1
+          fi
