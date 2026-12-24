@@ -22,45 +22,6 @@ pub(crate) fn icon(
         .text_color(color)
 }
 
-pub(crate) fn session_agent(
-    name: impl Fn() -> String + 'static,
-    source: impl Fn() -> Option<ImageSrc> + 'static,
-) -> impl IntoElement {
-    let source = computed(source);
-    view()
-        .flex_row()
-        .items_center()
-        .min_w_0()
-        .flex_shrink(1.)
-        .gap_1()
-        .child(dynamic(move || {
-            source.get().map(|src| {
-                // Match the desktop settings tile at the compact session-row size.
-                const SIZE: f32 = 24.0;
-                view()
-                    .test_id("chat-agent-icon")
-                    .accessibility_elements_hidden(true)
-                    .flex_none()
-                    .w(px(SIZE))
-                    .h(px(SIZE))
-                    .rounded(px(SIZE * 0.28))
-                    .bg(move || nsh_base::theme().muted.opacity(0.8))
-                    .items_center()
-                    .justify_center()
-                    .text_color(move || nsh_base::theme().foreground)
-                    .child(svg(src).flex_none().w(px(SIZE * 0.66)).h(px(SIZE * 0.66)))
-            })
-        }))
-        .child(
-            text(name)
-                .min_w_0()
-                .flex_shrink(1.)
-                .truncate()
-                .text_sm()
-                .text_color(MUTED),
-        )
-}
-
 const INSTANT_MS: f32 = 120.;
 const FAST_MS: f32 = 180.;
 

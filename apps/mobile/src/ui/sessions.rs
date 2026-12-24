@@ -1,7 +1,7 @@
 //! Shared controls for the workspace and its session list.
 use super::*;
 use nsh_base::{ButtonElement, MenuPresentation, menu, menu_item};
-use probe::app::AgentOption;
+use probe::app::{AgentOption, Session, Status};
 
 pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
 pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
@@ -26,8 +26,120 @@ pub(super) fn control(id: &str) -> ButtonElement {
         .disabled_style(|s| s.opacity(0.4))
 }
 
-pub(crate) fn row(id: &str) -> ButtonElement {
-    control(id).w_full().px_5().py_3().gap_2()
+pub(crate) fn status_color(status: Status) -> AdaptiveColor {
+    match status {
+        Status::Idle => MUTED,
+        Status::Running => GREEN,
+        Status::Loading => BLUE,
+        Status::Approval => RED,
+    }
+}
+
+// Match the compact agent_icon_tile in desktop Settings.
+fn agent_icon_tile(src: ImageSrc) -> impl IntoElement {
+    const SIZE: f32 = 24.;
+    view()
+        .test_id("chat-agent-icon")
+        .accessibility_elements_hidden(true)
+        .flex_none()
+        .size(px(SIZE))
+        .rounded(px(SIZE * 0.28))
+        .bg(|| nsh_base::theme().muted.opacity(0.8))
+        .items_center()
+        .justify_center()
+        .text_color(|| nsh_base::theme().foreground)
+        .child(svg(src).flex_none().size(px(SIZE * 0.66)))
+}
+
+pub(crate) fn session_row(
+    session: ReadSignal<Session>,
+    source: Memo<Option<ImageSrc>>,
+    age: Memo<Option<i18n::SessionAge>>,
+) -> ButtonElement {
+    let status = move || session.with(|s| i18n::session_access(s.status, s.writable));
+    let tint = move || session.with(|s| status_color(s.status));
+    let title = view()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .child(
+            view()
+                .test_id("chat-status-dot")
+                .accessibility_elements_hidden(true)
+                .flex_none()
+                .size_2()
+                .rounded_full()
+                .bg(tint),
+        )
+        .child(
+            text(move || session.with(|s| s.title.clone()))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .style_when(|| font_scale() > 1.3, |s| s.number_of_lines(2))
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(INK),
+        )
+        .child(dynamic(move || source.get().map(agent_icon_tile)));
+    let details = view()
+        .ps_6() // Align with the title after the status dot and its gap.
+        .flex_row()
+        .items_start()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .min_w_0()
+                .flex_row()
+                .flex_wrap()
+                .gap_x_2()
+                .child(
+                    text(move || session.with(|s| s.agent.clone()))
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(MUTED),
+                )
+                .child(when(
+                    move || session.with(|s| !s.writable || s.status != Status::Idle),
+                    move || text(status).text_sm().text_color(tint),
+                ))
+                .child(when(
+                    move || session.with(|s| s.pinned),
+                    || text(|| tr("Pinned", "已置顶")).text_sm().text_color(BLUE),
+                )),
+        )
+        .child(when(
+            move || age.with(Option::is_some),
+            move || {
+                text(move || age.get().map(|a| a.compact).unwrap_or_default())
+                    .flex_none()
+                    .tabular_nums()
+                    .text_sm()
+                    .text_color(MUTED)
+            },
+        ));
+    control(&format!("chat-open-{}", session.with_untracked(|s| s.id)))
+        .w_full()
+        .px_5()
+        .py_2p5()
+        .flex_col()
+        .items_stretch()
+        .accessibility_label(move || {
+            session.with(|s| {
+                let mut parts = vec![s.title.clone(), s.agent.clone(), status().into()];
+                if s.pinned {
+                    parts.push(tr("Pinned", "已置顶").into());
+                }
+                if let Some(age) = age.get() {
+                    parts.push(age.spoken);
+                }
+                Some(SharedString::from(parts.join(", ")))
+            })
+        })
+        .child(title)
+        .child(details)
 }
 
 pub(crate) fn separator() -> impl IntoElement {
@@ -53,7 +165,11 @@ pub(crate) fn workspace(
     };
     let folders = computed(move || i18n::folder_count(count.get()));
     let large = move || font_scale() > 1.3;
-    row("chat-devices")
+    control("chat-devices")
+        .w_full()
+        .px_5()
+        .py_3()
+        .gap_2()
         .bg(PAPER)
         .accessibility_label(move || {
             Some(i18n::workspace_label(&title(), sessions.get().as_deref(), &folders.get()).into())

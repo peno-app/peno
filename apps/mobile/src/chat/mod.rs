@@ -516,7 +516,10 @@ impl Chat {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(move || {
-                                    self.current.get().map(|s| tint(s.status)).unwrap_or(MUTED)
+                                    self.current
+                                        .get()
+                                        .map(|s| crate::ui::sessions::status_color(s.status))
+                                        .unwrap_or(MUTED)
                                 }),
                         ),
                 )
@@ -584,14 +587,6 @@ impl Chat {
 const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
 
-fn tint(status: Status) -> AdaptiveColor {
-    match status {
-        Status::Idle => MUTED,
-        Status::Running => GREEN,
-        Status::Loading => BLUE,
-        Status::Approval => RED,
-    }
-}
 fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(name).text_size(px(14.)).text_color(MUTED)
 }

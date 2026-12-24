@@ -348,42 +348,61 @@ pub fn session_access(status: Status, writable: bool) -> &'static str {
     }
 }
 
-pub fn session_age(updated_at_ms: Option<u64>, now_ms: u64) -> String {
+#[derive(Clone, PartialEq)]
+pub struct SessionAge {
+    pub compact: String,
+    pub spoken: String,
+}
+
+pub fn session_age(updated_at_ms: Option<u64>, now_ms: u64) -> Option<SessionAge> {
     format_age(updated_at_ms, now_ms, chinese())
 }
 
-fn format_age(updated_at_ms: Option<u64>, now_ms: u64, zh: bool) -> String {
-    let Some(updated) = updated_at_ms.filter(|&ms| ms != 0) else {
-        return String::new();
-    };
+fn format_age(updated_at_ms: Option<u64>, now_ms: u64, zh: bool) -> Option<SessionAge> {
+    let updated = updated_at_ms.filter(|&ms| ms != 0)?;
     let minutes = now_ms.saturating_sub(updated) / 60_000;
-    let (count, en, cn) = match minutes {
-        0 => return if zh { "刚刚" } else { "just now" }.to_owned(),
-        1..=59 => (minutes, "min", "分钟"),
-        60..=1439 => (minutes / 60, "hour", "小时"),
-        _ => (minutes / 1440, "day", "天"),
+    let (count, unit, en, cn) = match minutes {
+        0 => {
+            return Some(SessionAge {
+                compact: if zh { "刚刚" } else { "now" }.into(),
+                spoken: if zh { "刚刚" } else { "just now" }.into(),
+            });
+        }
+        1..=59 => (minutes, "m", "minute", "分钟"),
+        60..=1439 => (minutes / 60, "h", "hour", "小时"),
+        _ => (minutes / 1440, "d", "day", "天"),
     };
-    if zh {
+    let spoken = if zh {
         format!("{count} {cn}前")
     } else {
         let plural = if count == 1 { "" } else { "s" };
         format!("{count} {en}{plural} ago")
-    }
+    };
+    Some(SessionAge {
+        compact: format!("{count}{unit}"),
+        spoken,
+    })
 }
 
 #[test]
-fn session_age_matches_sidebar_boundaries() {
-    let age = |minutes, zh| format_age(Some(1), 1 + minutes * 60_000_u64, zh);
-    assert_eq!(format_age(None, 100, true), "");
-    assert_eq!(format_age(Some(0), 100, false), "");
-    assert_eq!(format_age(Some(101), 100, true), "刚刚");
-    assert_eq!(age(1, false), "1 min ago");
-    assert_eq!(age(59, true), "59 分钟前");
-    assert_eq!(age(60, false), "1 hour ago");
-    assert_eq!(age(19 * 60, true), "19 小时前");
-    assert_eq!(age(1439, false), "23 hours ago");
-    assert_eq!(age(1440, true), "1 天前");
-    assert_eq!(age(2880, false), "2 days ago");
+fn session_age_formats_compact_and_spoken_times() {
+    assert!(format_age(None, 100, true).is_none());
+    assert!(format_age(Some(0), 100, false).is_none());
+    assert_eq!(format_age(Some(101), 100, true).unwrap().compact, "刚刚");
+    for (minutes, zh, compact, spoken) in [
+        (0, false, "now", "just now"),
+        (1, false, "1m", "1 minute ago"),
+        (59, true, "59m", "59 分钟前"),
+        (60, false, "1h", "1 hour ago"),
+        (19 * 60, true, "19h", "19 小时前"),
+        (1439, false, "23h", "23 hours ago"),
+        (1440, true, "1d", "1 天前"),
+        (2880, false, "2d", "2 days ago"),
+    ] {
+        let age = format_age(Some(1), 1 + minutes * 60_000_u64, zh).unwrap();
+        assert_eq!(age.compact, compact);
+        assert_eq!(age.spoken, spoken);
+    }
 }
 
 pub fn status_label(status: Status) -> &'static str {
