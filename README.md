@@ -37,6 +37,8 @@ you continue the same sessions from your phone.
   delete, pin/archive and resume from provider history.
 - **Settings** — detect, enable and configure local agent CLIs, choose the default agent/model, and
   set theme and language.
+- **Updates** — packaged macOS builds check for signed releases on launch and from Settings →
+  Updates, verify the manifest signature and archive checksum, then install and restart.
 - **Mobile remote control** — pair a phone to watch live sessions, send prompts and attachments,
   answer approvals and switch between multiple desktops.
 

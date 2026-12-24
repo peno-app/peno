@@ -34,9 +34,10 @@ the binary path.
 
 ## Releases
 
-The `Release` workflow builds the macOS app (ad-hoc signed) and the Android APK on a non-prerelease
-`vX.Y.Z` tag, then publishes a GitHub Release with `latest.json` and `latest.json.sig` for the
-desktop updater. Run it by pushing a tag, or with `gh workflow run release.yml --ref v1.2.3`.
+The `Release` workflow builds the ad-hoc signed macOS app and the release-keystore-signed Android
+APK on a non-prerelease `vX.Y.Z` tag, then publishes a GitHub Release with the signed `latest.json`
+and `latest.json.sig` updater manifest. Run it by pushing a tag, or with
+`gh workflow run release.yml --ref v1.2.3`.
 
 Before the first release, add the desktop update signing key to repository secrets:
 
