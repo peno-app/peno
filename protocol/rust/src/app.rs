@@ -180,7 +180,7 @@ pub enum View {
         messages: Vec<Message>,
         interaction: Option<Interaction>,
         queued: Vec<String>,
-        controls: SessionControls,
+        controls: Box<SessionControls>,
         has_more: bool,
         truncated: bool,
         capabilities: Capabilities,

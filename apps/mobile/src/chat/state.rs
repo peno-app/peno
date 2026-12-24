@@ -372,7 +372,7 @@ impl Chat {
                 self.capabilities.set(capabilities);
                 self.interaction.set(interaction);
                 self.queued.set(queued);
-                self.controls.set(controls);
+                self.controls.set(*controls);
                 let previous = self.current.get_untracked();
                 if sent
                     || previous

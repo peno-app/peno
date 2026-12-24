@@ -275,7 +275,7 @@ pub(super) fn conversation(store: Store, model: SessionModel) -> View {
         messages: Vec::new(),
         interaction,
         queued,
-        controls: controls(model),
+        controls: Box::new(controls(model)),
         has_more: false,
         truncated,
         capabilities: CAPABILITIES,

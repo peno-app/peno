@@ -87,9 +87,7 @@ fn updates_reject_unexpected_fields_and_bad_views() {
         r#"{"reply":1,"view":{"type":"error","reason":"busy","extra":true}}"#.to_owned(),
         r#"{"reply":1,"view":{"type":"error","reason":"unknown"}}"#.to_owned(),
         r#"{"reply":1,"view":{"type":"list"}}"#.to_owned(),
-        format!(
-            r#"{{"reply":1,"view":{{"type":"sessions","workspace":"example","agent":null,"agents":[],"sessions":[],"truncated":false}}}}"#
-        ),
+        r#"{"reply":1,"view":{"type":"sessions","workspace":"example","agent":null,"agents":[],"sessions":[],"truncated":false}}"#.to_owned(),
         format!(
             r#"{{"reply":1,"view":{{"type":"conversation","session":{session},"messages":[],"interaction":null,"queued":[],"controls":{controls},"has_more":false,"truncated":false,"capabilities":{caps},"extra":true}}}}"#
         ),

@@ -260,7 +260,7 @@ mod tests {
                         ],
                         interaction: None,
                         queued: vec![],
-                        controls: empty_controls(),
+                        controls: Box::new(empty_controls()),
                         has_more: false,
                         truncated: false,
                         capabilities: chat.capabilities.get_untracked(),

@@ -423,7 +423,7 @@ fn LegacyList() -> impl IntoElement {
                 ],
                 interaction: None,
                 queued: vec![],
-                controls: empty_controls(),
+                controls: Box::new(empty_controls()),
                 has_more: false,
                 truncated: false,
                 capabilities: Capabilities::default(),
