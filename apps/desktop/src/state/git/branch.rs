@@ -293,7 +293,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-git-branch-{tag}-{}-{nanos}",
+            "nsh-peno-git-branch-{tag}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

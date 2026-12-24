@@ -502,7 +502,7 @@ dependencies = [
 name = "chat-presentation"
 version = "0.1.0"
 dependencies = [
- "native-agent-protocol",
+ "peno-protocol",
 ]
 
 [[package]]
@@ -2055,7 +2055,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-agent-protocol"
+name = "peno-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2112,7 +2112,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-native-agent-mobile"
+name = "nsh-app-peno-mobile"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -3247,7 +3247,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.4",
- "native-agent-protocol",
+ "peno-protocol",
  "rustls",
  "serde",
  "serde_json",

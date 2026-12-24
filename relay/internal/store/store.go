@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/pairing"
+	"github.com/peno-app/peno/relay/internal/pairing"
 	_ "modernc.org/sqlite"
 )
 

@@ -1,4 +1,4 @@
-//! Local daemon for native-agent-ide.
+//! Local daemon for peno.
 //!
 //! Owns the persistent mobile host link: pairing credentials, relay
 //! reconnection and push wake requests. The desktop UI connects over local

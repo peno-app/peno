@@ -206,7 +206,7 @@ impl Store {
     /// Create the store and load previously saved workspaces (call once in the root component body).
     pub fn new() -> Self {
         // Integration tests use an env var to avoid reading/writing the real app data directory.
-        let dir = if std::env::var_os("NSH_AGENT_IDE_NO_STATE").is_some() {
+        let dir = if std::env::var_os("NSH_PENO_NO_STATE").is_some() {
             None
         } else {
             data_dir()

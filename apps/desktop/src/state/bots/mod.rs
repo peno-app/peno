@@ -433,7 +433,7 @@ impl Store {
             file::home_dir(&dir, id)
         } else {
             std::env::temp_dir()
-                .join(format!("nsh-agent-ide-bots-{}", std::process::id()))
+                .join(format!("nsh-peno-bots-{}", std::process::id()))
                 .join(id.to_string())
         }
     }

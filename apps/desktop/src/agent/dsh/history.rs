@@ -25,7 +25,7 @@ fn dsh_home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(dir));
     }
-    let home = std::env::var_os("NSH_AGENT_IDE_HOME")
+    let home = std::env::var_os("NSH_PENO_HOME")
         .filter(|value| !value.is_empty())
         .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))?;

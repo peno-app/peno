@@ -8,13 +8,13 @@ use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 use super::support::*;
 
 fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-automation-{tag}-{}",
+        "nsh-peno-automation-{tag}-{}",
         std::process::id()
     ));
     let log = data_dir.join("fake-claude.log");
@@ -32,8 +32,8 @@ fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::set_var("NSH_GIT_BIN", fake_git());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
-        std::env::set_var("NSH_AGENT_IDE_HOME", &data_dir);
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_PENO_HOME", &data_dir);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

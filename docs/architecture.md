@@ -1,4 +1,4 @@
-# native-agent-ide Architecture
+# Peno Architecture
 
 > Status: current implementation and target architecture, 2026-12-22.
 > The desktop UI still runs as an NSH Rust app and owns workspace/agent state. A background
@@ -63,7 +63,7 @@ the relay; TypeScript for the parallel protocol contract.**
 ## Directory layout
 
 ```
-native-agent-ide/
+peno/
   apps/
     desktop/                # NSH desktop UI; only UIs live under apps/
       src/                  # existing Rust nsh UI + client-side state
@@ -600,7 +600,7 @@ when an icon is missing it shows the name alone.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
-session or resets the probe). Invitations are shown as QR codes encoding `nativeagent://pair?v=1&relay=…&ticket=…` links; the
+session or resets the probe). Invitations are shown as QR codes encoding `peno://pair?v=1&relay=…&ticket=…` links; the
 mobile app claims that URL scheme and listens for links at launch and while running, so scanning
 with the system camera opens the app and fills both the relay address and invitation.
 `apps/relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time

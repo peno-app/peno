@@ -1,4 +1,5 @@
 .nsh/
+.claude/
 .qoder/
 target/
 .DS_Store

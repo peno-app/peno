@@ -4,13 +4,13 @@ use super::support::*;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless};
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 #[test]
 fn sidebar_width_can_be_dragged_clamped_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-sidebar-width-{}",
+        "nsh-peno-sidebar-width-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -27,7 +27,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -133,7 +133,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
 fn workspace_more_menu_renames_and_collapses() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-workspace-menu-{}",
+        "nsh-peno-workspace-menu-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -150,7 +150,7 @@ fn workspace_more_menu_renames_and_collapses() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -198,7 +198,7 @@ fn workspace_more_menu_renames_and_collapses() {
 fn sidebar_search_collapse_all_and_session_menu() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-sidebar-search-{}",
+        "nsh-peno-sidebar-search-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -215,7 +215,7 @@ fn sidebar_search_collapse_all_and_session_menu() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -401,7 +401,7 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
 fn draft_sessions_are_not_persisted_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-draft-persist-{}",
+        "nsh-peno-draft-persist-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -418,7 +418,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

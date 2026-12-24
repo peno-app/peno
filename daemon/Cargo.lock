@@ -677,12 +677,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-agent-daemon"
+name = "peno-daemon"
 version = "0.1.0"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
- "native-agent-protocol",
+ "peno-protocol",
  "relay-probe",
  "serde",
  "serde_json",
@@ -690,7 +690,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-agent-protocol"
+name = "peno-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -873,7 +873,7 @@ dependencies = [
  "base64",
  "futures-util",
  "getrandom 0.4.4",
- "native-agent-protocol",
+ "peno-protocol",
  "rustls",
  "serde",
  "serde_json",

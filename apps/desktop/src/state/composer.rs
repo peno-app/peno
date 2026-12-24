@@ -180,7 +180,7 @@ fn limit_message(kind: AttachmentKind) -> String {
 }
 
 fn preview_cache_path(id: u64, name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("nsh-agent-ide-attachments");
+    let dir = std::env::temp_dir().join("nsh-peno-attachments");
     let _ = fs::create_dir_all(&dir);
     let safe: String = name
         .chars()
@@ -716,7 +716,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-composer-{tag}-{}-{nanos}",
+            "nsh-peno-composer-{tag}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

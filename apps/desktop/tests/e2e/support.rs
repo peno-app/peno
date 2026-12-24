@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -69,10 +69,10 @@ pub(super) fn start_app_with_os(
     tag: &str,
     os: Option<nsh_core::platform::Os>,
 ) -> (Headless, PathBuf, PathBuf) {
-    let log = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
     let home =
-        std::env::temp_dir().join(format!("nsh-agent-ide-home-{tag}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
@@ -88,8 +88,8 @@ pub(super) fn start_app_with_os(
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::set_var("NSH_FX_BIN", fake_fx());
         std::env::set_var("NSH_GIT_BIN", fake_git());
-        std::env::set_var("NSH_AGENT_IDE_NO_STATE", "1");
-        std::env::set_var("NSH_AGENT_IDE_HOME", &home);
+        std::env::set_var("NSH_PENO_NO_STATE", "1");
+        std::env::set_var("NSH_PENO_HOME", &home);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -108,7 +108,7 @@ pub(super) fn start_app_with_os(
         std::env::remove_var("FX_HOME");
     }
     let project =
-        std::env::temp_dir().join(format!("nsh-agent-ide-proj-{tag}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(&project).unwrap();
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());

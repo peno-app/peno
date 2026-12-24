@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/pairing"
+	"github.com/peno-app/peno/relay/internal/pairing"
 )
 
 const Version = 1

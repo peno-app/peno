@@ -1,4 +1,4 @@
-use native_agent_protocol::app::{Query, Update};
+use peno_protocol::app::{Query, Update};
 use serde_json::Value;
 
 #[test]
@@ -8,7 +8,7 @@ fn sessions_v1_round_trips() {
         let query = serde_json::from_str::<Query>(line);
         let update = serde_json::from_str::<Update>(line);
         let actual = if expected.get("type").is_some() {
-            serde_json::to_value(serde_json::from_str::<native_agent_protocol::app::HostFrame>(line).unwrap()).unwrap()
+            serde_json::to_value(serde_json::from_str::<peno_protocol::app::HostFrame>(line).unwrap()).unwrap()
         } else if expected.get("command").is_some() {
             assert!(update.is_err(), "{line}");
             serde_json::to_value(query.unwrap()).unwrap()
@@ -22,7 +22,7 @@ fn sessions_v1_round_trips() {
 
 #[test]
 fn session_activity_is_optional_and_unsigned() {
-    use native_agent_protocol::app::Session;
+    use peno_protocol::app::Session;
     let row = serde_json::json!({"id":7,"title":"t","agent":"claude","status":"idle","writable":true,"pinned":false});
     let legacy: Session = serde_json::from_value(row.clone()).unwrap();
     assert_eq!(legacy.updated_at_ms, None);

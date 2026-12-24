@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn round_trips_state() {
-        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nsh-peno-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let state = PersistedState {
             workspaces: vec![PersistedWorkspace {
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn missing_or_broken_file_is_default() {
-        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-broken-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nsh-peno-broken-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load_from(&dir), PersistedState::default());
         std::fs::create_dir_all(&dir).unwrap();

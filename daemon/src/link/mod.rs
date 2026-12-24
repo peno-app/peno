@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use native_agent_protocol::app::{Interaction, Status as LinkStatus, Update, View};
+use peno_protocol::app::{Interaction, Status as LinkStatus, Update, View};
 use relay_probe::{
     Failure,
     sessions::{self, Credentials, Host},
@@ -385,19 +385,19 @@ async fn connect_and_serve(
                         Err(err) => break LinkEnd::Failed(err),
                     };
                     let query = match frame {
-                        native_agent_protocol::app::HostFrame::Phone(native_agent_protocol::app::PhoneFrame::AttachmentStart { meta, total }) => {
+                        peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentStart { meta, total }) => {
                             if out.send(ServerMessage::AttachmentStart { meta, total }).is_err() {
                                 return Flow::Detached;
                             }
                             continue;
                         }
-                        native_agent_protocol::app::HostFrame::Phone(native_agent_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data }) => {
+                        peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data }) => {
                             if out.send(ServerMessage::AttachmentChunk { id, index, total, data }).is_err() {
                                 return Flow::Detached;
                             }
                             continue;
                         }
-                        native_agent_protocol::app::HostFrame::Query(query) => query,
+                        peno_protocol::app::HostFrame::Query(query) => query,
                     };
                     if query.id <= last_phone_id {
                         break LinkEnd::Failed(Failure::Protocol);

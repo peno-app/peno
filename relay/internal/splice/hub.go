@@ -5,8 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/control"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/pairing"
+	"github.com/peno-app/peno/relay/internal/control"
+	"github.com/peno-app/peno/relay/internal/pairing"
 )
 
 // Hub locks never cover SQLite or network I/O. Only authenticated, active

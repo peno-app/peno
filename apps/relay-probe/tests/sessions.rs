@@ -195,7 +195,7 @@ async fn push_registration_error_does_not_break_the_session_link() {
 async fn phone_resume_reports_peer_offline_when_desktop_never_splices() {
     use base64::Engine as _;
     use futures_util::{SinkExt, StreamExt};
-    use native_agent_protocol::envelope::{
+    use peno_protocol::envelope::{
         Hello, RelayRequest, RelayResponse, Request, Response, Role,
     };
     use tokio::net::TcpListener;

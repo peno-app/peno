@@ -1,5 +1,5 @@
 [package]
-name = "nsh-app-native-agent-ide"
+name = "nsh-app-peno"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -17,7 +17,7 @@ iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.11"
 tempfile = "3"
-native-agent-daemon = { path = "../../daemon" }
+peno-daemon = { path = "../../daemon" }
 nsh-core = "0.10.1"
 nsh-base = "0.10.1"
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
@@ -30,7 +30,7 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros
 zstd = "0.14"
 
 [dev-dependencies]
-nsh-app-native-agent-mobile = { path = "../mobile" }
+nsh-app-peno-mobile = { path = "../mobile" }
 nsh-engine = "0.10.1"
 nsh-testing = "0.10.1"
 

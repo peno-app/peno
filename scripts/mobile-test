@@ -209,7 +209,7 @@ print(chosen["udid"])
 xcrun simctl bootstatus "$device" -b
 
 mobile_app_pid() {
-    xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$1 ~ /^[1-9][0-9]*$/ && $3 ~ /UIKitApplication:com[.]isaced[.]nativeagentmobile/ { print $1; exit }'
+    xcrun simctl spawn "$device" launchctl list 2>/dev/null | awk '$1 ~ /^[1-9][0-9]*$/ && $3 ~ /UIKitApplication:com[.]isaced[.]penomobile/ { print $1; exit }'
 }
 
 # Restart the previous test daemon in place: retain its pairing state but run
@@ -243,7 +243,7 @@ DESKTOP_LOG_PID=$FOLLOW_PID
     exec nsh run -v --target macos
 ) >"$STATE_DIR/desktop.log" 2>&1 &
 DESKTOP_PID=$!
-if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ Running native-agent-ide (Rust, no JS runtime)'; then
+if ! wait_for_runner 'Desktop app' "$DESKTOP_PID" "$STATE_DIR/desktop.log" '✓ Running peno (Rust, no JS runtime)'; then
     exit 1
 fi
 attempt=0
@@ -307,7 +307,7 @@ if [ -d "$hub" ]; then
 else
     open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
 fi
-xcrun simctl launch "$device" com.isaced.nativeagentmobile
+xcrun simctl launch "$device" com.isaced.penomobile
 printf '\nDesktop and iOS app processes are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
 printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'

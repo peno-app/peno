@@ -11,8 +11,8 @@ use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
 /// The app's UI set (`nsh.json` `"rust"`): what a TSX entry may import from
-/// `native-agent-ide/native` (`README.md`, "Adding a TSX entry").
-#[native_module("native-agent-ide/native")]
+/// `peno/native` (`README.md`, "Adding a TSX entry").
+#[native_module("peno/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
@@ -38,7 +38,7 @@ pub fn App() -> impl IntoElement {
     attributes.transparent = Some(true);
     app_window()
         .id("main")
-        .title("Native Agent IDE")
+        .title("Peno")
         .default_size(size)
         .restore_bounds(true)
         .attributes(attributes)

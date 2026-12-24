@@ -4,7 +4,7 @@ use super::{
     register_key, revoke, send, splice,
 };
 use base64::Engine;
-use native_agent_protocol::envelope::{
+use peno_protocol::envelope::{
     Data, PairHandshake, PairState, Pairing, Request, Response, Role,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -413,7 +413,7 @@ async fn establish_pair<Out: Serialize, In: DeserializeOwned>(
     let public = B64.encode(&keys.public);
     let (mut ws, device_id, token, secret, push_supported) = timeout(SETUP, async {
         let mut ws = Disposable::ephemeral(connect(&url).await?);
-        let welcome = register_key(&mut ws, role, &public, "Native Agent sessions").await?;
+        let welcome = register_key(&mut ws, role, &public, "Peno sessions").await?;
         if !valid_id(&welcome.device_id) {
             return Err(Failure::Protocol);
         }

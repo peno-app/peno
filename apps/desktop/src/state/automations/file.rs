@@ -75,7 +75,7 @@ mod tests {
 
     fn test_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-automations-{tag}-{}",
+            "nsh-peno-automations-{tag}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

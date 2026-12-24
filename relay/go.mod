@@ -1,4 +1,4 @@
-module github.com/app-creation-team/native-agent-ide/relay
+module github.com/peno-app/peno/relay
 
 go 1.27.0
 

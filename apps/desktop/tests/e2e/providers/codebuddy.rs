@@ -6,7 +6,7 @@ use super::acp_log;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
@@ -218,7 +218,7 @@ fn codebuddy_permission_modes_switch_natively() {
 fn codebuddy_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-codebuddy-data-{}",
+        "nsh-peno-codebuddy-data-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -226,11 +226,11 @@ fn codebuddy_session_resumes_with_acp_session_load() {
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log1 = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-codebuddy-r1-{}.log",
+        "nsh-peno-codebuddy-r1-{}.log",
         std::process::id()
     ));
     let log2 = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-codebuddy-r2-{}.log",
+        "nsh-peno-codebuddy-r2-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log1);
@@ -245,7 +245,7 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = |log: &PathBuf| {

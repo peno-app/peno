@@ -6,7 +6,7 @@ use crate::{
     state::{Store, mobile::SharedWorkspace},
     ui::sidebar::workspace_display_name,
 };
-use native_agent_daemon::local::{
+use peno_daemon::local::{
     DesktopMessage, HostStatus, ServerMessage, connect_or_spawn, has_saved_link, send_line,
 };
 use nsh_base::theme;
@@ -99,7 +99,7 @@ impl Share {
     }
 
     pub(crate) fn auto_resume(self, store: Store) {
-        if std::env::var_os("NSH_AGENT_IDE_NO_STATE").is_some() {
+        if std::env::var_os("NSH_PENO_NO_STATE").is_some() {
             return;
         }
         if has_saved_link() {

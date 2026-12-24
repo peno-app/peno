@@ -1,4 +1,4 @@
-// Command relayd runs the native-agent-ide blind WebSocket relay.
+// Command relayd runs the peno blind WebSocket relay.
 package main
 
 import (
@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/push"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/splice"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/store"
+	"github.com/peno-app/peno/relay/internal/push"
+	"github.com/peno-app/peno/relay/internal/splice"
+	"github.com/peno-app/peno/relay/internal/store"
 )
 
 func main() {

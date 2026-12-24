@@ -57,8 +57,8 @@ fn initialize_lines() -> Vec<String> {
         "method": "initialize",
         "params": {
             "clientInfo": {
-                "name": "native-agent-ide",
-                "title": "Native Agent IDE",
+                "name": "peno",
+                "title": "Peno",
                 "version": env!("CARGO_PKG_VERSION"),
             },
             "capabilities": {
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(lines.len(), 3);
         let initialize = parse(&lines[0]);
         assert_eq!(initialize["method"], "initialize");
-        assert_eq!(initialize["params"]["clientInfo"]["name"], "native-agent-ide");
+        assert_eq!(initialize["params"]["clientInfo"]["name"], "peno");
         let initialized = parse(&lines[1]);
         assert_eq!(initialized["method"], "initialized");
         let start = parse(&lines[2]);

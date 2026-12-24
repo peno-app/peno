@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/control"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/push"
+	"github.com/peno-app/peno/relay/internal/control"
+	"github.com/peno-app/peno/relay/internal/push"
 )
 
 type config struct {

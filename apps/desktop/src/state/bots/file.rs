@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn bots_file_round_trips_and_defaults_on_garbage() {
-        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-bots-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nsh-peno-bots-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(load_from(&dir).bots.is_empty());
         let bot = Bot {
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn docs_write_rolls_back_when_rename_fails() {
         let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-bots-rollback-{}",
+            "nsh-peno-bots-rollback-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn docs_write_read_and_defaults() {
-        let dir = std::env::temp_dir().join(format!("nsh-agent-ide-bots-docs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nsh-peno-bots-docs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(read_doc(&dir, 7, SOUL_FILE).is_empty());
         write_docs(

@@ -232,11 +232,11 @@ TBD:
 ## Pairing and E2EE
 
 Desktop invitations are displayed as QR codes encoding the pairing link
-`nativeagent://pair?v=1&relay=<relay-wss-url>&ticket=<invitation>`. The link binds the WSS URL,
+`peno://pair?v=1&relay=<relay-wss-url>&ticket=<invitation>`. The link binds the WSS URL,
 the invitation and the link version; a `chat1` invitation carries the host id, host key,
 one-time code and secret, while a diagnostic `test1` invitation carries the synthetic host key
 and code. Clients validate the relay endpoint and invitation after scanning and treat the link
-as untrusted input. The mobile app claims the `nativeagent` URL scheme (`nsh.json` `schemes`) so
+as untrusted input. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`) so
 the system camera can open the link directly. Persistent device enrollment, rekeying and
 background QR scanning remain open. Use the foreground session protocol above or synthetic
 packets; never send plaintext app data. The disposable `apps/relay-probe` diagnostic uses

@@ -1,7 +1,7 @@
 use std::net::TcpListener;
 use std::time::Duration;
 
-use nsh_app_native_agent_mobile::App;
+use nsh_app_peno_mobile::App;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
@@ -227,7 +227,7 @@ fn scanned_pairing_link_fills_the_fields_and_connects() {
         "A".repeat(43)
     );
     let link = relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["nativeagent"]);
+    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
     let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
     app.wait_for("Disconnected. Check the desktop and relay, then use a new invitation.")
         .unwrap();
@@ -238,7 +238,7 @@ fn scanned_diagnostic_link_opens_the_desktop_test() {
     let key = "TlNILXByb2JlLXYxOgAAAAAAAAAAAAAAAAAAAAAAAAA";
     let ticket = format!("test1:{key}:abc.def");
     let link = relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["nativeagent"]);
+    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
     let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
     app.wait_for("Connection steps").unwrap();
     app.wait_for("Test failed").unwrap();

@@ -1,11 +1,11 @@
 //! Shared WebSocket transport. Diagnostic identities never carry session data.
-pub use native_agent_protocol::app;
+pub use peno_protocol::app;
 pub mod sessions;
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
-use native_agent_protocol::envelope::{
+use peno_protocol::envelope::{
     Data, ErrorCode, Hello, PairState, Pairing, RelayRequest, RelayResponse, Request, Response,
     Role,
 };
@@ -75,7 +75,7 @@ fn endpoint(input: &str) -> Result<String> {
 }
 
 /// URL scheme the mobile app claims so the system camera can open a pairing link.
-pub const LINK_SCHEME: &str = "nativeagent";
+pub const LINK_SCHEME: &str = "peno";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairLink {
@@ -99,7 +99,7 @@ pub fn pair_link(relay: &str, ticket: &str) -> Option<String> {
     if !valid_ticket(ticket) {
         return None;
     }
-    let mut url = Url::parse("nativeagent://pair").ok()?;
+    let mut url = Url::parse("peno://pair").ok()?;
     url.query_pairs_mut()
         .append_pair("v", "1")
         .append_pair("relay", &relay)
@@ -582,7 +582,7 @@ mod tests {
     fn pairing_links_bind_the_relay_and_ticket_and_reject_other_inputs() {
         let ticket = session_ticket();
         let link = pair_link("wss://relay.example.com/", &ticket).unwrap();
-        assert!(link.starts_with("nativeagent://pair?"));
+        assert!(link.starts_with("peno://pair?"));
         assert_eq!(
             parse_pair_link(&link),
             Some(PairLink {
@@ -606,12 +606,12 @@ mod tests {
         assert!(pair_link("wss://relay.example.com/v1/ws", "not-a-ticket").is_none());
         for bad in [
             "https://relay.example.com/v1/ws",
-            "nativeagent://elsewhere?v=1&relay=wss://relay.example.com/v1/ws&ticket=x",
-            "nativeagent://pair?v=2&relay=wss://relay.example.com/v1/ws&ticket=x",
-            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws",
-            "nativeagent://pair?v=1&relay=ws://relay.example.com/v1/ws&ticket=x",
-            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x&extra=1",
-            "nativeagent://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x#frag",
+            "peno://elsewhere?v=1&relay=wss://relay.example.com/v1/ws&ticket=x",
+            "peno://pair?v=2&relay=wss://relay.example.com/v1/ws&ticket=x",
+            "peno://pair?v=1&relay=wss://relay.example.com/v1/ws",
+            "peno://pair?v=1&relay=ws://relay.example.com/v1/ws&ticket=x",
+            "peno://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x&extra=1",
+            "peno://pair?v=1&relay=wss://relay.example.com/v1/ws&ticket=x#frag",
         ] {
             assert!(parse_pair_link(bad).is_none(), "accepted {bad}");
         }

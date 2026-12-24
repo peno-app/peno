@@ -2,7 +2,7 @@
 mod i18n;
 
 pub use i18n::ProcessLabels;
-use native_agent_protocol::app::ToolStatus;
+use peno_protocol::app::ToolStatus;
 
 /// Recent steps that remain visible when a live group is folded manually.
 pub const PREVIEW_STEPS: usize = 2;

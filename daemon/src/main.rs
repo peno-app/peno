@@ -11,7 +11,7 @@ fn main() {
             _ => {}
         }
     }
-    let dir = dir.unwrap_or_else(native_agent_daemon::local::state_dir);
+    let dir = dir.unwrap_or_else(peno_daemon::local::state_dir);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -22,7 +22,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(error) = runtime.block_on(native_agent_daemon::server::serve(dir)) {
+    if let Err(error) = runtime.block_on(peno_daemon::server::serve(dir)) {
         eprintln!("daemond: {error}");
         std::process::exit(1);
     }

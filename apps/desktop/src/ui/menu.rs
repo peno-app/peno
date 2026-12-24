@@ -147,7 +147,7 @@ pub(crate) fn model(state: &MenuState, macos: bool) -> Vec<MenuEntry> {
 
     if macos {
         menus.push(MenuEntry::Submenu {
-            label: "Native Agent IDE".to_owned(),
+            label: "Peno".to_owned(),
             items: vec![
                 MenuEntry::Role(MenuRole::About),
                 state.item(
@@ -490,7 +490,7 @@ mod tests {
         let MenuEntry::Submenu { label, items } = &menus[0] else {
             panic!("first menu is a submenu");
         };
-        assert_eq!(label, "Native Agent IDE");
+        assert_eq!(label, "Peno");
         let MenuEntry::Item {
             command,
             shortcut,
@@ -516,7 +516,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            ["Native Agent IDE", "File", "Session", "Workspace", "View"]
+            ["Peno", "File", "Session", "Workspace", "View"]
         );
     }
 

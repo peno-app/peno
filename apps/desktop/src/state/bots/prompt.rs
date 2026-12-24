@@ -79,7 +79,7 @@ pub fn strip_bot_preamble(text: &str) -> String {
         return text.to_owned();
     };
     if !(first_line.starts_with("You are \"")
-        && first_line.ends_with("\", a local bot running in native-agent-ide."))
+        && first_line.ends_with("\", a local bot running in peno."))
     {
         return text.to_owned();
     }
@@ -115,7 +115,7 @@ pub fn build_turn_prompt(
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "You are \"{}\", a local bot running in native-agent-ide.\n",
+        "You are \"{}\", a local bot running in peno.\n",
         bot.name
     ));
     let summary = bot.summary.trim();

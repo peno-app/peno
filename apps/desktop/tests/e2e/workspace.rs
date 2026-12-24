@@ -4,13 +4,13 @@ use super::support::*;
 use nsh_testing::Headless;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 #[test]
 fn workspace_builtin_icon_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-workspace-icon-{}",
+        "nsh-peno-workspace-icon-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -27,7 +27,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -79,7 +79,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
 fn workspace_icon_uploads_a_local_image() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-workspace-icon-upload-{}",
+        "nsh-peno-workspace-icon-upload-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -108,7 +108,7 @@ fn workspace_icon_uploads_a_local_image() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -151,7 +151,7 @@ fn workspace_icon_uploads_a_local_image() {
 fn restored_history_loads_in_background() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-history-data-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-history-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -198,7 +198,7 @@ fn restored_history_loads_in_background() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("CODEX_HOME", &codex_home);
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -261,7 +261,7 @@ fn restored_history_loads_in_background() {
 fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-switch-scroll-{}",
+        "nsh-peno-switch-scroll-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -320,7 +320,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

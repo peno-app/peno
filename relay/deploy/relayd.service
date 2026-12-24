@@ -1,5 +1,5 @@
 [Unit]
-Description=Native Agent IDE WebSocket relay
+Description=Peno WebSocket relay
 After=network-online.target
 
 [Service]

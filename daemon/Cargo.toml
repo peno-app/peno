@@ -1,5 +1,5 @@
 [package]
-name = "native-agent-daemon"
+name = "peno-daemon"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -9,7 +9,7 @@ name = "daemond"
 path = "src/main.rs"
 
 [dependencies]
-native-agent-protocol = { path = "../protocol/rust" }
+peno-protocol = { path = "../protocol/rust" }
 relay-probe = { path = "../apps/relay-probe" }
 base64 = "0.22"
 getrandom = "0.4"

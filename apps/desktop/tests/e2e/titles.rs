@@ -4,19 +4,19 @@ use super::support::*;
 use nsh_testing::Headless;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-title-regen-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-title-regen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-title-regen-{}.log",
+        "nsh-peno-title-regen-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log);
@@ -30,7 +30,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -155,13 +155,13 @@ fn manual_regenerate_title_works_for_every_provider() {
 fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-title-auto-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-title-auto-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-title-auto-{}.log",
+        "nsh-peno-title-auto-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log);
@@ -175,7 +175,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -291,7 +291,7 @@ fn manual_regenerate_title_failure_keeps_title() {
 fn session_rename_from_menu_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-session-rename-{}",
+        "nsh-peno-session-rename-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -308,7 +308,7 @@ fn session_rename_from_menu_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

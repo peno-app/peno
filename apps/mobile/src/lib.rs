@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
 
-#[native_module("native-agent-mobile/native")]
+#[native_module("peno-mobile/native")]
 fn native(registry: &mut Registry) {
     push::install();
     registry.register::<App>();

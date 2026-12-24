@@ -11,10 +11,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/app-creation-team/native-agent-ide/relay/internal/control"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/pairing"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/push"
-	"github.com/app-creation-team/native-agent-ide/relay/internal/store"
+	"github.com/peno-app/peno/relay/internal/control"
+	"github.com/peno-app/peno/relay/internal/pairing"
+	"github.com/peno-app/peno/relay/internal/push"
+	"github.com/peno-app/peno/relay/internal/store"
 )
 
 type Waker interface {

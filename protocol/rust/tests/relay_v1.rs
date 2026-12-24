@@ -1,4 +1,4 @@
-use native_agent_protocol::envelope::{RelayRequest, RelayResponse};
+use peno_protocol::envelope::{RelayRequest, RelayResponse};
 use serde_json::Value;
 
 #[test]

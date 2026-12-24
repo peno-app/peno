@@ -5,12 +5,12 @@ use super::super::support::*;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
 
 fn codex_log(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let path = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&path);
     unsafe {
         std::env::set_var("NSH_FAKE_CODEX_LOG", &path);
@@ -200,15 +200,15 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 fn codex_session_persists_and_resumes_with_thread_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-codex-data-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-codex-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log1 =
-        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r1-{}.log", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-codex-r1-{}.log", std::process::id()));
     let log2 =
-        std::env::temp_dir().join(format!("nsh-agent-ide-codex-r2-{}.log", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-codex-r2-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {
@@ -221,7 +221,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
     }

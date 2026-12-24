@@ -115,7 +115,7 @@ pub fn discover_skills(workspace: &Path, provider: ProviderKind) -> Vec<AgentSki
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("NSH_AGENT_IDE_HOME")
+    std::env::var_os("NSH_PENO_HOME")
         .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -407,7 +407,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "nsh-agent-ide-skills-{tag}-{}-{nanos}",
+            "nsh-peno-skills-{tag}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

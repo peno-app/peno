@@ -78,7 +78,7 @@ def dsh_home_dir():
     configured = os.environ.get("DSH_HOME")
     if configured:
         return configured
-    base = os.environ.get("NSH_AGENT_IDE_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    base = os.environ.get("NSH_PENO_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
     return os.path.join(base, ".dsh") if base else None
 
 
@@ -115,7 +115,7 @@ def fx_home_dir():
     configured = os.environ.get("FX_HOME")
     if configured:
         return configured
-    base = os.environ.get("NSH_AGENT_IDE_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    base = os.environ.get("NSH_PENO_HOME") or os.environ.get("HOME") or os.environ.get("USERPROFILE")
     return os.path.join(base, ".fx") if base else None
 
 

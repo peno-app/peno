@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use native_agent_daemon::local::{
+use peno_daemon::local::{
     DesktopMessage, ServerMessage, read_endpoint, send_line,
 };
-use native_agent_daemon::state::{SavedLink, load_saved_link, save_saved_link};
+use peno_daemon::state::{SavedLink, load_saved_link, save_saved_link};
 use relay_probe::sessions::Credentials;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
@@ -49,7 +49,7 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
     let dir = temp_dir("bridge");
     save_saved_link(&dir, Some(&sample_link())).unwrap();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server = tokio::spawn(native_agent_daemon::server::serve_until(
+    let server = tokio::spawn(peno_daemon::server::serve_until(
         dir.clone(),
         async move {
             let _ = shutdown_rx.await;
@@ -110,7 +110,7 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
     assert!(matches!(
         message,
         ServerMessage::Status {
-            status: native_agent_daemon::local::HostStatus::Off
+            status: peno_daemon::local::HostStatus::Off
         }
     ));
     assert_eq!(load_saved_link(&dir), None);

@@ -354,7 +354,7 @@ impl Store {
             .map(|dir| dir.join("workspace-icons"))
             .unwrap_or_else(|| {
                 std::env::temp_dir()
-                    .join(format!("nsh-agent-ide-workspace-icons-{}", std::process::id()))
+                    .join(format!("nsh-peno-workspace-icons-{}", std::process::id()))
             });
         let _ = std::fs::create_dir_all(&dir);
         dir
@@ -481,7 +481,7 @@ impl Store {
         };
         let url = format!("https://avatars.githubusercontent.com/{owner}?size=128");
         let request = HttpRequest::get(url)
-            .header("User-Agent", "native-agent-ide")
+            .header("User-Agent", "peno")
             .header("Accept", "image/*");
         let response = fetch(request).await.map_err(|error| {
             if crate::i18n::chinese() {

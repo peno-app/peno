@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use native_agent_protocol::app::{Command as SessionCommand, View};
+use peno_protocol::app::{Command as SessionCommand, View};
 use relay_probe::Failure;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -137,7 +137,7 @@ pub enum ServerMessage {
         code: String,
     },
     AttachmentStart {
-        meta: native_agent_protocol::app::AttachmentMeta,
+        meta: peno_protocol::app::AttachmentMeta,
         total: u32,
     },
     AttachmentChunk {
@@ -160,22 +160,22 @@ pub fn state_dir() -> PathBuf {
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join("Library/Application Support/native-agent-ide/daemon");
+        return PathBuf::from(home).join("Library/Application Support/peno/daemon");
     }
     #[cfg(target_os = "windows")]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local).join("native-agent-ide/daemon");
+        return PathBuf::from(local).join("peno/daemon");
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
-            return PathBuf::from(state).join("native-agent-ide/daemon");
+            return PathBuf::from(state).join("peno/daemon");
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".local/state/native-agent-ide/daemon");
+            return PathBuf::from(home).join(".local/state/peno/daemon");
         }
     }
-    std::env::temp_dir().join("native-agent-ide-daemon")
+    std::env::temp_dir().join("peno-daemon")
 }
 
 pub fn endpoint_path(dir: &Path) -> PathBuf {

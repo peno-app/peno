@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
@@ -13,7 +13,7 @@ use super::support::*;
 
 fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-bots-{tag}-{}",
+        "nsh-peno-bots-{tag}-{}",
         std::process::id()
     ));
     let log = data_dir.join("fake-claude.log");
@@ -31,8 +31,8 @@ fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::set_var("NSH_GIT_BIN", fake_git());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
-        std::env::set_var("NSH_AGENT_IDE_HOME", &data_dir);
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_PENO_HOME", &data_dir);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -903,7 +903,7 @@ impl Drop for HomeGuard {
 fn reloaded_bot_history_hides_the_preamble() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fake_home = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-bots-history-home-{}",
+        "nsh-peno-bots-history-home-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&fake_home);

@@ -1,5 +1,5 @@
 {
-  "name": "@native-agent-ide/protocol",
+  "name": "@peno/protocol",
   "private": true,
   "type": "module",
   "exports": "./index.ts"

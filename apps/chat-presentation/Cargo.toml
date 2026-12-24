@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-native-agent-protocol = { path = "../../protocol/rust" }
+peno-protocol = { path = "../../protocol/rust" }

@@ -1,6 +1,6 @@
 //! DeepSeek Harness (dsh) provider (ACP) end-to-end tests.
 
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
@@ -216,7 +216,7 @@ fn dsh_auth_required_shows_login_hint() {
 fn dsh_restored_session_resumes_with_acp_session_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-dsh-data-{}",
+        "nsh-peno-dsh-data-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -224,11 +224,11 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log1 = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-dsh-r1-{}.log",
+        "nsh-peno-dsh-r1-{}.log",
         std::process::id()
     ));
     let log2 = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-dsh-r2-{}.log",
+        "nsh-peno-dsh-r2-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log1);
@@ -245,9 +245,9 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
-        std::env::set_var("NSH_AGENT_IDE_HOME", &home);
+        std::env::set_var("NSH_PENO_HOME", &home);
     }
     let start = |log: &std::path::PathBuf| {
         unsafe {

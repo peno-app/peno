@@ -15,7 +15,7 @@ mod qoder;
 mod shared;
 
 fn acp_log(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("nsh-agent-ide-{tag}-{}.log", std::process::id()));
+    let path = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&path);
     unsafe {
         std::env::set_var("NSH_FAKE_ACP_LOG", &path);

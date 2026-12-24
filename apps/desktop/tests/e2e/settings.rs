@@ -4,7 +4,7 @@ use super::support::*;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
-use nsh_app_native_agent_ide::App;
+use nsh_app_peno::App;
 
 #[test]
 fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
@@ -53,7 +53,7 @@ fn mobile_test_with_ios_simulator() {
             "launch",
             "--terminate-running-process",
             &udid,
-            "com.example.nativeagentmobile",
+            "com.isaced.penomobile",
             "-AppleLanguages",
             "(zh-Hans)",
             "-AppleLocale",
@@ -79,7 +79,7 @@ fn with_mobile_session(
     setup: impl FnOnce(&std::path::Path),
     run: impl FnOnce(&mut Headless, &mut Headless),
 ) {
-    use nsh_app_native_agent_mobile::App as Phone;
+    use nsh_app_peno_mobile::App as Phone;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let daemon_dir = std::env::temp_dir().join(format!(
         "nsh-agent-daemon-{}-{tag}",
@@ -87,7 +87,7 @@ fn with_mobile_session(
     ));
     let _ = std::fs::remove_dir_all(&daemon_dir);
     let daemon =
-        native_agent_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
+        peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
     unsafe {
         std::env::set_var("NSH_AGENT_DAEMON_DIR", &daemon_dir);
         std::env::remove_var("NSH_DAEMON_BIN");
@@ -386,7 +386,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     use std::os::unix::fs::PermissionsExt;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-launch-override-{}",
+        "nsh-peno-launch-override-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -415,7 +415,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -485,7 +485,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
 fn disabled_agent_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-settings-data-{}",
+        "nsh-peno-settings-data-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -502,7 +502,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -548,7 +548,7 @@ fn disabled_agent_persists_across_restarts() {
 fn default_agent_for_new_sessions_can_be_set_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-default-data-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-default-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -563,7 +563,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -614,7 +614,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 fn default_model_for_new_sessions_follows_agent_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-default-model-data-{}",
+        "nsh-peno-default-model-data-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -622,7 +622,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let pi_log = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-default-model-pi-{}.log",
+        "nsh-peno-default-model-pi-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&pi_log);
@@ -636,7 +636,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -734,7 +734,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 fn switching_agent_applies_configured_default_model() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-switch-default-model-{}",
+        "nsh-peno-switch-default-model-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -751,7 +751,7 @@ fn switching_agent_applies_configured_default_model() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -797,7 +797,7 @@ fn switching_agent_applies_configured_default_model() {
 fn model_catalog_is_shared_across_sessions_and_persisted() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-model-catalog-data-{}",
+        "nsh-peno-model-catalog-data-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -805,7 +805,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let log = std::env::temp_dir().join(format!(
-        "nsh-agent-ide-model-catalog-claude-{}.log",
+        "nsh-peno-model-catalog-claude-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log);
@@ -819,7 +819,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -898,7 +898,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-appearance-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-appearance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -913,7 +913,7 @@ fn appearance_setting_switches_and_persists() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
@@ -953,7 +953,7 @@ fn appearance_setting_switches_and_persists() {
 fn language_switching_and_auto_persist() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =
-        std::env::temp_dir().join(format!("nsh-agent-ide-language-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nsh-peno-language-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -968,7 +968,7 @@ fn language_switching_and_auto_persist() {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::remove_var("NSH_AGENT_IDE_NO_STATE");
+        std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

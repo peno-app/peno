@@ -1,4 +1,4 @@
-# Native Agent IDE
+# Peno
 
 A desktop Agent IDE built with [nsh](https://nsh.dev) (Rust native UI, no Electron or WebView),
 inspired by Orca. It drives local agent CLIs — Claude Code, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness and fx — in

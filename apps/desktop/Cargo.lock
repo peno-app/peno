@@ -592,7 +592,7 @@ dependencies = [
 name = "chat-presentation"
 version = "0.1.0"
 dependencies = [
- "native-agent-protocol",
+ "peno-protocol",
 ]
 
 [[package]]
@@ -2590,27 +2590,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-agent-daemon"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.4.4",
- "native-agent-protocol",
- "relay-probe",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "native-agent-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ndk-context"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2660,7 +2639,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-native-agent-ide"
+name = "nsh-app-peno"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -2672,8 +2651,7 @@ dependencies = [
  "iana-time-zone",
  "image",
  "log",
- "native-agent-daemon",
- "nsh-app-native-agent-mobile",
+ "nsh-app-peno-mobile",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
@@ -2681,6 +2659,7 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "nsh-testing",
+ "peno-daemon",
  "qrcode",
  "relay-probe",
  "rusqlite",
@@ -2693,7 +2672,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-native-agent-mobile"
+name = "nsh-app-peno-mobile"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -3424,6 +3403,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "peno-daemon"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "peno-protocol",
+ "relay-probe",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "peno-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4007,7 +4007,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.4",
- "native-agent-protocol",
+ "peno-protocol",
  "rustls",
  "serde",
  "serde_json",

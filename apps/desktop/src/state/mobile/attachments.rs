@@ -180,7 +180,7 @@ pub(super) fn stage_files(
     files: Vec<crate::agent::events::InputAttachment>,
 ) -> std::io::Result<(tempfile::TempDir, Vec<super::super::Attachment>)> {
     use std::io::Write;
-    let dir = tempfile::Builder::new().prefix("native-agent-").tempdir()?;
+    let dir = tempfile::Builder::new().prefix("peno-").tempdir()?;
     let mut result = Vec::new();
     for (index, file) in files.into_iter().enumerate() {
         let safe: String = file

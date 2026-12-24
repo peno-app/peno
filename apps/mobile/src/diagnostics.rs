@@ -313,7 +313,7 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
         .pb_safe_area_plus(px(24.0))
         .gap(px(16.0))
         .child(
-            text("NATIVE AGENT  /  NSH")
+            text("PENO  /  NSH")
                 .font_family("monospace")
                 .font_weight(FontWeight::SEMIBOLD)
                 .letter_spacing(px(1.1))
