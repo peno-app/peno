@@ -12,7 +12,7 @@ use crate::agent::events::{
     EffortOption, EffortState, ModelInfo, PermissionMode, PermissionOption, SlashCommand,
 };
 use crate::agent::provider::ProviderKind;
-use crate::agent::reducer::{Item, ItemId, NoticeTone, ToolItem, TurnSummary};
+use crate::agent::reducer::{ItemId, NoticeTone, ToolItem, TurnSummary};
 
 use super::composer::ComposerDraft;
 use super::git::GitCheckout;
@@ -185,21 +185,6 @@ impl SessionStats {
     }
 }
 
-/// Live timing of the turn being streamed.
-#[derive(Debug, Default)]
-pub(crate) struct TurnMetrics {
-    pub(super) last_delta_at: Option<Instant>,
-    pub(super) active_ms: f64,
-    pub(super) streamed_chars: u64,
-}
-
-/// Metrics computed when a turn finishes.
-pub(super) struct FinishedTurnMetrics {
-    pub(super) output_tokens: u64,
-    pub(super) generation_ms: u64,
-    pub(super) speed_tps: Option<f64>,
-}
-
 /// Session-level metadata (read by the sidebar, header and composer).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
@@ -267,30 +252,6 @@ pub enum ItemData {
         tone: NoticeTone,
     },
     TurnResult(TurnSummary),
-}
-
-impl ItemData {
-    pub(super) fn from_item(item: Item) -> Self {
-        match item {
-            Item::User {
-                text, attachments, ..
-            } => ItemData::User { text, attachments },
-            Item::Assistant {
-                text, streaming, ..
-            } => ItemData::Assistant { text, streaming },
-            Item::Thinking {
-                text, streaming, ..
-            } => ItemData::Thinking {
-                text,
-                streaming,
-                started_at: streaming.then(Instant::now),
-                duration_ms: None,
-            },
-            Item::Tool { tool, .. } => ItemData::Tool(tool),
-            Item::Notice { text, tone, .. } => ItemData::Notice { text, tone },
-            Item::TurnResult { summary, .. } => ItemData::TurnResult(summary),
-        }
-    }
 }
 
 /// An image shown large in the full-window viewer.
@@ -384,27 +345,6 @@ impl PartialEq for SessionModel {
 pub struct SessionEntry {
     pub id: SessionId,
     pub model: SessionModel,
-}
-
-/// A saved session being restored into a workspace.
-#[derive(Debug, Clone)]
-pub(crate) struct RestoredSession {
-    pub(super) kind: ProviderKind,
-    pub(super) id: String,
-    pub(super) title: Option<String>,
-    pub(super) title_source: TitleSource,
-    pub(super) title_stage: TitleStage,
-    pub(super) updated_at: u64,
-    pub(super) model: Option<ModelInfo>,
-    pub(super) effort: Option<String>,
-    pub(super) permission_mode: Option<String>,
-    pub(super) context_tokens: Option<u64>,
-    pub(super) context_window: Option<u64>,
-    pub(super) pinned: bool,
-    pub(super) archived: bool,
-    pub(super) automation_id: Option<u64>,
-    pub(super) bot_id: Option<u64>,
-    pub(super) bot_home: bool,
 }
 
 impl PartialEq for WorkspaceModel {

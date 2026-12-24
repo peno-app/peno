@@ -256,7 +256,6 @@ pub(crate) struct StoreInner {
     pub sidebar_width: Signal<f32>,
     pub clock: Signal<Instant>,
     pub revision: Signal<u64>,
-    pub data_dir: Option<PathBuf>,
     pub daemon_dir: PathBuf,
     pub update_phase: Signal<UpdatePhase>,
     pub update_info: Signal<Option<UpdateInfo>>,
@@ -291,7 +290,6 @@ impl Store {
         let env_dir = std::env::var_os("NSH_PENO_DAEMON_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        let no_state = std::env::var_os("NSH_PENO_NO_STATE").is_some();
         let app_dir = data_dir();
         let daemon_dir = env_dir
             .clone()
@@ -337,7 +335,6 @@ impl Store {
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
                 clock,
                 revision: signal(0),
-                data_dir: if no_state { None } else { app_dir },
                 daemon_dir,
                 update_phase: signal(if update_supported {
                     UpdatePhase::Idle
@@ -555,7 +552,7 @@ impl Store {
                 set_if_changed(existing.queued, queued);
                 existing
             } else {
-                let model = self.owner.run(|| SessionModel {
+                self.owner.run(|| SessionModel {
                     id,
                     meta: signal(meta),
                     items: signal(Vec::new()),
@@ -571,8 +568,7 @@ impl Store {
                     title_pending: signal(title_pending),
                     active_output: signal(active_output),
                     queued: signal(queued),
-                });
-                model
+                })
             };
             reconcile_items(self.owner, model, items, base);
             models.insert(id, model);

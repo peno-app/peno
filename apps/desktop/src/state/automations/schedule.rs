@@ -59,16 +59,6 @@ pub fn next_occurrence_ms(cron: &str, timezone: &str, after_ms: u64) -> Result<u
     Ok(next.with_timezone(&Utc).timestamp_millis().max(0) as u64)
 }
 
-/// Latest occurrence at or before `at_ms`, in Unix milliseconds UTC.
-pub fn previous_occurrence_ms(cron: &str, timezone: &str, at_ms: u64) -> Result<u64, String> {
-    let cron = parse_cron(cron)?;
-    let at = millis_to_utc(at_ms)?.with_timezone(&zone(timezone));
-    let previous = cron
-        .find_previous_occurrence(&at, true)
-        .map_err(|error| error.to_string())?;
-    Ok(previous.with_timezone(&Utc).timestamp_millis().max(0) as u64)
-}
-
 /// Preset schedules offered by the editor, plus arbitrary custom cron.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulePreset {
@@ -169,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn computes_next_and_previous_occurrences() {
+    fn computes_next_occurrence() {
         let base = utc_ms(2026, 1, 15, 8, 30);
         assert_eq!(
             next_occurrence_ms("0 9 * * *", "UTC", base),
@@ -179,15 +169,6 @@ mod tests {
         assert_eq!(
             next_occurrence_ms("0 9 * * *", "UTC", utc_ms(2026, 1, 15, 9, 0)),
             Ok(utc_ms(2026, 1, 16, 9, 0))
-        );
-        // Inclusive previous occurrence.
-        assert_eq!(
-            previous_occurrence_ms("0 9 * * *", "UTC", utc_ms(2026, 1, 15, 9, 0)),
-            Ok(utc_ms(2026, 1, 15, 9, 0))
-        );
-        assert_eq!(
-            previous_occurrence_ms("0 9 * * *", "UTC", utc_ms(2026, 1, 15, 8, 59)),
-            Ok(utc_ms(2026, 1, 14, 9, 0))
         );
     }
 

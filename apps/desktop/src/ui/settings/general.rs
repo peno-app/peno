@@ -115,7 +115,7 @@ fn updates_card(store: Store) -> impl IntoElement {
                                 .text_color(move || theme().muted_foreground),
                             )
                             .child(
-                                text(move || status())
+                                text(status)
                                     .test_id("update-status")
                                     .text_size(px(12.5))
                                     .text_color(move || theme().muted_foreground),
@@ -224,7 +224,7 @@ fn update_action_button(
     button()
         .test_id("update-action")
         .accessibility_label(move || Some(SharedString::from(label())))
-        .disabled(move || disabled())
+        .disabled(disabled)
         .h(px(32.0))
         .px(px(12.0))
         .flex_row()
@@ -254,7 +254,7 @@ fn update_action_button(
         .opacity(move || if disabled() { 0.55_f32 } else { 1.0_f32 })
         .on_press(move |_: &()| on_press())
         .child(
-            text(move || label())
+            text(label)
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {

@@ -618,7 +618,7 @@ fn doc_counter(
     count: fn(&BotForm) -> usize,
 ) -> impl IntoElement {
     text(move || {
-        let count = form.with(|form| count(form));
+        let count = form.with(count);
         if count > BOT_DOC_MAX_CHARS {
             format!(
                 "{count} / {BOT_DOC_MAX_CHARS} — {}",
@@ -634,7 +634,7 @@ fn doc_counter(
     .test_id(test_id)
     .text_size(px(11.5))
     .text_color(move || {
-        if form.with(|form| count(form)) > BOT_DOC_MAX_CHARS {
+        if form.with(count) > BOT_DOC_MAX_CHARS {
             theme().destructive
         } else {
             theme().muted_foreground

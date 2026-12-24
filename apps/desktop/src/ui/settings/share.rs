@@ -35,10 +35,6 @@ enum BridgeCommand {
         workspace: String,
         workspace_name: String,
     },
-    SwitchWorkspace {
-        workspace: String,
-        workspace_name: String,
-    },
     Confirm,
     Forget,
 }
@@ -243,24 +239,6 @@ impl Share {
                             &mut writer,
                             DesktopMessage::Begin {
                                 address,
-                                workspace,
-                                workspace_name,
-                            },
-                        )
-                        .await
-                        .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Some(BridgeCommand::SwitchWorkspace {
-                        workspace,
-                        workspace_name,
-                    }) => {
-                        self.workspace.set(workspace_name.clone());
-                        if send_desktop(
-                            &mut writer,
-                            DesktopMessage::Switch {
                                 workspace,
                                 workspace_name,
                             },

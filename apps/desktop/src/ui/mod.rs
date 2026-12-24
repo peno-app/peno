@@ -50,7 +50,7 @@ pub fn shell(store: Store) -> impl IntoElement {
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
         .child(view().h(px(0.0)).w(move || {
-            px(if store.revision_signal().get() % 2 == 0 {
+            px(if store.revision_signal().get().is_multiple_of(2) {
                 0.0
             } else {
                 0.01

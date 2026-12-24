@@ -3,14 +3,6 @@
 use serde_json::Value;
 use std::borrow::Cow;
 
-/// Current Unix time in milliseconds.
-pub(super) fn now_unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 pub(super) fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()

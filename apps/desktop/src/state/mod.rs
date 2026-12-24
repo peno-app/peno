@@ -16,13 +16,13 @@ mod types;
 
 pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use automations::{
-    AUTOMATIONS_FILE, Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId,
-    AutomationRunStatus, AutomationRunTrigger, DueDecision, SchedulePreset, classify_cron,
-    local_timezone, next_occurrence_ms, normalize_timezone, validate_cron,
+    Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId, AutomationRunStatus,
+    AutomationRunTrigger, SchedulePreset, classify_cron, local_timezone, next_occurrence_ms,
+    normalize_timezone, validate_cron,
 };
 pub use bots::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
-    default_bot_soul, strip_bot_preamble,
+    default_bot_soul,
 };
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{

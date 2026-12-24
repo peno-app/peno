@@ -590,11 +590,7 @@ mod tests {
             .install(&update, |event| progress.push(event))
             .expect("install update");
         server.join().unwrap();
-        assert!(
-            progress
-                .iter()
-                .any(|event| *event == UpdateProgress::Installing)
-        );
+        assert!(progress.contains(&UpdateProgress::Installing));
         assert!(
             progress
                 .iter()

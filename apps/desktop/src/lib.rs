@@ -42,7 +42,7 @@ pub fn App() -> impl IntoElement {
     app_window()
         .id("main")
         .title("Peno")
-        .open(open.clone())
+        .open(open)
         .on_open_change(move |event| open.set(event.open))
         .default_size(size)
         .restore_bounds(true)
