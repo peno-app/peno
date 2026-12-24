@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod link;
 mod link_state;
 pub mod local;
+mod power;
 pub mod server;
 pub mod session;
 pub mod settings;

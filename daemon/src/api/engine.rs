@@ -86,18 +86,24 @@ impl EngineHandle {
                 local.block_on(&runtime, async move {
                     crate::compat::set_data_dir(Some(dir));
                     let store = Store::new();
+                    let mut keep_awake = crate::power::KeepAwake::new();
+                    keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
                     let initial = Arc::new(store.snapshot());
                     let _ = snap_tx.send(Some(initial));
                     let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
                     let mut ticker = tokio::time::interval(Duration::from_millis(16));
                     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut keep_awake_tick = tokio::time::interval(Duration::from_secs(1));
+                    keep_awake_tick
+                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     loop {
                         tokio::select! {
                             biased;
                             command = rx.recv() => {
                                 let Some(command) = command else { break };
-                                handle_command(&store, &mut mobile, command, &snap_tx);
+                                handle_command(&store, &mut mobile, &mut keep_awake, command, &snap_tx);
                             }
+                            _ = keep_awake_tick.tick() => keep_awake.tick(),
                             _ = ticker.tick() => {
                                 if crate::compat::take_dirty() {
                                     let snapshot = Arc::new(store.snapshot());
@@ -198,6 +204,7 @@ fn publish(store: &Store, snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>) -
 fn handle_command(
     store: &Store,
     mobile: &mut HashMap<u64, SharedWorkspace>,
+    keep_awake: &mut crate::power::KeepAwake,
     command: EngineCommand,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
 ) {
@@ -208,6 +215,7 @@ fn handle_command(
             reply,
         } => {
             let result = api::dispatch(store, &method, args);
+            keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
             let snapshot = publish(store, snap_tx);
             let _ = reply.send(CallReply { result, snapshot });
         }

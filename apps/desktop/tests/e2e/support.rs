@@ -61,6 +61,10 @@ pub(super) fn fake_git() -> PathBuf {
     fixture("fake-git.py")
 }
 
+pub(super) fn fake_keep_awake() -> PathBuf {
+    fixture("fake-keep-awake.py")
+}
+
 pub(super) fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     start_app_with_os(tag, None)
 }

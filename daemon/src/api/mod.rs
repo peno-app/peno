@@ -363,6 +363,11 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.set_auto_title_summary(enabled);
             ok()
         }
+        "set_prevent_sleep" => {
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_prevent_sleep(enabled);
+            ok()
+        }
         "set_sidebar_width" => {
             let width: f32 = arg(&args, "width")?;
             store.set_sidebar_width(width);

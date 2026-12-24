@@ -43,6 +43,10 @@ pub struct PersistedState {
     /// Absent or false keeps automatic model calls off.
     #[serde(default)]
     pub auto_title_summary: Option<bool>,
+    /// Whether to prevent idle system sleep for phone remote control.
+    /// Absent or false leaves the host's sleep behavior untouched.
+    #[serde(default)]
+    pub prevent_sleep: Option<bool>,
     /// Sidebar width in points; absent uses the default width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
@@ -625,6 +629,7 @@ impl Store {
                     .to_owned(),
             );
             let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
+            let prevent_sleep = Some(i.prevent_sleep.with_untracked(|value| *value));
             let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
             PersistedState {
                 workspaces,
@@ -637,6 +642,7 @@ impl Store {
                 theme,
                 language,
                 auto_title_summary,
+                prevent_sleep,
                 sidebar_width,
             }
         });
@@ -740,6 +746,7 @@ mod tests {
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
+            prevent_sleep: Some(true),
             sidebar_width: Some(360.0),
         };
         save_to(&dir, &state).unwrap();
@@ -754,6 +761,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions.len(), 1);
         assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.auto_title_summary, None);
+        assert_eq!(legacy.prevent_sleep, None);
         assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].title(), None);

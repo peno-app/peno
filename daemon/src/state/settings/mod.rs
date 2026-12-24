@@ -251,6 +251,19 @@ impl Store {
         self.save_state();
     }
 
+    pub fn prevent_sleep_signal(&self) -> Signal<bool> {
+        self.inner.with(|i| i.prevent_sleep)
+    }
+
+    /// Keep the host from idle sleep for remote control (off by default).
+    pub fn set_prevent_sleep(&self, enabled: bool) {
+        if self.prevent_sleep_signal().with_untracked(|current| *current) == enabled {
+            return;
+        }
+        self.prevent_sleep_signal().set(enabled);
+        self.save_state();
+    }
+
     pub fn sidebar_width_signal(&self) -> Signal<f32> {
         self.inner.with(|i| i.sidebar_width)
     }

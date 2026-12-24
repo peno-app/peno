@@ -4,7 +4,7 @@ use nsh_core::{element::input, prelude::*};
 use peno_relay_probe::Failure;
 use tokio::sync::oneshot;
 
-use super::{panel_button, qr, section_description, settings_card};
+use super::{panel_button, qr, section_description, settings_card, switch_control};
 use crate::i18n::tr;
 
 #[derive(Clone, PartialEq)]
@@ -113,6 +113,7 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                 .border_1().border_color(move || theme().border).focus(|s| s.border_color(move || theme().primary))
                 .on_change(move |s: &str| { address.set(s.to_owned()); state.set(State::Idle); }))))
         .child(when(move || !busy(), move || share.card(store)))
+        .child(keep_awake_card(store))
         .child(when(move || !share.busy(), move || nsh_base::collapsible()
             .open(diagnostics)
             .child(nsh_base::button().test_id("desktop-diagnostics").expanded(move || Some(diagnostics.get()))
@@ -145,4 +146,55 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                     })
                 }))
                 .child(when(busy, move || panel_button("Cancel", "取消", "desktop-probe-stop", false, stop))))))))
+}
+
+fn keep_awake_card(store: crate::state::Store) -> impl IntoElement {
+    let enabled = move || store.prevent_sleep_signal().get();
+    settings_card(
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(16.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Keep computer awake", "保持电脑唤醒"))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "Prevents idle sleep so remote control from your phone keeps working. The screen can still turn off and lock; keep the laptop lid open.",
+                                "防止电脑空闲休眠，保证手机远程控制可用；屏幕仍可熄灭并锁定；笔记本请保持开盖。",
+                            )
+                        })
+                        .text_size(px(12.5))
+                        .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(
+                switch_control(
+                    "setting-prevent-sleep",
+                    enabled,
+                    move |next: &bool| store.set_prevent_sleep(*next),
+                    move || {
+                        Some(SharedString::from(format!(
+                            "{}: {}",
+                            tr("Keep computer awake", "保持电脑唤醒"),
+                            if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
+                        )))
+                    },
+                )
+                .flex_none(),
+            ),
+    )
 }

@@ -32,6 +32,8 @@ pub struct StateSnapshot {
     pub theme: String,
     pub language: String,
     pub auto_title_summary: bool,
+    #[serde(default)]
+    pub prevent_sleep: bool,
     pub sidebar_width: f32,
 }
 
@@ -240,6 +242,7 @@ impl Store {
         let theme = self.theme_signal().get_untracked();
         let language = self.language_signal().get_untracked();
         let auto_title_summary = self.auto_title_summary_signal().get_untracked();
+        let prevent_sleep = self.prevent_sleep_signal().get_untracked();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
         let active_workspace = self.active_workspace_index();
         StateSnapshot {
@@ -257,6 +260,7 @@ impl Store {
             theme: theme.as_str().to_owned(),
             language: language.as_str().to_owned(),
             auto_title_summary,
+            prevent_sleep,
             sidebar_width,
         }
     }

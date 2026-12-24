@@ -126,6 +126,8 @@ pub(crate) struct StoreInner {
     pub language: Signal<LanguagePreference>,
     /// Whether to refine seed titles automatically after the first reply.
     pub auto_title_summary: Signal<bool>,
+    /// Whether to prevent idle system sleep for phone remote control.
+    pub prevent_sleep: Signal<bool>,
     /// Left sidebar width in points.
     pub sidebar_width: Signal<f32>,
     /// One-second wall clock for live elapsed labels.
@@ -309,6 +311,7 @@ impl Store {
             .and_then(LanguagePreference::from_name)
             .unwrap_or(LanguagePreference::Auto);
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
+        let prevent_sleep = persisted.prevent_sleep.unwrap_or(false);
         let sidebar_width = persisted
             .sidebar_width
             .map(clamp_sidebar_width)
@@ -341,6 +344,7 @@ impl Store {
                 theme: signal(theme),
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
+                prevent_sleep: signal(prevent_sleep),
                 sidebar_width: signal(sidebar_width),
                 clock,
                 data_dir: dir,

@@ -1028,3 +1028,172 @@ fn language_switching_and_auto_persist() {
     assert!(state.contains("\"language\": \"auto\""), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn prevent_sleep_setting_toggles_helper_and_persists() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-peno-prevent-sleep-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let log = std::env::temp_dir().join(format!(
+        "nsh-peno-keep-awake-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::set_var("NSH_KEEP_AWAKE_BIN", fake_keep_awake());
+        std::env::set_var("NSH_FAKE_KEEP_AWAKE_LOG", &log);
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    let helper_starts = || -> Vec<(u32, String)> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("start pid=")?;
+                let (pid, args) = rest.split_once(" args=")?;
+                Some((pid.parse().ok()?, args.to_owned()))
+            })
+            .collect()
+    };
+    let wait_helper = |count: usize| -> (u32, String) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let starts = helper_starts();
+            if starts.len() >= count {
+                return starts[count - 1].clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "keep-awake helper did not start: {starts:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+    let wait_state = |needle: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+            if state.contains(needle) {
+                return state;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "state missing {needle}: {state}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+    let alive = |pid: u32| {
+        std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let wait_dead = |pid: u32| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "keep-awake helper {pid} is still running"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+    let assert_args = |args: &str| {
+        #[cfg(target_os = "macos")]
+        {
+            let tokens: Vec<&str> = args.split_whitespace().collect();
+            assert!(tokens.contains(&"-i"), "{args}");
+            assert!(tokens.contains(&"-w"), "{args}");
+            let pid = std::process::id().to_string();
+            assert!(tokens.contains(&pid.as_str()), "waits for daemon pid {pid}: {args}");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(args.contains("--what=idle"), "{args}");
+            assert!(args.contains("--mode=block"), "{args}");
+        }
+    };
+
+    let pid;
+    {
+        let mut app = start();
+        app.wait_for("Open Folder").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-mobile").unwrap();
+        app.wait_for("Keep computer awake").unwrap();
+        assert!(
+            helper_starts().is_empty(),
+            "keep-awake stays off until enabled"
+        );
+
+        app.press("id:setting-prevent-sleep").unwrap();
+        wait_state("\"prevent_sleep\": true");
+        let (first_pid, args) = wait_helper(1);
+        assert_args(&args);
+        assert!(alive(first_pid), "helper {first_pid} is running");
+
+        app.press("id:setting-prevent-sleep").unwrap();
+        wait_state("\"prevent_sleep\": false");
+        wait_dead(first_pid);
+
+        app.press("id:setting-prevent-sleep").unwrap();
+        wait_state("\"prevent_sleep\": true");
+        let (second_pid, _) = wait_helper(2);
+        assert!(alive(second_pid), "helper {second_pid} is running");
+        pid = second_pid;
+        drop(app);
+    }
+    peno_daemon::local::shutdown_blocking(&data_dir);
+    wait_dead(pid);
+
+    {
+        let mut app = start();
+        app.wait_for("Open Folder").unwrap();
+        let (restored_pid, args) = wait_helper(3);
+        assert!(alive(restored_pid), "restored helper {restored_pid} is running");
+        assert_args(&args);
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-mobile").unwrap();
+        app.wait_for("Keep computer awake").unwrap();
+        app.press("id:setting-prevent-sleep").unwrap();
+        wait_state("\"prevent_sleep\": false");
+        wait_dead(restored_pid);
+    }
+
+    unsafe {
+        std::env::remove_var("NSH_KEEP_AWAKE_BIN");
+        std::env::remove_var("NSH_FAKE_KEEP_AWAKE_LOG");
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&log);
+}

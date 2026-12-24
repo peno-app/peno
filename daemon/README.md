@@ -18,6 +18,9 @@ Implemented:
 - pairing, reconnect/backoff, approval push wake requests and relay session hosting via
   `peno-relay-probe`; phone commands, snapshots and attachment frames dispatch directly against
   the daemon session engine without a connected desktop client
+- opt-in idle-sleep prevention (`prevent_sleep`) while the daemon runs: `/usr/bin/caffeinate -i -w
+  <pid>` on macOS and `systemd-inhibit --what=idle --mode=block … cat` on Linux, supervised on the
+  engine thread and released when disabled or when the daemon exits
 
 The daemon hosts one shared workspace and phone pairing at a time. A phone can save several
 such hosts and switch between them without revocation. Agent processes keep running after the

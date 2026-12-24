@@ -73,7 +73,9 @@ Pair once from desktop **Settings → Mobile test**:
 3. Verify that the codes shown on both devices match, then confirm on both.
 
 The desktop can then be closed; `peno-daemon` keeps the sessions and link alive as long as the
-daemon and computer stay awake. Network drops reconnect automatically without a new invitation.
+daemon and computer stay awake. Enable **Keep computer awake** in Settings → Mobile test to
+prevent idle sleep while remote control is enabled (the screen can still turn off; closing a
+laptop lid still sleeps). Network drops reconnect automatically without a new invitation.
 
 From the phone you can:
 

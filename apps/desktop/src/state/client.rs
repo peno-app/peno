@@ -263,6 +263,7 @@ pub(crate) struct StoreInner {
     pub theme: Signal<ThemePreference>,
     pub language: Signal<LanguagePreference>,
     pub auto_title_summary: Signal<bool>,
+    pub prevent_sleep: Signal<bool>,
     pub sidebar_width: Signal<f32>,
     pub clock: Signal<Instant>,
     pub revision: Signal<u64>,
@@ -329,6 +330,7 @@ impl Store {
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
+                prevent_sleep: signal(false),
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
                 clock,
                 revision: signal(0),
@@ -681,6 +683,10 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.auto_title_summary),
             snapshot.auto_title_summary,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.prevent_sleep),
+            snapshot.prevent_sleep,
         );
         set_if_changed(
             self.inner.with(|inner| inner.sidebar_width),
@@ -1497,12 +1503,20 @@ impl Store {
         self.inner.with(|inner| inner.auto_title_summary)
     }
 
+    pub fn prevent_sleep_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.prevent_sleep)
+    }
+
     pub fn sidebar_width_signal(&self) -> Signal<f32> {
         self.inner.with(|inner| inner.sidebar_width)
     }
 
     pub fn set_auto_title_summary(&self, enabled: bool) {
         self.call_or_log("set_auto_title_summary", json!({ "enabled": enabled }));
+    }
+
+    pub fn set_prevent_sleep(&self, enabled: bool) {
+        self.call_or_log("set_prevent_sleep", json!({ "enabled": enabled }));
     }
 
     pub fn set_sidebar_width(&self, width: f32) {

@@ -382,8 +382,9 @@ reuse `OptionRow` so option rows stay visually consistent with native selects.
   closed. Daemon and desktop app upgrade independently; the protocol handshake negotiates
   versions.
 - **Host availability:** remote control works only while the host machine is awake and online.
-  Optional keep-awake while turns are active is a product decision (default off); this limitation
-  is stated in product docs.
+  An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
+  enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop
+  exposes it as **Keep computer awake** in Settings → Mobile test.
 
 ### State ownership
 
@@ -741,6 +742,5 @@ protocol and relay are unaffected.
   retention. Foreground upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
-- Keep-awake while turns are active (default off).
 - Local IPC framing (length-prefixed vs JSONL); whether desktop UI ever moves to TSX (not planned).
 - Relay scale-out beyond a single SQLite instance if the hosted service grows.
