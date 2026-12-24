@@ -138,8 +138,10 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
       - name: Type check
         run: scripts/desktop nsh check
+      # Headless UI steps wait up to 2s for the engine; cap parallel tests so
+      # 4-core runners do not starve them.
       - name: Test
-        run: scripts/desktop cargo nextest run --locked --all-targets
+        run: scripts/desktop cargo nextest run --locked --all-targets --test-threads 2
 
   relay:
     name: Relay (Go)
