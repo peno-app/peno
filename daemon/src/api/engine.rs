@@ -93,7 +93,8 @@ impl EngineHandle {
                     let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
                     let mut ticker = tokio::time::interval(Duration::from_millis(16));
                     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut keep_awake_tick = tokio::time::interval(Duration::from_secs(1));
+                    let mut keep_awake_tick =
+                        tokio::time::interval(crate::power::TICK_INTERVAL);
                     keep_awake_tick
                         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     loop {

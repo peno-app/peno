@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const HELPER_ENV: &str = "NSH_KEEP_AWAKE_BIN";
+const HELPER_ENV: &str = "NSH_KEEP_AWAKE_BIN"; // test override for the helper binary
 const INITIAL_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
+/// How often the engine asks the guard to check and retry the helper.
+pub const TICK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Holds a platform sleep-inhibition helper while enabled. A helper that exits
 /// unexpectedly is restarted with backoff; dropping the guard releases it.
@@ -48,10 +50,6 @@ impl KeepAwake {
         if !self.enabled {
             return;
         }
-        let Some((program, args)) = helper_command() else {
-            self.log_unsupported();
-            return;
-        };
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -70,6 +68,10 @@ impl KeepAwake {
         if self.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
+        let Some((program, args)) = helper_command() else {
+            self.log_unsupported();
+            return;
+        };
         self.spawn_helper(&program, &args);
     }
 
@@ -147,36 +149,63 @@ fn helper_override() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-#[cfg(target_os = "macos")]
-fn helper_command() -> Option<(PathBuf, Vec<String>)> {
-    let program =
-        helper_override().unwrap_or_else(|| PathBuf::from("/usr/bin/caffeinate"));
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn macos_args(pid: u32) -> Vec<String> {
     // -i prevents idle sleep only (the display may still turn off); -w ties
     // the assertion to this process so an abrupt daemon exit releases it.
-    let args = vec![
-        "-i".to_owned(),
-        "-w".to_owned(),
-        std::process::id().to_string(),
-    ];
-    Some((program, args))
+    vec!["-i".to_owned(), "-w".to_owned(), pid.to_string()]
 }
 
-#[cfg(target_os = "linux")]
-fn helper_command() -> Option<(PathBuf, Vec<String>)> {
-    let program = helper_override().unwrap_or_else(|| PathBuf::from("systemd-inhibit"));
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn linux_args() -> Vec<String> {
     // Piped stdin stays open while the child lives; EOF releases the inhibitor
     // if the daemon exits without running cleanup.
-    let args = vec![
+    vec![
         "--what=idle".to_owned(),
         "--mode=block".to_owned(),
         "--who=Peno".to_owned(),
         "--why=Peno remote control is enabled".to_owned(),
         "cat".to_owned(),
-    ];
-    Some((program, args))
+    ]
+}
+
+#[cfg(target_os = "macos")]
+fn helper_command() -> Option<(PathBuf, Vec<String>)> {
+    let program =
+        helper_override().unwrap_or_else(|| PathBuf::from("/usr/bin/caffeinate"));
+    Some((program, macos_args(std::process::id())))
+}
+
+#[cfg(target_os = "linux")]
+fn helper_command() -> Option<(PathBuf, Vec<String>)> {
+    let program = helper_override().unwrap_or_else(|| PathBuf::from("systemd-inhibit"));
+    Some((program, linux_args()))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn helper_command() -> Option<(PathBuf, Vec<String>)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_arguments_prevent_idle_sleep_only() {
+        let args = macos_args(42);
+        assert_eq!(
+            args,
+            vec!["-i".to_owned(), "-w".to_owned(), "42".to_owned()]
+        );
+        assert!(!args.iter().any(|arg| arg == "-d" || arg == "-s"));
+    }
+
+    #[test]
+    fn linux_arguments_inhibit_idle_sleep() {
+        let args = linux_args();
+        assert!(args.contains(&"--what=idle".to_owned()));
+        assert!(args.contains(&"--mode=block".to_owned()));
+        assert_eq!(args.last().map(String::as_str), Some("cat"));
+    }
 }

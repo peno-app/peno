@@ -32,6 +32,7 @@ pub struct StateSnapshot {
     pub theme: String,
     pub language: String,
     pub auto_title_summary: bool,
+    /// Older daemons omit this field; absent means off.
     #[serde(default)]
     pub prevent_sleep: bool,
     pub sidebar_width: f32,

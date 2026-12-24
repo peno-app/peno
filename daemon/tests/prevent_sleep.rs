@@ -73,7 +73,7 @@ fn process_alive(pid: u32) -> bool {
 }
 
 async fn wait_for_helpers(log: &Path, count: usize) -> Vec<(u32, String)> {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let starts = helper_starts(log);
         if starts.len() >= count {
@@ -88,7 +88,7 @@ async fn wait_for_helpers(log: &Path, count: usize) -> Vec<(u32, String)> {
 }
 
 async fn wait_for_exit(pid: u32) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while process_alive(pid) {
         assert!(
             Instant::now() < deadline,
@@ -206,6 +206,51 @@ async fn prevent_sleep_restores_helper_after_daemon_restart() {
         .result
         .expect("disable prevent_sleep");
     wait_for_exit(restored_pid).await;
+    drop(engine);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn prevent_sleep_restarts_helper_after_unexpected_exit() {
+    let dir = temp_dir("restart-exit");
+    let log = dir.join("keep-awake.log");
+    let _env = configure_helper(&log).await;
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    engine
+        .call("set_prevent_sleep".into(), json!({ "enabled": true }))
+        .await
+        .expect("reply")
+        .result
+        .expect("enable prevent_sleep");
+
+    let starts = wait_for_helpers(&log, 1).await;
+    let (first_pid, _) = starts[0].clone();
+    assert!(process_alive(first_pid), "helper {first_pid} is running");
+    let killed = Command::new("kill")
+        .arg("-9")
+        .arg(first_pid.to_string())
+        .status()
+        .expect("kill helper");
+    assert!(killed.success(), "helper {first_pid} killed");
+    wait_for_exit(first_pid).await;
+
+    let starts = wait_for_helpers(&log, 2).await;
+    let (restarted_pid, restarted_args) = starts[1].clone();
+    assert_ne!(first_pid, restarted_pid, "a fresh helper replaces the dead one");
+    assert_helper_args(&restarted_args);
+    assert!(
+        process_alive(restarted_pid),
+        "restarted helper {restarted_pid} is running"
+    );
+
+    engine
+        .call("set_prevent_sleep".into(), json!({ "enabled": false }))
+        .await
+        .expect("reply")
+        .result
+        .expect("disable prevent_sleep");
+    wait_for_exit(restarted_pid).await;
     drop(engine);
 
     let _ = std::fs::remove_dir_all(&dir);
