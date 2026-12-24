@@ -1,10 +1,12 @@
 use super::*;
-use crate::ui::sessions as ui;
+use crate::ui::{folders, sessions as ui};
+use probe::app::Workspace;
 
 fn session_row(
     row: ReadSignal<Session>,
     agent_icons: Memo<BTreeMap<String, ImageSrc>>,
     clock: Signal<u64>,
+    pending: Signal<bool>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
     let source = computed(move || {
@@ -14,7 +16,9 @@ fn session_row(
         })
     });
     let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
-    ui::session_row(row, source, age).on_press(open)
+    ui::session_row(row, source, age)
+        .disabled(pending)
+        .on_press(open)
 }
 
 impl Chat {
@@ -114,29 +118,11 @@ impl Chat {
     }
 
     fn session_list_header(self, searching: Memo<bool>) -> impl IntoElement {
-        let session_count = computed(move || {
-            let count = self.sessions.with(Vec::len);
-            if count == 0 && self.pending.get() {
-                return None;
-            }
-            Some(i18n::session_count(count, self.sessions_truncated.get()))
-        });
         let limited_search = move || searching.get() && self.sessions_truncated.get();
         let no_agent =
             move || self.agents.with(Vec::is_empty) && !self.sessions.with(Vec::is_empty);
         view()
             .w_full()
-            .child(when(
-                move || !searching.get(),
-                move || {
-                    ui::workspace(
-                        self.workspace,
-                        self.workspace_count,
-                        session_count,
-                        move || self.open_workspaces(),
-                    )
-                },
-            ))
             .child(when(limited_search, || {
                 text(|| tr("Recent sessions only", "仅显示最近会话"))
                     .px_5()
@@ -157,7 +143,7 @@ impl Chat {
     fn empty_list(self) -> impl IntoElement {
         let copy = computed(move || {
             i18n::empty_session_list(
-                self.sessions.with(Vec::is_empty) && self.pending.get(),
+                self.workspace.with(String::is_empty) && self.pending.get(),
                 self.query.with(Option::is_some),
                 !self.agents.with(Vec::is_empty),
             )
@@ -212,49 +198,130 @@ impl Chat {
                     .collect::<Vec<_>>()
             })
         });
+        let session_list = move || {
+            list(
+                move || filtered.with(Vec::len),
+                move |at| {
+                    // A test id is static in NSH. Key the button inside the recycled
+                    // cell so it follows its session, including after filtering.
+                    each(
+                        move || {
+                            filtered.with(|rows| {
+                                self.sessions.with(|sessions| {
+                                    rows.get(at.index())
+                                        .and_then(|&(index, _)| sessions.get(index))
+                                        .cloned()
+                                        .into_iter()
+                                        .collect::<Vec<_>>()
+                                })
+                            })
+                        },
+                        |s: &Session| s.id,
+                        move |row, _| {
+                            let session = row.get_untracked().id;
+                            session_row(row, agent_icons, clock, self.pending, move || {
+                                dismiss_keyboard();
+                                self.request(Command::Open { session });
+                            })
+                        },
+                    )
+                },
+            )
+            .viewport(ListViewport::Parent)
+            .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
+            // The title and preview scale with Dynamic Type, but the row padding does not.
+            .estimated_item_size(|| px(20. + 44. * font_scale().max(1.)))
+            .separator(ui::session_separator)
+            .header(self.session_list_header(searching))
+            .empty(self.empty_list())
+            .w_full()
+        };
+        let groups = move || {
+            list(
+                move || self.workspaces.with(Vec::len),
+                move |at| {
+                    each(
+                        move || {
+                            self.workspaces.with(|items| {
+                                items
+                                    .get(at.index())
+                                    .cloned()
+                                    .into_iter()
+                                    .collect::<Vec<_>>()
+                            })
+                        },
+                        |item: &Workspace| item.id,
+                        move |item, _| {
+                            let id = item.with_untracked(|w| w.id);
+                            let selected = computed(move || self.active_workspace.get() == id);
+                            let expanded =
+                                computed(move || selected.get() && !self.workspace_collapsed.get());
+                            let detail = computed(move || {
+                                if self.workspace_target.get() == Some(id) {
+                                    return Some(i18n::loading_sessions().into());
+                                }
+                                if !selected.get() || self.workspace.with(String::is_empty) {
+                                    return None;
+                                }
+                                Some(i18n::session_count(
+                                    self.sessions.with(Vec::len),
+                                    self.sessions_truncated.get(),
+                                ))
+                            });
+                            folders::workspace(
+                                item,
+                                folders::Group {
+                                    selected,
+                                    expanded,
+                                    detail,
+                                    pending: self.pending,
+                                },
+                                move || self.toggle_workspace(id),
+                                when(selected, session_list),
+                            )
+                        },
+                    )
+                },
+            )
+            .test_id("chat-folders")
+            .element_ref(&self.workspace_list)
+            .key_at(move |i| self.workspaces.with(|items| items.get(i).map(|w| w.id)))
+            .estimated_item_size(px(48.))
+            .viewport(ListViewport::Parent)
+            .empty(when(
+                move || self.error.with(String::is_empty),
+                move || {
+                    text(move || {
+                        if self.pending.get() {
+                            i18n::loading_workspaces()
+                        } else {
+                            i18n::empty_folders()
+                        }
+                    })
+                    .px_5()
+                    .py_4()
+                    .text_sm()
+                    .text_color(MUTED)
+                },
+            ))
+            .w_full()
+        };
         view()
             .w_full()
             .flex_1()
             .child(
-                list(
-                    move || filtered.with(Vec::len),
-                    move |at| {
-                        // A test id is static in NSH. Key the button inside the recycled
-                        // cell so it follows its session, including after filtering.
-                        each(
-                            move || {
-                                filtered.with(|rows| {
-                                    self.sessions.with(|sessions| {
-                                        rows.get(at.index())
-                                            .and_then(|&(index, _)| sessions.get(index))
-                                            .cloned()
-                                            .into_iter()
-                                            .collect::<Vec<_>>()
-                                    })
-                                })
-                            },
-                            |s: &Session| s.id,
-                            move |row, _| {
-                                let session = row.get_untracked().id;
-                                session_row(row, agent_icons, clock, move || {
-                                    dismiss_keyboard();
-                                    self.request(Command::Open { session });
-                                })
-                            },
-                        )
-                    },
-                )
-                .test_id("chat-sessions")
-                .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
-                .estimated_item_size(px(64.))
-                .separator(ui::session_separator)
-                .keyboard_taps(KeyboardTaps::Handled)
-                .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-                .header(self.session_list_header(searching))
-                .empty(self.empty_list())
-                .footer(view().pb_safe_area())
-                .flex_1()
-                .w_full(),
+                scroll()
+                    .test_id("chat-sessions")
+                    .keyboard_taps(KeyboardTaps::Handled)
+                    .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                    .flex_1()
+                    .w_full()
+                    .child(
+                        view()
+                            .w_full()
+                            .pb_safe_area()
+                            .child(when(searching, session_list).otherwise(groups)),
+                    ),
             )
             .child(when(
                 move || !self.error.with(String::is_empty),

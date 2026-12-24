@@ -9,7 +9,7 @@
 - Browsing shows the inline system title and trailing actions. Searching replaces the title with the native input in the same navigation bar, next to Cancel. The list keeps its viewport and scroll owner. Scrolling, releasing a drag, opening a workspace, desktop or session, and navigating back follow the platform, including its reduced-motion settings. No custom swipe or moving selection.
 - The system owns header button presses and the iOS agent menu. One available agent starts directly; multiple agents offer creation commands. The alternative toolbar uses 48 pt controls and an NSH menu sheet. Buttons and rows use a 120 ms ease-out hover/press wash and visible keyboard focus, immediate with reduced motion. Pending requests disable creation; no simulated progress.
 - Search replaces the title and browsing actions in one row. Use a 180 ms ease-out fade for the field, skipped with reduced motion. A quiet rounded search surface and caret indicate editing; reserve a focus outline for keyboard navigation. Show the clear button only for a non-empty query; clearing keeps focus. Cancel, Escape and Android back clear the filter and restore browsing. The keyboard follows system motion.
-- The workstation switcher is one full-width button on a contrasting surface above the session rows. Group the current name, session count and connection status beside the folder icon; put the number of open workstations (desktop workspaces) beside the disclosure arrow. Name both counts, and describe a partial list as the number shown. Updates replace the labels in place without animation. Search hides the switcher. Keep the same press wash, focus outline and native navigation as the rows, including with reduced motion.
+- Each workspace has a full-width disclosure header, folder mark, name and trailing chevron. Show a count only for the workspace with a confirmed session snapshot; describe a partial list as the number shown. Search shows the selected workspace’s results even if folded, and Cancel restores the fold. My desktops is the leading navigation action.
 - Filter, session status, age, pin, empty, loading, error and unavailable-agent messages update in place, without moving or animating recycled cells. No sound.
 
 Each session is one full-width button. A status dot leads the title. The second line starts at the title edge and previews the latest user or assistant message on one line, with read-only, activity and pin labels when relevant. Previews arrive and change in place without animation, including with reduced motion. If the host omits a preview, use the last known message for that session revision or a muted unavailable label. Align the desktop's optional monochrome mark and the compact activity time to the trailing edge of their respective lines. The list draws one static hairline between adjacent rows, inset to the title and time edges. Keep it out of the focus order and omit disclosure arrows. The title can use two lines at larger text sizes. The accessible name includes the agent once, the preview, the full status and the spoken relative time.
@@ -17,15 +17,13 @@ Each session is one full-width button. A status dot leads the title. The second 
 - New snapshots, search results and minute ticks update the dot, labels, mark and time in place, without animating recycled cells. Missing marks and times leave their positions empty. Reduced motion uses the same immediate updates.
 - Center each available agent mark on the desktop's compact 24 pt rounded tile, using the same muted background and foreground. The dot and tile follow the phone's appearance without animation or additional focus stops. The row keeps its existing press wash, keyboard focus outline and native navigation.
 
-## Workstations
+### Workspace groups
 
-**Primary task:** recognize the current workstation and switch to another one on the same desktop. The desktop supplies the ordered workspaces and current ID; `Chat` owns requests and navigation. Use one inset group of named buttons, with a separate My desktops disclosure. Touch, keyboard and screen readers activate the same rows.
+The phone receives one workspace’s sessions at a time. Use a single scrolling accordion in desktop order, with the selected workspace expanded initially. `Chat` owns the selection, pending target and fold independently of recycled cells. A tap or Enter / Space on the selected header folds its sessions locally; activating another requests that workspace without a page change. The selected folder stays marked even when collapsed, so Search and New session have a clear scope.
 
-### Motion inventory
-
-- Workstation and desktop rows use the session controls’ 120 ms ease-out hover and press wash, immediate with reduced motion. Keyboard focus outlines the row. A pending request disables workstation choices without moving them.
-- The current workstation has an open folder icon, a current label and a check. Loading, empty, error and snapshot updates replace content in place. No speculative selection or entrance animation on recycled rows.
-- Opening a workstation or My desktops, going back and releasing a scroll use native navigation and scrolling, including system reduced motion. No custom gestures, continuous effects or sound.
+- Headers use the row’s 120 ms hover/press wash and keyboard ring. The disclosure chevron turns 90 degrees over 140 ms ease-out and the native `Collapsible` reveals the rows. Both are immediate with reduced motion.
+- Keep the previous selection and rows until the host confirms a switch. Loading, errors, folder mark and counts change in place. Do not animate refreshes or recycled rows. The session list uses the parent viewport; there is no nested scrolling.
+- My desktops, session navigation and scroll release use platform transitions including system reduced motion. No custom gestures or sound.
 
 ## Conversation waiting and composer controls
 

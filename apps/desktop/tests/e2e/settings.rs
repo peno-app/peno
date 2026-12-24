@@ -203,12 +203,10 @@ fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
 
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     use std::time::Duration;
-    phone.press("id:chat-devices").unwrap();
-    phone.wait_for("id:workspace-1 >> text:Current workstation").unwrap();
+    phone.press("id:workspace-1").unwrap();
+    phone.wait_for_gone("id:chat-open-1", Duration::from_secs(2)).unwrap();
     phone.press("id:workspace-1").unwrap();
     phone.wait_for("id:chat-open-1").unwrap();
-    phone.press("id:chat-devices").unwrap();
-    phone.wait_for("id:workspace-1").unwrap();
     phone.press("id:chat-devices").unwrap();
     phone.wait_for("text:/This relay does not support background notifications/").unwrap();
     phone.press("id:desktop-add").unwrap();

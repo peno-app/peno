@@ -56,7 +56,10 @@ pub fn skills_title() -> &'static str {
 }
 
 pub fn dismiss_skills() -> &'static str {
-    tr("Close command and skill suggestions", "关闭命令和技能候选列表")
+    tr(
+        "Close command and skill suggestions",
+        "关闭命令和技能候选列表",
+    )
 }
 
 pub fn skills_status(loading: bool, empty: bool) -> &'static str {
@@ -223,28 +226,26 @@ pub fn resume_error(error: Failure) -> &'static str {
     }
 }
 
-pub fn connected() -> &'static str {
-    tr("Connected", "已连接")
+pub fn loading_workspaces() -> &'static str {
+    tr("Loading workspaces…", "正在加载工作区…")
 }
 
-pub fn workstations() -> &'static str {
-    tr("Workstations", "工作站")
+pub fn loading_sessions() -> &'static str {
+    tr("Loading sessions…", "正在加载会话…")
 }
 
-pub fn current_workstation() -> &'static str {
-    tr("Current workstation", "当前工作站")
+pub fn switch_workspace() -> &'static str {
+    tr(
+        "Switch to this workspace and show its sessions",
+        "切换到此工作区并显示会话",
+    )
 }
 
-pub fn view_workstations() -> &'static str {
-    tr("View workstations", "查看工作站")
-}
-
-pub fn switch_workstation() -> &'static str {
-    tr("Switch to this workstation", "切换到此工作站")
-}
-
-pub fn loading_workstations() -> &'static str {
-    tr("Loading workstations…", "正在加载工作站…")
+pub fn workspace_unavailable() -> &'static str {
+    tr(
+        "Workspace unavailable. Choose another workspace.",
+        "工作区不可用，请选择其他工作区。",
+    )
 }
 
 pub fn empty_folders() -> &'static str {
@@ -262,15 +263,6 @@ pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
 }
 
-pub fn workstation_count(count: usize) -> String {
-    match (chinese(), count) {
-        (_, 0) => workstations().into(), // Older desktops omit the count.
-        (true, _) => format!("{count} 个工作站"),
-        (false, 1) => "1 workstation".into(),
-        (false, _) => format!("{count} workstations"),
-    }
-}
-
 pub fn session_count(count: usize, truncated: bool) -> String {
     match (chinese(), truncated, count) {
         (true, true, _) => format!("已显示 {count} 个会话"),
@@ -282,8 +274,8 @@ pub fn session_count(count: usize, truncated: bool) -> String {
     }
 }
 
-pub fn workspace_label(name: &str, sessions: Option<&str>, workstations: &str) -> String {
-    [Some(name), sessions, Some(connected()), Some(workstations)]
+pub fn workspace_label(name: &str, sessions: Option<&str>) -> String {
+    [Some(name), sessions]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -320,7 +312,7 @@ pub fn empty_session_list(
     can_create: bool,
 ) -> (&'static str, &'static str) {
     if loading {
-        (tr("Loading sessions…", "正在加载会话…"), "")
+        (loading_sessions(), "")
     } else if filtering {
         (
             tr("No matching sessions", "没有匹配的会话"),

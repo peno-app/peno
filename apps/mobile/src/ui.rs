@@ -22,6 +22,7 @@ pub(crate) fn icon(
         .text_color(color)
 }
 
+const CHEVRON_MS: f32 = 140.;
 const INSTANT_MS: f32 = 120.;
 const FAST_MS: f32 = 180.;
 

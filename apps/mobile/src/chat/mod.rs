@@ -188,9 +188,11 @@ pub(super) struct Chat {
     approval: Stored<Option<oneshot::Sender<()>>>,
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
-    workspace_count: Signal<usize>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
     active_workspace: Signal<u64>,
+    workspace_collapsed: Signal<bool>,
+    workspace_target: Signal<Option<u64>>,
+    workspace_list: ElementRef,
     agent: Signal<Option<String>>,
     agent_icons: Signal<BTreeMap<String, String>>,
     sessions: Signal<Vec<Session>>,
@@ -285,9 +287,11 @@ impl Chat {
             approval: stored(None),
             commands: stored(None),
             workspace: signal(String::new()),
-            workspace_count: signal(0),
             workspaces: signal(Vec::new()),
             active_workspace: signal(0),
+            workspace_collapsed: signal(false),
+            workspace_target: signal(None),
+            workspace_list: element_ref(),
             agent: signal(None),
             agent_icons: signal(BTreeMap::new()),
             sessions: signal(vec![]),
@@ -386,56 +390,6 @@ impl Chat {
         )
     }
 
-    pub(super) fn open_workspaces(self) {
-        if self.phase.get_untracked() != Phase::Online {
-            return;
-        }
-        self.routes.update(|routes| {
-            if !routes.contains(&Route::Workspaces) {
-                routes.push(Route::Workspaces);
-            }
-        });
-        self.workspaces.set(Vec::new());
-        self.refresh.replace(true);
-        self.flush_navigation();
-    }
-
-    pub(super) fn select_workspace(self, workspace: u64) {
-        if self.pending.get_untracked() {
-            return;
-        }
-        if self.active_workspace.get_untracked() == workspace {
-            self.routes
-                .update(|routes| routes.retain(|route| *route != Route::Workspaces));
-            self.refresh.replace(true);
-            self.flush_navigation();
-            return;
-        }
-        self.request(Command::SelectWorkspace { workspace });
-    }
-
-    pub(super) fn workspaces_page(self) -> NavPage {
-        header_style(nav_page().title(i18n::workstations).on_dismiss(move || {
-            self.routes
-                .update(|routes| routes.retain(|route| *route != Route::Workspaces));
-            if self.phase.get_untracked() == Phase::Online {
-                self.refresh.replace(true);
-                self.flush_navigation();
-            }
-        }))
-        .child(crate::ui::folders::picker(
-            self.workspaces,
-            self.active_workspace,
-            self.pending,
-            self.error,
-            move |id| self.select_workspace(id),
-            when(
-                move || self.has_devices(),
-                move || crate::ui::folders::desktops(move || self.open_devices()),
-            ),
-        ))
-    }
-
     pub(super) fn home_page(self, routes: Signal<Vec<Route>>) -> NavPage {
         let online = move || self.phase.get() == Phase::Online;
         let title = move || {
@@ -446,6 +400,7 @@ impl Chat {
             }
         };
         let searching = computed(move || self.query.with(Option::is_some));
+        let devices = move || online() && !searching.get() && self.has_devices();
         nav_page()
             .title(title)
             .header_back_title(title)
@@ -458,6 +413,21 @@ impl Chat {
                 move || online() && searching.get(),
                 move || self.session_search(),
             ))
+            .header_left_items(move || {
+                if devices() {
+                    vec![
+                        HeaderItem::symbol("desktopcomputer")
+                            .key("chat-devices")
+                            .label(i18n::my_desktops())
+                            .on_press(move || self.open_devices()),
+                    ]
+                } else {
+                    Vec::new()
+                }
+            })
+            .header_left(when(devices, move || {
+                crate::ui::folders::desktops(move || self.open_devices())
+            }))
             .header_right_items(move || self.session_header_items(searching.get()))
             .header_right(when(online, move || self.session_actions(searching)))
             .child(

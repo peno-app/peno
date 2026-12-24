@@ -71,22 +71,13 @@ impl Chat {
             })
         });
         if session.is_some() {
-            self.routes.update(|r| {
-                r.retain(|v| !matches!(v, Route::Devices | Route::Workspaces | Route::Diagnostics))
-            });
+            self.routes
+                .update(|r| r.retain(|v| !matches!(v, Route::Devices | Route::Diagnostics)));
         }
-        let command = if self
-            .routes
-            .with_untracked(|routes| routes.contains(&Route::Workspaces))
-        {
-            Command::Workspaces {}
-        } else {
-            match target {
-                Some(session) => Command::Open { session },
-                None => Command::List {},
-            }
-        };
-        self.request(command);
+        self.request(match target {
+            Some(session) => Command::Open { session },
+            None => Command::Workspaces {},
+        });
     }
 
     pub(super) fn start_push(self) {
@@ -374,7 +365,6 @@ impl Chat {
         self.reconnect.set(None);
         self.clear_diag();
         self.reset_view();
-        self.workspace.set(String::new());
         self.pending.set(false);
         self.error.set(String::new());
         self.phase.set(Phase::Offline);
@@ -396,7 +386,6 @@ impl Chat {
         self.reconnect.set(None);
         self.clear_diag();
         self.reset_view();
-        self.workspace.set(String::new());
         self.pending.set(false);
         self.phase.set(Phase::Offline);
         self.error.set(resume_error(err).to_owned());
@@ -562,8 +551,8 @@ impl Chat {
     ) -> ServeEnd {
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
-        // A restarted daemon can reuse numeric session IDs on a new link.
-        self.sessions.set(Vec::new());
+        // A restarted daemon can reuse numeric workspace and session IDs.
+        self.reset_index();
         self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));

@@ -594,9 +594,12 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
 shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
-While connected, the workspace chooser lists workspaces open in the desktop app and can switch the
-active shared workspace without pairing again. The desktop supplies `updated_at_ms` from the
-same metadata used to order sessions; the phone formats relative times locally without polling.
+The session index lists open workspaces as inline disclosures, with the selected workspace's
+sessions under its header. Folding the selected workspace is local. To expand another, the phone
+refreshes `workspaces`, checks the target ID, then sends `select_workspace` and waits for its
+session snapshot before moving the selection. Search and creation target the selected workspace.
+The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
+formats relative times locally without polling.
 The desktop projects each session's provider ID and display name, plus a per-list map of the
 same inline SVGs used in desktop Settings. This includes read-only providers independently of
 new-session eligibility. The phone uses the current snapshot, not a bundled provider registry.
@@ -628,7 +631,7 @@ first unlock. Android currently uses app-private storage. **My desktops** shows 
 identity, advertised push capability, registration and OS notification permission.
 
 On reconnect or return from the background, the phone requests `open` for the visible
-conversation or `list` for the workspace. If another request is pending, it defers the
+conversation or `workspaces` followed by `list` for the session index. If another request is pending, it defers the
 refresh or notification navigation until the reply arrives. It does not replay mutations.
 
 ### Session ownership and synchronization

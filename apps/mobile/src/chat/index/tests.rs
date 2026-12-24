@@ -42,6 +42,17 @@ fn snapshot(id: &str) -> View {
 fn Fixture() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
     let chat = Chat::new(signal(String::new()), routes);
+    chat.active_workspace.set(1);
+    chat.workspaces.set(vec![
+        Workspace {
+            id: 1,
+            name: "Demo".into(),
+        },
+        Workspace {
+            id: 2,
+            name: "Studio".into(),
+        },
+    ]);
     chat.apply(snapshot("future"), false);
     let (tx, mut rx) = mpsc::channel(1);
     chat.commands.replace(Some(tx));
@@ -100,6 +111,10 @@ fn Fixture() -> impl IntoElement {
             {
                 *workspace = "A very long folder name for a narrow phone".into();
                 *workspace_count = 1;
+                chat.workspaces.set(vec![Workspace {
+                    id: 1,
+                    name: workspace.clone(),
+                }]);
                 *truncated = true;
             }
             chat.apply(next, false);
@@ -194,6 +209,90 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
 }
 
 #[component]
+fn WorkspaceFlow() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(signal(String::new()), routes);
+    let (tx, mut rx) = mpsc::channel(1);
+    chat.commands.replace(Some(tx));
+    chat.phase.set(Phase::Online);
+    chat.refresh.replace(true);
+    chat.flush_navigation();
+    let opened = signal(0);
+    spawn(async move {
+        let mut active = 1;
+        let mut first_attempt = true;
+        while let Some(command) = rx.recv().await {
+            let reply = match command {
+                Command::Workspaces {} => View::Workspaces {
+                    active,
+                    workspaces: [1, 2]
+                        .map(|id| Workspace {
+                            id,
+                            name: "Demo".into(),
+                        })
+                        .to_vec(),
+                },
+                Command::List {} => snapshot("future"),
+                Command::SelectWorkspace { workspace: 2 } if first_attempt => {
+                    first_attempt = false;
+                    View::Error {
+                        reason: Problem::Missing,
+                    }
+                }
+                Command::SelectWorkspace { workspace: 2 } => {
+                    active = 2;
+                    let mut reply = snapshot("future");
+                    if let View::Sessions { sessions, .. } = &mut reply {
+                        sessions[0].id = 8;
+                        sessions[0].title = "Second workspace".into();
+                    }
+                    reply
+                }
+                Command::Open { session } => {
+                    assert_eq!(active, 2);
+                    opened.set(session);
+                    break;
+                }
+                other => panic!("Unexpected command: {other:?}"),
+            };
+            batch(|| {
+                chat.pending.set(false);
+                chat.apply(reply, false);
+                chat.flush_navigation();
+            });
+        }
+    });
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+        .child(text(move || format!("Opened {}", opened.get())))
+}
+
+#[test]
+fn workspace_switch_retries_by_id_and_never_relabels_the_previous_sessions() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig::new(
+        nsh_testing::windowed_root::<WorkspaceFlow>(),
+    ))
+    .unwrap();
+    app.wait_for("id:chat-open-7")?;
+    app.press("id:workspace-2")?;
+    app.wait_for("Workspace unavailable. Choose another workspace.")?;
+    assert!(app.screen().selected("id:workspace-1")?);
+    app.wait_for("id:chat-open-7")?;
+    app.press("id:workspace-2")?;
+    app.wait_for("id:chat-open-8 >> text:Second workspace")?;
+    assert!(!app.shows("id:chat-error"));
+    assert!(!app.shows("id:chat-open-7"));
+    assert!(!app.screen().selected("id:workspace-1")?);
+    assert!(app.screen().selected("id:workspace-2")?);
+    assert_eq!(app.screen().count("id:chat-open-8")?, 1);
+    let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+    assert!(bounds("id:workspace-2").bottom() <= bounds("id:chat-open-8").origin.y);
+    app.press("id:chat-open-8")?;
+    app.wait_for("Opened 8")
+}
+
+#[component]
 fn LegacyList() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
     let chat = Chat::new(signal(String::new()), routes);
@@ -211,6 +310,11 @@ fn LegacyList() -> impl IntoElement {
         }
         view
     };
+    chat.active_workspace.set(1);
+    chat.workspaces.set(vec![Workspace {
+        id: 1,
+        name: "Demo".into(),
+    }]);
     chat.apply(list(1, "Demo"), false);
     let return_to_list = move || {
         let session = chat.sessions.get_untracked()[0].clone();
@@ -331,22 +435,32 @@ fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<
 }
 
 #[test]
-fn switcher_separates_session_and_workstation_counts() -> Result<(), String> {
+fn workspace_folds_its_sessions_in_place_and_keeps_the_fold_on_refresh() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
-    app.wait_for("role:button[Demo, 1 session, Connected, 2 workstations]")?;
+    app.wait_for("role:button[Demo, 1 session]")?;
     let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
-    let name = bounds("id:chat-devices >> text:Demo");
-    let sessions = bounds("id:chat-devices >> text:1 session");
-    let folders = bounds("id:chat-devices >> text:2 workstations");
-    assert_eq!(sessions.origin.x, name.origin.x);
-    assert!(sessions.origin.y >= name.bottom());
-    assert!(folders.origin.x > sessions.right());
-    assert!(folders.origin.x >= name.right());
+    let first = bounds("id:workspace-1");
+    let row = bounds("id:chat-open-7");
+    assert!(first.bottom() <= row.origin.y && row.bottom() <= bounds("id:workspace-2").origin.y);
+    assert_eq!(bounds("text:Demo").origin.x, bounds("text:Review").origin.x);
+    app.press("id:workspace-1")?;
+    app.wait_for_gone("id:chat-open-7", Duration::from_secs(2))?;
+    app.press("Replace")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some("id:workspace-1"))?
+            .unwrap()
+            .expanded,
+        Some(false)
+    );
+    assert!(!app.shows("No sessions yet"));
     app.press("Many")?;
-    app.wait_for("id:chat-devices >> text:96 sessions")?;
-    app.wait_for("id:chat-devices >> text:2 workstations")?;
+    app.wait_for("id:workspace-1 >> text:96 sessions")?;
+    assert!(!app.shows("id:chat-open-1"));
+    app.press("id:workspace-1")?;
+    app.wait_for("id:chat-open-1")?;
     app.press("Empty")?;
-    app.wait_for("id:chat-devices >> text:0 sessions")?;
+    app.wait_for("id:workspace-1 >> text:0 sessions")?;
     app.wait_for("No sessions yet")
 }
 
@@ -354,25 +468,24 @@ fn switcher_separates_session_and_workstation_counts() -> Result<(), String> {
 fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), String> {
     let mut app = start(ColorScheme::Dark, 1.5);
     app.press("Switch")?;
-    app.wait_for("id:chat-devices >> text:Showing 1 session")?;
-    let folders = app
+    let count = "id:workspace-1 >> text:Showing 1 session";
+    app.wait_for(count)?;
+    let name = app
         .screen()
-        .layout("id:chat-devices >> text:1 workstation")?
+        .layout("id:workspace-1 >> text:/A very long folder/")?
         .unwrap();
-    let sessions = app
-        .screen()
-        .layout("id:chat-devices >> text:Showing 1 session")?
-        .unwrap();
-    assert!(!folders.clipped && !sessions.clipped);
-    let button = app.screen().layout("id:chat-devices")?.unwrap().bounds;
-    assert!(folders.bounds.origin.y >= sessions.bounds.bottom());
-    assert!(folders.bounds.bottom() <= button.bottom());
+    let sessions = app.screen().layout(count)?.unwrap();
+    assert!(!name.clipped && !sessions.clipped);
+    assert!(sessions.bounds.origin.y >= name.bounds.bottom());
+    app.press("id:workspace-1")?;
     app.press("id:chat-search-open")?;
     app.wait_for("Recent sessions only")?;
+    app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
-    app.wait_for("id:chat-devices >> text:Showing 1 session")?;
+    app.wait_for(count)?;
+    assert!(!app.shows("id:chat-open-7"));
     app.press("Replace")?;
-    app.wait_for("role:button[Demo, 1 session, Connected, 2 workstations]")
+    app.wait_for("id:workspace-1 >> text:1 session")
 }
 
 #[test]
@@ -386,9 +499,9 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     assert!(search.right() <= add.origin.x && search.origin.x > px(175.));
     assert_eq!(list.size.width, px(350.));
     assert!(add.origin.y < list.origin.y && add.size.height >= px(44.));
-    app.wait_for("id:chat-devices >> text:2 workstations")?;
+    app.wait_for("id:workspace-2 >> text:Studio")?;
     app.press("role:button[Search sessions]")?;
-    assert!(!app.shows("id:chat-devices"));
+    assert!(!app.shows("id:chat-folders"));
     let bar = app.screen().layout("id:chat-search-bar")?.unwrap().bounds;
     let cancel = app
         .screen()
@@ -419,12 +532,12 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     app.type_text("id:chat-search", "EV")?;
     app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
-    app.wait_for("id:chat-devices")?;
+    app.wait_for("id:workspace-1")?;
     app.press("id:chat-search-open")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some(""));
     app.press_key("escape")?;
     app.wait_for("id:chat-search-open")?;
-    app.press("id:chat-devices")?;
+    app.press("id:workspace-2")?;
     app.wait_for("Opened workspaces")
 }
 
@@ -436,9 +549,9 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     config.environment.reduce_motion = true;
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("role:button[Demo，1 个会话，已连接，2 个工作站]")?;
-    app.wait_for("id:chat-devices >> text:1 个会话")?;
-    app.wait_for("id:chat-devices >> text:2 个工作站")?;
+    app.wait_for("role:button[Demo，1 个会话]")?;
+    app.wait_for("id:workspace-1 >> text:1 个会话")?;
+    app.wait_for("role:button[Studio]")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索会话]")?;
     app.type_text("id:chat-search", "不存在")?;
@@ -480,6 +593,10 @@ fn recycled_rows_open_the_filtered_session_at_large_type() -> Result<(), String>
     app.press("Many")?;
     app.wait_for("id:chat-open-1")?;
     app.scroll("id:chat-sessions", px(1800.))?;
+    app.wait_for_gone("id:chat-open-1", Duration::from_secs(2))?;
+    app.scroll("id:chat-sessions", px(10000.))?;
+    app.wait_for("id:chat-open-96 >> text:Reply 96")?;
+    app.wait_for("id:workspace-2")?;
     app.press("id:chat-search-open")?;
     app.type_text("id:chat-search", "93")?;
     app.wait_for("id:chat-open-93 >> text:Session 93")?;

@@ -34,7 +34,6 @@ const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
 pub(crate) enum Route {
     Home,
     Conversation(u64),
-    Workspaces,
     Devices,
     Diagnostics,
 }
@@ -213,7 +212,6 @@ pub fn App() -> impl IntoElement {
             move |route, _| match route.get_untracked() {
                 Route::Home => chat.home_page(routes),
                 Route::Conversation(_) => chat.conversation_page(),
-                Route::Workspaces => chat.workspaces_page(),
                 Route::Devices => chat.devices_page(),
                 Route::Diagnostics => diagnostics::diagnostic_page(model, routes),
             },

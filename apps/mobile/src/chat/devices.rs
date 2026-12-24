@@ -164,32 +164,44 @@ mod tests {
 
     #[component]
     fn FolderPicker() -> impl IntoElement {
-        let routes = signal(vec![Route::Workspaces]);
+        let routes = signal(vec![Route::Home]);
         let chat = Chat::new(signal(String::new()), routes);
         chat.devices
             .update(|d| d.add(credentials("token", "desktop")));
-        chat.apply(
-            View::Workspaces {
-                active: 1,
-                workspaces: vec![
-                    probe::app::Workspace {
-                        id: 1,
-                        name: "Test".into(),
-                    },
-                    probe::app::Workspace {
-                        id: 2,
-                        name: "kiroTest".into(),
-                    },
-                ],
+        chat.phase.set(Phase::Online);
+        chat.active_workspace.set(1);
+        chat.workspace.set("Test".into());
+        chat.workspaces.set(vec![
+            probe::app::Workspace {
+                id: 1,
+                name: "Test".into(),
             },
-            false,
-        );
+            probe::app::Workspace {
+                id: 2,
+                name: "kiroTest".into(),
+            },
+        ]);
         let (tx, mut rx) = mpsc::channel(1);
         chat.commands.replace(Some(tx));
         let sent = signal(String::new());
         spawn(async move {
-            if let Some(Command::SelectWorkspace { workspace }) = rx.recv().await {
-                sent.set(format!("Selected {workspace}"));
+            while let Some(command) = rx.recv().await {
+                match command {
+                    Command::Workspaces {} => batch(|| {
+                        chat.pending.set(false);
+                        chat.apply(
+                            View::Workspaces {
+                                active: 1,
+                                workspaces: chat.workspaces.get_untracked(),
+                            },
+                            false,
+                        );
+                    }),
+                    Command::SelectWorkspace { workspace } => {
+                        sent.set(format!("Selected {workspace}"))
+                    }
+                    _ => panic!("unexpected command"),
+                }
             }
         });
         view()
@@ -198,7 +210,7 @@ mod tests {
                 nav_stack()
                     .flex_1()
                     .w_full()
-                    .child(chat.workspaces_page())
+                    .child(chat.home_page(routes))
                     .child(when(
                         move || routes.with(|r| r.contains(&Route::Devices)),
                         move || chat.devices_page(),
@@ -227,21 +239,19 @@ mod tests {
             nsh_testing::windowed_root::<FolderPicker>(),
         ))
         .unwrap();
-        app.wait_for("role:button[Test]")?;
+        app.wait_for("role:button[Test, 0 sessions]")?;
         let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
         let first = bounds("id:workspace-1 >> text:Test");
         let second = bounds("id:workspace-2 >> text:kiroTest");
         assert_eq!(first.origin.x, second.origin.x);
-        assert_eq!(
-            first.origin.x,
-            bounds("id:chat-devices >> text:My desktops").origin.x
-        );
         assert!(bounds("id:workspace-2").size.height >= px(48.));
-        assert!(bounds("id:chat-devices").origin.y > bounds("id:workspace-2").bottom());
+        let desktops = bounds("id:chat-devices");
+        let search = bounds("id:chat-search-open");
+        assert_eq!(desktops.center().y, search.center().y);
+        assert!(desktops.right() <= search.origin.x && desktops.size.width >= px(44.));
         assert!(app.screen().selected("id:workspace-1")?);
         assert!(!app.screen().selected("id:workspace-2")?);
-        assert_eq!(app.screen().count("text:Current workstation")?, 1);
-        assert!(!app.shows("text:Switch to this workstation"));
+        assert!(bounds("No sessions yet").bottom() < second.origin.y);
         app.press("role:button[kiroTest]")?;
         app.wait_for("Selected 2")?;
         assert!(!app.screen().enabled("id:workspace-1")?);
@@ -288,10 +298,15 @@ mod tests {
         config.environment.font_scale = 1.6;
         config.viewport = Size::new(px(320.), px(640.));
         let mut app = nsh_testing::Headless::start(config).unwrap();
-        app.wait_for("id:workspace-1 >> text:当前工作站")?;
-        assert!(!app.screen().layout("text:切换或添加电脑")?.unwrap().clipped);
+        app.wait_for("id:workspace-1 >> text:0 个会话")?;
+        assert!(
+            !app.screen()
+                .layout("role:button[我的电脑]")?
+                .unwrap()
+                .clipped
+        );
         app.press("Many")?;
-        app.scroll("id:chat-folders", px(10000.))?;
+        app.scroll("id:chat-sessions", px(10000.))?;
         app.wait_for("id:workspace-90 >> text:Folder 90")?;
         app.press("role:button[Folder 90]")?;
         app.wait_for("Selected 90")
@@ -391,7 +406,6 @@ impl Chat {
         }
         self.reset_view();
         self.routes.set(vec![Route::Home]);
-        self.workspace.set(String::new());
         self.commands.replace(None);
         self.cancel.replace(None);
         self.pending.set(false);
