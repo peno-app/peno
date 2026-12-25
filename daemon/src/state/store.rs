@@ -129,6 +129,10 @@ pub(crate) struct StoreInner {
     pub auto_title_summary: Signal<bool>,
     /// Whether to prevent idle system sleep for phone remote control.
     pub prevent_sleep: Signal<bool>,
+    /// Explicit HTTP proxy URL for usage requests and agent processes.
+    pub http_proxy: Signal<String>,
+    /// Comma-separated hosts that bypass the explicit HTTP proxy.
+    pub http_proxy_bypass: Signal<String>,
     /// Left sidebar width in points.
     pub sidebar_width: Signal<f32>,
     /// Provider usage and quota cards refreshed in the background.
@@ -319,6 +323,8 @@ impl Store {
             .unwrap_or(LanguagePreference::Auto);
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
         let prevent_sleep = persisted.prevent_sleep.unwrap_or(false);
+        let http_proxy = persisted.http_proxy.take().unwrap_or_default();
+        let http_proxy_bypass = persisted.http_proxy_bypass.take().unwrap_or_default();
         let sidebar_width = persisted
             .sidebar_width
             .map(clamp_sidebar_width)
@@ -352,6 +358,8 @@ impl Store {
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
                 prevent_sleep: signal(prevent_sleep),
+                http_proxy: signal(http_proxy),
+                http_proxy_bypass: signal(http_proxy_bypass),
                 sidebar_width: signal(sidebar_width),
                 quotas: signal(crate::quota::initial_cards()),
                 quota_refresh_pending: signal(Vec::new()),

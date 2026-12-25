@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     CREDITS_WINDOW, FIVE_HOUR_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
     WEEKLY_WINDOW,
@@ -39,14 +40,24 @@ struct Plan {
     units: bool,
 }
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let Some(auth_path) = auth_path() else {
         return ProviderQuota::error(ProviderKind::CommandCode, QuotaError::NotSignedIn);
     };
-    fetch_from(&api_base(), &auth_path, now_ms())
+    fetch_from_with_proxy(&api_base(), &auth_path, now_ms(), proxy)
 }
 
+#[cfg(test)]
 pub(crate) fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
+    fetch_from_with_proxy(api_base, auth_path, now_ms, None)
+}
+
+pub(crate) fn fetch_from_with_proxy(
+    api_base: &str,
+    auth_path: &Path,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let (api_key, account) = match read_auth(auth_path) {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::CommandCode, error),
@@ -54,7 +65,7 @@ pub(crate) fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> Provi
     let base = api_base.trim_end_matches('/');
     let credits_url = format!("{base}/alpha/billing/credits");
     let subscriptions_url = format!("{base}/alpha/billing/subscriptions");
-    let agent = http_agent();
+    let agent = http_agent(proxy, base);
     let (subscription, credits) = std::thread::scope(|scope| {
         let subscriptions = scope.spawn(|| fetch_json(&agent, &subscriptions_url, &api_key));
         let credits = fetch_json(&agent, &credits_url, &api_key);
@@ -328,12 +339,16 @@ fn read_auth(path: &Path) -> Result<(String, Option<String>), QuotaError> {
     Ok((api_key.to_owned(), account))
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+fn http_agent(proxy: Option<&ProxyConfig>, url: &str) -> ureq::Agent {
+    let mut builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .build()
-        .into()
+        .timeout_global(Some(REQUEST_TIMEOUT));
+    if let Some(proxy) = proxy.filter(|proxy| !proxy.bypasses_url(url))
+        && let Ok(parsed) = proxy.ureq_proxy()
+    {
+        builder = builder.proxy(Some(parsed));
+    }
+    builder.build().into()
 }
 
 fn fetch_json(agent: &ureq::Agent, url: &str, api_key: &str) -> Result<Value, QuotaError> {

@@ -15,6 +15,7 @@ use super::events::{
     PermissionOption,
 };
 use super::reducer::{Item, Reducer};
+use crate::proxy::ProxyConfig;
 
 /// User-provided launch overrides for one provider: a command (program plus
 /// literal prefix arguments), extra literal arguments, environment variables
@@ -738,6 +739,7 @@ pub fn resolve_launch(
     resume: Option<&str>,
     effort: Option<&str>,
     permission_mode: PermissionMode,
+    proxy: Option<&ProxyConfig>,
 ) -> LaunchSpec {
     let command = parse_launch_command(&launch.command);
     let program = command
@@ -756,6 +758,12 @@ pub fn resolve_launch(
     }
     args.extend(extra);
     let mut env = provider.launch_env_for(launch);
+    if let Some(proxy) = proxy {
+        for (key, value) in proxy.env_pairs() {
+            env.retain(|(existing, _)| existing != &key);
+            env.push((key, value));
+        }
+    }
     let env_unset = provider.launch_env_unset();
     env.retain(|(key, _)| !env_key_unset(key, &env_unset));
     for (key, value) in launch.env_pairs() {
@@ -1080,6 +1088,7 @@ mod tests {
             Some("sid-1"),
             Some("high"),
             PermissionMode::Ask,
+            None,
         );
         assert_eq!(base.program, "/usr/local/bin/stub");
         assert_eq!(base.args, vec!["--resume", "sid-1", "--effort", "high"]);
@@ -1104,6 +1113,7 @@ mod tests {
             Some("sid-2"),
             None,
             PermissionMode::Ask,
+            None,
         );
         assert_eq!(resolved.program, "/tmp/wrapper");
         assert_eq!(
@@ -1132,7 +1142,15 @@ mod tests {
             env: "SHARED=override".to_owned(),
             effort: String::new(),
         };
-        let fallback = resolve_launch(&provider, &invalid, None, None, None, PermissionMode::Ask);
+        let fallback = resolve_launch(
+            &provider,
+            &invalid,
+            None,
+            None,
+            None,
+            PermissionMode::Ask,
+            None,
+        );
         assert_eq!(fallback.program, "stub-cli");
         assert_eq!(
             fallback.env,
@@ -1140,6 +1158,70 @@ mod tests {
                 ("ONLY".to_owned(), "fallback".to_owned()),
                 ("SHARED".to_owned(), "override".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn resolve_launch_injects_configured_proxy_env_before_launch_overrides() {
+        let provider = StubProvider;
+        let proxy = crate::proxy::ProxyConfig::from_settings("http://127.0.0.1:7890", "*.internal")
+            .expect("proxy config");
+        let base = resolve_launch(
+            &provider,
+            &LaunchConfig::default(),
+            Some("/usr/local/bin/stub".to_owned()),
+            None,
+            None,
+            PermissionMode::Ask,
+            Some(&proxy),
+        );
+        let value = |env: &[(String, String)], key: &str| -> Option<String> {
+            env.iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            assert_eq!(
+                value(&base.env, key).as_deref(),
+                Some("http://127.0.0.1:7890"),
+                "{key}"
+            );
+        }
+        for key in ["NO_PROXY", "no_proxy"] {
+            assert_eq!(
+                value(&base.env, key).as_deref(),
+                Some("localhost,127.0.0.1,::1,*.internal"),
+                "{key}"
+            );
+        }
+
+        let launch = LaunchConfig {
+            env: "HTTPS_PROXY=http://override.local:9".to_owned(),
+            ..LaunchConfig::default()
+        };
+        let overridden = resolve_launch(
+            &provider,
+            &launch,
+            None,
+            None,
+            None,
+            PermissionMode::Ask,
+            Some(&proxy),
+        );
+        assert_eq!(
+            value(&overridden.env, "HTTPS_PROXY").as_deref(),
+            Some("http://override.local:9")
+        );
+        assert_eq!(
+            value(&overridden.env, "HTTP_PROXY").as_deref(),
+            Some("http://127.0.0.1:7890")
         );
     }
 

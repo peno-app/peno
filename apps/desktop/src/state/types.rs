@@ -429,6 +429,7 @@ pub enum SettingsTab {
     Appearance,
     Agents,
     MobileTest,
+    Advanced,
 }
 
 /// Appearance preference chosen in Settings.

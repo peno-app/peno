@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 #[cfg(target_os = "macos")]
 use crate::quota::run_process;
 use crate::quota::{
@@ -25,12 +26,12 @@ struct Credentials {
     plan: Option<String>,
 }
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let credentials = match read_default_credentials() {
         Ok(credentials) => credentials,
         Err(error) => return ProviderQuota::error(ProviderKind::Claude, error),
     };
-    fetch_with(&api_base(), credentials, now_ms())
+    fetch_with(&api_base(), credentials, now_ms(), proxy)
 }
 
 #[cfg(test)]
@@ -39,10 +40,15 @@ fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
         Ok(credentials) => credentials,
         Err(error) => return ProviderQuota::error(ProviderKind::Claude, error),
     };
-    fetch_with(api_base, credentials, now_ms)
+    fetch_with(api_base, credentials, now_ms, None)
 }
 
-fn fetch_with(api_base: &str, credentials: Credentials, now_ms: u64) -> ProviderQuota {
+fn fetch_with(
+    api_base: &str,
+    credentials: Credentials,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/api/oauth/usage");
     let headers = [
@@ -50,7 +56,7 @@ fn fetch_with(api_base: &str, credentials: Credentials, now_ms: u64) -> Provider
         ("anthropic-beta", "oauth-2025-04-20".to_owned()),
         ("User-Agent", "claude-code/2.1.0".to_owned()),
     ];
-    let body = match request_json("GET", &url, &headers, None) {
+    let body = match request_json("GET", &url, &headers, None, proxy) {
         Ok(body) => body,
         Err(error) => return ProviderQuota::error(ProviderKind::Claude, error),
     };

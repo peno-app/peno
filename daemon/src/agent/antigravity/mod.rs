@@ -312,6 +312,7 @@ mod tests {
             None,
             None,
             PermissionMode::Ask,
+            None,
         );
         assert_eq!(spec.program, "/tmp/wrapper");
         assert_eq!(spec.args, vec!["--profile", "work", "acp"]);

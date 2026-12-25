@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 
 /// How often quotas are refreshed in the background.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -136,15 +137,23 @@ pub fn initial_cards() -> Vec<ProviderQuota> {
 }
 
 pub fn fetch_all() -> Vec<ProviderQuota> {
-    fetch_providers(SUPPORTED_PROVIDERS)
+    fetch_providers(SUPPORTED_PROVIDERS, None)
 }
 
-pub fn fetch_providers(providers: &[ProviderKind]) -> Vec<ProviderQuota> {
+pub fn fetch_providers(
+    providers: &[ProviderKind],
+    proxy: Option<&ProxyConfig>,
+) -> Vec<ProviderQuota> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = providers
             .iter()
             .copied()
-            .map(|provider| (provider, scope.spawn(move || fetch_provider(provider))))
+            .map(|provider| {
+                (
+                    provider,
+                    scope.spawn(move || fetch_provider(provider, proxy)),
+                )
+            })
             .collect();
         handles
             .into_iter()
@@ -157,16 +166,16 @@ pub fn fetch_providers(providers: &[ProviderKind]) -> Vec<ProviderQuota> {
     })
 }
 
-fn fetch_provider(provider: ProviderKind) -> ProviderQuota {
+fn fetch_provider(provider: ProviderKind, proxy: Option<&ProxyConfig>) -> ProviderQuota {
     match provider {
-        ProviderKind::Claude => crate::agent::claude::quota::fetch(),
-        ProviderKind::Codex => crate::agent::codex::quota::fetch(),
-        ProviderKind::Qoder => crate::agent::qoder::quota::fetch(),
-        ProviderKind::CodeBuddy => crate::agent::codebuddy::quota::fetch(),
-        ProviderKind::Antigravity => crate::agent::antigravity::quota::fetch(),
-        ProviderKind::CommandCode => crate::agent::commandcode::quota::fetch(),
-        ProviderKind::OpenCode => crate::agent::opencode::quota::fetch(),
-        ProviderKind::Dsh => crate::agent::dsh::quota::fetch(),
+        ProviderKind::Claude => crate::agent::claude::quota::fetch(proxy),
+        ProviderKind::Codex => crate::agent::codex::quota::fetch(proxy),
+        ProviderKind::Qoder => crate::agent::qoder::quota::fetch(proxy),
+        ProviderKind::CodeBuddy => crate::agent::codebuddy::quota::fetch(proxy),
+        ProviderKind::Antigravity => crate::agent::antigravity::quota::fetch(proxy),
+        ProviderKind::CommandCode => crate::agent::commandcode::quota::fetch(proxy),
+        ProviderKind::OpenCode => crate::agent::opencode::quota::fetch(proxy),
+        ProviderKind::Dsh => crate::agent::dsh::quota::fetch(proxy),
         ProviderKind::Pi | ProviderKind::Fx => {
             ProviderQuota::error(provider, QuotaError::NotSignedIn)
         }
@@ -248,12 +257,16 @@ pub(crate) fn timestamp_from_number(value: f64) -> Option<u64> {
     Some(millis.trunc() as u64)
 }
 
-pub(crate) fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+pub(crate) fn http_agent(proxy: Option<&ProxyConfig>, url: &str) -> ureq::Agent {
+    let mut builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .build()
-        .into()
+        .timeout_global(Some(HTTP_TIMEOUT));
+    if let Some(proxy) = proxy.filter(|proxy| !proxy.bypasses_url(url))
+        && let Ok(parsed) = proxy.ureq_proxy()
+    {
+        builder = builder.proxy(Some(parsed));
+    }
+    builder.build().into()
 }
 
 pub(crate) fn map_ureq_error(error: ureq::Error) -> QuotaError {
@@ -279,8 +292,9 @@ pub(crate) fn request_json(
     url: &str,
     headers: &[(&str, String)],
     body: Option<&str>,
+    proxy: Option<&ProxyConfig>,
 ) -> Result<Value, QuotaError> {
-    let agent = http_agent();
+    let agent = http_agent(proxy, url);
     let response = if method.eq_ignore_ascii_case("POST") {
         let mut builder = agent.post(url).header("Accept", "application/json");
         for (name, value) in headers {
@@ -327,11 +341,24 @@ pub(crate) struct ProcessOutput {
 }
 
 pub(crate) fn run_process(program: &str, args: &[&str], timeout: Duration) -> ProcessOutput {
+    run_process_with_env(program, args, timeout, &[])
+}
+
+pub(crate) fn run_process_with_env(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    env: &[(String, String)],
+) -> ProcessOutput {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
     let mut child = match Command::new(program)
         .args(args)
+        .envs(
+            env.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -453,6 +480,22 @@ pub(crate) mod test_support {
         }
     }
 
+    fn read_head(stream: &mut std::net::TcpStream) -> Option<Vec<u8>> {
+        let mut raw = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            if raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                return Some(raw);
+            }
+            match stream.read(&mut buffer) {
+                Ok(0) => return None,
+                Ok(read) => raw.extend_from_slice(&buffer[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+
     pub(crate) struct MockServer {
         pub base: String,
         recorded: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -481,28 +524,36 @@ pub(crate) mod test_support {
                             let recorded = Arc::clone(&server_recorded);
                             workers.push(std::thread::spawn(move || {
                                 let _ = stream.set_nonblocking(false);
-                                let mut raw = Vec::new();
-                                let mut buffer = [0u8; 4096];
-                                let header_end = loop {
-                                    if let Some(index) = raw
-                                        .windows(4)
-                                        .position(|window| window == b"\r\n\r\n")
-                                    {
-                                        break Some(index + 4);
-                                    }
-                                    match stream.read(&mut buffer) {
-                                        Ok(0) => break None,
-                                        Ok(read) => raw.extend_from_slice(&buffer[..read]),
-                                        Err(error)
-                                            if error.kind()
-                                                == std::io::ErrorKind::Interrupted =>
-                                        {
-                                            continue;
-                                        }
-                                        Err(_) => break None,
-                                    }
+                                let Some(mut raw) = read_head(&mut stream) else {
+                                    return;
                                 };
-                                let Some(header_end) = header_end else {
+                                if raw.starts_with(b"CONNECT ") {
+                                    let line = String::from_utf8_lossy(&raw);
+                                    let target = line
+                                        .lines()
+                                        .next()
+                                        .and_then(|line| line.split_whitespace().nth(1))
+                                        .unwrap_or("")
+                                        .to_owned();
+                                    recorded.lock().unwrap().push(RecordedRequest {
+                                        path: format!("CONNECT {target}"),
+                                        headers: HashMap::new(),
+                                        body: String::new(),
+                                    });
+                                    let _ = stream.write_all(
+                                        b"HTTP/1.1 200 Connection Established\r\n\r\n",
+                                    );
+                                    let _ = stream.flush();
+                                    let Some(inner) = read_head(&mut stream) else {
+                                        return;
+                                    };
+                                    raw = inner;
+                                }
+                                let Some(header_end) = raw
+                                    .windows(4)
+                                    .position(|window| window == b"\r\n\r\n")
+                                    .map(|index| index + 4)
+                                else {
                                     return;
                                 };
                                 let text = String::from_utf8_lossy(&raw[..header_end]).to_string();
@@ -526,6 +577,7 @@ pub(crate) mod test_support {
                                     .get("content-length")
                                     .and_then(|value| value.parse::<usize>().ok())
                                     .unwrap_or(0);
+                                let mut buffer = [0u8; 4096];
                                 while raw.len() < header_end + content_length {
                                     match stream.read(&mut buffer) {
                                         Ok(0) => break,

@@ -376,6 +376,16 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.set_prevent_sleep(enabled);
             ok()
         }
+        "set_http_proxy" => {
+            let value: String = arg(&args, "value")?;
+            store.set_http_proxy(&value)?;
+            ok()
+        }
+        "set_http_proxy_bypass" => {
+            let value: String = arg(&args, "value")?;
+            store.set_http_proxy_bypass(&value);
+            ok()
+        }
         "set_sidebar_width" => {
             let width: f32 = arg(&args, "width")?;
             store.set_sidebar_width(width);

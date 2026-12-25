@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     CREDITS_WINDOW, EXTRA_CREDITS_WINDOW, PREPAID_CREDITS_WINDOW, ProviderQuota, QuotaError,
     QuotaStatus, QuotaWindow, TOTAL_CREDITS_WINDOW, env_path, env_string, home_dir, now_ms, number,
@@ -44,7 +45,7 @@ struct Auth {
     account: Option<String>,
 }
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let auth = match read_auth() {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::CodeBuddy, error),
@@ -52,7 +53,7 @@ pub fn fetch() -> ProviderQuota {
     let base = env_string("NSH_PENO_CODEBUDDY_API")
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or_else(|| api_base_for_domain(&auth.domain));
-    fetch_with_auth(&base, &auth, now_ms())
+    fetch_with_auth(&base, &auth, now_ms(), proxy)
 }
 
 #[cfg(test)]
@@ -61,10 +62,15 @@ fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::CodeBuddy, error),
     };
-    fetch_with_auth(api_base, &auth, now_ms)
+    fetch_with_auth(api_base, &auth, now_ms, None)
 }
 
-fn fetch_with_auth(api_base: &str, auth: &Auth, now_ms: u64) -> ProviderQuota {
+fn fetch_with_auth(
+    api_base: &str,
+    auth: &Auth,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/billing/meter/get-user-resource-summary");
     let domain = if auth.domain.is_empty() {
@@ -81,7 +87,7 @@ fn fetch_with_auth(api_base: &str, auth: &Auth, now_ms: u64) -> ProviderQuota {
         ("User-Agent", format!("WorkBuddy/{CLIENT_VERSION}")),
         ("Accept-Language", "zh".to_owned()),
     ];
-    let body = match request_json("POST", &url, &headers, Some("{}")) {
+    let body = match request_json("POST", &url, &headers, Some("{}"), proxy) {
         Ok(body) => body,
         Err(error) => return error_quota(auth, error),
     };

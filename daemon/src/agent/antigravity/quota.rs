@@ -5,26 +5,34 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     ProviderQuota, QuotaError, QuotaStatus, QuotaWindow, env_path, env_string, home_dir,
-    run_process, timestamp_ms,
+    run_process_with_env, timestamp_ms,
 };
 
 const USAGE_ARGS: &[&str] = &["usage", "--output-format", "json"];
 const USAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     if !cli_allowed() {
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::NotSignedIn);
     }
-    fetch_with(
+    fetch_with_proxy(
         &crate::agent::antigravity::program(),
         crate::quota::now_ms(),
+        proxy,
     )
 }
 
+#[cfg(test)]
 pub(crate) fn fetch_with(program: &str, now_ms: u64) -> ProviderQuota {
-    let output = run_process(program, USAGE_ARGS, USAGE_TIMEOUT);
+    fetch_with_proxy(program, now_ms, None)
+}
+
+fn fetch_with_proxy(program: &str, now_ms: u64, proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    let env = proxy.map(ProxyConfig::env_pairs).unwrap_or_default();
+    let output = run_process_with_env(program, USAGE_ARGS, USAGE_TIMEOUT, &env);
     if output.timed_out {
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::Timeout);
     }

@@ -1240,3 +1240,148 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     let _ = std::fs::remove_dir_all(&data_dir);
     let _ = std::fs::remove_file(&log);
 }
+
+#[test]
+fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!("nsh-peno-http-proxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let wrapper = data_dir.join("proxy-claude");
+    let wrapper_log = data_dir.join("proxy-env.log");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf 'HTTP_PROXY=%s\\nHTTPS_PROXY=%s\\nALL_PROXY=%s\\nhttp_proxy=%s\\nhttps_proxy=%s\\nall_proxy=%s\\nNO_PROXY=%s\\nno_proxy=%s\\n---\\n' \"$HTTP_PROXY\" \"$HTTPS_PROXY\" \"$ALL_PROXY\" \"$http_proxy\" \"$https_proxy\" \"$all_proxy\" \"$NO_PROXY\" \"$no_proxy\" >> \"{}\"\nexec \"{}\" \"$@\"\n",
+            wrapper_log.display(),
+            fake_claude().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", &wrapper);
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+    }
+    let wait_state = |needle: &str| -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+            if state.contains(needle) {
+                return state;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "state missing {needle}: {state}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.viewport = Size {
+        width: px(1180.0),
+        height: px(780.0),
+    };
+    config.data_dir = Some(data_dir.clone());
+    let mut app = Headless::start(config).expect("start headless app");
+    app.on_open_dialog(vec![project]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-nav-general").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| !text.contains("HTTP proxy") && !text.contains("HTTP 代理")),
+        "proxy settings belong on the Advanced tab: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:settings-nav-advanced").unwrap();
+    app.wait_for("Advanced").unwrap();
+    app.wait_for("Network").unwrap();
+    app.clear("id:http-proxy-input").unwrap();
+    app.type_text("id:http-proxy-input", "ftp://127.0.0.1:7890")
+        .unwrap();
+    app.submit("id:http-proxy-input").unwrap();
+    app.wait_for("Use an http, https, socks, socks4, or socks5 proxy URL.")
+        .unwrap();
+    app.wait_for("id:http-proxy-error").unwrap();
+    let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+    assert!(
+        !state.contains("ftp://"),
+        "invalid proxy must not be saved: {state}"
+    );
+
+    app.clear("id:http-proxy-input").unwrap();
+    app.type_text("id:http-proxy-input", "http://127.0.0.1:7890")
+        .unwrap();
+    app.submit("id:http-proxy-input").unwrap();
+    app.wait_for_gone("id:http-proxy-error", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.clear("id:http-proxy-bypass-input").unwrap();
+    app.type_text("id:http-proxy-bypass-input", "*.internal;localhost")
+        .unwrap();
+    app.submit("id:http-proxy-bypass-input").unwrap();
+    wait_state("\"http_proxy\": \"http://127.0.0.1:7890\"");
+    let state = wait_state("\"http_proxy_bypass\": \"*.internal,localhost\"");
+    assert!(
+        state.contains("\"http_proxy\": \"http://127.0.0.1:7890\""),
+        "{state}"
+    );
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone(
+        "id:settings-nav-advanced",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(&wrapper_log);
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+
+    let expected_env = [
+        "HTTP_PROXY=http://127.0.0.1:7890",
+        "HTTPS_PROXY=http://127.0.0.1:7890",
+        "ALL_PROXY=http://127.0.0.1:7890",
+        "http_proxy=http://127.0.0.1:7890",
+        "https_proxy=http://127.0.0.1:7890",
+        "all_proxy=http://127.0.0.1:7890",
+        "NO_PROXY=localhost,127.0.0.1,::1,*.internal",
+        "no_proxy=localhost,127.0.0.1,::1,*.internal",
+    ];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let logged = loop {
+        let logged = std::fs::read_to_string(&wrapper_log).unwrap_or_default();
+        if logged.contains("---") {
+            break logged;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "agent process did not record proxy environment: {logged}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    };
+    for needle in expected_env {
+        assert!(logged.contains(needle), "missing `{needle}` in:\n{logged}");
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

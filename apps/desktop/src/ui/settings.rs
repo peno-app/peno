@@ -1,5 +1,6 @@
 //! Settings panel: preferences, locally detected agents and mobile diagnostics.
 
+mod advanced;
 mod agents;
 mod appearance;
 mod general;
@@ -8,6 +9,7 @@ mod qr;
 mod share;
 pub(crate) use share::Share;
 
+use advanced::advanced_tab;
 use agents::agents_tab;
 use appearance::appearance_tab;
 use general::general_tab;
@@ -38,6 +40,7 @@ const SUN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" hei
 const MONITOR_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>"#;
 const MOON_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
+const ADVANCED_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>"#;
 
 fn icon(markup: &str) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
@@ -105,6 +108,10 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
                             .child(when(
                                 move || tab.get() == SettingsTab::MobileTest,
                                 move || mobile_test::panel(store, share),
+                            ))
+                            .child(when(
+                                move || tab.get() == SettingsTab::Advanced,
+                                move || advanced_tab(store),
                             )),
                     ),
                 ),
@@ -117,6 +124,7 @@ fn settings_tab_title(tab: SettingsTab) -> String {
         SettingsTab::Appearance => tr("Appearance", "外观"),
         SettingsTab::Agents => tr("Agents", "智能体"),
         SettingsTab::MobileTest => tr("Mobile test", "手机联测"),
+        SettingsTab::Advanced => tr("Advanced", "高级"),
     }
 }
 
@@ -187,6 +195,14 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
                     "手机联测",
                     "settings-nav-mobile",
                     MONITOR_ICON,
+                ))
+                .child(nav_item(
+                    tab,
+                    SettingsTab::Advanced,
+                    "Advanced",
+                    "高级",
+                    "settings-nav-advanced",
+                    ADVANCED_ICON,
                 )),
         )
 }

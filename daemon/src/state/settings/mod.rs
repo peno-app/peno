@@ -320,6 +320,52 @@ impl Store {
         self.save_state();
     }
 
+    pub fn http_proxy_signal(&self) -> Signal<String> {
+        self.inner.with(|i| i.http_proxy)
+    }
+
+    pub fn http_proxy_bypass_signal(&self) -> Signal<String> {
+        self.inner.with(|i| i.http_proxy_bypass)
+    }
+
+    /// Explicit proxy applied to quota requests and spawned agent processes,
+    /// or `None` when unset/unusable so inherited environment behavior stays.
+    pub fn proxy_config(&self) -> Option<crate::proxy::ProxyConfig> {
+        let url = self
+            .http_proxy_signal()
+            .with_untracked(|value| value.clone());
+        let bypass = self
+            .http_proxy_bypass_signal()
+            .with_untracked(|value| value.clone());
+        crate::proxy::ProxyConfig::from_settings(&url, &bypass)
+    }
+
+    /// Validate, persist and immediately apply an explicit HTTP proxy URL.
+    /// Empty input clears the explicit proxy and keeps inherited env behavior.
+    pub fn set_http_proxy(&self, value: &str) -> Result<(), String> {
+        let normalized =
+            crate::proxy::normalize_proxy_url(value).map_err(|error| error.message().to_owned())?;
+        let signal = self.http_proxy_signal();
+        if signal.with_untracked(|current| *current == normalized) {
+            return Ok(());
+        }
+        signal.set(normalized);
+        self.save_state();
+        self.request_quota_refresh(None);
+        Ok(())
+    }
+
+    /// Persist the optional bypass rules for the explicit HTTP proxy.
+    pub fn set_http_proxy_bypass(&self, value: &str) {
+        let normalized = crate::proxy::normalize_bypass_rules(value);
+        let signal = self.http_proxy_bypass_signal();
+        if signal.with_untracked(|current| *current == normalized) {
+            return;
+        }
+        signal.set(normalized);
+        self.save_state();
+    }
+
     /// Effective default provider for new sessions, accounting for the saved
     /// preference only when that agent is currently selectable. Reads signals
     /// tracked so UI bindings update when the preference or availability changes.

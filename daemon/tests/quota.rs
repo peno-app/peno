@@ -145,28 +145,51 @@ impl MockServer {
                         workers.push(std::thread::spawn(move || {
                             use std::io::{Read, Write};
                             let _ = stream.set_nonblocking(false);
-                            let mut raw = Vec::new();
-                            let mut buffer = [0u8; 1024];
-                            while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
-                                match stream.read(&mut buffer) {
-                                    Ok(0) => break,
-                                    Ok(read) => raw.extend_from_slice(&buffer[..read]),
-                                    Err(error)
-                                        if error.kind() == std::io::ErrorKind::Interrupted =>
-                                    {
-                                        continue;
+                            let mut requests_guard = requests.lock().unwrap();
+                            fn read_head(stream: &mut std::net::TcpStream) -> Vec<u8> {
+                                let mut raw = Vec::new();
+                                let mut buffer = [0u8; 1024];
+                                while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                                    match stream.read(&mut buffer) {
+                                        Ok(0) => break,
+                                        Ok(read) => raw.extend_from_slice(&buffer[..read]),
+                                        Err(error)
+                                            if error.kind() == std::io::ErrorKind::Interrupted =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(_) => break,
                                     }
-                                    Err(_) => break,
                                 }
+                                raw
                             }
-                            let text = String::from_utf8_lossy(&raw);
-                            let path = text
+                            let mut raw = read_head(&mut stream);
+                            let mut text = String::from_utf8_lossy(&raw);
+                            let mut path = text
                                 .lines()
                                 .next()
                                 .and_then(|line| line.split_whitespace().nth(1))
                                 .unwrap_or("")
                                 .to_owned();
-                            requests.lock().unwrap().push(path.clone());
+                            if text.starts_with("CONNECT ") {
+                                requests_guard.push(path.clone());
+                                drop(requests_guard);
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 200 Connection Established\r\n\r\n",
+                                );
+                                let _ = stream.flush();
+                                raw = read_head(&mut stream);
+                                text = String::from_utf8_lossy(&raw);
+                                path = text
+                                    .lines()
+                                    .next()
+                                    .and_then(|line| line.split_whitespace().nth(1))
+                                    .unwrap_or("")
+                                    .to_owned();
+                                requests_guard = requests.lock().unwrap();
+                            }
+                            requests_guard.push(path.clone());
+                            drop(requests_guard);
                             let (status, body) = if path.ends_with("/alpha/billing/subscriptions") {
                                 (200, subscription_fixture())
                             } else if path.ends_with("/alpha/billing/credits") {
@@ -562,6 +585,75 @@ async fn provider_refresh_only_fetches_target_and_coalesces_repeats() {
         requests.len(),
         "repeated full refreshes while loading must not queue another batch"
     );
+
+    drop(engine);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn engine_routes_quota_requests_through_configured_http_proxy() {
+    let dir = temp_dir("proxy");
+    let auth = dir.join("auth.json");
+    write_auth(&auth);
+    let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
+    std::fs::write(
+        dir.join("state.json"),
+        json!({ "http_proxy": server.base }).to_string(),
+    )
+    .unwrap();
+    let _env = configure_quota_env(&auth, "http://commandcode.invalid").await;
+    // SAFETY: the quota integration tests are serialized by ENV.
+    unsafe { std::env::remove_var("NSH_PENO_NO_STATE") };
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+
+    let ready = wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Ready).await;
+    assert_eq!(ready.plan.as_deref(), Some("Go"), "{ready:?}");
+    let snapshot = engine.latest().await.expect("snapshot");
+    assert_eq!(snapshot.http_proxy, server.base);
+    let requests = server.requests();
+    assert!(
+        requests
+            .iter()
+            .filter(|path| path.as_str() == "commandcode.invalid:80")
+            .count()
+            >= 1,
+        "proxy should receive CONNECT for the target host: {requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|path| path.ends_with("/alpha/billing/credits")),
+        "proxy should receive the tunneled quota request: {requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|path| path.ends_with("/alpha/billing/subscriptions")),
+        "{requests:?}"
+    );
+
+    let reply = engine
+        .call("set_http_proxy".into(), json!({ "value": "not a proxy" }))
+        .await
+        .expect("invalid proxy reply");
+    assert!(reply.result.is_err(), "invalid proxy URL must be rejected");
+
+    let reply = engine
+        .call("set_http_proxy".into(), json!({ "value": server.base }))
+        .await
+        .expect("same proxy reply");
+    reply.result.expect("set_http_proxy");
+    let reply = engine
+        .call(
+            "set_http_proxy_bypass".into(),
+            json!({ "value": "*.internal;localhost" }),
+        )
+        .await
+        .expect("bypass reply");
+    reply.result.expect("set_http_proxy_bypass");
+    assert_eq!(reply.snapshot.http_proxy_bypass, "*.internal,localhost");
+    let saved = std::fs::read_to_string(dir.join("state.json")).unwrap();
+    assert!(saved.contains("*.internal,localhost"), "{saved}");
 
     drop(engine);
     let _ = std::fs::remove_dir_all(dir);

@@ -348,10 +348,14 @@ impl QuotaRuntime {
         store.begin_quota_refresh(&providers);
         let done = self.done.clone();
         let worker_providers = providers.clone();
+        let worker_proxy = store.proxy_config();
         let spawned = std::thread::Builder::new()
             .name("peno-quota".to_owned())
             .spawn(move || {
-                let _ = done.send(quota::fetch_providers(&worker_providers));
+                let _ = done.send(quota::fetch_providers(
+                    &worker_providers,
+                    worker_proxy.as_ref(),
+                ));
             });
         if spawned.is_err() {
             self.in_flight = None;

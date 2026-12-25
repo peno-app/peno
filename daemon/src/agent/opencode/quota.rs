@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     FIVE_HOUR_WINDOW, MONTHLY_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
     WEEKLY_WINDOW, env_path, env_string, home_dir, http_agent, map_ureq_error, now_ms, number,
@@ -13,12 +14,12 @@ use crate::quota::{
 
 const DEFAULT_API_BASE: &str = "https://opencode.ai";
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let key = match read_key() {
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::OpenCode, error),
     };
-    fetch_with(&api_base(), &key, now_ms())
+    fetch_with(&api_base(), &key, now_ms(), proxy)
 }
 
 #[cfg(test)]
@@ -27,13 +28,18 @@ fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::OpenCode, error),
     };
-    fetch_with(api_base, &key, now_ms)
+    fetch_with(api_base, &key, now_ms, None)
 }
 
-fn fetch_with(api_base: &str, key: &str, now_ms: u64) -> ProviderQuota {
+fn fetch_with(
+    api_base: &str,
+    key: &str,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/zen/go/v1/usage");
-    let value = match fetch_json(&url, key) {
+    let value = match fetch_json(&url, key, proxy) {
         Ok(value) => value,
         Err(error) => return ProviderQuota::error(ProviderKind::OpenCode, error),
     };
@@ -43,8 +49,8 @@ fn fetch_with(api_base: &str, key: &str, now_ms: u64) -> ProviderQuota {
     }
 }
 
-fn fetch_json(url: &str, key: &str) -> Result<Value, QuotaError> {
-    let mut response = http_agent()
+fn fetch_json(url: &str, key: &str, proxy: Option<&ProxyConfig>) -> Result<Value, QuotaError> {
+    let mut response = http_agent(proxy, url)
         .get(url)
         .header("Authorization", format!("Bearer {key}"))
         .header("Accept", "application/json")

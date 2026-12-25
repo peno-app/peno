@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     ProviderQuota, QuotaError, QuotaStatus, QuotaWindow, env_path, env_string, home_dir, now_ms,
     number, request_json,
@@ -12,12 +13,12 @@ use crate::quota::{
 
 const DEFAULT_API_BASE: &str = "https://api.deepseek.com";
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let key = match read_key() {
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::Dsh, error),
     };
-    fetch_with(&api_base(), &key, now_ms())
+    fetch_with(&api_base(), &key, now_ms(), proxy)
 }
 
 #[cfg(test)]
@@ -26,14 +27,19 @@ fn fetch_from(api_base: &str, credentials_path: &Path, now_ms: u64) -> ProviderQ
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::Dsh, error),
     };
-    fetch_with(api_base, &key, now_ms)
+    fetch_with(api_base, &key, now_ms, None)
 }
 
-fn fetch_with(api_base: &str, key: &str, now_ms: u64) -> ProviderQuota {
+fn fetch_with(
+    api_base: &str,
+    key: &str,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/user/balance");
     let headers = [("Authorization", format!("Bearer {key}"))];
-    let value = match request_json("GET", &url, &headers, None) {
+    let value = match request_json("GET", &url, &headers, None, proxy) {
         Ok(value) => value,
         Err(error) => return ProviderQuota::error(ProviderKind::Dsh, error),
     };

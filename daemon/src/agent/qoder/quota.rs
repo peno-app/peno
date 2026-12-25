@@ -11,6 +11,7 @@ use base64::Engine;
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     ADD_ON_CREDITS_WINDOW, CREDITS_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
     SHARED_CREDITS_WINDOW, TOTAL_CREDITS_WINDOW, env_path, home_dir, now_ms, number, percent,
@@ -23,14 +24,24 @@ const AUTH_MACHINE_FILE: &str = "machine_id";
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let Some(auth_dir) = auth_dir() else {
         return ProviderQuota::error(ProviderKind::Qoder, QuotaError::NotSignedIn);
     };
-    fetch_from(&api_base(), &auth_dir, now_ms())
+    fetch_from_with_proxy(&api_base(), &auth_dir, now_ms(), proxy)
 }
 
+#[cfg(test)]
 pub(crate) fn fetch_from(api_base: &str, auth_dir: &Path, now_ms: u64) -> ProviderQuota {
+    fetch_from_with_proxy(api_base, auth_dir, now_ms, None)
+}
+
+pub(crate) fn fetch_from_with_proxy(
+    api_base: &str,
+    auth_dir: &Path,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let credentials = match read_credentials(auth_dir) {
         Ok(credentials) => credentials,
         Err(error) => return ProviderQuota::error(ProviderKind::Qoder, error),
@@ -45,7 +56,7 @@ pub(crate) fn fetch_from(api_base: &str, auth_dir: &Path, now_ms: u64) -> Provid
         ("Cosy-ClientType", "10".to_owned()),
         ("User-Agent", "Qoder".to_owned()),
     ];
-    let body = match request_json("GET", &url, &headers, None) {
+    let body = match request_json("GET", &url, &headers, None, proxy) {
         Ok(body) => body,
         Err(error) => return error_quota(credentials.account, error),
     };

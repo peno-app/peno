@@ -13,6 +13,7 @@ pub mod link;
 mod link_state;
 pub mod local;
 mod power;
+pub mod proxy;
 pub mod quota;
 pub mod server;
 pub mod session;

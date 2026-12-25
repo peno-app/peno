@@ -50,6 +50,7 @@ impl Store {
         });
         let cwd = self.probe_cwd();
         let prov = provider::provider(kind);
+        let proxy = self.proxy_config();
         let resolved = provider::resolve_launch(
             prov,
             &launch,
@@ -57,6 +58,7 @@ impl Store {
             None,
             None,
             prov.default_permission_mode(),
+            proxy.as_ref(),
         );
         let adapter = prov.adapter_for(None, &launch);
         let mut args = resolved.args;
@@ -131,6 +133,7 @@ impl Store {
                 .insert(key.clone(), None);
         });
         let cwd = self.probe_cwd();
+        let proxy = self.proxy_config();
         let resolved = provider::resolve_launch(
             prov,
             &launch,
@@ -138,6 +141,7 @@ impl Store {
             None,
             None,
             prov.default_permission_mode(),
+            proxy.as_ref(),
         );
         let adapter = prov.adapter_for(None, &launch);
         let mut args = resolved.args;

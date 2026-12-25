@@ -390,7 +390,7 @@ reuse `OptionRow` so option rows stay visually consistent with native selects.
 
 | Owner | State |
 |---|---|
-| Daemon | Workspaces, sessions, provider session ids, titles, timelines/reducer state, context/token usage, pending approvals, agent settings (detected/disabled/default), per-session drafts, attachment metadata and files, workspace file index, git branch, local API state |
+| Daemon | Workspaces, sessions, provider session ids, titles, timelines/reducer state, context/token usage, pending approvals, agent settings (detected/disabled/default, launch overrides, HTTP proxy), per-session drafts, attachment metadata and files, workspace file index, git branch, local API state |
 | Client (desktop / mobile) | Theme, language, window geometry, sidebar layout, selected session, scroll position, transient input/menu state |
 
 UI preferences stay on the device. Anything that must look the same from the phone and the
@@ -423,6 +423,11 @@ slim horizontal usage chip strip at the top of Home (tapping a chip opens a deta
 coalesced refresh (`quota.pump` runs immediately on the engine thread). As a client-side safety net,
 the mobile client also clears a stuck loading indicator after 22 s (`USAGE_LOADING_TIMEOUT`), marking
 any locally `loading` cards as `timeout` with a retry action while keeping prior windows.
+
+An optional daemon setting (`http_proxy`, with optional `http_proxy_bypass`, both persisted in
+`state.json`) routes quota HTTP requests through an explicit `http`/`https`/`socks*` proxy and injects
+the matching proxy environment variables into spawned agent CLI processes. Blank keeps system and
+inherited proxy behavior; loopback always bypasses the explicit proxy.
 
 ### Persistence and resync
 

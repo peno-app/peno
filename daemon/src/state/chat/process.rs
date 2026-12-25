@@ -79,6 +79,7 @@ impl Store {
             .session_model(session_id)
             .and_then(|session| session.meta.get_untracked().model);
         let launch = self.agent_launch_config(prov.kind());
+        let proxy = self.proxy_config();
         let resolved = provider::resolve_launch(
             prov,
             &launch,
@@ -86,6 +87,7 @@ impl Store {
             resume.as_deref(),
             launch_effort.as_deref(),
             launch_permission_mode,
+            proxy.as_ref(),
         );
         let adapter = prov.adapter_for(resume.as_deref(), &launch);
         let (handle, events) = spawn_process(

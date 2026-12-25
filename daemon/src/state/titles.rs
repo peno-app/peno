@@ -117,6 +117,7 @@ impl Store {
         );
         model.title_pending.set(true);
         let store = *self;
+        let proxy = self.proxy_config();
         // Attach the task to the root owner: the menu that starts a manual
         // regeneration unmounts immediately, and a turn host may end too.
         self.owner.run(|| {
@@ -128,6 +129,7 @@ impl Store {
                         title_model.as_ref(),
                         &system,
                         &user,
+                        proxy.as_ref(),
                     )
                     .await
                 });

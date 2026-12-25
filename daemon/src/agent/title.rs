@@ -425,6 +425,7 @@ pub async fn generate_title_once(
     model: Option<&crate::agent::events::ModelInfo>,
     system_prompt: &str,
     user_prompt: &str,
+    proxy: Option<&crate::proxy::ProxyConfig>,
 ) -> Result<String, String> {
     use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -462,6 +463,9 @@ pub async fn generate_title_once(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(proxy) = proxy {
+        command.envs(proxy.env_pairs());
+    }
     let mut child = command.spawn().map_err(|error| {
         let _ = std::fs::remove_file(&output_path);
         format!("failed to start {}: {error}", kind.display_name())

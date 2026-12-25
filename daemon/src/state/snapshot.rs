@@ -36,6 +36,12 @@ pub struct StateSnapshot {
     /// Older daemons omit this field; absent means off.
     #[serde(default)]
     pub prevent_sleep: bool,
+    /// Explicit HTTP proxy URL; absent or empty keeps inherited env behavior.
+    #[serde(default)]
+    pub http_proxy: String,
+    /// Comma-separated hosts that bypass `http_proxy`.
+    #[serde(default)]
+    pub http_proxy_bypass: String,
     #[serde(default)]
     pub quotas: Vec<ProviderQuota>,
     pub sidebar_width: f32,
@@ -242,6 +248,8 @@ impl Store {
         let language = self.language_signal().get_untracked();
         let auto_title_summary = self.auto_title_summary_signal().get_untracked();
         let prevent_sleep = self.prevent_sleep_signal().get_untracked();
+        let http_proxy = self.http_proxy_signal().get_untracked();
+        let http_proxy_bypass = self.http_proxy_bypass_signal().get_untracked();
         let quotas = self.quotas_signal().get_untracked();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
         let active_workspace = self.active_workspace_index();
@@ -261,6 +269,8 @@ impl Store {
             language: language.as_str().to_owned(),
             auto_title_summary,
             prevent_sleep,
+            http_proxy,
+            http_proxy_bypass,
             quotas,
             sidebar_width,
         }

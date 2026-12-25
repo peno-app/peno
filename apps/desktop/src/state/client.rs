@@ -256,6 +256,8 @@ pub(crate) struct StoreInner {
     pub language: Signal<LanguagePreference>,
     pub auto_title_summary: Signal<bool>,
     pub prevent_sleep: Signal<bool>,
+    pub http_proxy: Signal<String>,
+    pub http_proxy_bypass: Signal<String>,
     pub sidebar_width: Signal<f32>,
     pub clock: Signal<Instant>,
     pub revision: Signal<u64>,
@@ -337,6 +339,8 @@ impl Store {
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
                 prevent_sleep: signal(false),
+                http_proxy: signal(String::new()),
+                http_proxy_bypass: signal(String::new()),
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
                 clock,
                 revision: signal(0),
@@ -700,6 +704,14 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.prevent_sleep),
             snapshot.prevent_sleep,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.http_proxy),
+            snapshot.http_proxy,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.http_proxy_bypass),
+            snapshot.http_proxy_bypass,
         );
         set_if_changed(
             self.inner.with(|inner| inner.sidebar_width),
@@ -1717,6 +1729,14 @@ impl Store {
         self.inner.with(|inner| inner.prevent_sleep)
     }
 
+    pub fn http_proxy_signal(&self) -> Signal<String> {
+        self.inner.with(|inner| inner.http_proxy)
+    }
+
+    pub fn http_proxy_bypass_signal(&self) -> Signal<String> {
+        self.inner.with(|inner| inner.http_proxy_bypass)
+    }
+
     pub fn sidebar_width_signal(&self) -> Signal<f32> {
         self.inner.with(|inner| inner.sidebar_width)
     }
@@ -1727,6 +1747,14 @@ impl Store {
 
     pub fn set_prevent_sleep(&self, enabled: bool) {
         self.call_or_log("set_prevent_sleep", json!({ "enabled": enabled }));
+    }
+
+    pub fn set_http_proxy(&self, value: String) {
+        self.call_or_log("set_http_proxy", json!({ "value": value }));
+    }
+
+    pub fn set_http_proxy_bypass(&self, value: String) {
+        self.call_or_log("set_http_proxy_bypass", json!({ "value": value }));
     }
 
     pub fn set_sidebar_width(&self, width: f32) {

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
+use crate::proxy::ProxyConfig;
 use crate::quota::{
     CREDITS_WINDOW, FIVE_HOUR_WINDOW, MONTHLY_WINDOW, ProviderQuota, QuotaError, QuotaStatus,
     QuotaWindow, WEEKLY_WINDOW, env_path, home_dir, now_ms, number, percent, request_json,
@@ -17,14 +18,24 @@ const SESSION_WINDOW_SECONDS: f64 = 5.0 * 60.0 * 60.0;
 const WEEKLY_WINDOW_SECONDS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
 const WINDOW_TOLERANCE_SECONDS: f64 = 60.0;
 
-pub fn fetch() -> ProviderQuota {
+pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
     let Some(auth_path) = auth_path() else {
         return ProviderQuota::error(ProviderKind::Codex, QuotaError::NotSignedIn);
     };
-    fetch_from(&api_base(), &auth_path, now_ms())
+    fetch_from_with_proxy(&api_base(), &auth_path, now_ms(), proxy)
 }
 
+#[cfg(test)]
 pub(crate) fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
+    fetch_from_with_proxy(api_base, auth_path, now_ms, None)
+}
+
+pub(crate) fn fetch_from_with_proxy(
+    api_base: &str,
+    auth_path: &Path,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+) -> ProviderQuota {
     let (token, account_id) = match read_auth(auth_path) {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::Codex, error),
@@ -40,7 +51,7 @@ pub(crate) fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> Provi
     if let Some(account_id) = account_id.filter(|id| !id.is_empty()) {
         headers.push(("chatgpt-account-id", account_id));
     }
-    let body = match request_json("GET", &url, &headers, None) {
+    let body = match request_json("GET", &url, &headers, None, proxy) {
         Ok(body) => body,
         Err(error) => return ProviderQuota::error(ProviderKind::Codex, error),
     };
@@ -366,6 +377,63 @@ mod tests {
         assert_eq!(credits.remaining, Some(12.5));
         assert_eq!(credits.unit.as_deref(), Some("credits"));
         assert_eq!(credits.used_percent, None);
+        let _ = std::fs::remove_dir_all(auth.parent().unwrap());
+    }
+
+    #[test]
+    fn fetch_routes_through_configured_proxy() {
+        let auth = temp_auth(
+            "proxy",
+            json!({
+                "auth_mode": "chatgpt",
+                "tokens": {"access_token": "codex-token", "account_id": "acct-1"}
+            }),
+        );
+        let proxy_server = MockServer::spawn(|_| MockResponse::ok(usage_fixture()));
+        let proxy =
+            crate::proxy::ProxyConfig::from_settings(&proxy_server.base, "").expect("proxy config");
+        let quota = fetch_from_with_proxy("http://quota.invalid", &auth, NOW, Some(&proxy));
+        assert_eq!(quota.status, QuotaStatus::Ready, "{quota:?}");
+        let requests = proxy_server.requests();
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.path == "CONNECT quota.invalid:80"),
+            "proxy should receive CONNECT for the target host: {requests:?}"
+        );
+        let request = requests
+            .iter()
+            .find(|request| request.path == "/backend-api/wham/usage")
+            .expect("tunneled usage request");
+        assert_eq!(
+            request.headers.get("authorization").map(String::as_str),
+            Some("Bearer codex-token")
+        );
+        assert_eq!(
+            request
+                .headers
+                .get("chatgpt-account-id")
+                .map(String::as_str),
+            Some("acct-1")
+        );
+        let _ = std::fs::remove_dir_all(auth.parent().unwrap());
+    }
+
+    #[test]
+    fn fetch_bypasses_loopback_even_with_configured_proxy() {
+        let auth = temp_auth(
+            "proxy-bypass",
+            json!({
+                "auth_mode": "chatgpt",
+                "tokens": {"access_token": "codex-token", "account_id": "acct-1"}
+            }),
+        );
+        let server = MockServer::spawn(|_| MockResponse::ok(usage_fixture()));
+        let proxy = crate::proxy::ProxyConfig::from_settings("http://127.0.0.1:9", "")
+            .expect("proxy config");
+        let quota = fetch_from_with_proxy(&server.base, &auth, NOW, Some(&proxy));
+        assert_eq!(quota.status, QuotaStatus::Ready, "{quota:?}");
+        assert_eq!(server.requests().len(), 1);
         let _ = std::fs::remove_dir_all(auth.parent().unwrap());
     }
 
