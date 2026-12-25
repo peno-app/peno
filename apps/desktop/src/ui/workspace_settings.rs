@@ -1,4 +1,4 @@
-//! Standalone workspace settings window: workspace identity and icon.
+//! Workspace settings modal dialog: workspace identity and icon.
 
 use nsh_base::button;
 use nsh_base::theme;
@@ -9,7 +9,8 @@ use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use super::controls::{
-    CompactButtonTone, PillButtonSize, PillButtonTone, compact_button, pill_button,
+    CompactButtonTone, PillButtonSize, PillButtonTone, compact_button, modal_dialog, modal_header,
+    pill_button,
 };
 use super::sidebar::{builtin_icon_info, icon_sized, workspace_display_name};
 use crate::i18n::tr;
@@ -25,22 +26,38 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
     };
     let name = move || workspace_display_name(&workspace);
     let path = move || workspace.path.get().to_string();
-    view()
-        .flex_1()
-        .w_full()
-        .h_full()
-        .flex_col()
+    let card = view()
+        .w(px(600.0))
+        .max_w(relative(0.92))
+        .h(px(460.0))
+        .max_h(relative(0.86))
+        .rounded(px(16.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.5))
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
+        .shadow_md()
+        .flex_col()
+        .overflow_hidden()
+        .child(modal_header(
+            move || tr("Workspace Settings", "工作区设置"),
+            "workspace-settings-dismiss",
+            move || store.close_workspace_settings(),
+        ))
         .child(
-            scroll().flex_1().w_full().child(
+            scroll()
+                .test_id("workspace-settings-body")
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .child(
                 view()
                     .w_full()
-                    .max_w(px(640.0))
-                    .px(px(28.0))
-                    .py(px(24.0))
+                    .px(px(24.0))
+                    .py(px(20.0))
                     .flex_col()
-                    .gap(px(22.0))
+                    .gap(px(18.0))
                     .child(
                         view()
                             .w_full()
@@ -307,19 +324,36 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                         },
                                     )),
                             ),
-                    )
-                    .child(
-                        view().w_full().flex_row().justify_end().child(pill_button(
-                            Some("workspace-settings-close"),
-                            move || tr("Done", "完成"),
-                            move || tr("Done", "完成"),
-                            PillButtonTone::Primary,
-                            PillButtonSize::Regular,
-                            move || store.close_workspace_settings(),
-                        )),
                     ),
             ),
         )
+        .child(
+            view()
+                .w_full()
+                .flex_none()
+                .px(px(24.0))
+                .py(px(12.0))
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .border_t_1()
+                .border_t_color(move || theme().border.opacity(0.35))
+                .child(pill_button(
+                    Some("workspace-settings-close"),
+                    move || tr("Done", "完成"),
+                    move || tr("Done", "完成"),
+                    PillButtonTone::Primary,
+                    PillButtonSize::Regular,
+                    move || store.close_workspace_settings(),
+                )),
+        );
+
+    modal_dialog(
+        "workspace-settings-dialog",
+        move || tr("Workspace Settings", "工作区设置"),
+        move || store.close_workspace_settings(),
+        card,
+    )
 }
 
 fn builtin_icon_option(

@@ -9,8 +9,8 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 use super::controls::{
     CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
     SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone, agent_icon_tile, app_select,
-    compact_button, control_icon, icon_button, panel_button, provider_icon_view, segmented_control,
-    select_trigger, switch_control,
+    compact_button, control_icon, icon_button, modal_dialog, modal_header, panel_button,
+    provider_icon_view, segmented_control, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -713,40 +713,20 @@ fn editor_view(
     });
     effect(move || reconcile_effort(store, form));
     let show_effort = computed(move || !selected_effort_options(store, form).is_empty());
-    let header = view()
-        .w_full()
-        .h(px(52.0))
-        .flex_none()
-        .px(px(20.0))
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .border_b_1()
-        .border_b_color(move || theme().border.opacity(0.35))
-        .child(
-            text(move || {
-                if form.with(|form| form.id.is_some()) {
-                    tr("Edit Automation", "编辑定时任务")
-                } else {
-                    tr("New Automation", "新建定时任务")
-                }
-            })
-            .flex_1()
-            .text_size(px(15.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(move || theme().foreground)
-            .truncate(),
-        )
-        .child(icon_button(
-            "automation-editor-close",
-            move || tr("Close", "关闭").to_owned(),
-            28.0,
-            move || {
-                editing.set(false);
-                notice.set(None);
-            },
-            text("×").text_size(px(16.0)),
-        ));
+    let header = modal_header(
+        move || {
+            if form.with_untracked(|form| form.id.is_some()) {
+                tr("Edit Automation", "编辑定时任务")
+            } else {
+                tr("New Automation", "新建定时任务")
+            }
+        },
+        "automation-editor-close",
+        move || {
+            editing.set(false);
+            notice.set(None);
+        },
+    );
 
     let sections = view()
         .w_full()
@@ -980,24 +960,21 @@ fn editor_view(
         .child(body)
         .child(footer);
 
-    overlay()
-        .test_id("automation-editor-overlay")
-        .absolute()
-        .inset_0()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .on_cancel(move || {
+    modal_dialog(
+        "automation-editor-overlay",
+        move || {
+            if form.with_untracked(|form| form.id.is_some()) {
+                tr("Edit Automation", "编辑定时任务")
+            } else {
+                tr("New Automation", "新建定时任务")
+            }
+        },
+        move || {
             editing.set(false);
             notice.set(None);
-        })
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.42)),
-        )
-        .child(card)
+        },
+        card,
+    )
 }
 
 fn schedule_preset_segmented(form: Signal<AutomationForm>) -> impl IntoElement {

@@ -1,4 +1,4 @@
-//! Bot settings window: identity, launch defaults and persona/memory files.
+//! Bot settings dialog: identity, launch defaults and persona/memory files.
 
 use nsh_base::{SelectEntry, SelectItem};
 use nsh_base::{button, theme};
@@ -10,7 +10,8 @@ use super::bot_avatars::avatar_view;
 use super::controls::{
     CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
     SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, compact_button,
-    control_icon, icon_button, panel_button, provider_icon_view, select_trigger, switch_control,
+    control_icon, icon_button, modal_dialog, modal_header, panel_button, provider_icon_view,
+    select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -511,16 +512,30 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
             move || on_save(store, form, notice),
         ));
 
-    view()
+    let card = view()
         .test_id("bot-settings")
-        .flex_1()
-        .w_full()
-        .h_full()
-        .flex_col()
+        .w(px(720.0))
+        .max_w(relative(0.92))
+        .h(relative(0.86))
+        .rounded(px(16.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.5))
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
+        .shadow_md()
+        .flex_col()
+        .overflow_hidden()
+        .child(modal_header(
+            move || match target {
+                BotSettingsTarget::Bot(_) => tr("Bot Settings", "Bot 设置"),
+                BotSettingsTarget::New => tr("New Bot", "新建 Bot"),
+            },
+            "bot-settings-dismiss",
+            move || store.close_bot_settings(),
+        ))
         .child(
-            scroll().flex_1().w_full().child(
+            scroll().flex_1().w_full().min_h(px(0.0)).child(
                 view()
                     .w_full()
                     .px(px(28.0))
@@ -529,7 +544,17 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                     .child(sections),
             ),
         )
-        .child(footer)
+        .child(footer);
+
+    modal_dialog(
+        "bot-settings-dialog",
+        move || match target {
+            BotSettingsTarget::Bot(_) => tr("Bot Settings", "Bot 设置"),
+            BotSettingsTarget::New => tr("New Bot", "新建 Bot"),
+        },
+        move || store.close_bot_settings(),
+        card,
+    )
 }
 
 fn notice_banner(notice: Signal<Option<String>>) -> impl IntoElement {

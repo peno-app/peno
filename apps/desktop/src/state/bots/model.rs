@@ -96,7 +96,7 @@ pub struct BotInput {
     pub memory: String,
 }
 
-/// Which bot the standalone settings window is editing.
+/// Which bot the settings dialog is editing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BotSettingsTarget {
     New,

@@ -119,6 +119,26 @@ fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
 }
 
 #[test]
+fn bot_settings_is_a_modal_dialog_that_closes_on_escape() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, _log) = start_bot_app("modal");
+    open_folder(&mut app, &project);
+
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    assert_eq!(
+        app.screen().count("role:dialog[New Bot]"),
+        Ok(1),
+        "bot settings opens as a named modal dialog"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
 fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, project, log) = start_bot_app("flow");

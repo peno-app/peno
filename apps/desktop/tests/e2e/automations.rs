@@ -91,7 +91,19 @@ fn create_automation_and_run_now() {
     app.press("id:automation-empty-create").unwrap();
     app.wait_for("id:automation-editor-overlay").unwrap();
     app.wait_for("id:automation-name").unwrap();
+    assert_eq!(
+        app.screen().count("role:dialog[New Automation]"),
+        Ok(1),
+        "automation editor is a named modal dialog"
+    );
     app.press("id:automation-editor-close").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:automations-empty").unwrap();
+    // Escape closes the same modal editor.
+    app.press("id:automation-empty-create").unwrap();
+    app.wait_for("id:automation-editor-overlay").unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:automations-empty").unwrap();

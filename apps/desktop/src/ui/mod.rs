@@ -17,13 +17,13 @@ use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::LiveRegion;
 use nsh_core::desktop::{
-    Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowPosition,
+    Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowKind, WindowPosition,
 };
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
-use crate::state::{BotSettingsTarget, SessionMeta, SessionModel, SessionStatus, Store};
+use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
@@ -60,6 +60,7 @@ pub fn shell(store: Store) -> impl IntoElement {
         .child(
             nsh_core::element::desktop::window()
                 .id("settings")
+                .kind(WindowKind::Dialog)
                 .parent("main")
                 .default_position(WindowPosition::ParentCenter)
                 .default_size(Size {
@@ -94,59 +95,21 @@ pub fn shell(store: Store) -> impl IntoElement {
                 })
                 .content(move || settings::settings_panel(store, share)),
         )
-        .child(
-            nsh_core::element::desktop::window()
-                .id("workspace-settings")
-                .parent("main")
-                .default_position(WindowPosition::ParentCenter)
-                .default_size(Size {
-                    width: px(620.0),
-                    height: px(580.0),
-                })
-                .title(move || tr("Workspace Settings", "工作区设置"))
-                .open(move || store.workspace_settings_signal().get().is_some())
-                .on_open_change(move |event| {
-                    if !event.open {
-                        store.close_workspace_settings();
-                    }
-                })
-                .content(move || {
-                    if let Some(id) = store.workspace_settings_signal().get()
-                        && let Some(workspace) = store.workspace_by_id(id)
-                    {
-                        return workspace_settings::workspace_settings(store, workspace)
-                            .into_element();
-                    }
-                    view().into_element()
-                }),
-        )
-        .child(
-            nsh_core::element::desktop::window()
-                .id("bot-settings")
-                .parent("main")
-                .default_position(WindowPosition::ParentCenter)
-                .default_size(Size {
-                    width: px(720.0),
-                    height: px(680.0),
-                })
-                .title(move || match store.bot_settings_signal().get() {
-                    Some(BotSettingsTarget::Bot(_)) => tr("Bot Settings", "Bot 设置"),
-                    _ => tr("New Bot", "新建 Bot"),
-                })
-                .open(move || store.bot_settings_signal().get().is_some())
-                .on_open_change(move |event| {
-                    if !event.open {
-                        store.close_bot_settings();
-                    }
-                })
-                .content(move || {
-                    if let Some(target) = store.bot_settings_signal().get() {
-                        bots::bot_settings(store, target).into_element()
-                    } else {
-                        view().into_element()
-                    }
-                }),
-        )
+        .child(dynamic(move || {
+            let Some(id) = store.workspace_settings_signal().get() else {
+                return view().into_element();
+            };
+            let Some(workspace) = store.workspace_by_id(id) else {
+                return view().into_element();
+            };
+            untracked(|| workspace_settings::workspace_settings(store, workspace)).into_element()
+        }))
+        .child(dynamic(move || {
+            let Some(target) = store.bot_settings_signal().get() else {
+                return view().into_element();
+            };
+            untracked(|| bots::bot_settings(store, target)).into_element()
+        }))
         .child(share.indicator())
         .child(image_viewer(store))
 }

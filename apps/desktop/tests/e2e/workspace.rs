@@ -498,3 +498,45 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn workspace_settings_is_a_modal_dialog_that_closes_on_escape() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("workspace-settings-modal");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Workspace settings").unwrap();
+    app.wait_for("id:workspace-settings-dialog").unwrap();
+    assert_eq!(
+        app.screen().count("role:dialog[Workspace Settings]"),
+        Ok(1),
+        "workspace settings opens as a named modal dialog"
+    );
+    let body = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("workspace-settings-body"))
+        .expect("workspace settings body laid out");
+    assert!(
+        body.bounds.size.height.0 > 0.0,
+        "workspace settings body is visible: {:?}",
+        body.bounds
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(
+        "id:workspace-settings-dialog",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.wait_for_gone(
+        "id:workspace-icon-upload",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+}

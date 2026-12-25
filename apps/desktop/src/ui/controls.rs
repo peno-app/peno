@@ -22,6 +22,87 @@ pub(crate) const FIELD_HEIGHT: f32 = 40.0;
 pub(crate) const FIELD_RADIUS: f32 = 10.0;
 pub(crate) const FIELD_BORDER_OPACITY: f32 = 0.55;
 
+/// A named in-window modal dialog with a dimmed backdrop and a centered card.
+/// Escape, the back button and the platform's close action call `on_close`.
+pub(crate) fn modal_dialog<F, L, E>(
+    test_id: &'static str,
+    label: L,
+    on_close: F,
+    card: E,
+) -> impl IntoElement
+where
+    F: Fn() + Clone + 'static,
+    L: IntoReactive<SharedString> + 'static,
+    E: IntoElement,
+{
+    nsh_base::dialog()
+        .test_id(test_id)
+        .label(label)
+        .animation(if reduce_motion() {
+            nsh_core::ModalAnimation::None
+        } else {
+            nsh_core::ModalAnimation::Fade
+        })
+        .close_on_escape(true)
+        .on_cancel(on_close.clone())
+        .on_close(on_close)
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .h_full()
+                .relative()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.42)),
+                )
+                .child(card),
+        )
+}
+
+/// The top bar shared by form dialogs: title and a close button.
+pub(crate) fn modal_header<T, F>(
+    title: T,
+    close_test_id: &'static str,
+    on_close: F,
+) -> impl IntoElement
+where
+    T: IntoReactive<SharedString> + 'static,
+    F: Fn() + 'static,
+{
+    view()
+        .w_full()
+        .h(px(52.0))
+        .flex_none()
+        .px(px(20.0))
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .border_b_1()
+        .border_b_color(move || theme().border.opacity(0.35))
+        .child(
+            text(title)
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground)
+                .truncate(),
+        )
+        .child(icon_button(
+            close_test_id,
+            move || tr("Close", "关闭").to_owned(),
+            28.0,
+            on_close,
+            text("×").text_size(px(16.0)),
+        ))
+}
+
 pub(crate) const QUIET_TRIGGER_HEIGHT: f32 = 32.0;
 pub(crate) const QUIET_TRIGGER_RADIUS: f32 = 9.0;
 pub(crate) const QUIET_TRIGGER_PADDING_X: f32 = 10.0;
