@@ -363,10 +363,6 @@ fn usage_page_shows_multiple_provider_cards() {
     assert!(texts.contains(&"Balance (USD)"), "{texts:?}");
     assert!(texts.contains(&"$5"), "{texts:?}");
     assert!(texts.contains(&"3.9975 / 10 credits"), "{texts:?}");
-    assert!(
-        texts.contains(&"60%"),
-        "sidebar headline max percent: {texts:?}"
-    );
 
     let bounds = |app: &Headless, selector: &str| {
         app.screen()

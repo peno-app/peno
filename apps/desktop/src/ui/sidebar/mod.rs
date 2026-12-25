@@ -91,21 +91,6 @@ fn usage_entry(store: Store) -> impl IntoElement {
                             theme().sidebar_foreground.opacity(0.82)
                         }
                     }),
-            )
-            .child(
-                text(
-                    move || match super::usage::headline_percent(&store.quotas_signal().get()) {
-                        Some(pct) => format!("{pct}%"),
-                        None => String::new(),
-                    },
-                )
-                .text_size(px(11.0))
-                .text_color(move || {
-                    super::usage::usage_tone(
-                        super::usage::headline_percent(&store.quotas_signal().get()),
-                        theme().muted_foreground,
-                    )
-                }),
             ),
     )
 }
