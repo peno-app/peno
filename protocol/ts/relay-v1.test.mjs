@@ -65,8 +65,13 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const extraQuery: Wire.Query = { id: 1, command: { type: "list" }, extra: true };
     // @ts-expect-error List takes no session.
     const extraCommand: Wire.Query = { id: 1, command: { type: "list", session: 7 } };
-    // @ts-expect-error A read-only workspace preview cannot open a session.
-    const previewWithSession: Wire.Query = { id: 1, command: { type: "workspace_sessions", workspace: 2, session: 7 } };
+    // @ts-expect-error Every directory group carries its visible session rows.
+    const missingSessions: Wire.Workspace = { id: 2, name: "Studio", collapsed: true, truncated: false };
+    // @ts-expect-error A row in another group must be selected by workspace ID.
+    const selectIncomplete: Wire.Query = { id: 1, command: { type: "select_workspace" } };
+    const selectWorkspace: Wire.Query = { id: 2, command: { type: "select_workspace", workspace: 2 } };
+    // @ts-expect-error Disclosure is local and cannot issue a generic command.
+    const expandFolder: Wire.Query = { id: 3, command: { type: "expand_workspace", workspace: 2 } };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
     // @ts-expect-error Stop requires session.

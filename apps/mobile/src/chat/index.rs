@@ -118,21 +118,19 @@ impl Chat {
     }
 
     fn session_list_header(self, searching: Memo<bool>) -> impl IntoElement {
-        let limited_search = move || {
-            searching.get()
-                && self.workspace_sessions.with(|pages| {
-                    pages
-                        .get(&self.active_workspace.get())
-                        .is_some_and(|p| p.truncated)
-                })
-        };
+        let selected = computed(move || {
+            let id = self.active_workspace.get();
+            self.workspaces.with(|items| {
+                items
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| (w.truncated, !w.sessions.is_empty()))
+            })
+        });
+        let limited_search =
+            move || searching.get() && selected.get().is_some_and(|(limited, _)| limited);
         let no_agent = move || {
-            self.agents.with(Vec::is_empty)
-                && self.workspace_sessions.with(|pages| {
-                    pages
-                        .get(&self.active_workspace.get())
-                        .is_some_and(|p| !p.sessions.is_empty())
-                })
+            self.agents.with(Vec::is_empty) && selected.get().is_some_and(|(_, has_rows)| has_rows)
         };
         view()
             .w_full()
@@ -155,11 +153,7 @@ impl Chat {
 
     fn empty_list(self, workspace: u64) -> impl IntoElement {
         let copy = computed(move || {
-            let loading = self
-                .workspace_sessions
-                .with(|pages| !pages.contains_key(&workspace));
             let (title, hint) = i18n::empty_session_list(
-                loading,
                 self.query.with(Option::is_some),
                 !self.agents.with(Vec::is_empty),
             );
@@ -196,32 +190,25 @@ impl Chat {
         let now_ms = || chrono::Utc::now().timestamp_millis() as u64;
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(60), move || clock.set(now_ms()));
+        // One decoded catalog serves the entire index, including search results.
+        let agent_icons = computed(move || {
+            self.workspace_agent_icons.with(|icons| {
+                icons
+                    .iter()
+                    .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
+                    .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
+                    .collect::<BTreeMap<_, _>>()
+            })
+        });
         let session_list = move |workspace: u64| {
-            // Decode each workspace's provider catalog only when its markup changes.
-            let catalog = computed(move || {
-                self.workspace_sessions.with(|pages| {
-                    pages
-                        .get(&workspace)
-                        .map(|page| page.agent_icons.clone())
-                        .unwrap_or_default()
-                })
-            });
-            let agent_icons = computed(move || {
-                catalog.with(|icons| {
-                    icons
-                        .iter()
-                        .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
-                        .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
-                        .collect::<BTreeMap<_, _>>()
-                })
-            });
             let filtered_sessions = computed(move || {
                 let query = self
                     .query
                     .with(|q| q.as_deref().unwrap_or_default().trim().to_lowercase());
-                self.workspace_sessions.with(|lists| {
+                self.workspaces.with(|lists| {
                     lists
-                        .get(&workspace)
+                        .iter()
+                        .find(|w| w.id == workspace)
                         .into_iter()
                         .flat_map(|page| page.sessions.iter())
                         .enumerate()
@@ -242,9 +229,10 @@ impl Chat {
                     each(
                         move || {
                             filtered_sessions.with(|filtered| {
-                                self.workspace_sessions.with(|lists| {
+                                self.workspaces.with(|lists| {
                                     lists
-                                        .get(&workspace)
+                                        .iter()
+                                        .find(|w| w.id == workspace)
                                         .and_then(|page| {
                                             filtered
                                                 .get(at.index())
@@ -264,7 +252,7 @@ impl Chat {
                                 if self.active_workspace.get_untracked() == workspace {
                                     self.request(Command::Open { session });
                                 } else {
-                                    self.select_workspace(workspace, Some(session));
+                                    self.select_workspace(workspace, session);
                                 }
                             })
                         },
@@ -305,10 +293,8 @@ impl Chat {
                                 self.workspace_expanded.with(|items| items.contains(&id))
                             });
                             let detail = computed(move || {
-                                self.workspace_sessions.with(|pages| {
-                                    pages.get(&id).map(|page| {
-                                        i18n::session_count(page.sessions.len(), page.truncated)
-                                    })
+                                item.with(|w| {
+                                    Some(i18n::session_count(w.sessions.len(), w.truncated))
                                 })
                             });
                             folders::workspace(
@@ -327,7 +313,15 @@ impl Chat {
             )
             .test_id("chat-folders")
             .key_at(move |i| self.workspaces.with(|items| items.get(i).map(|w| w.id)))
-            .estimated_item_size(px(48.))
+            // At large text sizes the count sits below the folder name.
+            .estimated_item_size(|| {
+                let scale = font_scale();
+                if scale > 1.3 {
+                    px(20. + 44. * scale)
+                } else {
+                    px(48.)
+                }
+            })
             .viewport(ListViewport::Parent)
             .empty(when(
                 move || self.error.with(String::is_empty),

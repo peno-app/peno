@@ -60,7 +60,6 @@ impl Chat {
         }
         let session = self.pending_open.replace(None);
         if !self.refresh.replace(false) && session.is_none() {
-            self.load_expanded_workspace();
             return;
         }
         let target = session.or_else(|| {
@@ -575,6 +574,7 @@ impl Chat {
         }
         let mut id = 0;
         let mut pending = None;
+        let mut directory = probe::app::DirectoryReceiver::default();
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         loop {
             tokio::select! {
@@ -631,12 +631,26 @@ impl Chat {
                             return ServeEnd::Failed(err);
                         }
                     };
-                    let Update { reply, view } = update;
-                    if reply != 0 && (reply != id || pending.is_none()) {
+                    if update.reply != 0 && (update.reply != id || pending.is_none()) {
                         self.commands.replace(None);
                         self.pending.set(false);
                         return ServeEnd::Failed(Failure::Protocol);
                     }
+                    let Update { reply, view } = match directory.push(update) {
+                        Ok(Some(update)) => update,
+                        Ok(None) => {
+                            // A large reply still owns the request slot until the last frame.
+                            if pending.is_some() {
+                                deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                            }
+                            continue;
+                        }
+                        Err(_) => {
+                            self.commands.replace(None);
+                            self.pending.set(false);
+                            return ServeEnd::Failed(Failure::Protocol);
+                        }
+                    };
                     // Publish the free command slot together with its reply. Otherwise a
                     // waiting picker can request the same page before its items arrive.
                     if reply != 0 || !self.pending.get_untracked() {

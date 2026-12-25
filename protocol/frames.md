@@ -129,12 +129,18 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   Repeated/out-of-order IDs close the link without dispatch. `workspaces` returns every workspace
   currently open on the desktop and the workspace selected for the current mobile link. On startup
   or pairing the phone expands the selected workspace and any others with `collapsed: false`.
-  Later directory refreshes do not synchronize disclosure changes in either direction.
-  The optional `collapsed` flag indicates support for `workspace_sessions` with a listed `workspace`
-  ID. It returns a one-off `sessions` reply without changing the selection or subscription. The
-  phone associates it with the outstanding request, never the display name. Older hosts omit the
-  flag and require selection to read another list. Upgrade strict readers before the host.
-  `select_workspace` after `workspaces` takes a listed numeric workspace ID and returns its sessions.
+  Later snapshots preserve local disclosure choices. The `workspaces` request subscribes to the
+  full directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`,
+  `sessions` and `truncated`. Include every non-archived, non-bot session, pinned first and then
+  newest first. There is no per-group row cap. The first frame carries `agent`, `agents` and a
+  shared `agent_icons` map. If necessary, split a snapshot across consecutive reliable frames of
+  at most 60 KiB each, with the same `reply`, `active` and `capabilities`. Continuations use null
+  `agent`, empty `agents` and empty `agent_icons`. Append rows for a group that continues with
+  the same ID across a frame boundary. `more: true` means keep collecting; only `more: false`
+  completes the request and replaces the visible index. Discard incomplete snapshots on disconnect.
+  Return `unavailable` rather than a partial index if more than 512 frames would be required.
+  `select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply
+  when opening a row in another group. It does not narrow the directory subscription.
   Changing selection updates the saved pairing selection used on desktop daemon reconnect.
   `list` returns to the selected workspace, `open` takes a numeric `session`, `new` creates one with
   an optional `agent` id from the advertised agents (default when omitted), and `send` takes the open
@@ -149,9 +155,11 @@ Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
   session flags; `delete` removes the session. `set_model`, `set_effort` and
   `set_permission_mode` change the open session controls; unsupported values return
   `unavailable`. No arbitrary paths or tool controls. Only active Ask-capable providers in Ask
-  mode are writable. Session IDs are scoped to the workspace shared at invitation creation.
+  mode are writable. Session commands remain scoped to the selected workspace, even when
+  summaries for other workspaces are visible.
 - Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
-  changed snapshots. Session IDs are scoped to the shared workspace; the mobile client scopes multiple saved desktop pairings and drafts locally. Both session and conversation views carry `capabilities`
+  changed snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.
+  Workspace, session and conversation views carry `capabilities`
   (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`);
   the phone disables
   actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96

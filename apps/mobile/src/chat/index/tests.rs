@@ -48,12 +48,16 @@ fn Fixture() -> impl IntoElement {
         Workspace {
             id: 1,
             name: "Demo".into(),
-            collapsed: Some(false),
+            collapsed: false,
+            sessions: vec![],
+            truncated: false,
         },
         Workspace {
             id: 2,
             name: "Studio".into(),
-            collapsed: Some(true),
+            collapsed: true,
+            sessions: vec![],
+            truncated: false,
         },
     ]);
     chat.apply(snapshot("future"), false);
@@ -65,7 +69,6 @@ fn Fixture() -> impl IntoElement {
             sent.set(match command {
                 Command::Open { session } => format!("Opened {session}"),
                 Command::New { agent: Some(agent) } => format!("Created {agent}"),
-                Command::WorkspaceSessions { workspace } => format!("Loading {workspace}"),
                 _ => panic!("unexpected command"),
             });
         }
@@ -90,13 +93,13 @@ fn Fixture() -> impl IntoElement {
                 .on_press(move || chat.agents.set(vec![])),
         )
         .child(button().child(text("Empty")).on_press(move || {
-            chat.workspace_sessions.update(|pages| {
-                pages.get_mut(&1).unwrap().sessions.clear();
+            chat.workspaces.update(|pages| {
+                pages[0].sessions.clear();
             });
         }))
         .child(button().child(text("Update preview")).on_press(move || {
-            chat.workspace_sessions.update(|pages| {
-                let row = &mut pages.get_mut(&1).unwrap().sessions[0];
+            chat.workspaces.update(|pages| {
+                let row = &mut pages[0].sessions[0];
                 row.last_message = match row.last_message.as_deref() {
                     Some("All tests passed.") => Some("A long reply with more details. ".repeat(3)),
                     _ => None,
@@ -117,15 +120,17 @@ fn Fixture() -> impl IntoElement {
                 chat.workspaces.set(vec![Workspace {
                     id: 1,
                     name: workspace.clone(),
-                    collapsed: Some(false),
+                    collapsed: false,
+                    sessions: vec![],
+                    truncated: false,
                 }]);
                 *truncated = true;
             }
             chat.apply(next, false);
         }))
         .child(button().child(text("Many")).on_press(move || {
-            chat.workspace_sessions.update(|pages| {
-                let rows = &mut pages.get_mut(&1).unwrap().sessions;
+            chat.workspaces.update(|pages| {
+                let rows = &mut pages[0].sessions;
                 let sample = rows[0].clone();
                 *rows = (1..=96)
                     .map(|index| Session {
@@ -146,6 +151,7 @@ fn start(scheme: ColorScheme, scale: f32) -> Headless {
     config.environment.color_scheme = scheme;
     config.environment.reduce_motion = scheme == ColorScheme::Dark;
     config.environment.font_scale = scale;
+    config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     config.viewport = Size::new(px(350.), px(844.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-open-7").unwrap();
@@ -244,34 +250,48 @@ fn WorkspaceFlow() -> impl IntoElement {
     chat.phase.set(Phase::Online);
     chat.refresh.replace(true);
     chat.flush_navigation();
+    let requests = signal(0);
     let opened = signal(0);
     spawn(async move {
         let mut active = 1;
-        let mut first_attempt = true;
-        let mut first_directory = true;
+        let directory = |active, initial| View::Workspaces {
+            active,
+            workspaces: (1..=3)
+                .map(|id| {
+                    let View::Sessions {
+                        sessions,
+                        truncated,
+                        ..
+                    } = workspace_snapshot(id)
+                    else {
+                        unreachable!()
+                    };
+                    Workspace {
+                        id,
+                        name: "Demo".into(),
+                        collapsed: if initial { id != 3 } else { id != 1 },
+                        sessions,
+                        truncated,
+                    }
+                })
+                .collect(),
+            agent: Some("Future Agent".into()),
+            agents: vec![AgentOption {
+                id: "future".into(),
+                name: "Future Agent".into(),
+            }],
+            agent_icons: BTreeMap::from([
+                ("future".into(), ui::ICON_SEARCH.into()),
+                ("other".into(), ui::ICON_SEARCH.into()),
+            ]),
+            capabilities: Capabilities::default(),
+            more: false,
+        };
+        let mut first = true;
         while let Some(command) = rx.recv().await {
+            requests.update(|n| *n += 1);
             let reply = match command {
-                Command::Workspaces {} => {
-                    let initial = std::mem::take(&mut first_directory);
-                    View::Workspaces {
-                        active,
-                        workspaces: [1, 2, 3]
-                            .map(|id| Workspace {
-                                id,
-                                name: "Demo".into(),
-                                collapsed: Some(if initial { id != 3 } else { id != 1 }),
-                            })
-                            .to_vec(),
-                    }
-                }
-                Command::List {} => workspace_snapshot(active),
-                Command::WorkspaceSessions { workspace: 2 } if first_attempt => {
-                    first_attempt = false;
-                    View::Error {
-                        reason: Problem::Missing,
-                    }
-                }
-                Command::WorkspaceSessions { workspace } => workspace_snapshot(workspace),
+                Command::Workspaces {} => directory(active, std::mem::take(&mut first)),
                 Command::SelectWorkspace { workspace: 2 } => {
                     active = 2;
                     workspace_snapshot(active)
@@ -293,6 +313,7 @@ fn WorkspaceFlow() -> impl IntoElement {
     view()
         .flex_1()
         .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+        .child(text(move || format!("Requests {}", requests.get())))
         .child(text(move || format!("Opened {}", opened.get())))
         .child(button().child(text("Refresh")).on_press(move || {
             chat.refresh.replace(true);
@@ -311,7 +332,6 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
     config.environment.color_scheme = ColorScheme::Dark;
     config.environment.reduce_motion = true;
     let mut app = Headless::start(config).unwrap();
-    // The current folder starts open despite its desktop fold. Folder 3 starts open too.
     app.wait_for("id:chat-open-9 >> id:chat-agent-icon")?;
     app.wait_for("id:chat-open-7 >> id:chat-agent-icon")?;
     assert!(!app.screen().matches("id:chat-open-8")?);
@@ -339,30 +359,27 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
 }
 
 #[test]
-fn workspace_preview_retries_by_id_and_selects_only_when_opening_a_row() -> Result<(), String> {
+fn all_workspace_pages_are_ready_before_expansion_and_switch_only_when_opened() -> Result<(), String>
+{
     let mut app = Headless::start(EngineConfig::new(
         nsh_testing::windowed_root::<WorkspaceFlow>(),
     ))
     .unwrap();
     app.wait_for("id:chat-open-7")?;
-    app.press("id:workspace-2")?;
-    app.wait_for("Workspace unavailable. Choose another workspace.")?;
-    assert!(app.screen().selected("id:workspace-1")?);
-    app.wait_for("id:chat-open-7")?;
+    app.wait_for("id:workspace-2 >> text:1 session")?;
+    assert!(!app.screen().matches("id:chat-open-8")?);
     app.press("id:workspace-2")?;
     app.wait_for("id:chat-open-8 >> text:Workspace 2 reply")?;
-    assert!(!app.screen().matches("id:chat-error")?);
-    for header in ["id:workspace-1", "id:workspace-2", "id:workspace-3"] {
-        assert_eq!(
-            app.screen().accessibility(Some(header))?.unwrap().expanded,
-            Some(true),
-            "{header}"
-        );
-    }
-    app.wait_for("id:chat-open-7")?;
-    app.wait_for("id:chat-open-9")?;
+    assert!(!app.shows("Loading sessions…"));
     assert!(app.screen().selected("id:workspace-1")?);
     assert!(!app.screen().selected("id:workspace-2")?);
+    assert!(app.screen().enabled("id:chat-new")?);
+    app.wait_for("id:chat-open-8 >> id:chat-agent-icon")?;
+    assert!(
+        app.shows("Requests 1"),
+        "Expanding must not send another request"
+    );
+    assert!(!app.screen().matches("id:chat-error")?);
     assert_eq!(app.screen().count("id:chat-open-8")?, 1);
     let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
     assert!(bounds("id:workspace-2").bottom() <= bounds("id:chat-open-8").origin.y);
@@ -371,7 +388,7 @@ fn workspace_preview_retries_by_id_and_selects_only_when_opening_a_row() -> Resu
 }
 
 #[component]
-fn LegacyList() -> impl IntoElement {
+fn PreviewList() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
     let chat = Chat::new(signal(String::new()), routes);
     let list = |revision, workspace: &str| {
@@ -393,13 +410,15 @@ fn LegacyList() -> impl IntoElement {
     chat.workspaces.set(vec![Workspace {
         id: 1,
         name: "Demo".into(),
-        collapsed: Some(false),
+        collapsed: false,
+        sessions: vec![],
+        truncated: false,
     }]);
     chat.apply(list(1, "Demo"), false);
     let return_to_list = move || {
         let session = chat
-            .workspace_sessions
-            .with_untracked(|pages| pages[&1].sessions[0].clone());
+            .workspaces
+            .with_untracked(|items| items[0].sessions[0].clone());
         chat.apply(
             View::Conversation {
                 session,
@@ -456,8 +475,10 @@ fn LegacyList() -> impl IntoElement {
 #[test]
 fn missing_previews_reuse_only_the_same_conversation_revision() -> Result<(), String> {
     for change in ["Newer", "Other"] {
-        let mut app =
-            Headless::start(EngineConfig::new(nsh_testing::windowed_root::<LegacyList>())).unwrap();
+        let mut app = Headless::start(EngineConfig::new(
+            nsh_testing::windowed_root::<PreviewList>(),
+        ))
+        .unwrap();
         let unavailable = "id:chat-open-7 >> text:No preview available";
         app.wait_for(unavailable)?;
         app.press("Return")?;
@@ -620,7 +641,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     app.press_key("escape")?;
     app.wait_for("id:chat-search-open")?;
     app.press("id:workspace-2")?;
-    app.wait_for("Loading 2")
+    app.wait_for("No sessions yet")
 }
 
 #[test]
@@ -635,7 +656,7 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     let mut app = Headless::start(config).unwrap();
     app.wait_for("role:button[Demo，1 个会话]")?;
     app.wait_for("id:workspace-1 >> text:1 个会话")?;
-    app.wait_for("role:button[Studio]")?;
+    app.wait_for("role:button[Studio，0 个会话]")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索会话]")?;
     app.type_text("id:chat-search", "不存在")?;

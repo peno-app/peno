@@ -9,6 +9,7 @@ target/
 /relay/relayd
 /relay/dist/
 /run.sh
+/scripts/clean-nsh.sh
 __pycache__/
 *.pyc
 /keys/

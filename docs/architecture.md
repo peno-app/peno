@@ -613,19 +613,20 @@ shared workspace at a time using [foreground sessions v1](../protocol/frames.md#
 The session index lists open workspaces as independent inline disclosures and opens the selected
 workspace by default. At startup or pairing it also opens workspaces with `collapsed: false` in the
 first desktop directory. Later refreshes and transient reconnects preserve the phone's local choices.
-Neither client pushes disclosure changes. The phone caches pages by workspace ID and requests
-missing expanded groups one at a time with `workspace_sessions`, without changing the workspace
-used for search and creation. To open a row in another group it revalidates the ID with `workspaces`,
-then uses `select_workspace` and `open`. Older hosts require selection even to fetch a group.
+A single `workspaces` request subscribes to summaries for all visible workspaces, including
+collapsed and empty groups. The daemon sends changed directory snapshots while browsing. Large
+snapshots span ordered, bounded frames; the phone replaces the index only after the last frame.
+Disclosure is local and never fetches rows or changes the selection used for search and creation.
+To open a row in another group, the phone uses `select_workspace` and `open`.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.
-The desktop projects each session's provider ID and display name, plus a per-list map of the
+The desktop projects each session's provider ID and display name, plus one directory-wide map of the
 same inline SVGs used in desktop Settings. This includes read-only providers independently of
 new-session eligibility. The phone uses the current snapshot, not a bundled provider registry.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in
-memory. Live timeline items take precedence. Previews use the space left after rows and icons.
+memory. Live timeline items take precedence. Late previews update the existing rows in place.
 If a list omits a preview, the phone can reuse a message it has already read for the same
 session revision on this connection. It does not open other sessions to fetch previews.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
@@ -650,7 +651,7 @@ first unlock. Android currently uses app-private storage. **My desktops** shows 
 identity, advertised push capability, registration and OS notification permission.
 
 On reconnect or return from the background, the phone requests `open` for the visible
-conversation or `workspaces` followed by `list` for the session index. If another request is pending, it defers the
+conversation or `workspaces` for the session index. If another request is pending, it defers the
 refresh or notification navigation until the reply arrives. It does not replay mutations.
 
 ### Session ownership and synchronization

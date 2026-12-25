@@ -12,7 +12,8 @@ DESKTOP_LOG_PID=
 MOBILE_LOG_PID=
 install_tmp=
 
-PATH="$HOME/.local/bin:$HOME/.nsh/bin:$PATH"
+install_root="$ROOT/.nsh/nsh-${nsh_version#v}"
+PATH="$install_root/bin:$PATH:$HOME/.local/bin:$HOME/.nsh/bin"
 export PATH
 NSH_VERBOSE=${NSH_VERBOSE:-1}
 export NSH_VERBOSE
@@ -182,39 +183,58 @@ else:
     tar -xzf "$archive" -C "$install_tmp" || fail 'Could not extract the NSH release archive.'
     [ -x "$install_tmp/nsh/bin/nsh" ] || fail 'The NSH release archive has an unexpected layout.'
 
-    install_root="$HOME/.nsh"
-    [ ! -e "$install_root" ] || fail "$install_root already exists without a usable nsh; move it aside and rerun this script."
-    mkdir -p "$HOME/.local/bin"
     mv "$install_tmp/nsh" "$install_root" || fail "Could not install NSH to $install_root."
-    ln -sfn "$install_root/bin/nsh" "$HOME/.local/bin/nsh"
-    PATH="$HOME/.local/bin:$install_root/bin:$PATH"
-    export PATH
     rm -rf "$install_tmp"
     install_tmp=
 }
 
-if ! command -v nsh >/dev/null 2>&1; then
-    printf 'NSH CLI was not found. Installing the project version, NSH %s...\n' "$nsh_version"
-    install_nsh
-fi
-command -v nsh >/dev/null 2>&1 || fail 'NSH installation completed, but nsh is not available in ~/.local/bin or ~/.nsh/bin.'
+check_manifests() {
+    for app in desktop mobile; do
+        cargo metadata --manifest-path "$ROOT/apps/$app/Cargo.toml" --no-deps --format-version 1 >/dev/null || return 1
+    done
+}
 
+command -v cargo >/dev/null 2>&1 || fail 'Cargo is required. Install Rust 1.85 or newer with rustup.'
 if command -v rustup >/dev/null 2>&1; then
+    # Do not hide a failed fork or rustup error behind a successful pipeline.
+    toolchains=$(rustup toolchain list) || fail 'Could not list Rust toolchains. Check the rustup error above.'
+    case "$toolchains" in
+        ''|'no installed toolchains') fail 'No Rust toolchains installed. Install Rust 1.85 or newer with rustup.' ;;
+    esac
     selected_toolchain=
-    for toolchain in $(rustup toolchain list | awk '{print $1}'); do
-        if RUSTUP_TOOLCHAIN="$toolchain" cargo metadata --manifest-path "$ROOT/apps/desktop/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1 \
-            && RUSTUP_TOOLCHAIN="$toolchain" cargo metadata --manifest-path "$ROOT/apps/mobile/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1; then
+    while read -r toolchain _; do
+        printf 'Checking %s:\n' "$toolchain" >&2
+        if RUSTUP_TOOLCHAIN="$toolchain" check_manifests; then
             selected_toolchain=$toolchain
         fi
-    done
-    [ -n "$selected_toolchain" ] || fail 'No installed Rust toolchain supports the project manifests. Install Rust 1.85 or newer with rustup.'
-    RUSTUP_TOOLCHAIN=$selected_toolchain
-    export RUSTUP_TOOLCHAIN
+    done 2>"$STATE_DIR/rust.log" <<EOF
+$toolchains
+EOF
+    if [ -z "$selected_toolchain" ]; then
+        cat "$STATE_DIR/rust.log" >&2
+        fail 'Cargo could not read both project manifests with any installed toolchain. See the errors above.'
+    fi
+    export RUSTUP_TOOLCHAIN="$selected_toolchain"
     printf 'Using Rust toolchain %s for desktop and iOS builds.\n' "$RUSTUP_TOOLCHAIN"
 else
-    cargo metadata --manifest-path "$ROOT/apps/desktop/Cargo.toml" --no-deps --format-version 1 >/dev/null 2>&1 \
-        || fail 'The active Cargo is too old for Rust 2024. Install Rust 1.85 or newer with rustup.'
+    check_manifests || fail 'Cargo could not read the project manifests. See the error above.'
 fi
+
+# Use the pinned release without changing the user's NSH installation.
+if command -v nsh >/dev/null 2>&1; then
+    nsh_info=$(nsh --version) || fail 'Could not determine the installed NSH version.'
+else
+    nsh_info='not installed'
+fi
+case "$nsh_info" in
+    "nsh ${nsh_version#v}"|"nsh ${nsh_version#v} "*) ;;
+    *)
+        [ ! -e "$install_root" ] || fail "Unexpected NSH version in $install_root: $nsh_info. Move it aside and retry."
+        printf 'NSH: %s. Installing project version %s in %s...\n' "$nsh_info" "$nsh_version" "$install_root"
+        install_nsh
+        hash -r
+        ;;
+esac
 
 printf 'Using relay: %s\n' "$NSH_RELAY_URL"
 

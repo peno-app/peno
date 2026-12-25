@@ -24,6 +24,60 @@ fn sessions_v1_round_trips() {
 }
 
 #[test]
+fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
+    use peno_protocol::app::{DirectoryReceiver, MAX_FRAME_BYTES, View};
+    let frames: Vec<Update> = include_str!("../../fixtures/sessions-v1.jsonl")
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Update>(line).ok())
+        .filter(|update| update.reply == 25)
+        .collect();
+    let mut receiver = DirectoryReceiver::default();
+    assert!(receiver.push(frames[0].clone()).unwrap().is_none());
+    let mut update = receiver.push(frames[1].clone()).unwrap().unwrap();
+    let View::Workspaces {
+        workspaces,
+        agent_icons,
+        ..
+    } = &mut update.view
+    else {
+        panic!()
+    };
+    assert_eq!(workspaces[1].sessions.len(), 2);
+    assert!(agent_icons.contains_key("codex"));
+    assert_eq!(update.clone().into_frames().unwrap(), [update.clone()]);
+    let View::Workspaces { workspaces, .. } = &mut update.view else {
+        panic!()
+    };
+    let sample = workspaces[1].sessions[0].clone();
+    workspaces[1].sessions = (1..=600)
+        .map(|id| peno_protocol::app::Session {
+            id,
+            title: "\0界\"".repeat(20),
+            last_message: Some("Preview".repeat(10)),
+            ..sample.clone()
+        })
+        .collect();
+    workspaces.push(workspaces[0].clone());
+    workspaces[2].id = 3;
+    for reply in [0, u64::MAX] {
+        update.reply = reply;
+        let parts = update.clone().into_frames().unwrap();
+        assert!(parts.len() > 2);
+        let count = parts.len();
+        for (i, part) in parts.into_iter().enumerate() {
+            let bytes = serde_json::to_vec(&part).unwrap();
+            assert!(bytes.len() <= MAX_FRAME_BYTES);
+            let complete = receiver
+                .push(serde_json::from_slice(&bytes).unwrap())
+                .unwrap();
+            assert_eq!(complete.as_ref(), (i + 1 == count).then_some(&update));
+        }
+    }
+    assert!(receiver.push(frames[0].clone()).unwrap().is_none());
+    assert!(receiver.push(update).is_err());
+}
+
+#[test]
 fn session_activity_is_optional_and_unsigned() {
     use peno_protocol::app::Session;
     let row = serde_json::json!({"id":7,"title":"t","agent":"claude","status":"idle","writable":true,"pinned":false});
@@ -44,9 +98,6 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
     for line in [
         r#"{"id":1,"command":{"type":"list"},"extra":true}"#,
         r#"{"id":1,"command":{"type":"list","session":7}}"#,
-        r#"{"id":1,"command":{"type":"workspace_sessions"}}"#,
-        r#"{"id":1,"command":{"type":"workspace_sessions","workspace":2,"collapsed":true}}"#,
-        r#"{"id":1,"command":{"type":"workspace_sessions","workspace":2,"session":7}}"#,
         r#"{"id":1,"command":{"type":"new","agent":5}}"#,
         r#"{"id":1,"command":{"type":"open","session":-1}}"#,
         r#"{"id":1,"command":{"type":"send","session":7}}"#,

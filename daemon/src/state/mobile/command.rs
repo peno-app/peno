@@ -16,22 +16,15 @@ impl SharedWorkspace {
     pub(crate) fn dispatch(&mut self, store: Store, command: Command) -> View {
         if matches!(&command, Command::Workspaces {}) {
             self.open = None;
-            self.listing_workspaces = true;
             self.incoming.borrow_mut().clear();
-            let workspaces = super::view::workspace_list(store);
-            self.listed_workspaces = workspaces.iter().map(|w| w.id).collect();
-            return View::Workspaces {
-                active: self.id,
-                workspaces,
-            };
+            return self.directory(store);
         }
-        if let Command::SelectWorkspace { workspace: id }
-        | Command::WorkspaceSessions { workspace: id } = &command
-        {
-            let preview = matches!(command, Command::WorkspaceSessions { .. });
+        if let Command::SelectWorkspace { workspace: id } = &command {
             if self.open.is_some()
-                || (!preview && !self.listing_workspaces)
-                || !self.listed_workspaces.contains(id)
+                || !self
+                    .listed_workspaces
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(id))
             {
                 return View::Error {
                     reason: Problem::Unavailable,
@@ -45,12 +38,8 @@ impl SharedWorkspace {
                     reason: Problem::Missing,
                 };
             };
-            if preview {
-                return sessions(store, target);
-            }
             self.id = target.id;
             self.open = None;
-            self.listing_workspaces = false;
             self.incoming.borrow_mut().clear();
             return sessions(store, target);
         }
@@ -58,15 +47,13 @@ impl SharedWorkspace {
             return MISSING;
         };
         match command {
-            Command::List {} => {
-                self.open = None;
-                self.listing_workspaces = false;
-                self.incoming.borrow_mut().clear();
-            }
-            Command::Workspaces {}
-            | Command::SelectWorkspace { .. }
-            | Command::WorkspaceSessions { .. } => {
+            Command::Workspaces {} | Command::SelectWorkspace { .. } => {
                 unreachable!("workspace commands are handled before session commands")
+            }
+            Command::List {} => {
+                self.listed_workspaces = None;
+                self.open = None;
+                self.incoming.borrow_mut().clear();
             }
             Command::New { agent } => {
                 self.incoming.borrow_mut().clear();

@@ -45,6 +45,7 @@ pub struct Channels {
 enum Flow {
     Idle,
     Detached,
+    Failed(Failure),
 }
 
 enum Attempt {
@@ -84,6 +85,15 @@ fn approval_key(view: &View) -> Option<String> {
             interaction: Some(Interaction::Approval { request_id, .. }),
             ..
         } => Some(request_id.clone()),
+        View::Workspaces {
+            active, workspaces, ..
+        } => workspaces
+            .iter()
+            .find(|w| w.id == *active)?
+            .sessions
+            .iter()
+            .find(|session| session.status == LinkStatus::Approval)
+            .map(|session| format!("session:{}", session.id)),
         View::Sessions { sessions, .. } => sessions
             .iter()
             .find(|session| session.status == LinkStatus::Approval)
@@ -133,31 +143,45 @@ async fn forget(
 }
 
 pub async fn run_host(dir: std::path::PathBuf, initial: Option<SavedLink>, mut channels: Channels) {
+    if let Some(failure) = drive_host(&dir, initial, &mut channels).await {
+        send_status(
+            &channels.out,
+            HostStatus::Failed {
+                failure: failure.into(),
+            },
+        );
+    }
+}
+
+async fn drive_host(
+    dir: &Path,
+    initial: Option<SavedLink>,
+    channels: &mut Channels,
+) -> Option<Failure> {
     let mut saved = initial;
     loop {
         let Some(control) = channels.control.recv().await else {
-            return;
+            return None;
         };
         match control {
             Control::Begin {
                 address,
                 workspace,
                 workspace_name,
-            } => {
-                if begin(
-                    &dir,
-                    &mut saved,
-                    &address,
-                    &workspace,
-                    &workspace_name,
-                    &mut channels,
-                )
-                .await
-                .is_detached()
-                {
-                    return;
-                }
-            }
+            } => match begin(
+                dir,
+                &mut saved,
+                &address,
+                &workspace,
+                &workspace_name,
+                channels,
+            )
+            .await
+            {
+                Flow::Failed(error) => return Some(error),
+                Flow::Detached => return None,
+                Flow::Idle => {}
+            },
             Control::Attach {
                 workspace,
                 workspace_name: _,
@@ -166,26 +190,24 @@ pub async fn run_host(dir: std::path::PathBuf, initial: Option<SavedLink>, mut c
                     send_status(&channels.out, HostStatus::Off);
                     continue;
                 };
-                if connect_and_serve(&dir, &mut saved, None, &info, &mut channels)
-                    .await
-                    .is_detached()
+                if let Flow::Failed(error) =
+                    connect_and_serve(dir, &mut saved, None, &info, channels).await
                 {
-                    return;
+                    return Some(error);
                 }
             }
             Control::Switch {
                 workspace,
                 workspace_name,
             } => {
-                let _ = switch_saved_workspace(&dir, &mut saved, workspace, workspace_name);
+                let _ = switch_saved_workspace(dir, &mut saved, workspace, workspace_name);
                 let Some(info) = saved.clone() else {
                     continue;
                 };
-                if connect_and_serve(&dir, &mut saved, None, &info, &mut channels)
-                    .await
-                    .is_detached()
+                if let Flow::Failed(error) =
+                    connect_and_serve(dir, &mut saved, None, &info, channels).await
                 {
-                    return;
+                    return Some(error);
                 }
             }
             Control::Confirm => {}
@@ -202,12 +224,6 @@ pub async fn run_host(dir: std::path::PathBuf, initial: Option<SavedLink>, mut c
                 send_status(&channels.out, HostStatus::Off);
             }
         }
-    }
-}
-
-impl Flow {
-    fn is_detached(&self) -> bool {
-        matches!(self, Self::Detached)
     }
 }
 
@@ -278,6 +294,36 @@ async fn begin(
                 },
             );
             Flow::Idle
+        }
+    }
+}
+
+// Write consecutive parts without interleaving another reply or a live snapshot.
+async fn bind_directory(engine: &EngineHandle, workspace: String) -> Result<View, Failure> {
+    engine
+        .mobile_subscribe(MOBILE_LINK_ID, workspace)
+        .await
+        .map_err(|_| Failure::Transport)?
+        .ok_or(Failure::Protocol)
+}
+
+async fn send_update(link: &mut Host, update: &Update) -> Result<(), Failure> {
+    if !matches!(update.view, View::Workspaces { .. }) {
+        return link.send(update).await;
+    }
+    match update.clone().into_frames() {
+        Ok(frames) => {
+            for frame in frames {
+                link.send(&frame).await?;
+            }
+            Ok(())
+        }
+        Err(reason) => {
+            link.send(&Update {
+                reply: update.reply,
+                view: View::Error { reason },
+            })
+            .await
         }
     }
 }
@@ -358,15 +404,25 @@ async fn connect_and_serve(
         };
         send_status(&out, HostStatus::Online);
         retry.delay = Duration::from_millis(500);
-        // Bind the engine's phone projection to the selected workspace.
+        // Reattach the index subscription from one coherent logical snapshot.
         let workspace = saved
             .as_ref()
             .map(|info| info.workspace.clone())
             .unwrap_or_else(|| initial_workspace.clone());
         initial_workspace = workspace.clone();
-        engine.bind_mobile(MOBILE_LINK_ID, workspace);
+        let subscription = match bind_directory(engine, workspace).await {
+            Ok(view) => view,
+            Err(err) => return Flow::Failed(err),
+        };
+        let subscription = Update {
+            reply: 0,
+            view: subscription,
+        };
+        if let Err(err) = send_update(&mut link, &subscription).await {
+            return Flow::Failed(err);
+        }
         let mut last_phone_id = 0u64;
-        let mut last_view: Option<View> = None;
+        let mut last_view = Some(subscription.view);
         let mut ticker = tokio::time::interval(Duration::from_millis(160));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let end = loop {
@@ -383,8 +439,16 @@ async fn connect_and_serve(
                     }
                     Some(Control::Switch { workspace, workspace_name }) => {
                         let _ = switch_saved_workspace(dir, saved, workspace.clone(), workspace_name);
-                        engine.bind_mobile(MOBILE_LINK_ID, workspace);
-                        last_view = None;
+                        match bind_directory(engine, workspace).await {
+                            Ok(view) => {
+                                let update = Update { reply: 0, view };
+                                if let Err(err) = send_update(&mut link, &update).await {
+                                    break LinkEnd::Failed(err);
+                                }
+                                last_view = Some(update.view);
+                            }
+                            Err(err) => break LinkEnd::Failed(err),
+                        }
                     }
                     Some(_) => continue,
                     None => return Flow::Detached,
@@ -410,11 +474,9 @@ async fn connect_and_serve(
                                 break LinkEnd::Failed(Failure::Protocol);
                             }
                             last_phone_id = query.id;
-                            // A one-off folder preview is not the subscribed session list.
-                            let preview = matches!(query.command, peno_protocol::app::Command::WorkspaceSessions { .. });
                             let Ok(reply) = engine.mobile_command(MOBILE_LINK_ID, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
-                            let update = Update { reply: query.id, view: reply.view.clone() };
-                            if let Err(err) = link.send(&update).await {
+                            let update = Update { reply: query.id, view: reply.view };
+                            if let Err(err) = send_update(&mut link, &update).await {
                                 break LinkEnd::Failed(err);
                             }
                             if let Some((path, name)) = reply.workspace
@@ -422,8 +484,8 @@ async fn connect_and_serve(
                             {
                                 let _ = switch_saved_workspace(dir, saved, path, name);
                             }
-                            if !preview && matches!(reply.view, View::Sessions { .. } | View::Conversation { .. }) {
-                                last_view = Some(reply.view);
+                            if matches!(update.view, View::Workspaces { .. } | View::Sessions { .. } | View::Conversation { .. }) {
+                                last_view = Some(update.view);
                             }
                         }
                     }
@@ -433,10 +495,11 @@ async fn connect_and_serve(
                     if let Some(view) = view
                         && last_view.as_ref() != Some(&view)
                     {
-                        if let Err(err) = link.send(&Update { reply: 0, view: view.clone() }).await {
+                        let update = Update { reply: 0, view };
+                        if let Err(err) = send_update(&mut link, &update).await {
                             break LinkEnd::Failed(err);
                         }
-                        last_view = Some(view);
+                        last_view = Some(update.view);
                     }
                 },
             }

@@ -1,4 +1,4 @@
-//! Engine-thread projection of one desktop workspace. The phone has its own selection;
+//! Engine-thread projection of the workspace index. The phone has its own selection;
 //! neither selecting a conversation nor sending a prompt goes through the local composer.
 
 use std::cell::RefCell;
@@ -27,8 +27,8 @@ pub(super) enum HistoryPreview {
 pub(crate) struct SharedWorkspace {
     id: WorkspaceId,
     open: Option<SessionId>,
-    listing_workspaces: bool,
-    listed_workspaces: std::collections::HashSet<WorkspaceId>,
+    // A directory subscription lasts until an explicit single-workspace list request.
+    listed_workspaces: Option<std::collections::HashSet<WorkspaceId>>,
     incoming: RefCell<IncomingAttachments>,
 }
 
@@ -48,6 +48,13 @@ const CAPABILITIES: Capabilities = Capabilities {
 };
 
 impl SharedWorkspace {
+    pub(crate) fn bind_workspace(&mut self, id: WorkspaceId) {
+        self.id = id;
+        self.open = None;
+        self.listed_workspaces = None;
+        self.incoming.borrow_mut().clear();
+    }
+
     pub(crate) fn workspace_id(&self) -> WorkspaceId {
         self.id
     }
@@ -56,8 +63,7 @@ impl SharedWorkspace {
         Self {
             id,
             open: None,
-            listing_workspaces: false,
-            listed_workspaces: Default::default(),
+            listed_workspaces: None,
             incoming: RefCell::default(),
         }
     }

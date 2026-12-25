@@ -82,7 +82,6 @@ export type Command =
   | { type: "list" }
   | { type: "workspaces" }
   | { type: "select_workspace"; workspace: number }
-  | { type: "workspace_sessions"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string; picked_skill?: string | null }
@@ -104,7 +103,16 @@ export type HostFrame = Query | PhoneFrame;
 export type Update = { reply: number; view: View };
 
 export type View =
-  | { type: "workspaces"; active: number; workspaces: Workspace[] }
+  | {
+      type: "workspaces";
+      active: number;
+      workspaces: Workspace[];
+      agent: string | null;
+      agents: AgentOption[];
+      agent_icons: Record<string, string>;
+      capabilities: Capabilities;
+      more: boolean;
+    }
   | {
       type: "sessions";
       workspace: string;
@@ -155,7 +163,13 @@ export type Capabilities = {
   skills?: boolean;
 };
 
-export type Workspace = { id: number; name: string; collapsed?: boolean };
+export type Workspace = {
+  id: number;
+  name: string;
+  collapsed: boolean;
+  sessions: Session[];
+  truncated: boolean;
+};
 
 export type AgentOption = { id: string; name: string };
 

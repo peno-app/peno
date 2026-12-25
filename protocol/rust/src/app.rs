@@ -1,6 +1,9 @@
 //! Session v1 messages. Serialized only inside the authenticated Noise transport.
 use serde::{Deserialize, Serialize};
 
+mod directory;
+pub use directory::DirectoryReceiver;
+
 pub const MAX_PROMPT_BYTES: usize = 16 * 1024;
 pub const MAX_FRAME_BYTES: usize = 60 * 1024;
 pub const MAX_ATTACHMENTS: usize = 8;
@@ -24,9 +27,6 @@ pub enum Command {
     List {},
     Workspaces {},
     SelectWorkspace {
-        workspace: u64,
-    },
-    WorkspaceSessions {
         workspace: u64,
     },
     Open {
@@ -161,6 +161,12 @@ pub enum View {
     Workspaces {
         active: u64,
         workspaces: Vec<Workspace>,
+        agent: Option<String>,
+        agents: Vec<AgentOption>,
+        agent_icons: std::collections::BTreeMap<String, String>,
+        capabilities: Capabilities,
+        /// The next frame continues this same directory snapshot.
+        more: bool,
     },
     Sessions {
         workspace: String,
@@ -267,9 +273,10 @@ pub struct AgentOption {
 pub struct Workspace {
     pub id: u64,
     pub name: String,
-    /// Absent on hosts without read-only workspace previews.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collapsed: Option<bool>,
+    pub collapsed: bool,
+    /// Ordered session summaries. A large workspace may span consecutive frames.
+    pub sessions: Vec<Session>,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

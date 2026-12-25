@@ -531,37 +531,31 @@ mod tests {
         let chat = Chat::new(signal(String::new()), routes);
         chat.devices
             .update(|d| d.add(credentials("token", "desktop")));
-        chat.phase.set(Phase::Online);
-        chat.active_workspace.set(1);
-        chat.workspace_expanded.set(HashSet::from([1]));
-        chat.workspace_sessions
-            .set(HashMap::from([(1, WorkspacePage::default())]));
-        chat.workspace.set("Test".into());
-        chat.workspaces.set(vec![
-            probe::app::Workspace {
-                id: 1,
-                name: "Test".into(),
-                collapsed: Some(false),
-            },
-            probe::app::Workspace {
-                id: 2,
-                name: "kiroTest".into(),
-                collapsed: Some(true),
-            },
-        ]);
-        let (tx, mut rx) = mpsc::channel(1);
-        chat.commands.replace(Some(tx));
-        let sent = signal(String::new());
-        spawn(async move {
-            while let Some(command) = rx.recv().await {
-                match command {
-                    Command::WorkspaceSessions { workspace } => {
-                        sent.set(format!("Loading {workspace}"))
-                    }
-                    _ => panic!("unexpected command"),
-                }
-            }
-        });
+        let directory = move |names: Vec<String>| {
+            chat.apply(
+                View::Workspaces {
+                    active: 1,
+                    workspaces: names
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, name)| probe::app::Workspace {
+                            id: index as u64 + 1,
+                            name,
+                            collapsed: true,
+                            sessions: vec![],
+                            truncated: false,
+                        })
+                        .collect(),
+                    agent: None,
+                    agents: vec![],
+                    agent_icons: BTreeMap::new(),
+                    capabilities: Capabilities::default(),
+                    more: false,
+                },
+                false,
+            );
+        };
+        directory(vec!["Test".into(), "kiroTest".into()]);
         view()
             .flex_1()
             .child(
@@ -574,22 +568,14 @@ mod tests {
                         move || chat.devices_page(),
                     )),
             )
-            .child(text(move || sent.get()))
             .child(button().child(text("Many")).on_press(move || {
-                chat.workspaces.set(
-                    (1..=90)
-                        .map(|id| probe::app::Workspace {
-                            id,
-                            name: format!("Folder {id}"),
-                            collapsed: Some(true),
-                        })
-                        .collect(),
-                );
+                directory((1..=90).map(|id| format!("Folder {id}")).collect());
             }))
-            .child(button().child(text("Clear")).on_press(move || {
-                chat.workspaces.set(vec![]);
-                chat.pending.set(false);
-            }))
+            .child(
+                button()
+                    .child(text("Clear"))
+                    .on_press(move || directory(vec![])),
+            )
     }
 
     #[test]
@@ -611,13 +597,14 @@ mod tests {
         assert!(app.screen().selected("id:workspace-1")?);
         assert!(!app.screen().selected("id:workspace-2")?);
         assert!(bounds("No sessions yet").bottom() < second.origin.y);
-        app.press("role:button[kiroTest]")?;
-        app.wait_for("Loading 2")?;
+        app.press("role:button[kiroTest, 0 sessions]")?;
+        app.wait_for("text:No sessions yet >> nth=1")?;
         assert!(app.screen().enabled("id:workspace-1")?);
         assert!(app.screen().selected("id:workspace-1")?);
         app.press("id:workspace-1")?;
-        app.wait_for_gone("No sessions yet", Duration::from_secs(2))?;
-        app.wait_for("Loading sessions…")?;
+        app.wait_for_gone("text:No sessions yet >> nth=1", Duration::from_secs(2))?;
+        app.wait_for("No sessions yet")?;
+        assert!(!app.shows("Loading sessions…"));
         app.press("Clear")?;
         app.wait_for("Open a folder in the desktop app to see it here.")?;
         app.press("role:button[My desktops]")?;
@@ -633,7 +620,7 @@ mod tests {
         config.environment.idiom = nsh_core::platform::Idiom::Desktop;
         config.environment.reduce_motion = true;
         let mut app = nsh_testing::Headless::start(config).unwrap();
-        app.wait_for("role:button[kiroTest]")?;
+        app.wait_for("role:button[kiroTest, 0 sessions]")?;
         let background = |app: &nsh_testing::Headless| {
             app.screen()
                 .view_style("id:workspace-2")
@@ -647,7 +634,7 @@ mod tests {
         app.press_key("tab")?;
         app.press_key("tab")?;
         app.press_key("enter")?;
-        app.wait_for("Loading 2")
+        app.wait_for("text:No sessions yet >> nth=1")
     }
 
     #[test]
@@ -660,6 +647,7 @@ mod tests {
             nsh_core::platform::Languages::one(config.environment.locale);
         config.environment.reduce_motion = true;
         config.environment.font_scale = 1.6;
+        config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
         config.viewport = Size::new(px(320.), px(640.));
         let mut app = nsh_testing::Headless::start(config).unwrap();
         app.wait_for("id:workspace-1 >> text:0 个会话")?;
@@ -672,8 +660,9 @@ mod tests {
         app.press("Many")?;
         app.scroll("id:chat-sessions", px(10000.))?;
         app.wait_for("id:workspace-90 >> text:Folder 90")?;
-        app.press("role:button[Folder 90]")?;
-        app.wait_for("Loading 90")
+        app.press("role:button[Folder 90，0 个会话]")?;
+        app.scroll("id:chat-sessions", px(500.))?;
+        app.wait_for("还没有会话")
     }
 
     #[test]

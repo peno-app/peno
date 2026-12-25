@@ -230,10 +230,6 @@ pub fn loading_workspaces() -> &'static str {
     tr("Loading workspaces…", "正在加载工作区…")
 }
 
-pub fn loading_sessions() -> &'static str {
-    tr("Loading sessions…", "正在加载会话…")
-}
-
 pub fn workspace_disclosure(expanded: bool) -> &'static str {
     if expanded {
         tr("Hide sessions", "收起会话")
@@ -307,14 +303,8 @@ pub fn default_agent() -> &'static str {
     tr("Default", "默认")
 }
 
-pub fn empty_session_list(
-    loading: bool,
-    filtering: bool,
-    can_create: bool,
-) -> (&'static str, &'static str) {
-    if loading {
-        (loading_sessions(), "")
-    } else if filtering {
+pub fn empty_session_list(filtering: bool, can_create: bool) -> (&'static str, &'static str) {
+    if filtering {
         (
             tr("No matching sessions", "没有匹配的会话"),
             tr(

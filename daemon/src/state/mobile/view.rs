@@ -185,44 +185,33 @@ fn last_message(store: Store, id: u64) -> Option<String> {
     })
 }
 
-pub(super) fn workspace_list(store: Store) -> Vec<Workspace> {
-    store.workspaces_signal().with_untracked(|entries| {
-        entries
-            .iter()
-            .filter(|workspace| workspace.bot_owner.is_none())
-            .map(|workspace| {
-                let name = workspace
-                    .name
-                    .get_untracked()
-                    .filter(|name| !name.is_empty())
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|| {
-                        Path::new(workspace.path.get_untracked().as_ref())
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("/")
-                            .to_owned()
-                    });
-                Workspace {
-                    id: workspace.id,
-                    name,
-                    collapsed: Some(workspace.collapsed.get_untracked()),
-                }
-            })
-            .collect()
-    })
+fn workspace_name(workspace: WorkspaceModel) -> String {
+    workspace
+        .name
+        .get_untracked()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            Path::new(workspace.path.get_untracked().as_str())
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("/")
+                .to_owned()
+        })
 }
 
-pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
-    let mut truncated = false;
-    let name = workspace.name.get_untracked();
-    let path = workspace.path.get_untracked();
-    let name = name
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or_else(|| Path::new(path.as_str()).file_name()?.to_str())
-        .unwrap_or("/");
-    let sessions = workspace.sessions.with_untracked(|entries| {
+fn agent_options(store: Store) -> Vec<AgentOption> {
+    eligible_agents(store)
+        .into_iter()
+        .map(|kind| AgentOption {
+            id: kind.as_str().to_owned(),
+            name: kind.display_name().to_owned(),
+        })
+        .collect()
+}
+
+fn session_rows(store: Store, workspace: WorkspaceModel, limit: usize) -> (Vec<Session>, bool) {
+    workspace.sessions.with_untracked(|entries| {
         let mut rows: Vec<(bool, u64, usize)> = entries
             .iter()
             .enumerate()
@@ -243,30 +232,27 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
                 .then(right.1.cmp(&left.1))
                 .then(left.2.cmp(&right.2))
         });
-        if rows.len() > MAX_SESSIONS {
-            rows.truncate(MAX_SESSIONS);
-            truncated = true;
-        }
-        rows.into_iter()
+        let mut truncated = rows.len() > limit;
+        let sessions = rows
+            .into_iter()
+            .take(limit)
             .map(|(_, _, index)| summary(store, entries[index].model, &mut truncated))
-            .collect()
-    });
-    let agents = eligible_agents(store)
-        .into_iter()
-        .map(|kind| AgentOption {
-            id: kind.as_str().to_owned(),
-            name: kind.display_name().to_owned(),
-        })
-        .collect();
+            .collect();
+        (sessions, truncated)
+    })
+}
+
+pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
+    let (sessions, mut truncated) = session_rows(store, workspace, MAX_SESSIONS);
     let list = View::Sessions {
-        workspace: label(name, &mut truncated),
+        workspace: label(&workspace_name(workspace), &mut truncated),
         workspace_count: store.workspaces_signal().with_untracked(|list| {
             list.iter()
                 .filter(|workspace| workspace.bot_owner.is_none())
                 .count()
         }),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
-        agents,
+        agents: agent_options(store),
         agent_icons: Default::default(),
         sessions,
         truncated,
@@ -341,7 +327,53 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
 }
 
 impl SharedWorkspace {
-    pub(crate) fn snapshot(&self, store: Store) -> View {
+    pub(super) fn directory(&mut self, store: Store) -> View {
+        let mut agent_icons = std::collections::BTreeMap::new();
+        let workspaces = store.workspaces_signal().with_untracked(|entries| {
+            entries
+                .iter()
+                .filter(|w| w.bot_owner.is_none())
+                .map(|&workspace| {
+                    // The directory is a logical snapshot, not a single bounded list frame.
+                    let (mut sessions, _) = session_rows(store, workspace, usize::MAX);
+                    for row in &mut sessions {
+                        row.last_message = last_message(store, row.id);
+                        if let Some(id) = &row.agent_id
+                            && !agent_icons.contains_key(id)
+                            && let Some(kind) = ProviderKind::from_name(id)
+                        {
+                            agent_icons.insert(id.clone(), provider_icon(kind).to_owned());
+                        }
+                    }
+                    Workspace {
+                        id: workspace.id,
+                        name: workspace_name(workspace)
+                            .chars()
+                            .take(MAX_LABEL_CHARS)
+                            .collect(),
+                        collapsed: workspace.collapsed.get_untracked(),
+                        sessions,
+                        truncated: false,
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        self.listed_workspaces = Some(workspaces.iter().map(|w| w.id).collect());
+        View::Workspaces {
+            active: self.id,
+            workspaces,
+            agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
+            agents: agent_options(store),
+            agent_icons,
+            capabilities: CAPABILITIES,
+            more: false,
+        }
+    }
+
+    pub(crate) fn snapshot(&mut self, store: Store) -> View {
+        if self.open.is_none() && self.listed_workspaces.is_some() {
+            return self.directory(store);
+        }
         let Some(workspace) = store.workspace_by_id(self.id) else {
             return MISSING;
         };

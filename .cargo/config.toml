@@ -3,3 +3,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = 0
+# Cargo otherwise strips debug-free dependencies, which can misalign the
+# LINKEDIT string pool of proc-macro dylibs and make macOS reject them.
+strip = "none"

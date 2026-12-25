@@ -8,14 +8,19 @@ fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
     merged.into_values().collect()
 }
 
-// Older daemons and full list frames may omit previews. Only reuse text from
-// the same session revision; a newer row must never show a stale reply.
+// History previews can arrive later. Never reuse a reply from a different revision.
 fn fill_previews(
     rows: &mut [Session],
     previous: &[Session],
     current: Option<&Session>,
     messages: &[Message],
 ) {
+    // Directory updates include every group; avoid scanning all previous rows per miss.
+    let previews: HashMap<_, _> = previous
+        .iter()
+        .filter(|row| row.last_message.is_some())
+        .map(|row| (row.id, row))
+        .collect();
     for row in rows {
         if row
             .last_message
@@ -38,9 +43,9 @@ fn fill_previews(
                 _ => None,
             });
         } else if row.updated_at_ms.is_some_and(|time| time > 0) {
-            row.last_message = previous
-                .iter()
-                .find(|old| same_revision(old))
+            row.last_message = previews
+                .get(&row.id)
+                .filter(|old| same_revision(old))
                 .and_then(|old| old.last_message.clone());
         }
     }
@@ -50,10 +55,9 @@ impl Chat {
     pub(super) fn reset_index(self) {
         // Drop link-scoped rows and requests on reconnect, not the phone's disclosure choices.
         self.workspace_target.replace(None);
-        self.workspace_preview.replace(None);
         self.workspaces.set(Vec::new());
+        self.workspace_agent_icons.set(BTreeMap::new());
         self.active_workspace.set(0);
-        self.workspace_sessions.set(HashMap::new());
         self.workspace.set(String::new());
         self.agent.set(None);
         self.agents.set(Vec::new());
@@ -137,62 +141,33 @@ impl Chat {
                 expanded.insert(id);
             }
         });
-        self.flush_navigation();
     }
 
-    // The link has one request slot. Derive the next missing page from the current
-    // disclosures so a group folded while waiting is never queued or reopened.
-    pub(super) fn load_expanded_workspace(self) {
-        if self.current.with_untracked(Option::is_some) {
-            return;
-        }
-        let active = self.active_workspace.get_untracked();
-        let next = self.workspaces.with_untracked(|items| {
-            self.workspace_expanded.with_untracked(|expanded| {
-                self.workspace_sessions.with_untracked(|pages| {
-                    items
-                        .iter()
-                        .find(|w| {
-                            w.id != active && expanded.contains(&w.id) && !pages.contains_key(&w.id)
-                        })
-                        .map(|w| (w.id, w.collapsed.is_some()))
-                })
-            })
-        });
-        let Some((workspace, can_preview)) = next else {
-            return;
-        };
-        if can_preview {
-            self.request(Command::WorkspaceSessions { workspace });
-            if self.pending.get_untracked() {
-                self.workspace_preview.replace(Some(workspace));
-            }
-        } else {
-            // Older hosts only support fetching a page by selecting it.
-            self.select_workspace(workspace, None);
-        }
-    }
-
-    pub(super) fn select_workspace(self, workspace: u64, session: Option<u64>) {
+    pub(super) fn select_workspace(self, workspace: u64, session: u64) {
         if self.pending.get_untracked() {
             return;
         }
-        self.request(Command::Workspaces {});
+        self.request(Command::SelectWorkspace { workspace });
         if self.pending.get_untracked() {
-            self.workspace_target
-                .replace(Some(WorkspaceTarget { workspace, session }));
+            self.workspace_target.replace(Some((workspace, session)));
         }
     }
 
-    fn apply_workspaces(self, active: u64, workspaces: Vec<probe::app::Workspace>) {
+    fn apply_workspaces(
+        self,
+        active: u64,
+        mut workspaces: Vec<probe::app::Workspace>,
+        agent: Option<String>,
+        agents: Vec<AgentOption>,
+        agent_icons: BTreeMap<String, String>,
+        capabilities: Capabilities,
+    ) {
         let ids: HashSet<_> = workspaces.iter().map(|w| w.id).collect();
-        let available = ids.contains(&active);
-        let target = self.workspace_target.get();
         if !workspaces.is_empty() && !self.workspace_state_initialized.replace(true) {
             self.workspace_expanded.set(
                 workspaces
                     .iter()
-                    .filter(|w| w.id == active || w.collapsed == Some(false))
+                    .filter(|w| w.id == active || !w.collapsed)
                     .map(|w| w.id)
                     .collect(),
             );
@@ -200,27 +175,81 @@ impl Chat {
             self.workspace_expanded
                 .update(|expanded| expanded.retain(|id| ids.contains(id)));
         }
-        self.workspace_sessions
-            .update(|pages| pages.retain(|id, _| ids.contains(id)));
-        self.workspaces.set(workspaces);
-        self.phase.set(Phase::Online);
-        if active != self.active_workspace.get_untracked() || !available {
-            self.active_workspace.set(active);
-            self.workspace.set(String::new());
-            self.query.set(None);
-            self.agents.set(Vec::new());
-        }
-        if let Some(target) = target {
-            if ids.contains(&target.workspace) {
-                self.request(Command::SelectWorkspace {
-                    workspace: target.workspace,
+        let previous_active = self.active_workspace.get_untracked();
+        self.workspaces.with_untracked(|previous| {
+            let previous: HashMap<_, _> = previous.iter().map(|w| (w.id, w)).collect();
+            self.current.with_untracked(|current| {
+                self.messages.with_untracked(|messages| {
+                    for workspace in &mut workspaces {
+                        let old = previous
+                            .get(&workspace.id)
+                            .map_or(&[][..], |w| w.sessions.as_slice());
+                        let open = current.as_ref().filter(|_| workspace.id == previous_active);
+                        fill_previews(&mut workspace.sessions, old, open, messages);
+                    }
                 });
-            } else {
-                self.workspace_target.replace(None);
-                self.error.set(i18n::workspace_unavailable().into());
+            });
+        });
+        let selected = workspaces.iter().find(|w| w.id == active);
+        if previous_active != active || selected.is_none() {
+            self.query.set(None);
+        }
+        let name = selected.map(|w| w.name.clone()).unwrap_or_default();
+        if selected.is_some() {
+            self.name_desktop(&name);
+        }
+        self.active_workspace.set(active);
+        self.workspace.set(name);
+        self.agent.set(agent);
+        self.agents
+            .set(if selected.is_some() { agents } else { vec![] });
+        self.workspace_agent_icons.set(agent_icons);
+        self.workspaces.set(workspaces);
+        self.show_index(capabilities);
+    }
+
+    fn show_index(self, capabilities: Capabilities) {
+        let active = self.active_workspace.get_untracked();
+        let approval = self.workspaces.with_untracked(|items| {
+            items
+                .iter()
+                .find(|w| w.id == active)?
+                .sessions
+                .iter()
+                .find(|s| s.status == Status::Approval)
+                .map(|s| (s.id, s.title.clone()))
+        });
+        if capabilities.approvals
+            && let Some((id, title)) = approval
+        {
+            self.show_approval_notice(id, tr("Approval required", "需要审批"), &title);
+        } else {
+            self.close_approval_notice();
+        }
+        self.capabilities.set(capabilities);
+        self.phase.set(Phase::Online);
+        // A live index update must not rebuild navigation or clear ongoing UI state.
+        if let Some(session) = self.current.get_untracked() {
+            let text = self.draft.get_untracked();
+            if !text.is_empty() {
+                self.drafts.with(|drafts| {
+                    drafts.insert(session.id, text);
+                });
             }
-        } else if available {
-            self.request(Command::List {});
+            self.draft.set(String::new());
+            self.current.set(None);
+            self.interaction.set(None);
+            self.queued.set(Vec::new());
+            self.controls.set(empty_controls());
+            self.sheet_open.set(false);
+            self.attachments.set(Vec::new());
+            self.attach_sheet_open.set(false);
+            self.pending_pick.replace(None);
+            self.picking.set(false);
+            self.messages.set(Vec::new());
+            self.expanded.set(Default::default());
+            self.has_more.set(false);
+            self.set_conversation_route(None);
         }
     }
 
@@ -235,118 +264,64 @@ impl Chat {
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
         self.loading_older.set(false);
         match view {
-            View::Workspaces { active, workspaces } => {
-                self.apply_workspaces(active, workspaces);
+            View::Workspaces {
+                active,
+                workspaces,
+                agent,
+                agents,
+                agent_icons,
+                capabilities,
+                more: _,
+            } => {
+                self.apply_workspaces(active, workspaces, agent, agents, agent_icons, capabilities);
             }
             View::Sessions {
                 workspace,
-                workspace_count,
                 agent,
                 agents,
                 agent_icons,
                 mut sessions,
                 truncated,
                 capabilities,
+                ..
             } => {
-                // Preview replies share the list format, but must not touch the active
-                // workspace, search, navigation, approvals or creation controls.
-                if let Some(id) = self.workspace_preview.replace(None) {
-                    self.workspace_sessions.update(|pages| {
-                        pages.insert(
-                            id,
-                            WorkspacePage {
-                                sessions,
-                                truncated,
-                                agent_icons,
-                            },
-                        );
-                    });
-                    return;
-                }
-                if capabilities.approvals
-                    && let Some((id, title)) = sessions
-                        .iter()
-                        .find(|session| session.status == Status::Approval)
-                        .map(|session| (session.id, session.title.clone()))
-                {
-                    let heading = tr("Approval required", "需要审批");
-                    self.show_approval_notice(id, heading, &title);
-                } else {
-                    self.close_approval_notice();
-                }
-                // A confirmed switch can change identity even if the two names match.
                 let target = self.workspace_target.replace(None);
-                if let Some(target) = target {
-                    self.active_workspace.set(target.workspace);
-                }
-                let id = self.active_workspace.get_untracked();
-                let renamed = self
-                    .workspace
-                    .with_untracked(|current| *current != workspace);
+                let active =
+                    target.map_or_else(|| self.active_workspace.get_untracked(), |(id, _)| id);
+                let renamed = self.workspace.with_untracked(|name| *name != workspace);
                 if target.is_some() || renamed {
                     self.query.set(None);
-                } else {
-                    self.workspace_sessions.with_untracked(|pages| {
-                        let previous = pages.get(&id).map_or(&[][..], |p| p.sessions.as_slice());
-                        self.current.with_untracked(|current| {
-                            self.messages.with_untracked(|messages| {
-                                fill_previews(&mut sessions, previous, current.as_ref(), messages);
-                            });
-                        });
+                }
+                if target.is_none() {
+                    self.workspaces.update(|items| {
+                        if let Some(page) = items.iter_mut().find(|w| w.id == active) {
+                            if !renamed {
+                                self.current.with_untracked(|current| {
+                                    self.messages.with_untracked(|messages| {
+                                        fill_previews(
+                                            &mut sessions,
+                                            &page.sessions,
+                                            current.as_ref(),
+                                            messages,
+                                        );
+                                    });
+                                });
+                            }
+                            page.sessions = sessions;
+                            page.truncated = truncated;
+                        }
                     });
                 }
+                // A bounded selection reply must not replace the complete directory.
+                self.workspace_agent_icons
+                    .update(|icons| icons.extend(agent_icons));
+                self.active_workspace.set(active);
                 self.name_desktop(&workspace);
-                // A live update can also come from a desktop-side workspace change.
-                // Re-read IDs instead of matching possibly duplicate display names.
-                let directory_changed = self
-                    .workspaces
-                    .with_untracked(|items| workspace_count != 0 && workspace_count != items.len());
-                if directory_changed
-                    || (renamed
-                        && target.is_none()
-                        && !self.workspace.with_untracked(String::is_empty))
-                {
-                    self.refresh.replace(true);
-                }
                 self.workspace.set(workspace);
                 self.agent.set(agent);
                 self.agents.set(agents);
-                self.workspace_sessions.update(|pages| {
-                    pages.insert(
-                        id,
-                        WorkspacePage {
-                            sessions,
-                            truncated,
-                            agent_icons,
-                        },
-                    );
-                });
-                self.capabilities.set(capabilities);
-                self.interaction.set(None);
-                self.queued.set(Vec::new());
-                self.controls.set(empty_controls());
-                self.sheet_open.set(false);
-                if let Some(session) = self.current.get_untracked() {
-                    let text = self.draft.get_untracked();
-                    if !text.is_empty() {
-                        self.drafts.with(|drafts| {
-                            drafts.insert(session.id, text);
-                            self.save_drafts(drafts);
-                        });
-                    }
-                    self.draft.set(String::new());
-                }
-                self.current.set(None);
-                self.attachments.set(Vec::new());
-                self.attach_sheet_open.set(false);
-                self.pending_pick.replace(None);
-                self.picking.set(false);
-                self.messages.set(Vec::new());
-                self.expanded.set(Default::default());
-                self.has_more.set(false);
-                self.phase.set(Phase::Online);
-                self.set_conversation_route(None);
-                if let Some(session) = target.and_then(|t| t.session) {
+                self.show_index(capabilities);
+                if let Some((_, session)) = target {
                     self.request(Command::Open { session });
                 }
             }
@@ -469,17 +444,7 @@ impl Chat {
             }
             View::Error { reason } => {
                 self.error.set(request_error(reason).to_owned());
-                let preview = self.workspace_preview.replace(None);
-                let target = self.workspace_target.replace(None);
-                if let Some(id) =
-                    preview.or_else(|| target.filter(|t| t.session.is_none()).map(|t| t.workspace))
-                {
-                    // An unavailable group can be retried with the next tap.
-                    self.workspace_expanded.update(|expanded| {
-                        expanded.remove(&id);
-                    });
-                }
-                if preview.is_some() || target.is_some() {
+                if self.workspace_target.replace(None).is_some() {
                     if reason == Problem::Missing {
                         self.error.set(i18n::workspace_unavailable().into());
                     }
@@ -492,9 +457,6 @@ impl Chat {
                     self.has_more.set(false);
                     self.interaction.set(None);
                     self.draft.set(String::new());
-                    self.workspace_sessions.update(|pages| {
-                        pages.remove(&self.active_workspace.get_untracked());
-                    });
                     self.set_conversation_route(None);
                     self.request(Command::Workspaces {});
                 }
