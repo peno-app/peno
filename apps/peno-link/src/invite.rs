@@ -37,4 +37,22 @@ mod tests {
             assert!(!is_invitation(legacy), "accepted {legacy}");
         }
     }
+
+    #[test]
+    fn invite_url_with_relay_and_direct_endpoints_exceeds_256_chars() {
+        let invite = Invite {
+            host: "tUpQH_TzfbDQiKiqIMJ85w".into(),
+            key: "JpJS-J1K8XFmwbU4cHsRk04Ag8ZLshYyWb8NnG9-uC4".into(),
+            pairing: "Oia5t3vc5Gfjr6IucvXMnA".into(),
+            code: "cde0123456789abcdef0123456789ab".into(),
+            secret: "zCw_tdsDJGysYixiRVv16xs3R5qvgxAO5kVCe6QPVWs".into(),
+            relay: Some("wss://agent-relay.isaced.com/v2/ws".into()),
+            direct: (1..=4)
+                .map(|i| format!("ws://192.168.0.{i}:6769/v2/link"))
+                .collect(),
+        };
+        let encoded = encode(&invite).unwrap();
+        assert!(encoded.len() > 256, "invitation unexpectedly short: {encoded}");
+        assert_eq!(parse(&encoded).unwrap(), invite);
+    }
 }

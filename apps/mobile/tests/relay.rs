@@ -68,7 +68,20 @@ fn diagnostics_cannot_grant_access_to_chats() {
         "Paste the complete invitation link starting with peno://pair? from your desktop.",
     )
     .unwrap();
-    app.type_text("id:chat-invite", "ws://127.0.0.1").unwrap();
+    app.wait_for("id:chat-clear").unwrap();
+    app.press("id:chat-clear").unwrap();
+    app.wait_for_gone("id:chat-clear", std::time::Duration::from_secs(2))
+        .unwrap();
+    assert!(!app.screen().matches("id:chat-error").unwrap());
+    assert_eq!(app.screen().input_text("id:chat-invite").unwrap(), Some(""));
+    let long_invite = format!("peno://pair?data={}", "x".repeat(400));
+    app.set_clipboard(Some(long_invite.clone()));
+    app.press("id:chat-paste").unwrap();
+    app.wait_for("id:chat-clear").unwrap();
+    assert_eq!(
+        app.screen().input_text("id:chat-invite").unwrap(),
+        Some(long_invite.as_str())
+    );
     app.press("id:chat-connect").unwrap();
     app.wait_for(
         "Paste the complete invitation link starting with peno://pair? from your desktop.",
