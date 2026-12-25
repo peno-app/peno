@@ -262,7 +262,13 @@ pub fn add_path(draft: &mut ComposerDraft, workspace: &Path, path: &Path) -> Res
 
 /// Insert an `@path` directory mention at the draft caret (no-op if the token is already present).
 pub fn add_directory_mention(draft: &mut ComposerDraft, workspace: &Path, path: &Path) {
-    let token = format_mention(&prompt_path(workspace, path));
+    let prompt = prompt_path(workspace, path);
+    let mention_path = if prompt.is_empty() {
+        path.to_string_lossy().replace('\\', "/")
+    } else {
+        prompt
+    };
+    let token = format_mention(&mention_path);
     let already_present = draft.text.match_indices(&token).any(|(idx, _)| {
         let before_ok = idx == 0
             || draft.text[..idx]
@@ -882,6 +888,32 @@ mod tests {
         assert_eq!(file_uri_to_path("https://localhost/tmp/a"), None);
         #[cfg(not(windows))]
         assert_eq!(file_uri_to_path("file://remotehost/tmp/a"), None);
+    }
+
+    #[test]
+    fn adds_workspace_root_mention_with_absolute_fallback_path() {
+        let base = temp_dir("root-mention");
+        let plain_ws = base.join("plain-ws");
+        let spaced_ws = base.join("根 目录 ws");
+        fs::create_dir_all(&plain_ws).unwrap();
+        fs::create_dir_all(&spaced_ws).unwrap();
+        let plain_ws = fs::canonicalize(&plain_ws).unwrap();
+        let spaced_ws = fs::canonicalize(&spaced_ws).unwrap();
+
+        let mut plain = ComposerDraft::default();
+        add_directory_mention(&mut plain, &plain_ws, &plain_ws);
+        assert_eq!(plain.text, format!("@{} ", plain_ws.to_string_lossy()));
+        assert_eq!(plain.caret, plain.text.encode_utf16().count() as u32);
+
+        let mut spaced = ComposerDraft::default();
+        add_directory_mention(&mut spaced, &spaced_ws, &spaced_ws);
+        assert_eq!(
+            spaced.text,
+            format!("{} ", format_mention(&spaced_ws.to_string_lossy()))
+        );
+        assert_ne!(spaced.text.trim(), "@");
+        assert_eq!(spaced.caret, spaced.text.encode_utf16().count() as u32);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
