@@ -1,5 +1,6 @@
 //! Shared mobile controls and icons.
 pub(crate) mod folders;
+pub(crate) mod loading;
 pub(crate) mod process;
 pub(crate) mod sessions;
 pub(crate) mod usage;

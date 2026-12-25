@@ -380,10 +380,9 @@ impl Chat {
                     move || self.loading_older.get() && self.pending.get(),
                     move || {
                         view().w_full().items_center().py(px(10.)).child(
-                            text(|| tr("Loading earlier messages…", "正在加载更早消息…"))
-                                .test_id("chat-history-loading")
-                                .text_size(px(12.))
-                                .text_color(MUTED),
+                            crate::ui::loading::loading_status("chat-history-loading", || {
+                                tr("Loading earlier messages…", "正在加载更早消息…").to_owned()
+                            }),
                         )
                     },
                 ))
@@ -439,28 +438,29 @@ impl Chat {
                 .flex_1()
                 .w_full()
                 .empty(
-                    view()
-                        .w_full()
-                        .items_center()
-                        .px(px(28.))
-                        .py(px(88.))
-                        .gap(px(8.))
-                        .child(
-                            text(move || {
-                                if loading() {
-                                    tr("Loading conversation…", "正在加载会话…")
-                                } else {
-                                    tr("What can I help with?", "有什么可以帮你？")
-                                }
-                            })
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(24.))
-                            .text_color(INK)
-                            .text_center(),
+                    when(loading, || {
+                        view().w_full().px(px(24.)).py(px(56.)).child(
+                            crate::ui::loading::conversation_loading(
+                                "chat-conversation-loading",
+                                || tr("Loading conversation…", "正在加载会话…"),
+                            ),
                         )
-                        .child(when(
-                            move || !loading(),
-                            move || {
+                    })
+                    .otherwise(|| {
+                        view()
+                            .w_full()
+                            .items_center()
+                            .px(px(28.))
+                            .py(px(88.))
+                            .gap(px(8.))
+                            .child(
+                                text(|| tr("What can I help with?", "有什么可以帮你？"))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(24.))
+                                    .text_color(INK)
+                                    .text_center(),
+                            )
+                            .child(
                                 text(|| {
                                     tr(
                                         "Send a message to start this session.",
@@ -469,9 +469,9 @@ impl Chat {
                                 })
                                 .text_size(px(14.))
                                 .text_color(MUTED)
-                                .text_center()
-                            },
-                        )),
+                                .text_center(),
+                            )
+                    }),
                 ),
             )
             .child(self.previews.overlay())

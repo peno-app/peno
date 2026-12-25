@@ -524,7 +524,10 @@ fn tapping_session_enters_page_immediately_before_open_reply() -> Result<(), Str
     app.press("id:chat-open-7")?;
     // The conversation page is mounted before `Open` receives a response.
     app.wait_for("id:chat-timeline")?;
+    app.wait_for("id:chat-conversation-loading")?;
     app.wait_for("Loading conversation…")?;
+    assert_eq!(app.screen().count("id:chat-conversation-loading")?, 1);
+    assert!(!app.shows("Send a message to start this session."));
     app.wait_for("text:log:open:7")?;
     assert!(app.shows("Review"));
     assert!(!app.shows("Loaded reply"));
@@ -532,6 +535,7 @@ fn tapping_session_enters_page_immediately_before_open_reply() -> Result<(), Str
     app.press("id:deliver-7")?;
     app.wait_for("Loaded reply")?;
     assert!(!app.shows("Loading conversation…"));
+    assert!(!app.screen().matches("id:chat-conversation-loading")?);
     Ok(())
 }
 
