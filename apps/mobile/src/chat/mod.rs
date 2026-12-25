@@ -399,7 +399,16 @@ impl Chat {
 
     pub(super) fn home_page(self, routes: Signal<Vec<Route>>) -> NavPage {
         let online = move || self.phase.get() == Phase::Online;
+        let has_alias = computed(move || self.active_desktop_alias().is_some());
         let title = move || {
+            if online() {
+                self.active_desktop_alias()
+                    .unwrap_or_else(|| tr("Sessions", "会话").to_owned())
+            } else {
+                tr("Connect desktop", "连接桌面").to_owned()
+            }
+        };
+        let back_title = move || {
             if online() {
                 tr("Sessions", "会话")
             } else {
@@ -410,7 +419,7 @@ impl Chat {
         let devices = move || online() && !searching.get() && self.has_devices();
         nav_page()
             .title(title)
-            .header_back_title(title)
+            .header_back_title(back_title)
             .header_style_with(move |s| {
                 s.bg(if online() { PANEL } else { PAPER })
                     .text_color(INK)
@@ -419,6 +428,10 @@ impl Chat {
             .header_title(when(
                 move || online() && searching.get(),
                 move || self.session_search(),
+            ))
+            .header_title(when(
+                move || online() && !searching.get() && has_alias.get(),
+                move || self.home_title_view(),
             ))
             .header_left_items(move || {
                 if devices() {

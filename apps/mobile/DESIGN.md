@@ -25,6 +25,23 @@ Use independent disclosures in one scrolling list in desktop order. At startup o
 - Publish all workspace rows and counts together, keeping the previous snapshot visible during refresh. Expand and fold locally without a network request. Errors, folder marks and counts change in place. Do not animate refreshes or recycled rows. The session list uses the parent viewport; there is no nested scrolling.
 - My desktops, session navigation and scroll release use platform transitions including system reduced motion. No custom gestures or sound.
 
+## My desktops and desktop alias
+
+**Primary task:** recognize, switch and label the paired computers this phone connects to. Aliases live in the phone's `Devices` store (`devices_v2` entries, `#[serde(default)] alias`), never on the relay or desktop. Workspace names are synced metadata for context; a non-empty alias is the primary label on Home and in My desktops.
+
+- My desktops uses iOS grouped surfaces on `PAPER`: a Paired computers card (monitor badge, name, workspace subtitle when aliased, monospace-free relay URL, status dot + relay/status caption, trailing check or Switch cue, and a 44 pt Set alias pill), a Paired card footer row for Add desktop, an Approval notifications card with icon, permission and push detail plus Open system settings row, and a separate Unpair card with a muted footnote explaining only local pairing and drafts are removed.
+- Tapping an active row returns Home; tapping another row switches to it. Set alias opens the native `alert_dialog` with input (`select_text_on_focus`, non-required so blank clears the alias) and persists immediately.
+- When the active desktop has an alias and Home is online and not searching, the Home navigation title becomes a tappable alias + monitor + chevron title view that opens My desktops; `header_back_title` stays "Sessions" / "会话". Without an alias the default `Sessions` title is unchanged.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Row press / alias pill / unpair press | 120 ms ease-out color/opacity wash (`BLUE` or `RED` tint); chevron and check swap in place. | Immediate state change. |
+| Alias saved or cleared | Name, subtitle and Home title binding update in place; rows stay keyed by desktop `id`. | Same immediate update. |
+| Switch desktop / open My desktops | Native navigation stack transition and platform scroll physics. | System reduced-motion transition. |
+| Alias dialog | Native `alert_dialog` presentation, keyboard and dismissal. | System dialog motion. |
+
 ## Conversation waiting and composer controls
 
 **Primary task:** make turn startup visible without depending on provider thinking events, and keep the composer controls aligned.

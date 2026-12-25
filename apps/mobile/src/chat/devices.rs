@@ -20,7 +20,27 @@ pub(super) struct Devices {
 struct Device {
     id: u64,
     workspace: String,
+    #[serde(default)]
+    alias: String,
     credentials: Credentials,
+}
+
+const ICON_DESKTOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>"#;
+const ICON_PENCIL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>"#;
+const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
+const ICON_BELL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>"#;
+const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+
+impl Device {
+    fn label(&self) -> String {
+        if !self.alias.trim().is_empty() {
+            self.alias.trim().to_owned()
+        } else if !self.workspace.is_empty() {
+            self.workspace.clone()
+        } else {
+            i18n::default_desktop_name(self.id)
+        }
+    }
 }
 
 pub(super) enum Target {
@@ -128,6 +148,7 @@ impl Devices {
         self.entries.push(Device {
             id: self.serial,
             workspace: String::new(),
+            alias: String::new(),
             credentials,
         });
     }
@@ -177,6 +198,127 @@ impl Chat {
             });
             self.persist_devices();
         }
+    }
+
+    pub(super) fn active_desktop_alias(self) -> Option<String> {
+        self.devices.with(|d| {
+            d.entries
+                .iter()
+                .find(|entry| Some(entry.id) == d.active)
+                .map(|entry| entry.alias.trim())
+                .filter(|alias| !alias.is_empty())
+                .map(str::to_owned)
+        })
+    }
+
+    pub(super) fn rename_desktop_alias(self, id: u64) {
+        let previous = self.devices.with_untracked(|d| {
+            d.entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.alias.trim().to_owned())
+                .unwrap_or_default()
+        });
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Set desktop alias", "设置电脑别名"))
+                    .description(tr(
+                        "Leave blank to use the default name.",
+                        "留空则恢复默认名称。",
+                    ))
+                    .input(
+                        AlertDialogInput::new()
+                            .default_value(previous.clone())
+                            .placeholder(i18n::desktop_alias_placeholder())
+                            .select_text_on_focus(true),
+                    )
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("save", i18n::save())
+                    .show()
+                    .await;
+                let Ok(result) = answer else {
+                    return;
+                };
+                if result.action.as_deref() != Some("save") {
+                    return;
+                }
+                let alias = result.value.unwrap_or_default().trim().to_owned();
+                if alias == previous {
+                    return;
+                }
+                self.devices.update(|d| {
+                    if let Some(entry) = d.entries.iter_mut().find(|e| e.id == id) {
+                        entry.alias = alias;
+                    }
+                });
+                self.persist_devices();
+            });
+        });
+    }
+
+    pub(super) fn home_title_view(self) -> impl IntoElement {
+        button()
+            .test_id("chat-home-desktop-title")
+            .accessibility_label(move || {
+                Some(
+                    format!(
+                        "{} · {}",
+                        self.active_desktop_alias().unwrap_or_default(),
+                        i18n::switch_desktop()
+                    )
+                    .into(),
+                )
+            })
+            .h(px(44.))
+            .max_w(px(240.))
+            .px_2()
+            .rounded_xl()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .active(|s| s.opacity(0.65))
+            .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+            .on_press(move || self.open_devices())
+            .child(icon(ICON_DESKTOP, 15., BLUE))
+            .child(
+                text(move || self.active_desktop_alias().unwrap_or_default())
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK)
+                    .truncate(),
+            )
+            .child(icon(ICON_CHEVRON_DOWN, 14., MUTED))
+    }
+
+    fn alias_edit_button(
+        self,
+        id: u64,
+        label_text: impl Fn() -> String + 'static,
+    ) -> impl IntoElement {
+        button()
+            .test_id(&format!("desktop-alias-{id}"))
+            .accessibility_label(move || Some(i18n::desktop_alias_label(&label_text()).into()))
+            .min_h(px(44.))
+            .px_3()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .rounded_xl()
+            .bg(BLUE.opacity(0.08))
+            .active(|s| s.bg(BLUE.opacity(0.16)))
+            .focus_visible(|s| s.bg(BLUE.opacity(0.18)))
+            .on_press(move || self.rename_desktop_alias(id))
+            .child(icon(ICON_PENCIL, 14., BLUE))
+            .child(
+                text(|| tr("Set alias", "设置别名"))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(BLUE),
+            )
     }
 
     pub(super) fn forget_active(self) {
@@ -337,13 +479,215 @@ impl Chat {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(INK),
                     )
-                    .child(text(i18n::switch_desktop).text_sm().text_color(MUTED)),
+                    .child(
+                        text(move || {
+                            self.active_desktop_alias()
+                                .unwrap_or_else(i18n::switch_desktop_owned)
+                        })
+                        .text_sm()
+                        .text_color(MUTED)
+                        .truncate(),
+                    ),
             )
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
     }
 
     pub(super) fn has_devices(self) -> bool {
         self.devices.with(|d| !d.entries.is_empty())
+    }
+
+    fn desktop_card(
+        self,
+        entry: ReadSignal<Device>,
+        row_index: ReadSignal<usize>,
+    ) -> impl IntoElement {
+        let is_last =
+            computed(move || row_index.get() + 1 >= self.devices.with(|d| d.entries.len()));
+        let id = entry.get_untracked().id;
+        let active = move || self.devices.with(|d| d.active == Some(id));
+        let online = move || active() && self.phase.get() == Phase::Online;
+
+        let select = button()
+            .test_id(&format!("desktop-{id}"))
+            .accessibility_label(move || {
+                let label = entry.with(Device::label);
+                let label = if active() {
+                    format!("{label} · {}", i18n::current_desktop())
+                } else {
+                    label
+                };
+                Some(label.into())
+            })
+            .w_full()
+            .min_h(px(72.))
+            .p_4()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .rounded_2xl()
+            .selected(active)
+            .disabled(move || self.pending.get())
+            .transition_colors()
+            .duration(move || if reduce_motion() { 0_f32 } else { 120_f32 })
+            .ease_out()
+            .hover(|s| s.bg(BLUE.opacity(0.04)))
+            .active(|s| s.bg(BLUE.opacity(0.1)))
+            .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+            .on_press(move || {
+                if active() {
+                    self.routes.set(vec![Route::Home]);
+                } else {
+                    self.switch(Target::Desktop(id));
+                }
+            })
+            .child(
+                view()
+                    .accessibility_elements_hidden(true)
+                    .size(px(46.))
+                    .flex_none()
+                    .rounded(px(14.))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || if active() { BLUE.opacity(0.12) } else { PAPER })
+                    .child(icon(
+                        ICON_DESKTOP,
+                        22.,
+                        move || if active() { BLUE } else { MUTED },
+                    )),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                text(move || entry.with(Device::label))
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(INK)
+                                    .truncate(),
+                            )
+                            .child(when(
+                                move || {
+                                    entry.with(|e| {
+                                        !e.alias.trim().is_empty() && !e.workspace.is_empty()
+                                    })
+                                },
+                                move || {
+                                    text(move || entry.get().workspace.clone())
+                                        .min_w_0()
+                                        .flex_shrink(1.)
+                                        .text_xs()
+                                        .text_color(MUTED)
+                                        .truncate()
+                                },
+                            )),
+                    )
+                    .child(
+                        text(move || entry.with(|e| e.credentials.url.clone()))
+                            .text_xs()
+                            .text_color(MUTED)
+                            .number_of_lines(1)
+                            .truncate()
+                            .selectable(false),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .pt_0()
+                            .child(
+                                view()
+                                    .accessibility_elements_hidden(true)
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(move || {
+                                        if online() {
+                                            GREEN
+                                        } else if active() {
+                                            AMBER
+                                        } else {
+                                            MUTED.opacity(0.45)
+                                        }
+                                    }),
+                            )
+                            .child(
+                                text(move || {
+                                    let relay = if entry
+                                        .with(|e| e.credentials.url == probe::OFFICIAL_URL)
+                                    {
+                                        tr("Official relay", "官方中继")
+                                    } else {
+                                        tr("Self-hosted relay", "自托管中继")
+                                    };
+                                    let status = if !active() {
+                                        tr("Not connected", "未连接")
+                                    } else if self.phase.get() == Phase::Online {
+                                        tr("Connected", "已连接")
+                                    } else {
+                                        tr("Reconnecting…", "正在重连…")
+                                    };
+                                    format!("{relay} · {status}")
+                                })
+                                .text_xs()
+                                .text_color(move || {
+                                    if online() {
+                                        GREEN
+                                    } else if active() {
+                                        AMBER
+                                    } else {
+                                        MUTED
+                                    }
+                                }),
+                            ),
+                    ),
+            )
+            .child(when(active, move || {
+                view()
+                    .accessibility_elements_hidden(true)
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded_full()
+                    .bg(BLUE)
+                    .items_center()
+                    .justify_center()
+                    .child(icon(ICON_CHECK, 14., WHITE))
+            }))
+            .child(when(
+                move || !active(),
+                move || {
+                    text(i18n::switch_desktop_action)
+                        .flex_none()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(BLUE)
+                },
+            ));
+
+        view()
+            .w_full()
+            .child(select)
+            .child(
+                view()
+                    .px_4()
+                    .pb_3()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(self.alias_edit_button(id, move || entry.with(Device::label))),
+            )
+            .child(when(
+                move || !is_last.get(),
+                move || view().h(px(1.)).mx_4().bg(MUTED.opacity(0.14)),
+            ))
     }
 
     pub(crate) fn devices_page(self) -> NavPage {
@@ -353,156 +697,276 @@ impl Chat {
                 .on_dismiss(move || self.routes.update(|r| r.retain(|v| *v != Route::Devices))),
         )
         .child(
-            scroll().flex_1().w_full().child(
-                view()
-                    .pl_safe_area_plus(px(16.))
-                    .pr_safe_area_plus(px(16.))
-                    .pt_4()
-                    .pb_safe_area_plus(px(16.))
-                    .gap_4()
-                    .child(view().bg(PANEL).rounded_2xl().child(each(
-                        move || self.devices.with(|d| d.entries.clone()),
-                        |e: &Device| e.id,
-                        move |entry, _| {
-                            let id = entry.get_untracked().id;
-                            let active = move || self.devices.with(|d| d.active == Some(id));
-                            button()
-                                .test_id(&format!("desktop-{id}"))
-                                .min_h_12()
-                                .p_4()
-                                .gap_1()
-                                .rounded_2xl()
-                                .selected(active)
-                                .disabled(move || self.pending.get())
-                                .active(|s| s.bg(BLUE.opacity(0.1)))
-                                .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
-                                .on_press(move || {
-                                    if active() {
-                                        self.routes.set(vec![Route::Home]);
-                                    } else {
-                                        self.switch(Target::Desktop(id));
-                                    }
-                                })
+            scroll()
+                .test_id("devices-scroll")
+                .flex_1()
+                .w_full()
+                .keyboard_taps(KeyboardTaps::Handled)
+                .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                .child(
+                    view()
+                        .w_full()
+                        .items_center()
+                        .child(
+                            view()
+                                .w_full()
+                                .max_w(px(620.))
+                                .pl_safe_area_plus(px(16.))
+                                .pr_safe_area_plus(px(16.))
+                                .pt_3()
+                                .pb_safe_area_plus(px(32.))
+                                .gap_5()
+                                // Group 1: Paired computers
                                 .child(
-                                    text(move || {
-                                        entry.with(|e| {
-                                            if e.workspace.is_empty() {
-                                                format!("{} {id}", tr("Desktop", "电脑"))
-                                            } else {
-                                                e.workspace.clone()
-                                            }
-                                        })
-                                    })
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(INK),
+                                    view()
+                                        .w_full()
+                                        .gap_2()
+                                        .child(
+                                            text(|| tr("PAIRED COMPUTERS", "已配对的电脑"))
+                                                .px_4()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(MUTED),
+                                        )
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .bg(PANEL)
+                                                .rounded_2xl()
+                                                .overflow_hidden()
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.1))
+                                                .child(each(
+                                                    move || self.devices.with(|d| d.entries.clone()),
+                                                    |e: &Device| e.id,
+                                                    move |entry, row_index| {
+                                                        self.desktop_card(entry, row_index)
+                                                    },
+                                                ))
+                                                .child(
+                                                    view()
+                                                        .h(px(1.))
+                                                        .mx_4()
+                                                        .bg(MUTED.opacity(0.14)),
+                                                )
+                                                .child(
+                                                    button()
+                                                        .test_id("desktop-add")
+                                                        .w_full()
+                                                        .min_h(px(52.))
+                                                        .px_4()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .gap_2()
+                                                        .active(|s| s.bg(BLUE.opacity(0.08)))
+                                                        .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+                                                        .on_press(move || self.switch(Target::Add(None)))
+                                                        .child(
+                                                            text(|| tr("Add desktop", "添加电脑"))
+                                                                .text_base()
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(BLUE),
+                                                        )
+                                                        .child(icon(ICON_CHEVRON_RIGHT, 16., BLUE)),
+                                                ),
+                                        )
+                                        .child(
+                                            text(|| {
+                                                tr(
+                                                    "Tap a computer to switch. Use Set alias to give it an easy-to-recognize name.",
+                                                    "轻点电脑即可切换连接，设置别名方便识别。",
+                                                )
+                                            })
+                                            .px_4()
+                                            .text_xs()
+                                            .line_height(px(18.))
+                                            .text_color(MUTED),
+                                        ),
                                 )
+                                // Group 2: Approval notifications
                                 .child(
-                                    text(move || entry.with(|e| e.credentials.url.clone()))
-                                        .text_sm()
-                                        .text_color(MUTED)
-                                        .selectable(false),
+                                    view()
+                                        .w_full()
+                                        .gap_2()
+                                        .child(
+                                            text(|| tr("APPROVAL NOTIFICATIONS", "审批通知"))
+                                                .px_4()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(MUTED),
+                                        )
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .bg(PANEL)
+                                                .rounded_2xl()
+                                                .overflow_hidden()
+                                                .border_1()
+                                                .border_color(MUTED.opacity(0.1))
+                                                .child(
+                                                    view()
+                                                        .w_full()
+                                                        .p_4()
+                                                        .flex_row()
+                                                        .items_start()
+                                                        .gap_3()
+                                                        .child(
+                                                            view()
+                                                                .size(px(40.))
+                                                                .flex_none()
+                                                                .rounded_full()
+                                                                .bg(BLUE.opacity(0.1))
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .child(icon(ICON_BELL, 20., BLUE)),
+                                                        )
+                                                        .child(
+                                                            view()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .gap_1()
+                                                                .child(
+                                                                    text(move || {
+                                                                        crate::i18n::notifications(
+                                                                            self.permission.get(),
+                                                                        )
+                                                                    })
+                                                                    .text_base()
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(INK),
+                                                                )
+                                                                .child(
+                                                                    text(move || {
+                                                                        crate::i18n::push_status(
+                                                                            self.relay_push.get(),
+                                                                            self.registered.get(),
+                                                                        )
+                                                                    })
+                                                                    .text_sm()
+                                                                    .line_height(px(20.))
+                                                                    .text_color(MUTED),
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(when(
+                                                    move || {
+                                                        self.permission.get()
+                                                            == NotificationPermission::Default
+                                                    },
+                                                    move || {
+                                                        view()
+                                                            .px_4()
+                                                            .items_end()
+                                                            .child(link(
+                                                                "enable-notices",
+                                                                || {
+                                                                    tr(
+                                                                        "Enable notifications",
+                                                                        "开启通知",
+                                                                    )
+                                                                },
+                                                                move || self.check_permission(true),
+                                                            ))
+                                                    },
+                                                ))
+                                                .child(when(
+                                                    move || self.settings_available.get(),
+                                                    move || {
+                                                        view()
+                                                            .w_full()
+                                                            .border_t_1()
+                                                            .border_color(MUTED.opacity(0.14))
+                                                            .child(
+                                                                button()
+                                                                    .test_id("notification-settings")
+                                                                    .w_full()
+                                                                    .min_h(px(48.))
+                                                                    .px_4()
+                                                                    .flex_row()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .active(|s| s.bg(BLUE.opacity(0.06)))
+                                                                    .on_press(move || {
+                                                                        spawn(async move {
+                                                                            let _ =
+                                                                                open_app_settings()
+                                                                                    .await;
+                                                                        });
+                                                                    })
+                                                                    .child(
+                                                                        text(|| {
+                                                                            tr(
+                                                                                "Open system settings",
+                                                                                "打开系统设置",
+                                                                            )
+                                                                        })
+                                                                        .text_base()
+                                                                        .text_color(BLUE),
+                                                                    )
+                                                                    .child(icon(
+                                                                        ICON_CHEVRON_RIGHT,
+                                                                        16.,
+                                                                        MUTED,
+                                                                    )),
+                                                            )
+                                                    },
+                                                )),
+                                        ),
                                 )
-                                .child(
-                                    text(move || {
-                                        let relay = if entry
-                                            .with(|e| e.credentials.url == probe::OFFICIAL_URL)
-                                        {
-                                            tr("Official relay", "官方中继")
-                                        } else {
-                                            tr("Self-hosted relay", "自托管中继")
-                                        };
-                                        let status = if !active() {
-                                            tr("Connect", "连接")
-                                        } else if self.phase.get() == Phase::Online {
-                                            tr("Connected", "已连接")
-                                        } else {
-                                            tr("Reconnecting…", "正在重连…")
-                                        };
-                                        format!("{relay} · {status}")
-                                    })
-                                    .text_sm()
-                                    .text_color(move || if active() { GREEN } else { BLUE }),
-                                )
-                        },
-                    )))
-                    .child(action(
-                        "desktop-add",
-                        || tr("Add desktop", "添加电脑"),
-                        move || self.switch(Target::Add(None)),
-                    ))
-                    .child(
-                        view()
-                            .bg(PANEL)
-                            .rounded_2xl()
-                            .p_4()
-                            .gap_2()
-                            .child(
-                                text(|| tr("Approval notifications", "审批通知"))
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(INK),
-                            )
-                            .child(
-                                text(move || crate::i18n::notifications(self.permission.get()))
-                                    .text_sm()
-                                    .text_color(MUTED),
-                            )
-                            .child(
-                                text(move || {
-                                    crate::i18n::push_status(
-                                        self.relay_push.get(),
-                                        self.registered.get(),
-                                    )
-                                })
-                                .text_sm()
-                                .text_color(MUTED),
-                            )
-                            .child(when(
-                                move || self.permission.get() == NotificationPermission::Default,
-                                move || {
-                                    link(
-                                        "enable-notices",
-                                        || tr("Enable notifications", "开启通知"),
-                                        move || self.check_permission(true),
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                move || self.settings_available.get(),
-                                move || {
-                                    link(
-                                        "notification-settings",
-                                        || tr("Open system settings", "打开系统设置"),
-                                        move || {
-                                            spawn(async move {
-                                                let _ = open_app_settings().await;
-                                            });
-                                        },
-                                    )
-                                },
-                            )),
-                    )
-                    .child(when(
-                        move || self.devices.with(|d| d.active.is_some()),
-                        move || {
-                            button()
-                                .test_id("chat-disconnect")
-                                .min_h_12()
-                                .justify_center()
-                                .items_center()
-                                .disabled(move || self.pending.get())
-                                .active(|s| s.opacity(0.65))
-                                .on_press(move || self.confirm_forget())
-                                .child(
-                                    text(|| tr("Unpair current desktop", "解除当前电脑配对"))
-                                        .text_base()
-                                        .text_color(RED),
-                                )
-                        },
-                    ))
-                    .child(self.error_view()),
-            ),
+                                // Group 3: Unpair destructive action
+                                .child(when(
+                                    move || self.devices.with(|d| d.active.is_some()),
+                                    move || {
+                                        view()
+                                            .w_full()
+                                            .gap_2()
+                                            .child(
+                                                button()
+                                                    .test_id("chat-disconnect")
+                                                    .w_full()
+                                                    .min_h(px(52.))
+                                                    .px_4()
+                                                    .rounded_2xl()
+                                                    .bg(PANEL)
+                                                    .border_1()
+                                                    .border_color(MUTED.opacity(0.1))
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .disabled(move || self.pending.get())
+                                                    .disabled_style(|s| s.opacity(0.45))
+                                                    .active(|s| s.bg(RED.opacity(0.08)))
+                                                    .focus_visible(|s| s.bg(RED.opacity(0.1)))
+                                                    .on_press(move || self.confirm_forget())
+                                                    .child(
+                                                        text(|| {
+                                                            tr(
+                                                                "Unpair current desktop",
+                                                                "解除当前电脑配对",
+                                                            )
+                                                        })
+                                                        .text_base()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(RED),
+                                                    ),
+                                            )
+                                            .child(
+                                                text(|| {
+                                                    tr(
+                                                        "Removes pairing and local drafts from this phone only.",
+                                                        "仅移除本机上的配对与草稿，不影响电脑端会话。",
+                                                    )
+                                                })
+                                                .px_4()
+                                                .text_center()
+                                                .text_xs()
+                                                .text_color(MUTED),
+                                            )
+                                    },
+                                ))
+                                .child(self.error_view()),
+                        ),
+                ),
         )
     }
 }
@@ -663,6 +1127,139 @@ mod tests {
         app.press("role:button[Folder 90，0 个会话]")?;
         app.scroll("id:chat-sessions", px(500.))?;
         app.wait_for("还没有会话")
+    }
+
+    #[test]
+    fn legacy_saved_devices_without_alias_still_deserialize() {
+        let legacy = serde_json::json!({
+            "entries": [{
+                "id": 7,
+                "workspace": "Studio",
+                "credentials": credentials("token", "peer-7"),
+            }],
+            "active": 7,
+            "serial": 7,
+        });
+        let devices: Devices = serde_json::from_value(legacy).unwrap();
+        assert_eq!(devices.entries[0].alias, "");
+        assert_eq!(devices.entries[0].label(), "Studio");
+    }
+
+    #[test]
+    fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), String> {
+        use nsh_testing::DialogAnswer;
+
+        #[component]
+        fn AliasHarness() -> impl IntoElement {
+            let routes = signal(vec![Route::Home]);
+            let chat = Chat::new(signal(String::new()), routes);
+            chat.devices.update(|d| {
+                d.add(credentials("t1", "peer-1"));
+                d.add(credentials("t2", "peer-2"));
+                d.entries[0].workspace = "Test".into();
+                d.entries[1].workspace = "Work".into();
+            });
+            chat.phase.set(Phase::Online);
+            view()
+                .flex_1()
+                .child(
+                    nav_stack()
+                        .flex_1()
+                        .w_full()
+                        .child(chat.home_page(routes))
+                        .child(when(
+                            move || routes.with(|r| r.contains(&Route::Devices)),
+                            move || chat.devices_page(),
+                        )),
+                )
+                .child(
+                    button()
+                        .test_id("back-home-test")
+                        .child(text("Back home"))
+                        .on_press(move || chat.routes.set(vec![Route::Home])),
+                )
+        }
+
+        let wait_dialog = |app: &mut nsh_testing::Headless| {
+            for _ in 0..50 {
+                if app.pending_dialog().is_some() {
+                    return Ok(());
+                }
+                app.wait(Duration::from_millis(20))?;
+            }
+            Err("desktop alias dialog did not appear".to_owned())
+        };
+
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
+            nsh_testing::windowed_root::<AliasHarness>(),
+        ))
+        .map_err(|e| e.to_string())?;
+        app.answer_dialogs_myself();
+        app.wait_for("Sessions")?;
+
+        app.press("id:chat-devices")?;
+        app.wait_for("id:desktop-add")?;
+        app.press("id:desktop-alias-2")?;
+        wait_dialog(&mut app)?;
+        app.answer_dialog(DialogAnswer::TypeAndPress {
+            text: "  办公室 Mac  ".into(),
+            button: "Save".into(),
+        })?;
+        app.wait_for("办公室 Mac")?;
+        app.press("id:back-home-test")?;
+
+        // Home title shows the alias and opens My desktops when pressed.
+        app.wait_for("id:chat-home-desktop-title >> text:办公室 Mac")?;
+        assert!(!app.shows("Sessions"));
+        app.press("id:chat-home-desktop-title")?;
+        app.wait_for("id:desktop-add")?;
+
+        // Clearing the alias restores the workspace name and default Home title.
+        app.press("id:desktop-alias-2")?;
+        wait_dialog(&mut app)?;
+        app.answer_dialog(DialogAnswer::TypeAndPress {
+            text: "   ".into(),
+            button: "Save".into(),
+        })?;
+        app.press("id:back-home-test")?;
+        app.wait_for("text:Sessions")?;
+        assert!(!app.shows("办公室 Mac"));
+        Ok(())
+    }
+
+    #[test]
+    fn devices_page_fits_large_type_in_dark_chinese_without_clipping() -> Result<(), String> {
+        #[component]
+        fn BigTypeDevices() -> impl IntoElement {
+            let routes = signal(vec![Route::Devices]);
+            let chat = Chat::new(signal(String::new()), routes);
+            chat.devices.update(|d| {
+                d.add(credentials("t1", "peer-1"));
+                d.add(credentials("t2", "peer-2"));
+                d.entries[0].workspace = "工作室的长项目目录名称".into();
+                d.entries[0].alias = "放在客厅角落里连接显示器的主力工作站电脑".into();
+            });
+            view()
+                .flex_1()
+                .child(nav_stack().flex_1().w_full().child(chat.devices_page()))
+        }
+
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<BigTypeDevices>());
+        config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
+        config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        config.environment.locale_settings.languages =
+            nsh_core::platform::Languages::one(config.environment.locale);
+        config.environment.reduce_motion = true;
+        config.environment.font_scale = 1.6;
+        config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        config.viewport = Size::new(px(320.), px(640.));
+        let mut app = nsh_testing::Headless::start(config).map_err(|e| e.to_string())?;
+        app.wait_for("id:desktop-add")?;
+        app.scroll("id:devices-scroll", px(2000.))?;
+        app.wait_for("id:chat-disconnect")?;
+        assert!(!app.screen().layout("id:chat-disconnect")?.unwrap().clipped);
+        Ok(())
     }
 
     #[test]

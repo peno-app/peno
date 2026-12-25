@@ -260,6 +260,38 @@ pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
 }
 
+pub fn switch_desktop_owned() -> String {
+    switch_desktop().to_owned()
+}
+
+pub fn desktop_alias_placeholder() -> &'static str {
+    tr("e.g. Studio Mac", "例如：工作室 Mac")
+}
+
+pub fn desktop_alias_label(name: &str) -> String {
+    if chinese() {
+        format!("电脑别名：{name}")
+    } else {
+        format!("Alias: {name}")
+    }
+}
+
+pub fn save() -> &'static str {
+    tr("Save", "保存")
+}
+
+pub fn current_desktop() -> &'static str {
+    tr("Current", "当前使用")
+}
+
+pub fn default_desktop_name(id: u64) -> String {
+    format!("{} {id}", tr("Desktop", "电脑"))
+}
+
+pub fn switch_desktop_action() -> &'static str {
+    tr("Switch", "切换")
+}
+
 pub fn session_count(count: usize, truncated: bool) -> String {
     match (chinese(), truncated, count) {
         (true, true, _) => format!("已显示 {count} 个会话"),
