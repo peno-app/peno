@@ -1,5 +1,103 @@
 # Mobile design notes
 
+## Secondary screens in the unified card language
+
+All secondary screens reuse the Home visual system: `PAPER` background, white rounded `PANEL` cards (16–20 pt radii)
+with a hairline `MUTED.opacity(0.12)` border, 38×38 pt `BLUE.opacity(0.10)` rounded icon tiles, compact status pills,
+one primary blue action per surface and secondary tinted actions. All colors come from theme tokens and all icons
+are SVG through `ui::icon`. Existing `test_id`s (`chat-send`, `chat-stop`, `chat-input`, `chat-controls`, `chat-attach`,
+`chat-deny`, `chat-allow-once`, `chat-allow-always`, `chat-process`, `chat-tool`, `chat-thinking`, `desktop-*`,
+`scan-*`, `usage-*`, `chat-controls-done` / `chat-sheet-done`, `chat-pick-*`) are preserved for behavior and tests.
+
+- **Conversation page:** page background `PAPER` with a white (`PANEL`) system header bar. User bubbles become solid
+  `BLUE_BUTTON` with white text (asymmetric 20 pt radii, 82% max width); assistant replies sit inside a white rounded
+  20 pt card with a compact agent header row (`chat-assistant-agent`, monogram tile + agent name when known) above
+  selectable `TextView` Markdown. Process groups (`chat-process`) render as a rounded 16 pt white card with a 26 pt
+  tinted status tile, title + detail, trailing status text/pill and chevron; single thoughts/tools keep the compact
+  disclosure row inside a soft surface (`process::disclosure` gets a subtle card style so expanded tool outputs sit
+  cleanly on `PAPER`). The approval panel (`approval_panel`) uses a 1.5 pt `RED.opacity(0.26)` border, a red
+  `Approval required` pill, monospace command summary in a `PAPER` code box, and a **two-tier button layout**: primary
+  `允许一次` (`BLUE_BUTTON`) + outline/tinted `拒绝` (`RED.opacity(0.10)` background, `RED` label) on row 1, and a
+  shorter neutral `始终允许` (`chat-allow-always`, 40 pt) full-width row 2 when supported. The composer keeps its
+  floating 26 pt `PANEL` pill with circular 40–44 pt controls; the Send button keeps `BLUE_BUTTON` when enabled and
+  softens with `MUTED.opacity(0.18)` when disabled.
+- **My desktops page:** computer rows use a square 38×38 monitor tile (blue for online/current, `MUTED` tint for offline),
+  a green `当前使用` pill when active, and a `别名` tinted pill action (`desktop-alias-*` unchanged). Notification card
+  gets a status pill on the right (`已开启` green when granted, muted otherwise), an explicit `系统通知设置` row
+  (plus existing open-settings action when denied), and a bottom-pinned tinted red unpair button (`chat-disconnect`
+  test id and its accessibility label `Unpair current desktop` / `解除配对` kept consistent with tests).
+- **Scan QR page:** keeps `ScanSheet` native modal and `scanner_view`, wrapped in a dark `VIEWER` rounded 28 pt frame
+  with four white corner brackets, a blue scan line (`motion().play` linear ease-in-out, `reduce_motion` guard already
+  in place) and a translucent bottom-right torch button. The guide card below uses a 36 pt blue camera icon tile and
+  a full-width `BLUE.opacity(0.09)` `从相册选择二维码…` secondary button (`scan-photos` unchanged).
+- **Usage detail sheet & secondary sheets:** `usage_detail_content` keeps `sheet()` with `PAPER` background and adds
+  a grabber bar, header row (provider monogram/icon tile + provider title + plan/subtitle + `chat-usage-close` close
+  circle or `usage-close` test id), each quota window inside its own white rounded 16 pt card with a progress bar and
+  reset caption, and a full-width `BLUE_BUTTON` `刷新用量` button (`usage-refresh-detail` / keeps `usage-refresh-<id>`
+  test id). `session_sheet` (controls panel) and `attachment_sheet` adopt matching white rounded cards and blue
+  primary styling on `PAPER`.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Message stream updates / tool group expand | Existing virtual `List` in-place updates (`follow_end(px(96.))`); process `Collapsible` keeps 140 ms chevron rotation and native reveal spring. | 0 ms chevron rotation, immediate content swap. |
+| Approval panel appear / decision submit | In place mount above composer (`PANEL` card with red border); button press uses 120 ms opacity wash; decision sends immediately and removes panel via existing interaction signal. | Immediate mount/remove, same 120 ms opacity wash. |
+| Composer send enable ↔ disable | `transition_colors()` 120 ms ease-out on `chat-send` background (`MUTED.opacity(0.18)` ↔ `BLUE_BUTTON`). | Same 120 ms non-spatial color swap. |
+| Assistant card mount during streaming | Appended cell mounts with native list transition; `TextView` updates text in place without re-creating the card. | Same in-place update. |
+| Desktop switch / alias saved | Row highlight (`当前使用` pill + blue monitor tile) and chevron swap in place; native `NavStack` back on Home return. | Immediate in-place swap. |
+| Scanner scan line loop / torch toggle | Existing 2400 ms `TranslateY` loop continues; torch background color cross-fades 120 ms between `WHITE.opacity(0.18)` and `BLUE`. | Scan line motion disabled; torch color still changes immediately. |
+| Usage sheet open/close and refresh | Native bottom `sheet()` slide-up and swipe-to-dismiss; refresh button shows loading state and `busy` without layout jump. | Native sheet transition honors reduced motion. |
+
+## Home redesign: Connect desktop, online status card, and rich empty states
+
+**Primary tasks:** (1) pair with a desktop by scanning a QR code or pasting a `peno://pair?` invitation;
+(2) find and open a session on the connected desktop, see the live connection status, or start the first session.
+Owners: `Chat` owns pairing phase, invitation draft and error, connected desktop metadata (`devices`, `transport`)
+and directory snapshots; pages own only local disclosure/query signals. Touch, keyboard and screen-reader paths
+share the same `button()` / `input()` controls (`chat-invite`, `chat-paste`, `chat-scan-qr`, `chat-connect`,
+`chat-devices`, `chat-open-*`, `workspace-*`, `chat-new`, `chat-new-empty`). All colors come from the existing
+semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN`, `RED`, `WHITE`); icons are SVG via `ui::icon`.
+
+- **Connect desktop (Offline):** a compact pairing hero (computer–shield–phone SVG illustration + title + subtitle)
+  leads a 3-step guide card (open project → Settings → Mobile test → scan/paste). The invitation card keeps the
+  existing 52 pt input, clear badge and side-by-side Paste/Scan row, and adds a live validation hint
+  (`邀请链接有效 / Valid invitation link`) when `peno://pair` parses. `chat-connect` stays pressable when empty so
+  validation feedback still reaches the inline error text (`aria-invalid` on input and focus ring on keyboard focus);
+  it visually softens to `BLUE_BUTTON.opacity(0.45)` while empty and undimmed when a valid invite is present or typed.
+  When desktops are already paired, a My desktops card sits above the form for quick switching.
+- **Online status card & full workspace cards:** at the top of the shared scroll view, a white rounded 16 pt status
+  card (`chat-online-status`) shows a 38 pt blue-tinted monitor tile, the active computer's label, a green dot +
+  `在线 · 局域网直连` / `在线 · 中继` (from `transport`, falling back to `在线 · 已连接`), and a blue `切换 ›` trailing cue
+  that opens My desktops. Keeping it in the shared scroll container leaves `chat-sessions` viewport bounds identical
+  in browse and search modes. A `工作区` section header with `N 个项目 · M 个会话` leads the list. Each workspace is a
+  **full rounded 20 pt `PANEL` card** on the `PAPER` page background (14 pt horizontal inset shared with search,
+  14 pt bottom gap, 0.12 `MUTED` hairline border): a 34 pt blue folder-tile header (`34pt` folder block, 15 pt semibold
+  name, count, rotating chevron) on top, a hairline divider, and its session rows directly inside the card.
+  Each session row has a **34×34 pt rounded 10 leading agent icon tile** (or a blue monogram tile when no agent SVG is
+  provided), a status dot + 15 pt title + 12 pt right-aligned age on line 1, and line 2 with compact status pills
+  (`只读`, `运行中`, `待审批`, `加载中`, and blue `已置顶`) followed by the truncated preview. Accessibility labels keep
+  the full spoken status (`session_access`). `chat-new` uses a tinted `BLUE.opacity(0.10)` circular button.
+- **Empty states:** (a) connected but no workspaces yet: a centered card with a folder/connection illustration,
+  `还没有工作区 / No workspaces yet`, guidance to open a folder on the desktop, and `Open my computers` switch link;
+  (b) a workspace has no sessions: the empty block inside the group shows an illustration, `还没有会话`, a primary
+  `新建会话` button (`chat-new-empty`, mirrors header `chat-new` including multi-agent menu and pending/disabled state,
+  only when not searching) and a short capability tip. Search with no matches keeps the compact text-only empty block.
+  The compact text-only variant is also used for collapsed small-group fallbacks.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Pairing hero / guide / form appear on Offline entry | Native page state; no custom entry choreography. Existing `NavStack` transition only. | Same immediate appearance. |
+| Input focus (`chat-invite`) | Border color transitions to `BLUE` over 120 ms ease-out via `transition_colors()` + `focus_within`. | Same 120 ms color swap. |
+| Invitation validity hint / clear badge toggle | Mounted/unmounted in place via `when` (`LiveRegion::Polite` on the validity label so VoiceOver announces validity); no layout bounce on surrounding fields. | Same immediate swap. |
+| Primary Connect press / state change | 120 ms color/opacity feedback (`active: opacity 0.82`); fill cross-fades between softened and full `BLUE_BUTTON` over 120 ms. | Same 120 ms non-spatial swap. |
+| Online status card appear (Offline → Online) | In place mount on `PAPER` background; green status dot and subtitle update in place via signals without row reflow. | Immediate update. |
+| Workspace card header press | 120 ms ease-out `BLUE.opacity(0.08)` hover / `0.14` active wash; chevron rotates 0° → 90° over 140 ms ease-out; `Collapsible` native reveal. | 0 ms rotation and instant reveal. |
+| Session row press | 120 ms ease-out `BLUE.opacity(0.06)` hover / `0.14` active wash; status badge text updates in place (color + text, never color alone). | Same 120 ms wash, instant text update. |
+| Empty-state `新建会话` press / agent menu | 120 ms press wash; multi-agent choice uses the existing `MenuPresentation::Sheet` native slide-up. | Native sheet transition honors reduced motion. |
+
 ## QR code pairing (in-app scan and URL scheme)
 
 **Primary task:** scan the desktop's **session invitation QR code** (Settings → Mobile test) into a pairing flow — by pointing the phone's camera at it inside Peno, or by scanning from a QR screenshot in Photos. Label copy: EN `Scan session invitation QR code`, ZH `扫描会话邀请二维码` (never says "添加电脑"). The desktop QR payload stays `peno://pair?v=2&…`; no new URL format or QR payload is introduced.

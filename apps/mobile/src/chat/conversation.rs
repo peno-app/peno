@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum DecisionStyle {
+    Primary,
+    DangerTint,
+    NeutralWide,
+}
+
 impl Chat {
     pub(super) fn attachment_sheet(self) -> impl IntoElement {
         view()
@@ -7,10 +14,18 @@ impl Chat {
             .pl_safe_area_plus(px(16.))
             .pr_safe_area_plus(px(16.))
             .rounded_t(px(28.))
-            .pt(px(8.))
+            .pt(px(10.))
             .pb_safe_area_plus(px(16.))
             .gap(px(14.))
             .bg(PAPER)
+            .child(
+                view()
+                    .w_full()
+                    .items_center()
+                    .pb(px(4.))
+                    .accessibility_elements_hidden(true)
+                    .child(view().w(px(36.)).h(px(5.)).rounded_full().bg(MUTED.opacity(0.28))),
+            )
             .child(
                 text(|| tr("Add to message", "添加到消息"))
                     .text_size(px(17.))
@@ -149,29 +164,48 @@ impl Chat {
         id: &'static str,
         label: impl Fn() -> &'static str + 'static,
         decision: Decision,
-        primary: bool,
+        variant: DecisionStyle,
     ) -> impl IntoElement {
+        let h = match variant {
+            DecisionStyle::NeutralWide => px(40.),
+            _ => px(46.),
+        };
         button()
             .test_id(id)
+            .w_full()
             .flex_1()
             .min_w(px(0.))
-            .h(px(44.))
-            .rounded(px(14.))
+            .h(h)
+            .rounded(px(13.))
             .items_center()
             .justify_center()
+            .transition_colors()
+            .duration(120.)
+            .ease_out()
             .disabled(move || self.pending.get())
-            .bg(if primary {
-                BLUE_BUTTON
-            } else {
-                MUTED.opacity(0.14)
+            .disabled_style(|s| s.opacity(0.5))
+            .bg(match variant {
+                DecisionStyle::Primary => BLUE_BUTTON,
+                DecisionStyle::DangerTint => RED.opacity(0.10),
+                DecisionStyle::NeutralWide => MUTED.opacity(0.10),
             })
+            .hover(|s| s.bg(match variant {
+                DecisionStyle::Primary => BLUE_BUTTON.opacity(0.88),
+                DecisionStyle::DangerTint => RED.opacity(0.16),
+                DecisionStyle::NeutralWide => MUTED.opacity(0.16),
+            }))
             .active(|s| s.opacity(0.78))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(if matches!(variant, DecisionStyle::DangerTint) { RED } else { BLUE }))
             .on_press(move || self.respond(decision))
             .child(
                 text(label)
-                    .text_size(px(14.))
+                    .text_size(if matches!(variant, DecisionStyle::NeutralWide) { px(13.) } else { px(14.5) })
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if primary { WHITE } else { INK }),
+                    .text_color(match variant {
+                        DecisionStyle::Primary => WHITE,
+                        DecisionStyle::DangerTint => RED,
+                        DecisionStyle::NeutralWide => INK,
+                    }),
             )
     }
 
@@ -180,22 +214,46 @@ impl Chat {
             move || self.interaction.with(Option::is_some),
             move || {
                 view()
+                    .test_id("chat-approval-panel")
                     .w_full()
                     .rounded(px(20.))
                     .bg(PANEL)
-                    .border_1()
-                    .border_color(RED.opacity(0.22))
+                    .border(px(1.5))
+                    .border_color(RED.opacity(0.28))
                     .p(px(14.))
                     .gap(px(10.))
                     .child(
-                        text(move || tr("Approval required", "需要审批"))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(RED),
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(7.))
+                                    .bg(RED.opacity(0.10))
+                                    .child(icon(crate::ui::ICON_WARNING, 12., RED))
+                                    .child(
+                                        text(|| tr("Approval required", "需要审批"))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(RED),
+                                    ),
+                            )
+                            .child(
+                                text(|| tr("From your desktop", "来自桌面端"))
+                                    .text_xs()
+                                    .text_color(MUTED),
+                            ),
                     )
                     .child(
                         view()
-                            .gap(px(2.))
+                            .gap(px(5.))
                             .child(
                                 text(move || match self.interaction.get() {
                                     Some(Interaction::Approval { tool, .. }) => tool,
@@ -203,47 +261,57 @@ impl Chat {
                                 })
                                 .font_family("monospace")
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(15.))
+                                .text_size(px(14.))
                                 .text_color(INK),
                             )
                             .child(
-                                text(move || match self.interaction.get() {
-                                    Some(Interaction::Approval { summary, .. }) => summary,
-                                    None => String::new(),
-                                })
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .text_color(MUTED),
+                                view()
+                                    .w_full()
+                                    .rounded(px(11.))
+                                    .bg(PAPER)
+                                    .px(px(11.))
+                                    .py(px(9.))
+                                    .child(
+                                        text(move || match self.interaction.get() {
+                                            Some(Interaction::Approval { summary, .. }) => summary,
+                                            None => String::new(),
+                                        })
+                                        .selectable(true)
+                                        .text_size(px(13.))
+                                        .line_height(px(19.))
+                                        .text_color(INK),
+                                    ),
                             ),
                     )
                     .child(
                         view()
+                            .w_full()
                             .flex_row()
                             .gap(px(8.))
                             .child(self.decision_button(
                                 "chat-deny",
                                 || tr("Deny", "拒绝"),
                                 Decision::Deny,
-                                false,
+                                DecisionStyle::DangerTint,
                             ))
                             .child(self.decision_button(
                                 "chat-allow-once",
                                 || tr("Allow once", "允许一次"),
                                 Decision::AllowOnce,
-                                true,
-                            ))
-                            .child(when(
-                                move || self.capabilities.with(|c| c.allow_always),
-                                move || {
-                                    self.decision_button(
-                                        "chat-allow-always",
-                                        || tr("Always", "始终允许"),
-                                        Decision::AllowAlways,
-                                        false,
-                                    )
-                                },
+                                DecisionStyle::Primary,
                             )),
                     )
+                    .child(when(
+                        move || self.capabilities.with(|c| c.allow_always),
+                        move || {
+                            view().w_full().child(self.decision_button(
+                                "chat-allow-always",
+                                || tr("Always allow", "本次会话始终允许"),
+                                Decision::AllowAlways,
+                                DecisionStyle::NeutralWide,
+                            ))
+                        },
+                    ))
             },
         ))
     }
@@ -351,6 +419,7 @@ impl Chat {
         view()
             .w_full()
             .flex_1()
+            .bg(PAPER)
             .child(when(
                 move || self.truncated.get(),
                 move || {

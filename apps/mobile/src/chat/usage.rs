@@ -209,6 +209,13 @@ impl Chat {
             .bg(PAPER)
             .flex_col()
             .gap_4()
+            .child(
+                view()
+                    .w_full()
+                    .items_center()
+                    .accessibility_elements_hidden(true)
+                    .child(view().w(px(36.)).h(px(5.)).rounded_full().bg(MUTED.opacity(0.28))),
+            )
             .child(dynamic(move || {
                 let Some(provider_id) = self.usage_sheet.get() else {
                     return view().w_full().into_element();
@@ -343,27 +350,30 @@ fn detail_card(
                 .flex_row()
                 .items_center()
                 .gap_3()
+                .accessibility_elements_hidden(false)
                 .child(match src {
                     Some(src) => view()
-                        .size(px(28.))
+                        .size(px(44.))
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.))
-                        .bg(MUTED.opacity(0.10))
-                        .child(svg(src).size(px(18.)).text_color(INK))
+                        .rounded(px(13.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.14))
+                        .child(svg(src).size(px(24.)).text_color(INK))
                         .into_element(),
                     None => view()
-                        .size(px(28.))
+                        .size(px(44.))
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.))
-                        .bg(MUTED.opacity(0.10))
+                        .rounded(px(13.))
+                        .bg(BLUE.opacity(0.10))
                         .child(
                             text(icon_fallback.to_string())
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(BLUE),
                         )
                         .into_element(),
@@ -452,6 +462,28 @@ fn detail_card(
         .when(!has_windows && status == QuotaStatus::Error, |v| {
             v.child(error_row(&error_provider, &name, error.as_ref(), chat))
         })
+        .when(has_windows, move |v| {
+            let refresh_provider = provider.clone();
+            v.child(
+                button()
+                    .test_id(&format!("usage-refresh-detail-{refresh_provider}"))
+                    .w_full()
+                    .h(px(48.))
+                    .rounded(px(14.))
+                    .items_center()
+                    .justify_center()
+                    .transition_colors()
+                    .duration(120.)
+                    .bg(BLUE_BUTTON)
+                    .active(|s| s.opacity(0.8))
+                    .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+                    .disabled(move || loading)
+                    .disabled_style(|s| s.opacity(0.55))
+                    .accessibility_label(move || Some(SharedString::from(i18n::usage_refresh_all())))
+                    .on_press(move || chat.refresh_provider_quota(&provider))
+                    .child(text(i18n::usage_refresh()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(WHITE)),
+            )
+        })
         .when(!has_windows && status == QuotaStatus::Ready, |v| {
             v.child(
                 text(|| {
@@ -524,7 +556,12 @@ fn window_row(provider: &str, window: QuotaWindow, clock: Signal<u64>) -> impl I
         .test_id(&format!("usage-window-{provider_id}-{window_id}"))
         .w_full()
         .flex_col()
-        .gap_1()
+        .gap_2()
+        .p(px(14.))
+        .rounded(px(16.))
+        .bg(PANEL)
+        .border_1()
+        .border_color(MUTED.opacity(0.12))
         .child(
             view()
                 .w_full()
@@ -749,6 +786,8 @@ mod tests {
 
         app.press("id:usage-refresh-claude")?;
         app.wait_for("text:/refresh:Some/")?;
+        app.press("id:usage-refresh-detail-claude")?;
+        app.wait_for("id:usage-detail-claude")?;
         assert!(app.screen().matches("id:chat-open-9")?);
 
         app.back()?;

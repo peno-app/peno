@@ -31,12 +31,21 @@ pub(crate) struct Header {
     pub can_toggle: bool,
 }
 
+fn indicator_color(state: Indicator) -> AdaptiveColor {
+    match state {
+        Indicator::Done => GREEN,
+        Indicator::Approval | Indicator::Failed => RED,
+        Indicator::Running | Indicator::Thinking => BLUE,
+        Indicator::Stopped => MUTED,
+    }
+}
+
 fn indicator(state: Indicator) -> AnyElement {
     match state {
-        Indicator::Done => icon(CHECK, 16., MUTED).into_element(),
+        Indicator::Done => icon(CHECK, 15., GREEN).into_element(),
         Indicator::Approval => icon(ALERT, 16., RED).into_element(),
         Indicator::Failed => icon(FAILED, 16., RED).into_element(),
-        Indicator::Stopped => icon(STOPPED, 16., MUTED).into_element(),
+        Indicator::Stopped => icon(STOPPED, 15., MUTED).into_element(),
         Indicator::Running => {
             let spin = motion();
             if !reduce_motion() {
@@ -44,7 +53,7 @@ fn indicator(state: Indicator) -> AnyElement {
             }
             view()
                 .bind_motion(&spin)
-                .child(icon(LOADER, 16., BLUE))
+                .child(icon(LOADER, 15., BLUE))
                 .into_element()
         }
         Indicator::Thinking => view()
@@ -107,17 +116,17 @@ pub(crate) fn disclosure(
     let trigger = button()
         .test_id(test_id)
         .w_full()
-        .min_h(px(if os() == Os::Android { 48. } else { 44. }))
+        .min_h(px(if os() == Os::Android { 50. } else { 46. }))
         .flex_row()
         .items_center()
-        .px_1()
+        .px(px(10.))
         .gap_2()
-        .rounded_lg()
+        .rounded(px(12.))
         .transition_colors()
         .duration(move || if reduce_motion() { 0. } else { INSTANT_MS })
         .ease_out()
-        .hover(|s| s.bg(MUTED.opacity(0.06)))
-        .active(|s| s.bg(MUTED.opacity(0.14)))
+        .hover(|s| s.bg(MUTED.opacity(0.05)))
+        .active(|s| s.bg(BLUE.opacity(0.08)))
         .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
         .disabled(move || !enabled.get())
         .expanded(move || (enabled.get() || open.get()).then(|| open.get()))
@@ -128,41 +137,51 @@ pub(crate) fn disclosure(
         .child(
             view()
                 .flex_none()
-                .w_4()
-                .h_4()
+                .size(px(28.))
+                .rounded(px(9.))
                 .items_center()
                 .justify_center()
+                .bg(move || indicator_color(state.get()).opacity(0.10))
                 .child(dynamic(move || indicator(state.get()))),
         )
         .child(
-            text(move || header.with(|h| h.title.clone()))
+            view()
                 .flex_shrink(1.)
                 .min_w_0()
-                .truncate()
-                .text_sm()
-                .text_color(move || {
-                    header.with(|h| {
-                        if h.alert {
-                            RED
-                        } else if h.indicator == Indicator::Running {
-                            INK
-                        } else {
-                            MUTED
-                        }
-                    })
-                }),
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(move || header.with(|h| h.title.clone()))
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            header.with(|h| {
+                                if h.alert {
+                                    RED
+                                } else if h.indicator == Indicator::Running {
+                                    INK
+                                } else {
+                                    INK
+                                }
+                            })
+                        }),
+                )
+                .child(when(
+                    move || header.with(|h| h.detail.is_some()),
+                    move || {
+                        text(move || header.with(|h| h.detail.clone().unwrap_or_default()))
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(move || header.with(|h| if h.alert { RED } else { MUTED }))
+                    },
+                )),
         )
-        .child(when(
-            move || header.with(|h| h.detail.is_some()),
-            move || {
-                text(move || header.with(|h| h.detail.clone().unwrap_or_default()))
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(move || header.with(|h| if h.alert { RED } else { MUTED }))
-            },
-        ))
         .child(when(enabled, move || {
             view()
                 .test_id("chat-disclosure-chevron")
@@ -173,10 +192,23 @@ pub(crate) fn disclosure(
                 .rotate(move || deg(if open.get() { 90. } else { 0. }))
                 .child(icon(ICON_CHEVRON_RIGHT, 14., MUTED))
         }));
-    collapsible()
-        .open(open)
-        .reveal(true)
-        .child(trigger)
-        .child(preview)
-        .content(content)
+    view()
+        .w_full()
+        .my(px(4.))
+        .rounded(px(16.))
+        .bg(PANEL)
+        .border_1()
+        .border_color(MUTED.opacity(0.13))
+        .px(px(4.))
+        .py(px(4.))
+        .overflow_hidden()
+        .child(
+            collapsible()
+                .w_full()
+                .open(open)
+                .reveal(true)
+                .child(trigger)
+                .child(preview)
+                .content(content),
+        )
 }

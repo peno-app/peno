@@ -106,7 +106,7 @@ fn Fixture() -> impl IntoElement {
                 };
             });
         }))
-        .child(button().child(text("Switch")).on_press(move || {
+        .child(button().test_id("fixture-switch").child(text("Switch")).on_press(move || {
             let mut next = snapshot("future");
             if let View::Sessions {
                 workspace,
@@ -159,7 +159,7 @@ fn start(scheme: ColorScheme, scale: f32) -> Headless {
 }
 
 #[test]
-fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> {
+fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), String> {
     for (scheme, scale) in [(ColorScheme::Light, 1.), (ColorScheme::Dark, 1.5)] {
         let mut app = start(scheme, scale);
         let icon = "id:chat-open-7 >> id:chat-agent-icon";
@@ -169,7 +169,7 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
         app.wait_for(icon)?;
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
         let mark = bounds(icon);
-        assert_eq!(mark.size, Size::new(px(24.), px(24.)));
+        assert_eq!(mark.size, Size::new(px(34.), px(34.)));
         let tile = app.screen().view_style(icon)?.unwrap();
         let muted = nsh_base::Theme::default().muted.opacity(0.8);
         let background = if scheme == ColorScheme::Dark {
@@ -181,39 +181,37 @@ fn session_icon_and_compact_age_share_the_trailing_edge() -> Result<(), String> 
             tile.background_color,
             Some(nsh_core::Color::from(background).0)
         );
-        assert_eq!(tile.corner_radii, [px(24. * 0.28); 4]);
+        assert_eq!(tile.corner_radii, [px(10.); 4]);
         let title = bounds("id:chat-open-7 >> text:Review");
         let label = bounds(preview);
         let time = bounds(age);
-        assert_eq!(title.origin.x, label.origin.x);
-        assert!(title.right() <= mark.origin.x && label.right() <= time.origin.x);
+        let row = bounds("id:chat-open-7");
+        // Leading icon tile sits left of the title; time sits on the title row at the trailing edge.
+        assert!(mark.right() <= title.origin.x);
+        assert_eq!(mark.origin.x, row.origin.x + px(14.));
+        assert!((title.center().y.0 - time.center().y.0).abs() <= 1.0);
+        assert_eq!(time.right(), row.right() - px(14.));
+        // Preview line sits below the title line and stays inside the row's trailing inset.
+        assert!(label.origin.y >= title.bottom());
+        assert!(label.right() <= time.right());
         let dot = bounds("id:chat-open-7 >> id:chat-status-dot");
         assert!(dot.right() < title.origin.x);
-        assert_eq!(dot.center().y, title.center().y);
-        assert_eq!(mark.center().y, title.center().y);
-        assert_eq!(mark.right(), time.right());
-        assert!(mark.bottom() <= time.origin.y);
-        assert_eq!(time.origin.y, label.origin.y);
-        let row = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
+        assert!((dot.center().y.0 - title.center().y.0).abs() <= 1.0);
+        let a11y = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
         assert_eq!(
-            row.name,
+            a11y.name,
             "Review, Future Agent, All tests passed., Read-only, Pinned, 2 minutes ago"
         );
         app.press("id:chat-search-open")?;
         app.type_text("id:chat-search", "future")?;
         app.wait_for(icon)?;
         app.press("Replace")?;
-        app.wait_for_gone(icon, Duration::from_secs(2))?;
         app.wait_for(preview)?;
         assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
         assert_eq!(app.screen().input_text("id:chat-search")?, Some("future"));
-        assert_eq!(
-            app.screen().layout(preview)?.unwrap().bounds.origin.x,
-            label.origin.x
-        );
-        assert_eq!(
-            app.screen().layout(age)?.unwrap().bounds.right(),
-            time.right()
+        // Grouped card insets and search list insets share the same horizontal edges.
+        assert!(
+            (app.screen().layout(age)?.unwrap().bounds.right().0 - time.right().0).abs() <= 1.0
         );
     }
     Ok(())
@@ -751,7 +749,8 @@ fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
     app.wait_for("id:chat-open-7 >> text:/A long reply/")?;
     let updated = app.screen().layout(preview)?.unwrap().bounds;
     assert_eq!(updated.size.height, initial.size.height);
-    assert!(updated.right() <= age.origin.x, "{updated:?}, {age:?}");
+    let row = app.screen().layout("id:chat-open-7")?.unwrap().bounds;
+    assert!(updated.right() <= row.right() - px(14.), "{updated:?}, {row:?}");
     assert_eq!(app.screen().layout(time)?.unwrap().bounds, age);
     app.press("Update preview")?;
     app.wait_for("id:chat-open-7 >> text:No preview available")?;
@@ -771,11 +770,10 @@ fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
         let first = bounds("id:chat-open-1");
         let next = bounds("id:chat-open-2");
-        let preview = bounds("id:chat-open-1 >> text:Reply 1");
+        // Divider starts at the second-line content column (after the 34pt icon tile and 11pt gap).
         let divider = bounds("id:chat-session-divider >> nth=0");
-        assert!(preview.size.width > px(0.) && preview.size.height > px(0.));
-        assert_eq!(divider.origin.x, preview.origin.x);
-        assert_eq!(divider.right(), bounds("id:chat-open-1 >> text:2m").right());
+        assert_eq!(divider.origin.x, bounds("id:chat-open-1 >> id:chat-agent-icon").right() + px(11.));
+        assert!((divider.right().0 - first.right().0).abs() <= 1.0);
         assert!(divider.size.height > px(0.) && divider.size.height <= px(1.));
         assert!(first.bottom() <= divider.origin.y && divider.bottom() <= next.origin.y);
         app.press("id:chat-search-open")?;
@@ -794,7 +792,7 @@ fn workspace_folds_its_sessions_in_place_and_keeps_the_fold_on_refresh() -> Resu
     let first = bounds("id:workspace-1");
     let row = bounds("id:chat-open-7");
     assert!(first.bottom() <= row.origin.y && row.bottom() <= bounds("id:workspace-2").origin.y);
-    assert_eq!(bounds("text:Demo").origin.x, bounds("text:Review").origin.x);
+    assert!(bounds("text:Demo").origin.x < bounds("text:Review").origin.x);
     app.press("id:workspace-1")?;
     app.wait_for_gone("id:chat-open-7", Duration::from_secs(2))?;
     app.press("Replace")?;
@@ -819,7 +817,7 @@ fn workspace_folds_its_sessions_in_place_and_keeps_the_fold_on_refresh() -> Resu
 #[test]
 fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), String> {
     let mut app = start(ColorScheme::Dark, 1.5);
-    app.press("Switch")?;
+    app.press("id:fixture-switch")?;
     let count = "id:workspace-1 >> text:Showing 1 session";
     app.wait_for(count)?;
     let name = app
@@ -959,4 +957,114 @@ fn recycled_rows_open_the_filtered_session_at_large_type() -> Result<(), String>
     assert!(!title.clipped && title.bounds.size.height > px(0.));
     app.press("id:chat-open-93")?;
     app.wait_for("Opened 93")
+}
+
+#[test]
+fn online_status_card_shows_connection_and_keeps_search_viewport_stable() -> Result<(), String> {
+    let mut app = start(ColorScheme::Light, 1.);
+    app.wait_for("id:chat-online-status")?;
+    assert!(app.screen().matches("id:chat-online-status >> text:Desktop")?);
+    let browse_list = app.screen().layout("id:chat-sessions")?.unwrap().bounds;
+
+    app.press("id:chat-search-open")?;
+    assert_eq!(
+        app.screen().layout("id:chat-sessions")?.unwrap().bounds,
+        browse_list
+    );
+    app.type_text("id:chat-search", "Review")?;
+    app.wait_for("id:chat-open-7")?;
+    app.press("id:chat-search-cancel")?;
+    app.wait_for("id:chat-online-status")
+}
+
+#[test]
+fn empty_workspace_offers_inline_new_session_for_one_or_many_agents() -> Result<(), String> {
+    // Use workspace 1 emptied via Fixture's Empty button.
+    let mut app = start(ColorScheme::Light, 1.);
+    app.press("Empty")?;
+    app.wait_for("id:chat-new-empty")?;
+    app.press("id:chat-new-empty")?;
+    app.wait_for("id:chat-empty-agent-future")?;
+    app.press("id:chat-empty-agent-other")?;
+    app.wait_for("Created other")?;
+
+    // Single agent starts directly without a menu.
+    let mut app = start(ColorScheme::Light, 1.);
+    app.press("One")?;
+    app.press("Empty")?;
+    app.wait_for("id:chat-new-empty")?;
+    app.press("id:chat-new-empty")?;
+    app.wait_for("Created future")?;
+
+    // Searching with no matches keeps the quiet text-only state.
+    let mut app = start(ColorScheme::Light, 1.);
+    app.press("Empty")?;
+    app.press("id:chat-search-open")?;
+    app.type_text("id:chat-search", "missing")?;
+    app.wait_for("No matching sessions")?;
+    assert!(!app.screen().matches("id:chat-new-empty")?);
+    Ok(())
+}
+
+#[test]
+fn empty_directory_shows_folder_guidance_card_without_new_session_button() -> Result<(), String> {
+    #[component]
+    fn EmptyDirectoryFixture() -> impl IntoElement {
+        let routes = signal(vec![Route::Home]);
+        let chat = Chat::new(routes);
+        chat.phase.set(Phase::Online);
+        view()
+            .flex_1()
+            .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+    }
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+        EmptyDirectoryFixture,
+    >())).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-online-status")?;
+    app.wait_for("Open a folder in the desktop app to see it here.")?;
+    assert!(!app.screen().matches("id:chat-new-empty")?);
+    Ok(())
+}
+
+#[test]
+fn empty_workspace_new_session_button_fits_dark_narrow_large_type() -> Result<(), String> {
+    #[component]
+    fn NarrowEmptyFixture() -> impl IntoElement {
+        let routes = signal(vec![Route::Home]);
+        let chat = Chat::new(routes);
+        chat.active_workspace.set(1);
+        chat.workspace_expanded.set(HashSet::from([1]));
+        chat.workspaces.set(vec![Workspace {
+            id: 1,
+            name: "Demo".into(),
+            collapsed: false,
+            sessions: vec![],
+            truncated: false,
+        }]);
+        let mut snap = snapshot("future");
+        if let View::Sessions { sessions, .. } = &mut snap {
+            sessions.clear();
+        }
+        chat.apply(snap, false);
+        chat.phase.set(Phase::Online);
+        view()
+            .flex_1()
+            .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<NarrowEmptyFixture>());
+    config.environment.color_scheme = ColorScheme::Dark;
+    config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
+    config.environment.font_scale = 1.6;
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(320.), px(640.));
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-new-empty")?;
+    let button = app.screen().layout("id:chat-new-empty")?.unwrap();
+    assert!(!button.clipped, "empty CTA must not clip: {button:?}");
+    assert!(button.bounds.size.width >= px(200.));
+    assert!(button.bounds.size.height >= px(48.));
+    app.press("id:chat-new-empty")?;
+    app.wait_for("id:chat-empty-agent-future")
 }

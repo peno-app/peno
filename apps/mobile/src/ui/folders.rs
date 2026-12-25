@@ -1,11 +1,8 @@
-//! Workspace disclosures share the session list's leading and trailing edges.
+//! Workspace cards with a folder header and grouped session rows.
 use super::*;
 use nsh_base::collapsible;
 use probe::app::Workspace;
-use sessions::{FOLDER, control};
-
-const FOLDER_OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17V6a2 2 0 0 1 2-2h5l2 3h8a2 2 0 0 1 2 2v2"/><path d="M2 17.5 5 11h17l-3 7a3 3 0 0 1-2.8 2H4a2 2 0 0 1-2-2.5Z"/></svg>"#;
-const MONITOR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>"#;
+use sessions::control;
 
 pub(crate) fn desktops(open: impl Fn() + 'static) -> impl IntoElement {
     control("chat-devices")
@@ -15,7 +12,7 @@ pub(crate) fn desktops(open: impl Fn() + 'static) -> impl IntoElement {
         .accessibility_label(i18n::my_desktops())
         .accessibility_hint(i18n::switch_desktop())
         .on_press(open)
-        .child(icon(MONITOR, 22., BLUE))
+        .child(icon(crate::ui::ICON_MONITOR, 22., BLUE))
 }
 
 #[derive(Clone, Copy)]
@@ -25,6 +22,9 @@ pub(crate) struct Group {
     pub detail: Memo<Option<String>>,
 }
 
+/// Full rounded card: folder header on top, session list directly below when expanded.
+/// Uses `Collapsible` without the clipped reveal wrapper so nested parent-viewport
+/// lists compute their outer offset cleanly and keyboard/tab order stays native.
 pub(crate) fn workspace(
     item: ReadSignal<Workspace>,
     group: Group,
@@ -39,10 +39,19 @@ pub(crate) fn workspace(
     let name = move || item.with(|item| item.name.clone());
     let trigger = control(&format!("workspace-{}", item.with_untracked(|w| w.id)))
         .w_full()
-        .px_5()
-        .py_2()
-        .gap_2()
-        .bg(PAPER)
+        .px(px(14.))
+        .py(px(11.))
+        .min_h(px(54.))
+        .gap(px(11.))
+        .bg(PANEL)
+        .style_when(
+            move || expanded.get(),
+            |s| s.rounded_t(px(20.)).rounded_b(px(0.)),
+        )
+        .style_when(
+            move || !expanded.get(),
+            |s| s.rounded(px(20.)),
+        )
         .selected(selected)
         .expanded(move || Some(expanded.get()))
         .accessibility_label(move || {
@@ -54,11 +63,22 @@ pub(crate) fn workspace(
             view()
                 .accessibility_elements_hidden(true)
                 .flex_none()
-                .size_4()
-                .child(
-                    when(selected, || icon(FOLDER_OPEN, 16., BLUE))
-                        .otherwise(|| icon(FOLDER, 16., MUTED)),
-                ),
+                .size(px(34.))
+                .rounded(px(10.))
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                    if expanded.get() || selected.get() {
+                        BLUE.opacity(0.11)
+                    } else {
+                        MUTED.opacity(0.10)
+                    }
+                })
+                .child(when(
+                    move || expanded.get() || selected.get(),
+                    || icon(crate::ui::ICON_FOLDER_OPEN, 18., BLUE),
+                )
+                .otherwise(|| icon(ICON_FOLDER, 18., MUTED))),
         )
         .child(
             view()
@@ -66,7 +86,8 @@ pub(crate) fn workspace(
                 .min_w_0()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .flex_wrap()
+                .gap_x_2()
                 .style_when(
                     || font_scale() > 1.3,
                     |s| s.flex_col().items_start().gap_1(),
@@ -77,7 +98,7 @@ pub(crate) fn workspace(
                         .flex_shrink(1.)
                         .truncate()
                         .style_when(|| font_scale() > 1.3, |s| s.w_full().number_of_lines(2))
-                        .text_base()
+                        .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(INK),
                 )
@@ -87,7 +108,7 @@ pub(crate) fn workspace(
                         text(move || detail.get().unwrap_or_default())
                             .flex_none()
                             .tabular_nums()
-                            .text_sm()
+                            .text_xs()
                             .text_color(MUTED)
                     },
                 )),
@@ -106,10 +127,25 @@ pub(crate) fn workspace(
                         .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED)),
                 ),
         );
-    collapsible()
+
+    view()
         .w_full()
-        .open(expanded)
-        .reveal(true)
-        .child(trigger)
-        .content(sessions)
+        .rounded(px(20.))
+        .bg(PANEL)
+        .border_1()
+        .border_color(MUTED.opacity(0.12))
+        .overflow_hidden()
+        .child(
+            collapsible()
+                .w_full()
+                .open(expanded)
+                .reveal(false)
+                .child(trigger)
+                .content(
+                    view()
+                        .w_full()
+                        .child(view().h(px(0.5)).bg(MUTED.opacity(0.13)))
+                        .child(sessions),
+                ),
+        )
 }

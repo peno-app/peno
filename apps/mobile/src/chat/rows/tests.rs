@@ -346,3 +346,101 @@ fn single_steps_remain_collapsed_and_keyboard_accessible() -> Result<(), String>
     app.wait_for_gone("hidden output", Duration::from_secs(2))?;
     Ok(())
 }
+
+#[test]
+fn user_bubbles_and_assistant_cards_use_the_new_visual_hierarchy() -> Result<(), String> {
+    let mut app = start();
+    app.wait_for("id:chat-process")?;
+    // Insert a user message and an assistant reply through the fixture's flow by opening a fresh fixture.
+    #[component]
+    fn BubbleFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 9,
+            title: "Design".into(),
+            agent: "Claude".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Idle,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+        }));
+        chat.messages.set(vec![
+            Message::User {
+                id: 1,
+                text: "Help me redesign the home page".into(),
+                thumbnails: vec![],
+            },
+            Message::Assistant {
+                id: 2,
+                text: "Here is a clean card layout.".into(),
+                streaming: false,
+            },
+        ]);
+        view().w_full().h(px(640.)).child(chat.conversation())
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<BubbleFixture>());
+    config.environment.color_scheme = ColorScheme::Light;
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-user-bubble")?;
+    app.wait_for("id:chat-assistant-agent")?;
+    let bubble_bg = app
+        .screen()
+        .view_style("id:chat-user-bubble")?
+        .unwrap()
+        .background_color
+        .unwrap();
+    assert_eq!(
+        bubble_bg,
+        nsh_core::Color::from(BLUE_BUTTON.light).0
+    );
+    Ok(())
+}
+
+#[test]
+fn approval_panel_stacks_always_allow_below_primary_actions() -> Result<(), String> {
+    #[component]
+    fn ApprovalFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 10,
+            title: "Approve".into(),
+            agent: "Claude".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Approval,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+        }));
+        chat.capabilities.update(|c| {
+            c.approvals = true;
+            c.allow_always = true;
+        });
+        chat.interaction.set(Some(Interaction::Approval {
+            request_id: "req-1".into(),
+            tool: "Bash".into(),
+            summary: "cargo test -p peno-link".into(),
+        }));
+        view().w_full().h(px(700.)).child(chat.conversation())
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ApprovalFixture>());
+    config.environment.color_scheme = ColorScheme::Light;
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-approval-panel")?;
+    app.wait_for("id:chat-deny")?;
+    app.wait_for("id:chat-allow-once")?;
+    app.wait_for("id:chat-allow-always")?;
+    let b = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+    let deny = b("id:chat-deny");
+    let allow_once = b("id:chat-allow-once");
+    let always = b("id:chat-allow-always");
+    assert_eq!(deny.origin.y, allow_once.origin.y, "Deny and Allow once share the primary row");
+    assert!(always.origin.y >= allow_once.bottom(), "Always allow sits on its own row below");
+    let deny_bg = app.screen().view_style("id:chat-deny")?.unwrap().background_color;
+    assert_eq!(deny_bg, Some(nsh_core::Color::from(RED.opacity(0.10).light).0));
+    Ok(())
+}

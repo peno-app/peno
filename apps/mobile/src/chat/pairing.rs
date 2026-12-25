@@ -1,5 +1,93 @@
 use super::*;
 
+/// Compact three-step onboarding guide shown above the invitation field.
+fn pairing_steps_card() -> impl IntoElement {
+    let step = |num: u8, title: &'static str, subtitle: &'static str| {
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                view()
+                    .flex_none()
+                    .size(px(26.))
+                    .rounded_full()
+                    .bg(BLUE.opacity(0.10))
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(format!("{num}"))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(BLUE),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        text(title)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(INK),
+                    )
+                    .child(text(subtitle).text_xs().text_color(MUTED)),
+            )
+    };
+    view()
+        .w_full()
+        .rounded(px(20.))
+        .bg(PANEL)
+        .border_1()
+        .border_color(MUTED.opacity(0.14))
+        .p(px(16.))
+        .gap(px(11.))
+        .child(step(1, i18n::pair_step_1_title(), i18n::pair_step_1_subtitle()))
+        .child(step(2, i18n::pair_step_2_title(), i18n::pair_step_2_subtitle()))
+        .child(step(3, i18n::pair_step_3_title(), i18n::pair_step_3_subtitle()))
+        .child(
+            text(i18n::pair_sas_note())
+                .text_xs()
+                .line_height(px(17.))
+                .text_color(MUTED)
+                .pt(px(2.)),
+        )
+}
+
+/// Full-width primary connect button. Stays enabled for accessibility and
+/// inline validation, while visually softening until an invitation is present.
+fn primary_connect_button(
+    id: &'static str,
+    label: impl Fn() -> &'static str + 'static,
+    ready: impl Fn() -> bool + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .h(px(50.))
+        .w_full()
+        .rounded(px(15.))
+        .items_center()
+        .justify_center()
+        .transition_colors()
+        .duration(120.)
+        .ease_out()
+        .bg(move || if ready() { BLUE_BUTTON } else { BLUE_BUTTON.opacity(0.45) })
+        .hover(|s| s.bg(BLUE_BUTTON.opacity(0.88)))
+        .active(|s| s.opacity(0.82))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .on_press(press)
+        .child(
+            text(label)
+                .text_size(px(16.))
+                .text_color(WHITE)
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+}
+
 impl Chat {
     pub(super) fn pairing(self) -> impl IntoElement {
         self.pairing_form(false)
@@ -41,21 +129,52 @@ impl Chat {
                     .pt(px(14.))
                     .pb_safe_area_plus(px(20.))
                     .gap(px(16.))
-                    .child(when(
-                        move || !in_sheet && self.has_devices() && (idle() || resuming()),
-                        move || self.devices_button(),
-                    ))
+                    .child(when(move || !in_sheet && self.has_devices(), move || {
+                        self.devices_button()
+                    }))
                     .child(when(move || idle() && !resuming(), move || {
+                        let current_ticket = move || {
+                            if in_sheet {
+                                self.add_invitation.get()
+                            } else {
+                                self.invitation.get()
+                            }
+                        };
+                        let valid_ticket = move || {
+                            let raw = current_ticket();
+                            !raw.trim().is_empty() && probe::Invite::parse(&raw).is_ok()
+                        };
+                        let connect_label = move || {
+                            if valid_ticket() {
+                                i18n::connect_desktop()
+                            } else {
+                                tr("Connect", "连接")
+                            }
+                        };
                         view().gap(px(14.))
                             .child(
-                                text(|| tr(
-                                    "Open a project on your computer. In Settings → Mobile test, create an invitation, then paste its link here.",
-                                    "在电脑上打开项目，前往「设置 → 手机联测」，生成邀请并复制邀请链接后粘贴到下方。",
-                                ))
-                                .text_size(px(15.))
-                                .line_height(px(22.))
-                                .text_color(MUTED),
+                                view()
+                                    .w_full()
+                                    .gap(px(12.))
+                                    .child(crate::ui::pair_hero_illustration())
+                                    .child(
+                                        view()
+                                            .gap(px(6.))
+                                            .child(
+                                                text(i18n::pair_hero_title())
+                                                    .text_size(px(22.))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(INK),
+                                            )
+                                            .child(
+                                                text(i18n::pair_hero_subtitle())
+                                                    .text_size(px(14.))
+                                                    .line_height(px(20.))
+                                                    .text_color(MUTED),
+                                            ),
+                                    ),
                             )
+                            .child(pairing_steps_card())
                             .child(
                                 view()
                                     .w_full()
@@ -68,7 +187,33 @@ impl Chat {
                                     .child(
                                         view()
                                             .gap(px(6.))
-                                            .child(label(|| tr("Session invitation", "会话邀请")))
+                                            .child(
+                                                view()
+                                                    .w_full()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(label(|| tr("Session invitation", "会话邀请")))
+                                                    .child(when(move || valid_ticket(), move || {
+                                                        view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap(px(4.))
+                                                            .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                                            .child(icon(crate::ui::ICON_CHECK, 13., GREEN))
+                                                            .child(
+                                                                text(i18n::invite_valid())
+                                                                    .test_id(if in_sheet {
+                                                                        "add-invite-valid"
+                                                                    } else {
+                                                                        "chat-invite-valid"
+                                                                    })
+                                                                    .text_xs()
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(GREEN),
+                                                            )
+                                                    })),
+                                            )
                                             .child(
                                                 view()
                                                     .w_full()
@@ -85,7 +230,10 @@ impl Chat {
                                                             .bg(PAPER)
                                                             .border_1()
                                                             .border_color(MUTED.opacity(0.18))
-                                                            .focus_within(|s| s.border_color(BLUE))
+                                                            .transition_colors()
+                                                            .duration(120.)
+                                                            .ease_out()
+                                                            .focus_within(|s| s.border_color(BLUE).bg(PANEL))
                                                             .child(
                                                                 input()
                                                                     .test_id(if in_sheet { "add-invite" } else { "chat-invite" })
@@ -128,13 +276,7 @@ impl Chat {
                                                                     .text_size(px(15.)),
                                                             )
                                                             .child(when(
-                                                                move || {
-                                                                    if in_sheet {
-                                                                        !self.add_invitation.get().is_empty()
-                                                                    } else {
-                                                                        !self.invitation.get().is_empty()
-                                                                    }
-                                                                },
+                                                                move || !current_ticket().is_empty(),
                                                                 move || {
                                                                     crate::ui::field_clear_button(
                                                                         if in_sheet { "add-clear" } else { "chat-clear" },
@@ -192,7 +334,7 @@ impl Chat {
                                                             .child(crate::ui::field_action_button(
                                                                 crate::ui::FieldAction::Scan,
                                                                 if in_sheet { "add-scan-qr" } else { "chat-scan-qr" },
-                                                                tr("Scan QR code", "扫码"),
+                                                                tr("Scan QR code", "扫码配对"),
                                                                 move || {
                                                                     self.scan.launch(if in_sheet {
                                                                         crate::scan::ScanTarget::AddDesktop
@@ -205,9 +347,10 @@ impl Chat {
                                             ),
                                     ),
                             )
-                            .child(action(
+                            .child(primary_connect_button(
                                 if in_sheet { "add-connect" } else { "chat-connect" },
-                                || tr("Connect", "连接"),
+                                connect_label,
+                                valid_ticket,
                                 move || {
                                     if in_sheet {
                                         self.connect_add();
@@ -222,8 +365,9 @@ impl Chat {
                                     .text_size(px(14.))
                                     .line_height(px(20.))
                                     .text_color(RED)
-                                    .py(px(8.))
+                                    .py(px(4.))
                             }))
+                            .child(crate::ui::trust_note(i18n::pair_trust_note()))
                     }))
                     .child(when(move || !idle() && resuming(), move || {
                         let state = computed(move || {

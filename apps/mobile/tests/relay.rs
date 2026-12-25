@@ -486,3 +486,33 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
     small.wait(Duration::from_millis(700)).unwrap();
     assert!(!small.shows("从相册选择二维码…"));
 }
+
+#[test]
+fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    assert!(!app.shows("id:chat-invite-valid"));
+    assert!(app.screen().enabled("id:chat-connect").unwrap());
+
+    app.press("id:chat-connect").unwrap();
+    app.wait_for("请先粘贴桌面端的邀请。").unwrap();
+
+    let invite = invitation("wss://relay.example/v2/ws");
+    app.set_clipboard(Some(invite.clone()));
+    app.press("id:chat-paste").unwrap();
+    app.wait_for("id:chat-invite-valid").unwrap();
+    assert!(!app.shows("id:chat-error"));
+    assert_eq!(
+        app.screen().input_text("id:chat-invite").unwrap(),
+        Some(invite.as_str())
+    );
+    // Mock invalid link removes the hint.
+    app.set_clipboard(Some("peno://pair?bad=1".to_owned()));
+    app.press("id:chat-paste").unwrap();
+    app.wait_for_gone("id:chat-invite-valid", Duration::from_secs(2))
+        .unwrap();
+}

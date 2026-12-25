@@ -367,16 +367,48 @@ fn message_row(
                 .justify_end()
                 .child(
                     view()
-                        .child(dynamic(move || previews.bubble(row.get())))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(20.))
-                        .bg(BLUE.opacity(0.10))
-                        .max_w(Percentage(0.82)),
+                        .test_id("chat-user-bubble")
+                        .px(px(15.))
+                        .py(px(11.))
+                        .rounded_t(px(20.))
+                        .rounded_b(px(5.))
+                        .bg(BLUE_BUTTON)
+                        .max_w(Percentage(0.82))
+                        .child(dynamic(move || previews.bubble_styled(row.get(), true))),
                 )
                 .into_element(),
             Some(MessageKind::Assistant) => view()
                 .w_full()
+                .rounded(px(20.))
+                .bg(PANEL)
+                .border_1()
+                .border_color(MUTED.opacity(0.12))
+                .px(px(15.))
+                .py(px(13.))
+                .gap(px(6.))
+                .child(
+                    view()
+                        .test_id("chat-assistant-agent")
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(
+                            view()
+                                .size(px(22.))
+                                .rounded(px(6.))
+                                .bg(BLUE.opacity(0.10))
+                                .items_center()
+                                .justify_center()
+                                .accessibility_elements_hidden(true)
+                                .child(icon(crate::ui::ICON_SPARK, 13., BLUE)),
+                        )
+                        .child(
+                            text(|| tr("Assistant", "智能体"))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(MUTED),
+                        ),
+                )
                 .child(
                     nsh_base::text_view()
                         .w_full()
@@ -387,8 +419,8 @@ fn message_row(
                         .options(markdown_options())
                         .selectable(true)
                         .text_color(INK)
-                        .text_size(px(16.))
-                        .line_height(px(24.))
+                        .text_size(px(15.))
+                        .line_height(px(23.))
                         .code_block_actions(vec![TextViewCodeAction::new("copy")]),
                 )
                 .into_element(),

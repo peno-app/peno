@@ -14,10 +14,9 @@ use nsh_scanner::{
     ScannerViewEvent, UNAVAILABLE, UNDECLARED, scan_area, scanner_view,
 };
 
-use crate::{BLUE, BLUE_BUTTON, INK, MUTED, PANEL, PAPER, RED, VIEWER, WHITE, tr};
+use crate::{BLUE, INK, MUTED, PANEL, PAPER, RED, VIEWER, WHITE, tr};
 
 const ICON_FLASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></svg>"#;
-const ICON_PHOTOS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>"#;
 
 const FRAME: f32 = 248.;
 const INSTANT_MS: f32 = 120.;
@@ -320,8 +319,8 @@ impl ScanSheet {
             .test_id("scan-viewport")
             .w_full()
             .max_w(px(420.))
-            .aspect_ratio(0.9)
-            .rounded_3xl()
+            .aspect_ratio(0.96)
+            .rounded(px(28.))
             .bg(VIEWER)
             .overflow_hidden()
             .child(self.camera_layer())
@@ -393,8 +392,29 @@ impl ScanSheet {
                             .flex_none()
                             .child(self.brackets()),
                     )
-                    .child(view().flex_1().min_h(px(24.)))
-                    .child(self.torch_control()),
+                    .child(
+                        view()
+                            .w_full()
+                            .px(px(4.))
+                            .pb(px(4.))
+                            .flex_row()
+                            .items_end()
+                            .justify_between()
+                            .child(
+                                view()
+                                    .max_w(px(190.))
+                                    .rounded_full()
+                                    .bg(WHITE.opacity(0.14))
+                                    .px(px(12.))
+                                    .py(px(7.))
+                                    .child(
+                                        text(|| tr("Align QR code inside the frame", "将二维码放入框内自动识别"))
+                                            .text_xs()
+                                            .text_color(WHITE),
+                                    ),
+                            )
+                            .child(self.torch_control_inline()),
+                    ),
             )
             .into_element()
     }
@@ -464,10 +484,10 @@ impl ScanSheet {
             )
     }
 
-    fn torch_control(self) -> impl IntoElement {
+    fn torch_control_inline(self) -> impl IntoElement {
         view()
-            .w_full()
-            .h(px(44.))
+            .flex_none()
+            .size(px(44.))
             .flex_row()
             .items_center()
             .justify_center()
@@ -521,7 +541,7 @@ impl ScanSheet {
     fn guide_card(self) -> impl IntoElement {
         view()
             .w_full()
-            .rounded_2xl()
+            .rounded(px(20.))
             .bg(PANEL)
             .border_1()
             .border_color(MUTED.opacity(0.14))
@@ -530,18 +550,38 @@ impl ScanSheet {
             .role(AccessibilityRole::Status)
             .accessibility_live_region(|| LiveRegion::Polite)
             .child(
-                text(move || match self.status.get() {
-                    ScanStatus::Denied => tr("Camera access is off", "相机权限未开启"),
-                    ScanStatus::Unavailable => tr("Camera unavailable here", "当前环境无法使用相机"),
-                    ScanStatus::Failed => tr("Camera couldn't start", "相机暂时无法启动"),
-                    _ if !self.notice.get().is_empty() => {
-                        tr("Not a valid session invitation", "不是有效的会话邀请")
-                    }
-                    _ => tr("Scan session invitation", "扫描会话邀请二维码"),
-                })
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(INK),
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        view()
+                            .flex_none()
+                            .size(px(36.))
+                            .rounded(px(11.))
+                            .bg(BLUE.opacity(0.10))
+                            .items_center()
+                            .justify_center()
+                            .accessibility_elements_hidden(true)
+                            .child(icon_sized(BLUE, crate::ui::ICON_QR_CODE, 19.)),
+                    )
+                    .child(
+                        text(move || match self.status.get() {
+                            ScanStatus::Denied => tr("Camera access is off", "相机权限未开启"),
+                            ScanStatus::Unavailable => tr("Camera unavailable here", "当前环境无法使用相机"),
+                            ScanStatus::Failed => tr("Camera couldn't start", "相机暂时无法启动"),
+                            _ if !self.notice.get().is_empty() => {
+                                tr("Not a valid session invitation", "不是有效的会话邀请")
+                            }
+                            _ => tr("Scan session invitation", "扫描会话邀请二维码"),
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .text_base()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(INK),
+                    ),
             )
             .child(dynamic(move || {
                 let detail = match self.status.get() {
@@ -627,10 +667,10 @@ impl ScanSheet {
                     .transition_colors()
                     .duration(INSTANT_MS)
                     .ease_out()
-                    .bg(BLUE_BUTTON)
+                    .bg(BLUE.opacity(0.10))
                     .disabled(move || self.picking.get())
                     .disabled_style(|s| s.opacity(0.5))
-                    .active(|s| s.scale(0.97).opacity(0.85))
+                    .active(|s| s.bg(BLUE.opacity(0.18)))
                     .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
                     .accessibility_state(move || AccessibilityState {
                         busy: self.picking.get(),
@@ -638,7 +678,7 @@ impl ScanSheet {
                         ..AccessibilityState::default()
                     })
                     .on_press(move || self.pick_from_photos())
-                    .child(icon(WHITE, ICON_PHOTOS))
+                    .child(icon(BLUE, crate::ui::ICON_IMAGE_PICK))
                     .child(
                         text(move || {
                             if self.picking.get() {
@@ -649,7 +689,7 @@ impl ScanSheet {
                         })
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(WHITE),
+                        .text_color(BLUE),
                     ),
             )
             .child(

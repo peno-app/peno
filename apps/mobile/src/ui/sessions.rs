@@ -5,7 +5,6 @@ use probe::app::{AgentOption, Session, Status};
 
 pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
 pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
-pub(super) const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/></svg>"#;
 
 fn feedback() -> f32 {
     if reduce_motion() { 0. } else { INSTANT_MS }
@@ -35,20 +34,20 @@ pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     }
 }
 
-// Match the compact agent_icon_tile in desktop Settings.
+/// Leading 34 pt agent icon tile in the session card row.
 fn agent_icon_tile(src: ImageSrc) -> impl IntoElement {
-    const SIZE: f32 = 24.;
+    const SIZE: f32 = 34.;
     view()
         .test_id("chat-agent-icon")
         .accessibility_elements_hidden(true)
         .flex_none()
         .size(px(SIZE))
-        .rounded(px(SIZE * 0.28))
+        .rounded(px(10.))
         .bg(|| nsh_base::theme().muted.opacity(0.8))
         .items_center()
         .justify_center()
         .text_color(|| nsh_base::theme().foreground)
-        .child(svg(src).flex_none().size(px(SIZE * 0.66)))
+        .child(svg(src).flex_none().size(px(21.)))
 }
 
 pub(crate) fn session_row(
@@ -57,17 +56,55 @@ pub(crate) fn session_row(
     age: Memo<Option<i18n::SessionAge>>,
 ) -> ButtonElement {
     let status = move || session.with(|s| i18n::session_access(s.status, s.writable));
+    let badge_text = move || session.with(|s| i18n::session_badge_label(s.status, s.writable));
     let tint = move || session.with(|s| status_color(s.status));
-    let title = view()
+    let initial = move || session.with(|s| {
+        s.agent
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "A".into())
+    });
+    let leading_tile = view()
+        .flex_none()
+        .size(px(34.))
+        .child(when(
+            move || source.get().is_some(),
+            move || {
+                view()
+                    .w(px(34.))
+                    .h(px(34.))
+                    .child(dynamic(move || source.get().map(agent_icon_tile)))
+            },
+        )
+        .otherwise(move || {
+            view()
+                .test_id("chat-agent-icon")
+                .accessibility_elements_hidden(true)
+                .size(px(34.))
+                .rounded(px(10.))
+                .bg(BLUE.opacity(0.08))
+                .items_center()
+                .justify_center()
+                .child(
+                    text(initial)
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(BLUE),
+                )
+        }));
+
+    let title_row = view()
         .flex_row()
         .items_center()
-        .gap_4()
+        .gap(px(7.))
         .child(
             view()
                 .test_id("chat-status-dot")
                 .accessibility_elements_hidden(true)
                 .flex_none()
-                .size_2()
+                .size(px(7.))
                 .rounded_full()
                 .bg(tint),
         )
@@ -77,50 +114,9 @@ pub(crate) fn session_row(
                 .min_w_0()
                 .truncate()
                 .style_when(|| font_scale() > 1.3, |s| s.number_of_lines(2))
-                .text_base()
+                .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(INK),
-        )
-        .child(dynamic(move || source.get().map(agent_icon_tile)));
-    let details = view()
-        .ps_6() // Align with the title after the status dot and its gap.
-        .flex_row()
-        .items_start()
-        .gap_3()
-        .child(
-            view()
-                .flex_1()
-                .min_w_0()
-                .flex_row()
-                .flex_wrap()
-                .gap_x_2()
-                .child(when(
-                    move || session.with(|s| s.last_message.is_some() || s.status == Status::Idle),
-                    move || {
-                        text(move || {
-                            session.with(|s| {
-                                s.last_message
-                                    .as_deref()
-                                    .unwrap_or_else(|| i18n::preview_unavailable())
-                                    .to_owned()
-                            })
-                        })
-                        .test_id("chat-last-message")
-                        .flex_auto()
-                        .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .text_color(MUTED)
-                    },
-                ))
-                .child(when(
-                    move || session.with(|s| !s.writable || s.status != Status::Idle),
-                    move || text(status).text_sm().text_color(tint),
-                ))
-                .child(when(
-                    move || session.with(|s| s.pinned),
-                    || text(|| tr("Pinned", "已置顶")).text_sm().text_color(BLUE),
-                )),
         )
         .child(when(
             move || age.with(Option::is_some),
@@ -128,16 +124,73 @@ pub(crate) fn session_row(
                 text(move || age.get().map(|a| a.compact).unwrap_or_default())
                     .flex_none()
                     .tabular_nums()
-                    .text_sm()
+                    .text_xs()
                     .text_color(MUTED)
             },
         ));
+
+    let details = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .child(when(
+            move || badge_text().is_some(),
+            move || {
+                view()
+                    .flex_none()
+                    .py(px(1.5))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .bg(move || tint().opacity(0.11))
+                    .child(
+                        text(move || badge_text().unwrap_or(""))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(tint),
+                    )
+            },
+        ))
+        .child(when(
+            move || session.with(|s| s.pinned),
+            || {
+                view()
+                    .flex_none()
+                    .py(px(1.5))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .bg(BLUE.opacity(0.09))
+                    .child(
+                        text(|| tr("Pinned", "已置顶"))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(BLUE),
+                    )
+            },
+        ))
+        .child(
+            text(move || {
+                session.with(|s| {
+                    s.last_message
+                        .as_deref()
+                        .unwrap_or_else(|| i18n::preview_unavailable())
+                        .to_owned()
+                })
+            })
+            .test_id("chat-last-message")
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(13.))
+            .text_color(MUTED),
+        );
+
     control(&format!("chat-open-{}", session.with_untracked(|s| s.id)))
         .w_full()
-        .px_5()
-        .py_2p5()
-        .flex_col()
-        .items_stretch()
+        .px(px(14.))
+        .py(px(11.))
+        .flex_row()
+        .items_start()
+        .gap(px(11.))
         .accessibility_label(move || {
             session.with(|s| {
                 let mut parts = vec![s.title.clone(), s.agent.clone()];
@@ -154,8 +207,15 @@ pub(crate) fn session_row(
                 Some(SharedString::from(parts.join(", ")))
             })
         })
-        .child(title)
-        .child(details)
+        .child(leading_tile)
+        .child(
+            view()
+                .flex_1()
+                .min_w_0()
+                .gap(px(5.))
+                .child(title_row)
+                .child(details),
+        )
 }
 
 fn hairline() -> View {
@@ -170,10 +230,101 @@ pub(crate) fn separator() -> impl IntoElement {
 }
 
 pub(crate) fn session_separator() -> impl IntoElement {
-    // Match the row insets and start after the status dot, at the title edge.
+    // Aligns with the title after card inset (14) + icon tile (34) + gap (11) = 59 pt.
     view()
-        .px_5()
-        .child(hairline().ms_6().test_id("chat-session-divider"))
+        .ps(px(59.))
+        .w_full()
+        .child(
+            view()
+                .w_full()
+                .h(|| px(1. / pixel_ratio().max(1.)))
+                .bg(MUTED.opacity(0.2))
+                .test_id("chat-session-divider"),
+        )
+}
+
+/// Primary or secondary action button inside an empty-state card.
+/// Multi-agent mode opens the same sheet menu as the navigation bar's `+`.
+pub(crate) fn empty_new_session_button(
+    id: &'static str,
+    primary: bool,
+    agents: Signal<Vec<AgentOption>>,
+    pending: Signal<bool>,
+    create: impl Fn(&str) + Copy + 'static,
+) -> impl IntoElement {
+    let trigger = move || {
+        button()
+            .test_id(id)
+            .accessibility_label(i18n::new_session())
+            .w_full()
+            .h(px(48.))
+            .rounded(px(14.))
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .transition_colors()
+            .duration(feedback())
+            .ease_out()
+            .bg(if primary { BLUE_BUTTON } else { BLUE.opacity(0.09) })
+            .hover(|s| s.bg(if primary { BLUE_BUTTON.opacity(0.9) } else { BLUE.opacity(0.15) }))
+            .active(|s| s.bg(if primary { BLUE_BUTTON.opacity(0.82) } else { BLUE.opacity(0.2) }))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+            .disabled(move || pending.get() || agents.with(Vec::is_empty))
+            .disabled_style(|s| s.opacity(0.45))
+            .child(icon(ICON_PLUS, 18., if primary { WHITE } else { BLUE }))
+            .child(
+                text(i18n::new_session())
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if primary { WHITE } else { BLUE }),
+            )
+    };
+    when(
+        move || agents.with(Vec::len) > 1,
+        move || {
+            menu()
+                .presentation(MenuPresentation::Sheet)
+                .backdrop_style(|s| s.bg(INK.opacity(0.32)))
+                .popup_class("rounded-t-2xl")
+                .popup_style(|s| {
+                    s.bg(PANEL)
+                        .pt_2()
+                        .pl_safe_area()
+                        .pr_safe_area()
+                        .pb_safe_area()
+                })
+                .trigger(trigger().has_popup(true))
+                .child(each(
+                    agents,
+                    |entry: &AgentOption| entry.id.clone(),
+                    move |entry, _| {
+                        menu_item()
+                            .test_id(&format!("chat-empty-agent-{}", entry.get_untracked().id))
+                            .disabled(pending)
+                            .on_select(move || create(&entry.get_untracked().id))
+                            .w_full()
+                            .min_h_12()
+                            .px_5()
+                            .py_3()
+                            .justify_center()
+                            .transition_colors()
+                            .duration(feedback())
+                            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+                            .hover(|s| s.bg(BLUE.opacity(0.06)))
+                            .active(|s| s.bg(BLUE.opacity(0.14)))
+                            .child(text(move || entry.get().name).text_base().text_color(INK))
+                    },
+                ))
+        },
+    )
+    .otherwise(move || {
+        trigger().on_press(move || {
+            if let [agent] = agents.get_untracked().as_slice() {
+                create(&agent.id);
+            }
+        })
+    })
 }
 
 fn icon_button(id: &str, label: &'static str, glyph: &'static str) -> ButtonElement {
@@ -187,6 +338,12 @@ fn icon_button(id: &str, label: &'static str, glyph: &'static str) -> ButtonElem
 
 pub(crate) fn search_button(open: impl Fn() + 'static) -> impl IntoElement {
     icon_button("chat-search-open", i18n::search_sessions(), ICON_SEARCH).on_press(open)
+}
+
+fn new_session_trigger() -> ButtonElement {
+    icon_button("chat-new", i18n::new_session(), ICON_PLUS)
+        .size(px(38.))
+        .bg(BLUE.opacity(0.10))
 }
 
 pub(crate) fn cancel_button(cancel: impl Fn() + 'static) -> impl IntoElement {
@@ -308,7 +465,7 @@ pub(crate) fn new_session_button(
     create: impl Fn(&str) + Copy + 'static,
 ) -> impl IntoElement {
     let trigger = move || {
-        icon_button("chat-new", i18n::new_session(), ICON_PLUS)
+        new_session_trigger()
             .disabled(move || pending.get() || agents.with(Vec::is_empty))
     };
     when(

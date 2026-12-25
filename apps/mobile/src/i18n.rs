@@ -311,16 +311,140 @@ pub fn empty_folders() -> &'static str {
     )
 }
 
+pub fn empty_folders_title() -> &'static str {
+    tr("No workspaces yet", "还没有工作区")
+}
+
+pub fn pair_hero_title() -> &'static str {
+    tr("Continue desktop sessions on your phone", "在手机上继续桌面会话")
+}
+
+pub fn pair_hero_subtitle() -> &'static str {
+    tr(
+        "Connect to Peno on your computer to check progress, approve actions and chat.",
+        "连接电脑端 Peno，随时查看进度、审批权限与对话。",
+    )
+}
+
+pub fn pair_step_1_title() -> &'static str {
+    tr("Open Peno on your computer", "在电脑端打开 Peno")
+}
+
+pub fn pair_step_1_subtitle() -> &'static str {
+    tr("Open any project folder", "打开任意项目文件夹")
+}
+
+pub fn pair_step_2_title() -> &'static str {
+    tr("Go to Settings → Mobile test", "进入「设置 → 手机联测」")
+}
+
+pub fn pair_step_2_subtitle() -> &'static str {
+    tr("Create a one-time session invitation", "生成一次性会话邀请")
+}
+
+pub fn pair_step_3_title() -> &'static str {
+    tr("Scan or paste the invitation", "扫码或粘贴邀请链接")
+}
+
+pub fn pair_step_3_subtitle() -> &'static str {
+    tr("Paste the link below, or scan with camera", "粘贴链接到下方，或直接扫码")
+}
+
+pub fn invite_valid() -> &'static str {
+    tr("Valid invitation link", "邀请链接有效")
+}
+
+pub fn connect_desktop() -> &'static str {
+    tr("Connect desktop", "连接桌面")
+}
+
+pub fn pair_trust_note() -> &'static str {
+    tr(
+        "Noise end-to-end encryption · Relay cannot read chats",
+        "Noise 端到端加密 · 中继无法读取聊天内容",
+    )
+}
+
+pub fn pair_sas_note() -> &'static str {
+    tr(
+        "On first pairing, both devices show the same verification code. Confirm only if they match.",
+        "首次配对时，手机与电脑会显示同一个 8 位验证码，核对一致后即可安全连接。",
+    )
+}
+
+pub fn saved_desktops_hint(count: usize) -> String {
+    if chinese() {
+        format!("已保存 {count} 台电脑 · 点按直接切换")
+    } else {
+        match count {
+            1 => "1 saved desktop · Tap to switch".into(),
+            n => format!("{n} saved desktops · Tap to switch"),
+        }
+    }
+}
+
+pub fn online_label() -> &'static str {
+    tr("Online", "在线")
+}
+
+pub fn switch_action() -> &'static str {
+    tr("Switch", "切换")
+}
+
+pub fn projects_sessions_summary(projects: usize, sessions: usize) -> String {
+    if chinese() {
+        format!("{projects} 个项目 · {sessions} 个会话")
+    } else {
+        format!("{projects} projects · {sessions} sessions")
+    }
+}
+
+pub fn connection_route_label(direct: bool) -> &'static str {
+    match direct {
+        true => tr("LAN direct", "局域网直连"),
+        false => tr("Relay", "中继"),
+    }
+}
+
+pub fn new_session_empty_hint() -> &'static str {
+    tr(
+        "Start a session to let an agent work in this workspace.",
+        "新建会话，让智能体帮你处理当前工作区的任务。",
+    )
+}
+
+pub fn empty_capabilities_title() -> &'static str {
+    tr("After connecting, you can", "连接后你可以")
+}
+
+pub fn empty_capability_agents() -> &'static str {
+    tr("Run 10 agent CLIs", "支持 10 种智能体")
+}
+
+pub fn empty_capability_agents_sub() -> &'static str {
+    tr(
+        "Claude, Codex, Qoder and more on your desktop",
+        "Claude、Codex、Qoder 等智能体随你调用",
+    )
+}
+
+pub fn empty_capability_approval() -> &'static str {
+    tr("Approve permissions remotely", "随时处理权限审批")
+}
+
+pub fn empty_capability_approval_sub() -> &'static str {
+    tr(
+        "Get notified when a tool needs authorization",
+        "工具需要授权时第一时间收到提醒",
+    )
+}
+
 pub fn my_desktops() -> &'static str {
     tr("My desktops", "我的电脑")
 }
 
 pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
-}
-
-pub fn switch_desktop_owned() -> String {
-    switch_desktop().to_owned()
 }
 
 pub fn desktop_alias_placeholder() -> &'static str {
@@ -411,6 +535,19 @@ pub fn empty_session_list(filtering: bool, can_create: bool) -> (&'static str, &
                 request_error(Problem::NoAgent)
             },
         )
+    }
+}
+
+pub fn session_badge_label(status: Status, writable: bool) -> Option<&'static str> {
+    if !writable && status == Status::Idle {
+        Some(tr("Read-only", "只读"))
+    } else {
+        match status {
+            Status::Idle => None,
+            Status::Running => Some(tr("Running", "运行中")),
+            Status::Approval => Some(tr("Approval", "待审批")),
+            Status::Loading => Some(tr("Loading", "加载中")),
+        }
     }
 }
 

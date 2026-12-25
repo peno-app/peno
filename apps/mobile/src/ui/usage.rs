@@ -45,7 +45,7 @@ pub(crate) fn usage_chip(
         .flex_none()
         .flex_row()
         .items_center()
-        .rounded_full()
+        .rounded(px(10.))
         .accessibility_label(move || Some(SharedString::from(accessibility())))
         .transition_opacity()
         .duration(feedback)
@@ -62,10 +62,10 @@ pub(crate) fn usage_chip(
                 .gap_1()
                 .pl_2()
                 .pr_2()
-                .rounded_full()
+                .rounded(px(10.))
                 .border_1()
-                .border_color(MUTED.opacity(0.16))
-                .bg(PAPER)
+                .border_color(MUTED.opacity(0.14))
+                .bg(PANEL)
                 .child(content),
         )
 }

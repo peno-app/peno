@@ -317,11 +317,19 @@ impl Chat {
             .gap(px(2.))
             .child(
                 view()
+                    .w_full()
+                    .items_center()
+                    .pt(px(10.))
+                    .accessibility_elements_hidden(true)
+                    .child(view().w(px(36.)).h(px(5.)).rounded_full().bg(MUTED.opacity(0.28))),
+            )
+            .child(
+                view()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .px(px(20.))
-                    .pt(px(18.))
+                    .pt(px(10.))
                     .pb(px(4.))
                     .child(
                         text(|| tr("Session controls", "会话控制"))

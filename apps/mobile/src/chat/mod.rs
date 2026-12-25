@@ -498,7 +498,7 @@ impl Chat {
                     .items_center()
                     .pl_safe_area()
                     .pr_safe_area()
-                    .bg(move || if online() { PANEL } else { PAPER })
+                    .bg(PAPER)
                     .child(
                         view()
                             .w_full()
@@ -543,14 +543,14 @@ impl Chat {
                 })
                 .unwrap_or_default()
         };
-        header_style(
-            nav_page()
+        nav_page()
                 .title(title)
+                .header_style_with(|s| s.bg(PANEL).text_color(INK).tint_color(BLUE))
                 .header_title(
                     view()
                         .items_center()
                         .min_w(px(0.))
-                        .gap(px(1.))
+                        .gap(px(2.))
                         .child(
                             text(title)
                                 .truncate()
@@ -559,16 +559,34 @@ impl Chat {
                                 .text_color(INK),
                         )
                         .child(
-                            text(status)
-                                .test_id("chat-status")
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(move || {
-                                    self.current
-                                        .get()
-                                        .map(|s| crate::ui::sessions::status_color(s.status))
-                                        .unwrap_or(MUTED)
-                                }),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.))
+                                .child(
+                                    view()
+                                        .accessibility_elements_hidden(true)
+                                        .size(px(5.5))
+                                        .rounded_full()
+                                        .bg(move || {
+                                            self.current
+                                                .get()
+                                                .map(|s| crate::ui::sessions::status_color(s.status))
+                                                .unwrap_or(MUTED)
+                                        }),
+                                )
+                                .child(
+                                    text(status)
+                                        .test_id("chat-status")
+                                        .truncate()
+                                        .text_size(px(11.5))
+                                        .text_color(move || {
+                                            self.current
+                                                .get()
+                                                .map(|s| crate::ui::sessions::status_color(s.status))
+                                                .unwrap_or(MUTED)
+                                        }),
+                                ),
                         ),
                 )
                 .header_right_items(move || {
@@ -610,13 +628,13 @@ impl Chat {
                     move || self.capabilities.with(|c| c.manage),
                     move || self.more_menu(),
                 ))
-                .on_dismiss(move || self.leave_conversation()),
-        )
+                .on_dismiss(move || self.leave_conversation())
         .child(
             view()
                 .flex_1()
                 .w_full()
                 .items_center()
+                .bg(PAPER)
                 .pl_safe_area()
                 .pr_safe_area()
                 .pb_keyboard()

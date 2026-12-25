@@ -149,14 +149,15 @@ impl Chat {
     }
 
     fn empty_list(self, workspace: u64) -> impl IntoElement {
+        let filtering = move || self.query.with(Option::is_some);
         let copy = computed(move || {
             let (title, hint) = i18n::empty_session_list(
-                self.query.with(Option::is_some),
+                filtering(),
                 !self.agents.with(Vec::is_empty),
             );
             (
                 title,
-                if self.active_workspace.get() == workspace {
+                if self.active_workspace.get() == workspace || filtering() {
                     hint
                 } else {
                     ""
@@ -167,20 +168,221 @@ impl Chat {
             .w_full()
             .items_center()
             .px_5()
-            .py_12()
+            .pt(px(20.))
+            .pb(px(22.))
             .gap_2()
+            .child(when(
+                move || !filtering(),
+                move || {
+                    view()
+                        .w(px(52.))
+                        .h(px(52.))
+                        .rounded(px(16.))
+                        .bg(BLUE.opacity(0.08))
+                        .items_center()
+                        .justify_center()
+                        .mb(px(4.))
+                        .accessibility_elements_hidden(true)
+                        .child(icon(crate::ui::ICON_FOLDER, 26., BLUE))
+                },
+            ))
             .child(
                 text(move || copy.get().0)
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_center()
                     .text_color(INK),
             )
             .child(
                 text(move || copy.get().1)
                     .text_sm()
+                    .line_height(px(19.))
                     .text_center()
                     .text_color(MUTED),
             )
+            .child(when(
+                move || {
+                    !filtering()
+                        && self.active_workspace.get() == workspace
+                        && !self.agents.with(Vec::is_empty)
+                },
+                move || {
+                    view()
+                        .w_full()
+                        .pt(px(8.))
+                        .gap(px(10.))
+                        .child(
+                            text(i18n::new_session_empty_hint())
+                                .text_xs()
+                                .text_center()
+                                .text_color(MUTED),
+                        )
+                        .child(ui::empty_new_session_button(
+                            "chat-new-empty",
+                            true,
+                            self.agents,
+                            self.pending,
+                            move |id| self.create_session(id),
+                        ))
+                },
+            ))
+    }
+
+    /// Status banner above the directory: desktop identity, live route and switch cue.
+    fn online_status_card(self) -> impl IntoElement {
+        let name = move || self.active_desktop_label();
+        button()
+            .test_id("chat-online-status")
+            .accessibility_label(move || {
+                Some(SharedString::from(format!(
+                    "{} · {}",
+                    name(),
+                    i18n::switch_desktop()
+                )))
+            })
+            .w_full()
+            .min_h(px(60.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(16.))
+            .bg(PANEL)
+            .border_1()
+            .border_color(MUTED.opacity(0.13))
+            .flex_row()
+            .items_center()
+            .gap(px(11.))
+            .transition_colors()
+            .duration(120.)
+            .ease_out()
+            .hover(|s| s.bg(MUTED.opacity(0.06)))
+            .active(|s| s.bg(BLUE.opacity(0.08)))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+            .on_press(move || self.open_devices())
+            .child(
+                view()
+                    .flex_none()
+                    .size(px(38.))
+                    .rounded(px(11.))
+                    .bg(BLUE.opacity(0.10))
+                    .items_center()
+                    .justify_center()
+                    .accessibility_elements_hidden(true)
+                    .child(icon(crate::ui::ICON_MONITOR, 20., BLUE)),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        text(name)
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(INK),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                view()
+                                    .accessibility_elements_hidden(true)
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(GREEN),
+                            )
+                            .child(
+                                text(move || {
+                                    let route = self
+                                        .transport
+                                        .get()
+                                        .map(|t| {
+                                            i18n::connection_route_label(
+                                                t == probe::link::Transport::Direct,
+                                            )
+                                        })
+                                        .unwrap_or("");
+                                    if route.is_empty() {
+                                        format!("{} · {}", i18n::online_label(), tr("Connected", "已连接"))
+                                    } else {
+                                        format!("{} · {}", i18n::online_label(), route)
+                                    }
+                                })
+                                .text_xs()
+                                .text_color(MUTED)
+                                .truncate(),
+                            ),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(
+                        text(i18n::switch_action)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(BLUE),
+                    )
+                    .child(icon(ICON_CHEVRON_RIGHT, 14., BLUE)),
+            )
+    }
+
+    /// Short secondary tip card shown only when the connected desktop has no sessions.
+    fn capabilities_hint_card(self) -> impl IntoElement {
+        let row = |glyph: &'static str, title: &'static str, sub: &'static str| {
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(11.))
+                .py(px(4.))
+                .child(
+                    view()
+                        .flex_none()
+                        .size(px(30.))
+                        .rounded(px(9.))
+                        .bg(BLUE.opacity(0.08))
+                        .items_center()
+                        .justify_center()
+                        .accessibility_elements_hidden(true)
+                        .child(icon(glyph, 15., BLUE)),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .child(text(title).text_sm().font_weight(FontWeight::MEDIUM).text_color(INK))
+                        .child(text(sub).text_xs().text_color(MUTED)),
+                )
+        };
+        view()
+            .w_full()
+            .mt(px(8.))
+            .rounded(px(20.))
+            .bg(PANEL)
+            .p(px(16.))
+            .gap(px(6.))
+            .child(
+                text(i18n::empty_capabilities_title())
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK),
+            )
+            .child(row(
+                crate::ui::ICON_SHIELD_CHECK,
+                i18n::empty_capability_agents(),
+                i18n::empty_capability_agents_sub(),
+            ))
+            .child(row(
+                crate::ui::ICON_CHECK,
+                i18n::empty_capability_approval(),
+                i18n::empty_capability_approval_sub(),
+            ))
     }
 
     pub(super) fn index(self, searching: Memo<bool>) -> impl IntoElement {
@@ -254,7 +456,7 @@ impl Chat {
             .viewport(ListViewport::Parent)
             .key_at(move |i| filtered_sessions.with(|rows| rows.get(i).map(|&(_, id)| id)))
             // The title and preview scale with Dynamic Type, but the row padding does not.
-            .estimated_item_size(|| px(20. + 44. * font_scale().max(1.)))
+            .estimated_item_size(|| px(20. + 46. * font_scale().max(1.)))
             .separator(ui::session_separator)
             .header(when(
                 move || workspace == self.active_workspace.get(),
@@ -289,46 +491,113 @@ impl Chat {
                                     Some(i18n::session_count(w.sessions.len(), w.truncated))
                                 })
                             });
-                            folders::workspace(
-                                item,
-                                folders::Group {
-                                    selected,
-                                    expanded,
-                                    detail,
-                                },
-                                move || self.toggle_workspace(id),
-                                when(expanded, move || session_list(id)),
-                            )
+                            view()
+                                .w_full()
+                                .pb(px(14.))
+                                .child(folders::workspace(
+                                    item,
+                                    folders::Group {
+                                        selected,
+                                        expanded,
+                                        detail,
+                                    },
+                                    move || self.toggle_workspace(id),
+                                    when(expanded, move || session_list(id)),
+                                ))
                         },
                     )
                 },
             )
             .test_id("chat-folders")
+            .header(when(
+                move || !self.workspaces.with(Vec::is_empty),
+                move || {
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px(px(4.))
+                        .pt(px(10.))
+                        .pb(px(8.))
+                        .child(
+                            text(|| tr("Workspaces", "工作区"))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(MUTED),
+                        )
+                        .child(
+                            text(move || {
+                                let (projects, sessions) = self.workspaces.with(|items| {
+                                    (
+                                        items.len(),
+                                        items.iter().map(|w| w.sessions.len()).sum::<usize>(),
+                                    )
+                                });
+                                i18n::projects_sessions_summary(projects, sessions)
+                            })
+                            .text_xs()
+                            .text_color(MUTED),
+                        )
+                },
+            ))
             .key_at(move |i| self.workspaces.with(|items| items.get(i).map(|w| w.id)))
-            // At large text sizes the count sits below the folder name.
             .estimated_item_size(|| {
                 let scale = font_scale();
                 if scale > 1.3 {
-                    px(20. + 44. * scale)
+                    px(30. + 44. * scale)
                 } else {
-                    px(48.)
+                    px(72.)
                 }
             })
             .viewport(ListViewport::Parent)
             .empty(when(
                 move || self.error.with(String::is_empty),
                 move || {
-                    text(move || {
-                        if self.pending.get() {
-                            i18n::loading_workspaces()
-                        } else {
-                            i18n::empty_folders()
-                        }
-                    })
-                    .px_5()
-                    .py_4()
-                    .text_sm()
-                    .text_color(MUTED)
+                    if self.pending.get() {
+                        return text(i18n::loading_workspaces())
+                            .px_2()
+                            .py_4()
+                            .text_sm()
+                            .text_color(MUTED)
+                            .into_element();
+                    }
+                    view()
+                        .mt(px(4.))
+                        .rounded(px(22.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.13))
+                        .p(px(24.))
+                        .items_center()
+                        .gap(px(10.))
+                        .accessibility_elements_hidden(false)
+                        .child(
+                            view()
+                                .size(px(56.))
+                                .rounded(px(18.))
+                                .bg(BLUE.opacity(0.09))
+                                .items_center()
+                                .justify_center()
+                                .mb(px(2.))
+                                .accessibility_elements_hidden(true)
+                                .child(icon(crate::ui::ICON_FOLDER, 28., BLUE)),
+                        )
+                        .child(
+                            text(i18n::empty_folders_title())
+                                .text_base()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_center()
+                                .text_color(INK),
+                        )
+                        .child(
+                            text(i18n::empty_folders())
+                                .text_sm()
+                                .line_height(px(20.))
+                                .text_center()
+                                .text_color(MUTED),
+                        )
+                        .into_element()
                 },
             ))
             .w_full()
@@ -336,6 +605,7 @@ impl Chat {
         view()
             .w_full()
             .flex_1()
+            .bg(PAPER)
             .child(
                 scroll()
                     .test_id("chat-sessions")
@@ -346,7 +616,15 @@ impl Chat {
                     .child(
                         view()
                             .w_full()
+                            .px(px(14.))
                             .pb_safe_area()
+                            .child(
+                                view()
+                                    .w_full()
+                                    .pt(px(10.))
+                                    .pb(px(4.))
+                                    .child(self.online_status_card()),
+                            )
                             .child(when(
                                 move || {
                                     self.capabilities.with(|c| c.quotas)
@@ -357,7 +635,17 @@ impl Chat {
                             .child(
                                 when(searching, move || session_list(self.active_workspace.get()))
                                     .otherwise(groups),
-                            ),
+                            )
+                            .child(when(
+                                move || {
+                                    !searching.get()
+                                        && !self.workspaces.with(Vec::is_empty)
+                                        && self
+                                            .workspaces
+                                            .with(|lists| lists.iter().all(|w| w.sessions.is_empty()))
+                                },
+                                move || self.capabilities_hint_card(),
+                            )),
                     ),
             )
             .child(when(

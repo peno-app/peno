@@ -324,7 +324,16 @@ impl Previews {
         self.sent.set(Vec::new());
     }
 
+    #[cfg(test)]
     pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
+        self.bubble_styled(message, false)
+    }
+
+    pub(super) fn bubble_styled(
+        self,
+        message: Option<Message>,
+        on_blue: bool,
+    ) -> impl IntoElement {
         let Some(Message::User {
             id,
             text: body,
@@ -362,9 +371,9 @@ impl Previews {
             .child((!caption.is_empty()).then(|| {
                 text(caption)
                     .selectable(true)
-                    .text_size(px(16.))
-                    .line_height(px(23.))
-                    .text_color(INK)
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .text_color(if on_blue { WHITE } else { INK })
             }))
     }
 

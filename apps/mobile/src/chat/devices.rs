@@ -32,7 +32,6 @@ struct Device {
 
 const ICON_DESKTOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>"#;
 const ICON_PENCIL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>"#;
-const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
 const ICON_BELL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>"#;
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
@@ -362,7 +361,7 @@ impl Chat {
             .on_press(move || self.rename_desktop_alias(id))
             .child(icon(ICON_PENCIL, 14., BLUE))
             .child(
-                text(|| tr("Set alias", "设置别名"))
+                text(|| tr("Alias", "别名"))
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(BLUE),
@@ -525,14 +524,31 @@ impl Chat {
             .min_h_12()
             .flex_row()
             .items_center()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded_2xl()
+            .gap(px(12.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(18.))
             .bg(PANEL)
-            .active(|s| s.opacity(0.7))
-            .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+            .border_1()
+            .border_color(MUTED.opacity(0.13))
+            .transition_colors()
+            .duration(120.)
+            .ease_out()
+            .hover(|s| s.bg(MUTED.opacity(0.05)))
+            .active(|s| s.bg(BLUE.opacity(0.08)))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
             .on_press(move || self.open_devices())
+            .child(
+                view()
+                    .flex_none()
+                    .size(px(38.))
+                    .rounded(px(11.))
+                    .bg(BLUE.opacity(0.10))
+                    .items_center()
+                    .justify_center()
+                    .accessibility_elements_hidden(true)
+                    .child(icon(crate::ui::ICON_MONITOR, 20., BLUE)),
+            )
             .child(
                 view()
                     .flex_1()
@@ -545,13 +561,10 @@ impl Chat {
                             .text_color(INK),
                     )
                     .child(
-                        text(move || {
-                            self.active_desktop_alias()
-                                .unwrap_or_else(i18n::switch_desktop_owned)
-                        })
-                        .text_sm()
-                        .text_color(MUTED)
-                        .truncate(),
+                        text(move || i18n::saved_desktops_hint(self.device_count()))
+                            .text_sm()
+                            .text_color(MUTED)
+                            .truncate(),
                     ),
             )
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
@@ -559,6 +572,20 @@ impl Chat {
 
     pub(super) fn has_devices(self) -> bool {
         self.devices.with(|d| !d.entries.is_empty())
+    }
+
+    pub(super) fn active_desktop_label(self) -> String {
+        self.devices.with(|d| {
+            d.entries
+                .iter()
+                .find(|entry| Some(entry.id) == d.active)
+                .map(|entry| entry.label())
+                .unwrap_or_else(|| tr("Desktop", "电脑").to_owned())
+        })
+    }
+
+    pub(super) fn device_count(self) -> usize {
+        self.devices.with(|d| d.entries.len())
     }
 
     fn desktop_card(
@@ -583,13 +610,14 @@ impl Chat {
                 };
                 Some(label.into())
             })
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .min_h(px(72.))
-            .p_4()
+            .px(px(14.))
+            .py(px(12.))
             .flex_row()
             .items_center()
-            .gap_3()
-            .rounded_2xl()
+            .gap(px(11.))
             .selected(active)
             .disabled(move || self.pending.get())
             .transition_colors()
@@ -597,7 +625,7 @@ impl Chat {
             .ease_out()
             .hover(|s| s.bg(BLUE.opacity(0.04)))
             .active(|s| s.bg(BLUE.opacity(0.1)))
-            .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
             .on_press(move || {
                 if active() {
                     self.routes.set(vec![Route::Home]);
@@ -608,15 +636,15 @@ impl Chat {
             .child(
                 view()
                     .accessibility_elements_hidden(true)
-                    .size(px(46.))
+                    .size(px(38.))
                     .flex_none()
-                    .rounded(px(14.))
+                    .rounded(px(11.))
                     .items_center()
                     .justify_center()
-                    .bg(move || if active() { BLUE.opacity(0.12) } else { PAPER })
+                    .bg(move || if active() { BLUE.opacity(0.12) } else { MUTED.opacity(0.10) })
                     .child(icon(
                         ICON_DESKTOP,
-                        22.,
+                        20.,
                         move || if active() { BLUE } else { MUTED },
                     )),
             )
@@ -629,16 +657,31 @@ impl Chat {
                         view()
                             .flex_row()
                             .items_center()
+                            .flex_wrap()
                             .gap_2()
                             .child(
                                 text(move || entry.with(Device::label))
                                     .min_w_0()
                                     .flex_shrink(1.)
-                                    .text_base()
+                                    .text_size(px(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(INK)
                                     .truncate(),
                             )
+                            .child(when(active, move || {
+                                view()
+                                    .flex_none()
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(GREEN.opacity(0.11))
+                                    .child(
+                                        text(i18n::current_desktop)
+                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(GREEN),
+                                    )
+                            }))
                             .child(when(
                                 move || {
                                     entry.with(|e| {
@@ -664,7 +707,7 @@ impl Chat {
                             .child(
                                 view()
                                     .accessibility_elements_hidden(true)
-                                    .size(px(7.))
+                                    .size(px(6.))
                                     .rounded_full()
                                     .bg(move || {
                                         if online() {
@@ -722,43 +765,32 @@ impl Chat {
                             ),
                     ),
             )
-            .child(when(active, move || {
+            .child(
                 view()
                     .accessibility_elements_hidden(true)
                     .flex_none()
-                    .size(px(24.))
-                    .rounded_full()
-                    .bg(BLUE)
-                    .items_center()
-                    .justify_center()
-                    .child(icon(ICON_CHECK, 14., WHITE))
-            }))
-            .child(when(
-                move || !active(),
-                move || {
-                    view().accessibility_elements_hidden(true).child(icon(
-                        ICON_CHEVRON_RIGHT,
-                        18.,
-                        MUTED,
-                    ))
-                },
-            ));
+                    .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED)),
+            );
 
         view()
             .w_full()
-            .child(select)
+            .flex_col()
             .child(
                 view()
-                    .px_4()
-                    .pb_3()
+                    .w_full()
                     .flex_row()
                     .items_center()
-                    .justify_between()
-                    .child(self.alias_edit_button(id, move || entry.with(Device::label))),
+                    .child(select)
+                    .child(
+                        view()
+                            .pr(px(12.))
+                            .flex_none()
+                            .child(self.alias_edit_button(id, move || entry.with(Device::label))),
+                    ),
             )
             .child(when(
                 move || !is_last.get(),
-                move || view().h(px(1.)).mx_4().bg(MUTED.opacity(0.14)),
+                move || view().w_full().h(px(1.)).ms(px(63.)).bg(MUTED.opacity(0.14)),
             ))
     }
 
@@ -769,12 +801,12 @@ impl Chat {
                 let card = button()
                     .test_id("chat-disconnect")
                     .w_full()
-                    .min_h(px(52.))
+                    .min_h(px(50.))
                     .px_4()
-                    .rounded_2xl()
-                    .bg(PANEL)
+                    .rounded(px(14.))
+                    .bg(RED.opacity(0.09))
                     .border_1()
-                    .border_color(RED.opacity(0.18))
+                    .border_color(RED.opacity(0.14))
                     .items_center()
                     .justify_center()
                     .disabled(move || self.pending.get())
@@ -804,7 +836,7 @@ impl Chat {
                     .flex_none()
                     .border_t_1()
                     .border_color(MUTED.opacity(0.14))
-                    .bg(PAPER)
+                    .bg(PANEL)
                     .pl_safe_area_plus(px(16.))
                     .pr_safe_area_plus(px(16.))
                     .pt_3()
@@ -865,10 +897,10 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                                         .w_full()
                                         .gap_2()
                                         .child(
-                                            text(|| tr("PAIRED COMPUTERS", "已配对的电脑"))
+                                            text(|| tr("Paired computers", "已配对的电脑"))
                                                 .px_4()
                                                 .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
+                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(MUTED),
                                         )
                                         .child(
@@ -905,13 +937,13 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                                                         .active(|s| s.bg(BLUE.opacity(0.08)))
                                                         .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
                                                         .on_press(move || chat.open_add())
+                                                        .child(icon(ICON_PLUS, 16., BLUE))
                                                         .child(
                                                             text(|| tr("Add desktop", "添加电脑"))
                                                                 .text_base()
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(BLUE),
-                                                        )
-                                                        .child(icon(ICON_CHEVRON_RIGHT, 16., BLUE)),
+                                                        ),
                                                 ),
                                         )
                                         .child(
@@ -1189,6 +1221,8 @@ mod tests {
         let rest = background(&app);
         app.hover("id:workspace-2")?;
         assert_ne!(background(&app), rest);
+        // Tab order: My desktops, online status card, workspace-1, workspace-2.
+        app.press_key("tab")?;
         app.press_key("tab")?;
         app.press_key("tab")?;
         app.press_key("enter")?;
@@ -1353,6 +1387,10 @@ mod tests {
         app.scroll("id:devices-scroll", px(2000.))?;
         app.wait_for("id:chat-disconnect")?;
         assert!(!app.screen().layout("id:chat-disconnect")?.unwrap().clipped);
+        let alias = app.screen().layout("id:desktop-alias-2")?.unwrap();
+        assert!(!alias.clipped);
+        let select = app.screen().layout("id:desktop-2")?.unwrap();
+        assert!(select.bounds.right() <= alias.bounds.origin.x + px(1.));
         Ok(())
     }
 
