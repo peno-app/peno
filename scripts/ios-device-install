@@ -264,7 +264,9 @@ if [ "$FORCE_BUILD" -eq 1 ] || [ ! -f "$IPA_PATH" ] || find "$APP_DIR/src" "$APP
     echo "Packaging Peno for iOS (Rust toolchain: ${RUSTUP_TOOLCHAIN:-default})..."
     (
         cd "$APP_DIR"
-        "$NSH" package --target ios --sign "$SIGN_IDENTITY" --profile "$PROFILE_PATH"
+        # nsh's built-in crate downloader fails when proxy environment variables are set.
+        env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
+            "$NSH" package --target ios --sign "$SIGN_IDENTITY" --profile "$PROFILE_PATH"
     )
 else
     echo "Using existing IPA (pass --rebuild to force rebuild): $IPA_PATH"

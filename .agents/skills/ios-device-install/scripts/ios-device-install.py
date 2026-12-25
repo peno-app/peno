@@ -4,6 +4,7 @@
 import argparse
 import fnmatch
 import json
+import os
 import plistlib
 import re
 import shutil
@@ -148,6 +149,12 @@ def main():
     identity = select_identity(team, args.sign)
     print(f"device: {udid}\nprofile: {profile_path}\nteam: {team}\nsign: {identity}")
 
+    # nsh's built-in crate downloader fails when proxy environment variables are set.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.lower() not in ("http_proxy", "https_proxy", "all_proxy")
+    }
     subprocess.run(
         [
             nsh,
@@ -161,6 +168,7 @@ def main():
         ],
         cwd=APP,
         check=True,
+        env=env,
     )
     out_dir = APP / ".nsh" / "out"
     ipa = out_dir / f"{name}.ipa"
