@@ -78,31 +78,15 @@ impl Store {
             Some(index) => index,
             None => {
                 self.discard_leaving_workspace_draft(None);
-                // First open: include each provider's existing sessions for this directory.
-                let mut sessions: Vec<RestoredSession> = Vec::new();
-                for kind in provider::ALL_PROVIDERS {
-                    for id in provider::provider(*kind).recent_sessions(&path, 20) {
-                        sessions.push(RestoredSession {
-                            kind: *kind,
-                            id,
-                            title: None,
-                            title_source: TitleSource::Default,
-                            title_stage: TitleStage::Seed,
-                            updated_at: 0,
-                            model: None,
-                            effort: None,
-                            permission_mode: None,
-                            context_tokens: None,
-                            context_window: None,
-                            pinned: false,
-                            archived: false,
-                            automation_id: None,
-                            bot_id: None,
-                            bot_home: false,
-                        });
-                    }
-                }
-                self.push_workspace(path, sessions, true, WorkspaceIcon::None, None, false, None);
+                self.push_workspace(
+                    path,
+                    Vec::new(),
+                    true,
+                    WorkspaceIcon::None,
+                    None,
+                    false,
+                    None,
+                );
                 self.workspaces_signal().with_untracked(Vec::len) - 1
             }
         };
@@ -621,5 +605,75 @@ mod tests {
         });
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_workspace_does_not_import_external_provider_sessions() {
+        let root = std::env::temp_dir().join(format!(
+            "peno-daemon-ws-import-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let project = root.join("project");
+        let codex_home = root.join("codex-home");
+        let rollout_dir = codex_home.join("sessions/2026/01/01");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&rollout_dir).unwrap();
+        let external_id = "33333333-4444-4555-8666-777777777777";
+        let cwd = std::fs::canonicalize(&project)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let rollout = format!(
+            r#"{{"type":"session_meta","payload":{{"id":"{external_id}","cwd":{}}}}}"#,
+            serde_json::to_string(&cwd).unwrap()
+        );
+        std::fs::write(
+            rollout_dir.join(format!("rollout-2026-01-01T00-00-00-{external_id}.jsonl")),
+            rollout,
+        )
+        .unwrap();
+
+        struct CodexHomeGuard(Option<std::ffi::OsString>);
+        impl Drop for CodexHomeGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    match self.0.take() {
+                        Some(value) => std::env::set_var("CODEX_HOME", value),
+                        None => std::env::remove_var("CODEX_HOME"),
+                    }
+                }
+            }
+        }
+        let _codex_home = CodexHomeGuard(std::env::var_os("CODEX_HOME"));
+        unsafe {
+            std::env::set_var("NSH_PENO_NO_STATE", "1");
+            std::env::set_var("NSH_CLAUDE_BIN", "/nonexistent-peno-test/claude");
+            std::env::set_var("CODEX_HOME", &codex_home);
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let store = Store::new();
+            assert!(store.add_workspace(project.clone()));
+
+            let workspace = store
+                .workspaces_signal()
+                .with_untracked(|list| list.first().copied())
+                .expect("workspace added");
+            let entries = workspace.sessions.with_untracked(|list| list.to_vec());
+            assert_eq!(entries.len(), 1, "only the fresh draft session is shown");
+            let meta = entries[0].model.meta.get_untracked();
+            assert!(meta.draft);
+            assert_eq!(meta.session_id, None);
+        });
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
