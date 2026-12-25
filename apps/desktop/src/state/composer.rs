@@ -260,6 +260,50 @@ pub fn add_path(draft: &mut ComposerDraft, workspace: &Path, path: &Path) -> Res
     Ok(())
 }
 
+/// Insert an `@path` directory mention at the draft caret (no-op if the token is already present).
+pub fn add_directory_mention(draft: &mut ComposerDraft, workspace: &Path, path: &Path) {
+    let token = format_mention(&prompt_path(workspace, path));
+    let already_present = draft.text.match_indices(&token).any(|(idx, _)| {
+        let before_ok = idx == 0
+            || draft.text[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        let end = idx + token.len();
+        let after_ok = end >= draft.text.len()
+            || draft.text[end..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace);
+        before_ok && after_ok
+    });
+    if already_present {
+        return;
+    }
+    let caret_byte = utf16_to_byte(&draft.text, draft.caret).min(draft.text.len());
+    let before = &draft.text[..caret_byte];
+    let after = &draft.text[caret_byte..];
+    let lead = before
+        .chars()
+        .next_back()
+        .is_some_and(|ch| !ch.is_whitespace());
+    let trail = after
+        .chars()
+        .next()
+        .map(|ch| !ch.is_whitespace())
+        .unwrap_or(true);
+    let snippet = format!(
+        "{}{}{}",
+        if lead { " " } else { "" },
+        token,
+        if trail { " " } else { "" }
+    );
+    let next = format!("{before}{snippet}{after}");
+    let new_caret_byte = before.len() + snippet.len();
+    draft.caret = byte_to_utf16(&next, new_caret_byte);
+    draft.text = next;
+}
+
 /// Attach an in-memory file (clipboard image, promised drag file, or read
 /// file bytes).
 pub fn add_bytes(
@@ -838,5 +882,55 @@ mod tests {
         assert_eq!(file_uri_to_path("https://localhost/tmp/a"), None);
         #[cfg(not(windows))]
         assert_eq!(file_uri_to_path("file://remotehost/tmp/a"), None);
+    }
+
+    #[test]
+    fn adds_directory_mention_at_caret_with_spacing_and_dedup() {
+        let base = temp_dir("dir-mention");
+        let workspace = base.join("ws");
+        let inner = workspace.join("crates").join("core");
+        fs::create_dir_all(&inner).unwrap();
+        let external = base.join("外部 folder");
+        fs::create_dir_all(&external).unwrap();
+
+        let mut draft = ComposerDraft::default();
+        add_directory_mention(&mut draft, &workspace, &inner);
+        assert_eq!(draft.text, "@crates/core ");
+        assert_eq!(draft.caret, draft.text.encode_utf16().count() as u32);
+        let before = draft.clone();
+        add_directory_mention(&mut draft, &workspace, &inner);
+        assert_eq!(draft, before, "duplicate mention is not inserted twice");
+
+        let mut quoted = ComposerDraft::default();
+        add_directory_mention(&mut quoted, &workspace, &external);
+        assert_eq!(
+            quoted.text,
+            format!("{} ", format_mention(&external.to_string_lossy()))
+        );
+        assert!(quoted.text.starts_with("@\"") && quoted.text.contains("外部 folder"));
+        let before = quoted.clone();
+        add_directory_mention(&mut quoted, &workspace, &external);
+        assert_eq!(quoted, before, "quoted mention is not inserted twice");
+
+        let mut middle = ComposerDraft {
+            text: "hello world".to_owned(),
+            caret: 5,
+            ..Default::default()
+        };
+        add_directory_mention(&mut middle, &workspace, &inner);
+        assert_eq!(middle.text, "hello @crates/core world");
+        assert_eq!(
+            middle.caret,
+            "hello @crates/core".encode_utf16().count() as u32
+        );
+
+        let mut emoji = ComposerDraft {
+            text: "hi 👋".to_owned(),
+            caret: 5,
+            ..Default::default()
+        };
+        add_directory_mention(&mut emoji, &workspace, &inner);
+        assert_eq!(emoji.text, "hi 👋 @crates/core ");
+        let _ = fs::remove_dir_all(&base);
     }
 }

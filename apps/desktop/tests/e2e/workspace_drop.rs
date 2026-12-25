@@ -132,9 +132,9 @@ fn workspace_drop_folder_on_root_adds_workspace_and_persists() {
 }
 
 #[test]
-fn workspace_drop_encoded_folder_on_composer_adds_workspace_without_attachment() {
+fn workspace_drop_folder_on_composer_with_session_adds_directory_mention() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, data_dir, root) = start_drop_app("composer-folder", false);
+    let (mut app, data_dir, root) = start_drop_app("composer-folder", true);
     let folder = root.join("peno dropped 中文");
     let initial = root.join("initial-project");
     std::fs::create_dir_all(&folder).unwrap();
@@ -143,25 +143,104 @@ fn workspace_drop_encoded_folder_on_composer_adds_workspace_without_attachment()
     app.on_open_dialog(vec![initial]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
-    app.wait_for("New Session").unwrap();
-    app.wait_for("id:composer-card").unwrap();
+    app.wait_for(input_selector()).unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
 
     app.drop_files("id:composer-card", vec![uri_of(&folder)])
         .unwrap();
 
-    app.wait_for("New Session").unwrap();
+    let text = app
+        .screen()
+        .input_field_text(input_selector())
+        .unwrap()
+        .unwrap_or("")
+        .to_owned();
     assert!(
-        app.shows("peno dropped 中文"),
-        "folder workspace visible in sidebar: {:?}",
-        app.screen().texts()
+        text.contains("peno dropped 中文") && text.contains('@'),
+        "expected directory mention in composer input, got {text:?}"
     );
-    assert!(
-        !app.shows("Folders can't be attached"),
-        "folder not attached"
+    assert!(!app.shows("Folders can't be attached"));
+    assert_eq!(
+        wait_for_persisted_workspaces(&data_dir, 1).len(),
+        1,
+        "dropping folder on composer during session must not add workspace"
     );
+
+    stop_drop_app(app, &data_dir, &root);
+}
+
+#[test]
+fn workspace_drop_folder_on_right_pane_with_session_adds_directory_mention() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, root) = start_drop_app("right-session", true);
+    let folder = root.join("right folder");
+    let initial = root.join("initial-right");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&initial).unwrap();
+
+    app.on_open_dialog(vec![initial]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("id:main-pane").unwrap();
+    app.wait_for(input_selector()).unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
+
+    app.drop_files("id:main-pane", vec![uri_of(&folder)])
+        .unwrap();
+
+    let text = app
+        .screen()
+        .input_field_text(input_selector())
+        .unwrap()
+        .unwrap_or("")
+        .to_owned();
     assert!(
-        !app.shows("Only local file attachments"),
-        "uri accepted by workspace path not attachment error"
+        text.contains("right folder") && text.contains('@'),
+        "expected directory mention in message box from right-pane drop, got {text:?}"
+    );
+    assert_eq!(
+        wait_for_persisted_workspaces(&data_dir, 1).len(),
+        1,
+        "right-pane drop during open session must not create workspace"
+    );
+
+    app.press("id:usage-open").unwrap();
+    let usage_folder = root.join("usage-page-folder");
+    std::fs::create_dir_all(&usage_folder).unwrap();
+    app.drop_files("id:main-pane", vec![uri_of(&usage_folder)])
+        .unwrap();
+    wait_for_persisted_workspaces(&data_dir, 2);
+
+    stop_drop_app(app, &data_dir, &root);
+}
+
+#[test]
+fn workspace_drop_folder_on_sidebar_with_session_adds_workspace() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, root) = start_drop_app("sidebar-session", true);
+    let folder = root.join("sidebar-folder");
+    let initial = root.join("initial-sidebar");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&initial).unwrap();
+
+    app.on_open_dialog(vec![initial]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for(input_selector()).unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
+
+    app.drop_files("id:sidebar", vec![uri_of(&folder)]).unwrap();
+
+    wait_for_persisted_workspaces(&data_dir, 2);
+    app.wait_for("sidebar-folder").unwrap();
+    let active = std::fs::read_to_string(data_dir.join("state.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("active_workspace").and_then(|i| i.as_u64()));
+    assert_eq!(
+        active,
+        Some(1),
+        "sidebar drop switches to the added workspace"
     );
 
     stop_drop_app(app, &data_dir, &root);
@@ -200,11 +279,11 @@ fn workspace_drop_duplicate_folder_switches_back_and_shows_notice() {
     app.wait_for("New Session").unwrap();
     wait_for_persisted_workspaces(&data_dir, 1);
 
-    app.drop_files("id:workspace-drop-root", vec![uri_of(&folder_b)])
+    app.drop_files("id:sidebar", vec![uri_of(&folder_b)])
         .unwrap();
     wait_for_active(&data_dir, 1);
 
-    app.drop_files("id:workspace-drop-root", vec![uri_of(&folder_a)])
+    app.drop_files("id:sidebar", vec![uri_of(&folder_a)])
         .unwrap();
     app.wait_for("Workspace already open. Switched to it.")
         .unwrap();
@@ -327,6 +406,8 @@ fn workspace_drop_is_ignored_while_modal_or_image_viewer_is_open() {
     app.wait_for("Workspace icon").unwrap();
 
     app.drop_files("id:workspace-drop-root", vec![uri_of(&folder_b)])
+        .unwrap();
+    app.drop_files("id:sidebar", vec![uri_of(&folder_b)])
         .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert!(

@@ -23,7 +23,11 @@ use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
-use crate::state::workspace_drop::{FolderDropKind, classify_folder_drop, handle_folder_drop};
+use crate::state::workspace_drop::{
+    FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, classify_folder_drop,
+    folder_drop_preview_for, handle_main_pane_drop, right_side_preview_style,
+    workspace_drop_card_label,
+};
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
@@ -63,22 +67,16 @@ pub fn shell(store: Store) -> impl IntoElement {
                 return;
             }
             let kind = classify_folder_drop(&event.uris, &event.links, false);
-            if matches!(
+            store.set_folder_drop_preview(folder_drop_preview_for(
                 kind,
-                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
-            ) {
-                store.set_folder_drop_preview(Some(kind));
-            } else {
-                store.clear_folder_drop_preview();
-            }
+                right_side_preview_style(store),
+            ));
         })
-        .on_file_drag_leave(move || {
-            store.schedule_folder_drop_leave();
-        })
+        .on_file_drag_leave(move || store.schedule_folder_drop_leave())
         .on_file_drop(move |event: &FileDropEvent| {
             store.clear_folder_drop_preview();
             let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
-            handle_folder_drop(store, kind);
+            handle_main_pane_drop(store, kind);
         })
         .child(
             view()
@@ -98,7 +96,6 @@ pub fn shell(store: Store) -> impl IntoElement {
                 0.01
             })
         }))
-        .child(folder_drop_preview_layer(store))
         .child(
             nsh_core::element::desktop::window()
                 .id("settings")
@@ -157,76 +154,83 @@ pub fn shell(store: Store) -> impl IntoElement {
         .child(folder_drop_notice(store))
 }
 
-fn folder_drop_preview_layer(store: Store) -> impl IntoElement {
+fn right_pane_drop_preview_layer(store: Store) -> impl IntoElement {
     view()
-        .test_id("workspace-drop-preview")
+        .test_id("right-pane-drop-preview")
         .absolute()
         .inset_0()
         .p(px(12.0))
         .pointer_events(PointerEvents::None)
         .accessible(false)
+        .child(workspace_drop_overlay_card(
+            store,
+            FolderDropPreviewStyle::PaneWorkspace,
+        ))
+}
+
+fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> impl IntoElement {
+    view()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(move || match store.folder_drop_preview_signal().get() {
+            Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
+                theme().primary.opacity(0.45)
+            }
+            _ => theme().muted_foreground.opacity(0.4),
+        })
+        .bg(move || theme().card)
+        .opacity(move || {
+            if store
+                .folder_drop_preview_signal()
+                .get()
+                .is_some_and(|preview| preview.style == style)
+            {
+                1.0_f32
+            } else {
+                0.0_f32
+            }
+        })
+        .transition_opacity()
+        .transition_colors()
+        .duration(move || if reduce_motion() { 0.0_f32 } else { 140.0_f32 })
         .child(
             view()
-                .w_full()
-                .h_full()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.0))
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(move || match store.folder_drop_preview_signal().get() {
-                    Some(FolderDropKind::Workspace(_)) => theme().primary,
-                    _ => theme().muted_foreground.opacity(0.6),
-                })
-                .bg(move || theme().card)
-                .opacity(move || {
-                    if store.folder_drop_preview_signal().get().is_some() {
-                        1.0_f32
-                    } else {
-                        0.0_f32
+                .text_color(move || match store.folder_drop_preview_signal().get() {
+                    Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
+                        theme().primary
                     }
+                    _ => theme().muted_foreground,
                 })
-                .transition_opacity()
-                .transition_colors()
-                .duration(move || if reduce_motion() { 0.0_f32 } else { 140.0_f32 })
-                .child(
-                    view()
-                        .text_color(move || match store.folder_drop_preview_signal().get() {
-                            Some(FolderDropKind::Workspace(_)) => theme().primary,
-                            _ => theme().muted_foreground,
-                        })
-                        .child(controls::control_icon(FOLDER_PLUS_ICON, 36.0)),
-                )
-                .child(
-                    text(move || match store.folder_drop_preview_signal().get() {
-                        Some(FolderDropKind::Workspace(_)) => {
-                            tr("Drop folder to add workspace", "松开以添加工作区")
-                        }
-                        Some(FolderDropKind::MultipleDirs) => {
-                            tr("Drop one folder at a time", "每次请只拖入一个文件夹")
-                        }
-                        Some(FolderDropKind::Mixed) => tr(
-                            "Drop folders and files separately",
-                            "请分开拖入文件夹和文件",
-                        ),
-                        _ => String::new(),
-                    })
-                    .text_size(px(18.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(move || match store.folder_drop_preview_signal().get() {
-                        Some(FolderDropKind::Workspace(path)) => path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.to_string_lossy().into_owned()),
-                        _ => String::new(),
-                    })
-                    .text_size(px(13.0))
-                    .text_color(move || theme().muted_foreground),
-                ),
+                .child(controls::control_icon(FOLDER_PLUS_ICON, 36.0)),
+        )
+        .child(
+            text(move || match store.folder_drop_preview_signal().get() {
+                Some(preview) => workspace_drop_card_label(&preview),
+                None => String::new(),
+            })
+            .text_size(px(18.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || theme().foreground),
+        )
+        .child(
+            text(move || match store.folder_drop_preview_signal().get() {
+                Some(FolderDropPreview {
+                    kind: FolderDropKind::Workspace(path),
+                    ..
+                }) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+                _ => String::new(),
+            })
+            .text_size(px(13.0))
+            .text_color(move || theme().muted_foreground),
         )
 }
 
@@ -501,6 +505,8 @@ fn image_viewer(store: Store) -> impl IntoElement {
 
 fn main_pane(store: Store) -> impl IntoElement {
     view()
+        .test_id("main-pane")
+        .relative()
         .flex_1()
         .h_full()
         .min_w(px(0.0))
@@ -518,6 +524,7 @@ fn main_pane(store: Store) -> impl IntoElement {
             move || !store.automations_open_signal().get() && !store.usage_open_signal().get(),
             move || chat_pane(store),
         ))
+        .child(right_pane_drop_preview_layer(store))
 }
 
 fn chat_pane(store: Store) -> impl IntoElement {

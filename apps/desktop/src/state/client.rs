@@ -31,7 +31,7 @@ use super::bots::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
 use super::composer::{self, ComposerDraft};
 use super::git::GitCheckout;
 use super::types::*;
-use super::workspace_drop::FolderDropKind;
+use super::workspace_drop::FolderDropPreview;
 use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId};
 
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
@@ -270,7 +270,7 @@ pub(crate) struct StoreInner {
     pub update_target: Option<UpdateTarget>,
     pub update_can_install: bool,
     pub current_version: Option<String>,
-    pub folder_drop_preview: Signal<Option<FolderDropKind>>,
+    pub folder_drop_preview: Signal<Option<FolderDropPreview>>,
     pub folder_drop_leave_gen: std::cell::Cell<u64>,
     pub workspace_drop_notice: Signal<Option<String>>,
 }
@@ -1003,7 +1003,7 @@ impl Store {
         self.call_or_log("add_workspace", json!({ "path": path.to_string_lossy() }));
     }
 
-    pub(crate) fn folder_drop_preview_signal(&self) -> Signal<Option<FolderDropKind>> {
+    pub(crate) fn folder_drop_preview_signal(&self) -> Signal<Option<FolderDropPreview>> {
         self.inner.with(|inner| inner.folder_drop_preview)
     }
 
@@ -1013,12 +1013,12 @@ impl Store {
             || self.bot_settings_signal().get_untracked().is_some()
     }
 
-    pub(crate) fn set_folder_drop_preview(&self, kind: Option<FolderDropKind>) {
+    pub(crate) fn set_folder_drop_preview(&self, preview: Option<FolderDropPreview>) {
         self.bump_folder_drop_leave_gen();
-        let next = if kind.is_some() && self.folder_drop_blocked() {
+        let next = if preview.is_some() && self.folder_drop_blocked() {
             None
         } else {
-            kind
+            preview
         };
         set_if_changed(self.folder_drop_preview_signal(), next);
     }

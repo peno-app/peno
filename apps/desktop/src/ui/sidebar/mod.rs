@@ -22,6 +22,9 @@ use nsh_core::prelude::*;
 
 use super::controls::{ControlSize, IconButton, IconButtonTone, RowButton, RowTone, USAGE_ICON};
 use crate::i18n::tr;
+use crate::state::workspace_drop::{
+    FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for, handle_folder_drop,
+};
 use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_sidebar_width};
 
 /// Shared leading-icon column for sidebar item rows: Bot avatars, workspace
@@ -79,6 +82,23 @@ fn usage_entry(store: Store) -> impl IntoElement {
     )
 }
 
+fn sidebar_workspace_drop_preview_layer(store: Store) -> impl IntoElement {
+    view()
+        .test_id("sidebar-workspace-drop-preview")
+        .absolute()
+        .left(px(6.0))
+        .right(px(6.0))
+        .top(px(30.0))
+        .bottom(px(6.0))
+        .min_h(px(260.0))
+        .pointer_events(PointerEvents::None)
+        .accessible(false)
+        .child(super::workspace_drop_overlay_card(
+            store,
+            FolderDropPreviewStyle::SidebarWorkspaces,
+        ))
+}
+
 pub fn sidebar(store: Store) -> impl IntoElement {
     let workspaces = store.workspaces_signal();
     let width = store.sidebar_width_signal();
@@ -133,6 +153,22 @@ pub fn sidebar(store: Store) -> impl IntoElement {
     });
     view()
         .test_id("sidebar")
+        .on_file_drag_enter(move |event: &FileDragEvent| {
+            if store.folder_drop_blocked() {
+                store.clear_folder_drop_preview();
+                return;
+            }
+            store.set_folder_drop_preview(folder_drop_preview_for(
+                classify_folder_drop(&event.uris, &event.links, false),
+                FolderDropPreviewStyle::SidebarWorkspaces,
+            ));
+        })
+        .on_file_drag_leave(move || store.schedule_folder_drop_leave())
+        .on_file_drop(move |event: &FileDropEvent| {
+            store.clear_folder_drop_preview();
+            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
+            handle_folder_drop(store, kind);
+        })
         .relative()
         .w(move || px(current_width()))
         .h_full()
@@ -358,6 +394,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .child(
                     view()
                         .test_id("workspaces-section")
+                        .relative()
                         .w_full()
                         .flex_col()
                         .pt(px(4.0))
@@ -378,7 +415,8 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 let (workspace, index) = item.get();
                                 workspace_block(store, workspace, index, query)
                             },
-                        )),
+                        ))
+                        .child(sidebar_workspace_drop_preview_layer(store)),
                 )
                 .child(when(
                     move || {

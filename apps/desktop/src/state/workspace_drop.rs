@@ -2,9 +2,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::i18n::tr;
+use nsh_core::prelude::untracked;
 
 use super::Store;
-use super::composer::file_uri_to_path;
+use super::composer::{add_directory_mention, file_uri_to_path};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderDropPreviewStyle {
+    SidebarWorkspaces,
+    PaneWorkspace,
+    MessageBox,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FolderDropPreview {
+    pub kind: FolderDropKind,
+    pub style: FolderDropPreviewStyle,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FolderDropKind {
@@ -59,6 +73,89 @@ pub(crate) fn classify_folder_drop(
         let path = fs::canonicalize(&path).unwrap_or(path);
         FolderDropKind::Workspace(path)
     }
+}
+
+pub(crate) fn folder_drop_preview_for(
+    kind: FolderDropKind,
+    style: FolderDropPreviewStyle,
+) -> Option<FolderDropPreview> {
+    match kind {
+        FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed => {
+            Some(FolderDropPreview { kind, style })
+        }
+        FolderDropKind::Files | FolderDropKind::Unsupported => None,
+    }
+}
+
+pub(crate) fn right_side_preview_style(store: Store) -> FolderDropPreviewStyle {
+    if drop_targets_message_box(store) {
+        FolderDropPreviewStyle::MessageBox
+    } else {
+        FolderDropPreviewStyle::PaneWorkspace
+    }
+}
+
+pub(crate) fn workspace_drop_card_label(preview: &FolderDropPreview) -> String {
+    match &preview.kind {
+        FolderDropKind::Workspace(_) => tr("Drop folder to add workspace", "松开以添加工作区"),
+        FolderDropKind::MultipleDirs => tr("Drop one folder at a time", "每次请只拖入一个文件夹"),
+        FolderDropKind::Mixed => tr(
+            "Drop folders and files separately",
+            "请分开拖入文件夹和文件",
+        ),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn message_box_drop_label(kind: &FolderDropKind) -> String {
+    match kind {
+        FolderDropKind::Workspace(_) => tr(
+            "Drop folder to add to message box",
+            "松开以添加目录到输入框",
+        ),
+        FolderDropKind::MultipleDirs => tr("Drop one folder at a time", "每次请只拖入一个文件夹"),
+        FolderDropKind::Mixed => tr(
+            "Drop folders and files separately",
+            "请分开拖入文件夹和文件",
+        ),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn drop_targets_message_box(store: Store) -> bool {
+    !store.usage_open_signal().get_untracked()
+        && !store.automations_open_signal().get_untracked()
+        && untracked(|| store.active_session().is_some())
+}
+
+pub(crate) fn handle_main_pane_drop(store: Store, kind: FolderDropKind) {
+    if drop_targets_message_box(store) {
+        handle_message_box_drop(store, kind);
+    } else {
+        handle_folder_drop(store, kind);
+    }
+}
+
+pub(crate) fn handle_message_box_drop(store: Store, kind: FolderDropKind) {
+    store.clear_folder_drop_preview();
+    if store.folder_drop_blocked() {
+        return;
+    }
+    if let FolderDropKind::Workspace(path) = &kind
+        && drop_targets_message_box(store)
+        && let Some(session) = store.active_session()
+    {
+        let workspace = store
+            .active_workspace()
+            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            .unwrap_or_default();
+        session
+            .draft
+            .update(|draft| add_directory_mention(draft, &workspace, path));
+        store.dismiss_workspace_drop_notice();
+        return;
+    }
+    handle_folder_drop(store, kind);
 }
 
 pub(crate) fn handle_folder_drop(store: Store, kind: FolderDropKind) {
@@ -244,5 +341,37 @@ mod tests {
             FolderDropKind::Unsupported
         );
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn maps_preview_styles_and_labels_by_drop_region() {
+        let kind = FolderDropKind::Workspace(PathBuf::from("/tmp/proj"));
+        for style in [
+            FolderDropPreviewStyle::SidebarWorkspaces,
+            FolderDropPreviewStyle::PaneWorkspace,
+            FolderDropPreviewStyle::MessageBox,
+        ] {
+            let preview = folder_drop_preview_for(kind.clone(), style).unwrap();
+            assert_eq!(preview.style, style);
+        }
+        assert!(
+            folder_drop_preview_for(FolderDropKind::Files, FolderDropPreviewStyle::MessageBox)
+                .is_none()
+        );
+
+        let window_label = workspace_drop_card_label(
+            &folder_drop_preview_for(kind.clone(), FolderDropPreviewStyle::PaneWorkspace).unwrap(),
+        );
+        let message_label = message_box_drop_label(&kind);
+        assert!(!window_label.is_empty() && !message_label.is_empty());
+        assert_ne!(window_label, message_label);
+        assert_ne!(
+            message_box_drop_label(&FolderDropKind::MultipleDirs),
+            message_label
+        );
+        assert_ne!(
+            message_box_drop_label(&FolderDropKind::Mixed),
+            message_box_drop_label(&FolderDropKind::MultipleDirs)
+        );
     }
 }

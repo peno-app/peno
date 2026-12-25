@@ -35,7 +35,10 @@ use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::skills;
-use crate::state::workspace_drop::{FolderDropKind, classify_folder_drop, handle_folder_drop};
+use crate::state::workspace_drop::{
+    FolderDropKind, FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for,
+    handle_message_box_drop, message_box_drop_label,
+};
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
     GitOperation, PendingPermission, PermissionDecision, SessionMeta, SessionModel, SessionStats,
@@ -607,6 +610,19 @@ fn handle_submit(
     store.send_composer();
 }
 
+fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
+    store
+        .folder_drop_preview_signal()
+        .get()
+        .and_then(|preview| {
+            if preview.style == FolderDropPreviewStyle::MessageBox {
+                Some(preview.kind)
+            } else {
+                None
+            }
+        })
+}
+
 fn input_card(
     store: Store,
     session: SessionModel,
@@ -641,8 +657,8 @@ fn input_card(
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {
-            if drag_active.get() {
-                theme().primary
+            if drag_active.get() || message_box_folder_kind(store).is_some() {
+                theme().primary.opacity(0.6)
             } else {
                 theme().border.opacity(0.45)
             }
@@ -661,9 +677,9 @@ fn input_card(
                     | FolderDropKind::Mixed
             ) {
                 drag_active.set(false);
-                store.set_folder_drop_preview(Some(kind));
+                store.set_folder_drop_preview(folder_drop_preview_for(kind, FolderDropPreviewStyle::MessageBox));
             } else {
-                store.clear_folder_drop_preview();
+                store.set_folder_drop_preview(None);
                 drag_active.set(true);
             }
         })
@@ -682,7 +698,7 @@ fn input_card(
                 kind,
                 FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
             ) {
-                handle_folder_drop(store, kind);
+                handle_message_box_drop(store, kind);
                 return;
             }
             let workspace = active_workspace_path(store);
@@ -727,7 +743,7 @@ fn input_card(
                 .w_full()
                 .flex_col()
                 .child(when(
-                    move || drag_active.get(),
+                    move || drag_active.get() || message_box_folder_kind(store).is_some(),
                     move || {
                         view()
                             .w_full()
@@ -743,11 +759,12 @@ fn input_card(
                                     .border_color(move || theme().primary.opacity(0.5))
                                     .bg(move || theme().accent)
                                     .child(
-                                        text(move || {
-                                            tr(
+                                        text(move || match message_box_folder_kind(store) {
+                                            Some(kind) => message_box_drop_label(&kind),
+                                            None => tr(
                                                 "Drop files here to attach them",
                                                 "将文件拖到此处以添加附件",
-                                            )
+                                            ),
                                         })
                                         .text_size(px(12.0))
                                         .text_color(move || theme().foreground),
