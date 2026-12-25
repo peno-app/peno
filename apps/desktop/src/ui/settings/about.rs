@@ -334,11 +334,22 @@ fn update_action_button(
             }
         })
         .hover(move |s| {
-            if primary() && !disabled() {
-                s.opacity(0.88)
-            } else {
-                s.bg(move || theme().muted.opacity(0.55))
-            }
+            s.bg(move || {
+                if primary() && !disabled() {
+                    theme().primary
+                } else {
+                    theme().muted.opacity(0.55)
+                }
+            })
+            .opacity(move || {
+                if disabled() {
+                    0.55_f32
+                } else if primary() {
+                    0.88_f32
+                } else {
+                    1.0_f32
+                }
+            })
         })
         .active(|s| s.opacity(0.7))
         .transition_colors()
