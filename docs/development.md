@@ -113,8 +113,9 @@ runner startup; the full output is also saved under `.nsh/mobile-test/`. The scr
 launch through the simulator's app process because NSH does not print a separate iOS ready line.
 Keep the terminal open; press `Ctrl+C` to stop both app runners.
 
-The script skips iPhone Duo simulators, even if already booted. To choose a different simulator
-by name or UDID, run `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test`.
+The script prefers iPhone 18 Pro, even if another simulator is already booted. If unavailable,
+it uses a booted iPhone or one on the latest installed iOS version. It always skips iPhone Duo.
+To override the default by name or UDID, run `NSH_TEST_DEVICE="iPhone 17 Pro" scripts/mobile-test`.
 
 For manual startup, build the background daemon with
 `cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon`, then run

@@ -265,6 +265,9 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
         candidates.append((d["state"] == "Booted", tuple(map(int, version.groups())), d))
 if not candidates:
     sys.exit("No matching iOS simulator (iPhone Duo is excluded). Check xcrun simctl list devices available.")
+if not wanted:
+    preferred = [item for item in candidates if item[2]["name"] == "iPhone 18 Pro"]
+    candidates = preferred or candidates
 _, (major, minor), chosen = next((item for item in candidates if item[0]),
                                  max(candidates, key=lambda item: item[1]))
 print("iOS simulator: {} (iOS {}.{}) {}".format(chosen["name"], major, minor, chosen["udid"]), file=sys.stderr)
@@ -375,7 +378,7 @@ fi
 xcrun simctl launch "$device" app.peno.mobile
 printf '\nDesktop and iOS app processes are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
-printf 'Phone: scan the QR code with the camera (or paste the invitation), tap Connect, and compare the codes on both devices.\n'
+printf 'Phone: tap the QR icon inside Session invitation to scan (choose a QR screenshot from Photos on the simulator, since it has no camera), scan with the iOS Camera app, or paste the invitation, then compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'
 printf 'Keep the desktop app running for replies and approvals. Disconnect removes the pairing.\n'
 printf 'Keep this terminal open. Press Ctrl+C to stop both NSH run commands.\n'
