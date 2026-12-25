@@ -1,0 +1,275 @@
+#!/bin/sh
+# Build, sign, install, and launch the iOS app on a paired physical iPhone.
+# Usage:
+#   scripts/ios-device-install [--device <name-or-udid>] [--sign <identity>] [--profile <file>] [--rebuild]
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+APP_DIR="$ROOT/apps/mobile"
+DEVICE_ARG=""
+SIGN_ARG=""
+PROFILE_ARG=""
+FORCE_BUILD=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --device)
+            [ $# -ge 2 ] || { echo "Missing value for --device" >&2; exit 1; }
+            DEVICE_ARG=$2
+            shift 2
+            ;;
+        --sign)
+            [ $# -ge 2 ] || { echo "Missing value for --sign" >&2; exit 1; }
+            SIGN_ARG=$2
+            shift 2
+            ;;
+        --profile)
+            [ $# -ge 2 ] || { echo "Missing value for --profile" >&2; exit 1; }
+            PROFILE_ARG=$2
+            shift 2
+            ;;
+        --rebuild)
+            FORCE_BUILD=1
+            shift
+            ;;
+        -h|--help)
+            sed -n '2,4p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; }
+
+# Pick the NSH CLI pinned by .nsh_version when present.
+NSH_VERSION=$(tr -d '[:space:]' < "$ROOT/.nsh_version" 2>/dev/null || true)
+if [ -x "$ROOT/.nsh/nsh-${NSH_VERSION#v}/bin/nsh" ]; then
+    NSH="$ROOT/.nsh/nsh-${NSH_VERSION#v}/bin/nsh"
+elif command -v nsh >/dev/null 2>&1; then
+    NSH=$(command -v nsh)
+else
+    echo "nsh CLI not found" >&2
+    exit 1
+fi
+
+# Pick a Rust toolchain that satisfies nsh (rustc >= 1.97) and has aarch64-apple-ios installed.
+if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && command -v rustup >/dev/null 2>&1; then
+    SELECTED_TC=$(python3 - <<'PY'
+import re
+import subprocess
+
+try:
+    out = subprocess.check_output(["rustup", "toolchain", "list"], text=True)
+except Exception:
+    raise SystemExit(0)
+
+def ver_key(name):
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)", name)
+    return tuple(map(int, m.groups())) if m else (0, 0, 0)
+
+names = []
+for line in out.splitlines():
+    name = line.split()[0] if line else ""
+    if not name or name.startswith("stable") or name.startswith("beta") or name.startswith("nightly"):
+        continue
+    if ver_key(name) >= (1, 97, 0):
+        names.append(name)
+
+for name in sorted(names, key=ver_key, reverse=True):
+    targets = subprocess.run(
+        ["rustup", "target", "list", "--installed", "--toolchain", name],
+        capture_output=True, text=True,
+    ).stdout.split()
+    if "aarch64-apple-ios" in targets:
+        print(name)
+        break
+PY
+)
+    if [ -n "$SELECTED_TC" ]; then
+        export RUSTUP_TOOLCHAIN="$SELECTED_TC"
+    fi
+fi
+
+eval "$(python3 - "$APP_DIR" "$DEVICE_ARG" "$SIGN_ARG" "$PROFILE_ARG" <<'PY'
+import datetime
+import fnmatch
+import json
+import plistlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+app_dir, device_arg, sign_arg, profile_arg = sys.argv[1:]
+bundle_id = json.loads((Path(app_dir) / "nsh.json").read_text())["id"]
+profile_dirs = [
+    Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles",
+    Path.home() / "Library/MobileDevice/Provisioning Profiles",
+]
+now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def fail(msg):
+    sys.exit(f"error: {msg}")
+
+
+# 1. Find paired physical devices (compatible with old and new devicectl JSON).
+with tempfile.TemporaryDirectory() as tmp:
+    out_path = Path(tmp) / "devices.json"
+    subprocess.run(
+        ["xcrun", "devicectl", "list", "devices", "--json-output", str(out_path)],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    raw = json.loads(out_path.read_text())["result"]["devices"]
+
+devices = []
+for entry in raw:
+    hw = entry.get("hardwareProperties") or {}
+    dev = entry.get("deviceProperties") or {}
+    conn = entry.get("connectionProperties") or {}
+    if not hw and entry.get("properties"):
+        p = entry["properties"]
+        if (p.get("hardware") or {}).get("fidelity") != "physical":
+            continue
+        name = (p.get("state") or {}).get("name") or ""
+        udid = (p.get("hardware") or {}).get("udid") or ""
+        paired = (p.get("connection") or {}).get("pairingState") == "paired"
+    else:
+        if hw.get("reality") != "physical" or hw.get("platform") != "iOS":
+            continue
+        name = dev.get("name") or ""
+        udid = hw.get("udid") or ""
+        paired = conn.get("pairingState") == "paired"
+    if udid and paired:
+        devices.append((name, udid))
+
+if device_arg:
+    matched = [d for d in devices if device_arg.lower() in (d[0].lower(), d[1].lower())]
+    if not matched:
+        fail(f"paired physical iPhone not found: {device_arg}")
+    udid = matched[0][1]
+else:
+    # Prefer currently connected physical iPhones when only one is connected, else require --device.
+    connected = []
+    for entry in raw:
+        hw = entry.get("hardwareProperties") or {}
+        conn = entry.get("connectionProperties") or {}
+        if hw.get("reality") == "physical" and conn.get("tunnelState") == "connected":
+            connected.append(hw.get("udid"))
+    if len(connected) == 1:
+        udid = connected[0]
+    elif len(devices) == 1:
+        udid = devices[0][1]
+    else:
+        fail("multiple iPhones found; pass --device <name-or-udid>")
+
+# 2. Decode provisioning profiles.
+profiles = {}
+for folder in profile_dirs:
+    if not folder.exists():
+        continue
+    for f in folder.glob("*.mobileprovision"):
+        out = subprocess.run(["security", "cms", "-D", "-i", str(f)], capture_output=True).stdout
+        if out:
+            profiles[str(f.resolve())] = plistlib.loads(out)
+
+
+def profile_ok(p, path):
+    app_id = (p.get("Entitlements") or {}).get("application-identifier", "")
+    pattern = app_id.split(".", 1)[1] if "." in app_id else ""
+    if not fnmatch.fnmatchcase(bundle_id, pattern):
+        return False
+    if udid not in (p.get("ProvisionedDevices") or []):
+        return False
+    exp = p.get("ExpirationDate")
+    if isinstance(exp, datetime.datetime) and exp <= now:
+        return False
+    return True
+
+
+if profile_arg:
+    path = str(Path(profile_arg).expanduser().resolve())
+    p = profiles.get(path)
+    if not p:
+        fail(f"cannot read provisioning profile: {path}")
+    chosen = (path, p)
+else:
+    candidates = [
+        (p.get("ExpirationDate") or datetime.datetime.min, path, p)
+        for path, p in profiles.items()
+        if profile_ok(p, path)
+    ]
+    if not candidates:
+        fail("no valid provisioning profile for this app id and device; pass --profile")
+    _, path, p = max(candidates, key=lambda item: item[0])
+    chosen = (path, p)
+
+path, p = chosen
+team_list = p.get("TeamIdentifier") or []
+team = team_list[0] if team_list else ""
+
+
+def identity_valid(name):
+    cert = subprocess.run(
+        ["security", "find-certificate", "-c", name, "-p"],
+        capture_output=True, text=True,
+    )
+    if cert.returncode != 0:
+        return False
+    subj = subprocess.run(
+        ["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"],
+        input=cert.stdout, capture_output=True, text=True,
+    ).stdout
+    return f"OU={team}" in subj
+
+
+if sign_arg:
+    identity = sign_arg
+else:
+    out = subprocess.run(
+        ["security", "find-identity", "-v", "-p", "codesigning"],
+        capture_output=True, text=True,
+    ).stdout
+    identity = None
+    for line in out.splitlines():
+        m = re.search(r'"([^"]+)"', line)
+        if not m or "REVOKED" in line:
+            continue
+        name = m.group(1)
+        if name.startswith("Apple Development:") and identity_valid(name):
+            identity = name
+            break
+    if not identity:
+        fail(f"no valid Apple Development identity for team {team}; pass --sign")
+
+print(f"export DEVICE_UDID={shlex.quote(udid)}")
+print(f"export SIGN_IDENTITY={shlex.quote(identity)}")
+print(f"export PROFILE_PATH={shlex.quote(path)}")
+PY
+)"
+
+IPA_PATH="$APP_DIR/.nsh/out/Peno.ipa"
+if [ "$FORCE_BUILD" -eq 1 ] || [ ! -f "$IPA_PATH" ] || find "$APP_DIR/src" "$APP_DIR/Cargo.toml" "$APP_DIR/nsh.json" -newer "$IPA_PATH" 2>/dev/null | grep -q .; then
+    echo "Packaging Peno for iOS (Rust toolchain: ${RUSTUP_TOOLCHAIN:-default})..."
+    (
+        cd "$APP_DIR"
+        "$NSH" package --target ios --sign "$SIGN_IDENTITY" --profile "$PROFILE_PATH"
+    )
+else
+    echo "Using existing IPA (pass --rebuild to force rebuild): $IPA_PATH"
+fi
+
+echo "Installing to device $DEVICE_UDID..."
+xcrun devicectl device install app --device "$DEVICE_UDID" "$IPA_PATH"
+
+echo "Launching Peno..."
+if ! xcrun devicectl device process launch --device "$DEVICE_UDID" app.peno.mobile; then
+    echo "Installed, but launch failed. Unlock your iPhone and open Peno manually (or re-run this script)." >&2
+    exit 1
+fi
