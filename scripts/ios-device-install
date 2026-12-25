@@ -201,13 +201,18 @@ if profile_arg:
     chosen = (path, p)
 else:
     candidates = [
-        (p.get("ExpirationDate") or datetime.datetime.min, path, p)
+        (
+            0 if not (p.get("Entitlements", {}).get("application-identifier", "").endswith(".*")) else 1,
+            -(p.get("ExpirationDate") or datetime.datetime.min).timestamp(),
+            path,
+            p,
+        )
         for path, p in profiles.items()
         if profile_ok(p, path)
     ]
     if not candidates:
         fail("no valid provisioning profile for this app id and device; pass --profile")
-    _, path, p = max(candidates, key=lambda item: item[0])
+    _, _, path, p = min(candidates)
     chosen = (path, p)
 
 path, p = chosen
@@ -266,7 +271,18 @@ else
 fi
 
 echo "Installing to device $DEVICE_UDID..."
-xcrun devicectl device install app --device "$DEVICE_UDID" "$IPA_PATH"
+if ! INSTALL_OUT=$(xcrun devicectl device install app --device "$DEVICE_UDID" "$IPA_PATH" 2>&1); then
+    echo "$INSTALL_OUT"
+    if echo "$INSTALL_OUT" | grep -q "MismatchedApplicationIdentifierEntitlement"; then
+        echo "Installed app was signed by a different team; uninstalling old copy and retrying..."
+        xcrun devicectl device uninstall app --device "$DEVICE_UDID" app.peno.mobile || true
+        xcrun devicectl device install app --device "$DEVICE_UDID" "$IPA_PATH"
+    else
+        exit 1
+    fi
+else
+    echo "$INSTALL_OUT"
+fi
 
 echo "Launching Peno..."
 if ! xcrun devicectl device process launch --device "$DEVICE_UDID" app.peno.mobile; then
