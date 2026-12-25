@@ -264,6 +264,43 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .wait_for_within("id:chat-open-1", Duration::from_secs(12))
         .unwrap();
     desktop.wait_for("id:share-disconnect").unwrap();
+    desktop.wait_for("id:share-indicator").unwrap();
+    desktop.wait_for("Sharing with phone").unwrap();
+    let indicator_style = desktop
+        .screen()
+        .view_style("id:share-indicator")
+        .unwrap()
+        .expect("share indicator style");
+    let background = indicator_style
+        .background_color
+        .expect("share indicator has a background");
+    assert_eq!(
+        background & 0xff,
+        0xff,
+        "share indicator background must be opaque over the transparent window"
+    );
+    assert!(
+        indicator_style.border_widths[0].0 > 0.0,
+        "share indicator has a top hairline"
+    );
+    let indicator_layout = desktop
+        .screen()
+        .layout("id:share-indicator")
+        .unwrap()
+        .expect("share indicator layout");
+    assert!(
+        (indicator_layout.bounds.size.height.0 - 44.0).abs() < 0.5,
+        "share indicator keeps the 44pt status bar height"
+    );
+    let disconnect_layout = desktop
+        .screen()
+        .layout("id:share-disconnect")
+        .unwrap()
+        .expect("disconnect button layout");
+    assert!(
+        (disconnect_layout.bounds.size.height.0 - 28.0).abs() < 0.5,
+        "disconnect button uses the compact height inside the status bar"
+    );
     desktop.press("id:settings-open").unwrap();
     desktop
         .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))

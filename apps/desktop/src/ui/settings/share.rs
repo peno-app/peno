@@ -2,9 +2,10 @@
 //! dispatch; this window connects over local IPC for pairing controls and
 //! status updates.
 
-use super::{panel_button, qr, settings_card};
+use super::{panel_button, panel_compact_button, qr, settings_card};
 use crate::{i18n::tr, state::Store, ui::sidebar::workspace_display_name};
 use nsh_base::theme;
+use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 use peno_daemon::local::{
     DesktopMessage, HostStatus, ServerMessage, connect_or_spawn_in, send_line,
@@ -355,31 +356,70 @@ impl Share {
             move || matches!(self.phase.get(), Phase::Online | Phase::Reconnecting),
             move || {
                 view()
+                    .test_id("share-indicator")
+                    .w_full()
+                    .flex_none()
+                    .h(px(44.0))
+                    .px(px(16.0))
                     .flex_row()
                     .items_center()
-                    .justify_center()
-                    .gap(px(16.))
-                    .py(px(5.))
-                    .bg(move || theme().primary.opacity(0.08))
+                    .gap(px(12.0))
+                    .border_t_1()
+                    .border_t_color(move || theme().border.opacity(0.55))
+                    .bg(move || theme().muted)
                     .child(
-                        text(move || {
-                            let label = if self.phase.get() == Phase::Online {
-                                tr("Sharing with phone", "正与手机共享")
-                            } else {
-                                tr("Reconnecting phone", "正在重连手机")
-                            };
-                            format!("{label} · {}", self.workspace.get())
-                        })
-                        .truncate()
-                        .text_size(px(13.)),
+                        view()
+                            .role(AccessibilityRole::Status)
+                            .accessibility_live_region(|| LiveRegion::Polite)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .bg(move || {
+                                        if self.phase.get() == Phase::Online {
+                                            theme().primary
+                                        } else {
+                                            theme().muted_foreground
+                                        }
+                                    })
+                                    .transition_colors(),
+                            )
+                            .child(
+                                text(move || {
+                                    if self.phase.get() == Phase::Online {
+                                        tr("Sharing with phone", "正与手机共享")
+                                    } else {
+                                        tr("Reconnecting phone", "正在重连手机")
+                                    }
+                                })
+                                .flex_none()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                            )
+                            .child(
+                                text(move || self.workspace.get())
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .text_color(move || theme().muted_foreground),
+                            ),
                     )
-                    .child(panel_button(
+                    .child(view().flex_none().child(panel_compact_button(
                         "Disconnect",
                         "断开并移除配对",
                         "share-disconnect",
                         false,
                         move || self.stop(),
-                    ))
+                    )))
             },
         )
     }

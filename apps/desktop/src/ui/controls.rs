@@ -786,6 +786,7 @@ pub(crate) enum PillButtonTone {
 pub(crate) enum PillButtonSize {
     Regular,
     Small,
+    Compact,
 }
 
 pub(crate) fn pill_button<T, U, V>(
@@ -801,9 +802,10 @@ where
     U: Fn() -> String + Copy + 'static,
     V: Fn() + 'static,
 {
-    let (height, padding_x, font_weight) = match size {
-        PillButtonSize::Regular => (36.0, 18.0, FontWeight::SEMIBOLD),
-        PillButtonSize::Small => (34.0, 16.0, FontWeight::MEDIUM),
+    let (height, padding_x, font_weight, font_size) = match size {
+        PillButtonSize::Regular => (36.0, 18.0, FontWeight::SEMIBOLD, 13.0),
+        PillButtonSize::Small => (34.0, 16.0, FontWeight::MEDIUM, 13.0),
+        PillButtonSize::Compact => (28.0, 12.0, FontWeight::MEDIUM, 12.0),
     };
     let mut element = button()
         .accessibility_label(move || Some(SharedString::from(accessibility_label())))
@@ -827,7 +829,7 @@ where
         .on_press(on_press)
         .child(
             text(label)
-                .text_size(px(13.0))
+                .text_size(px(font_size))
                 .font_weight(font_weight)
                 .text_color(move || match tone {
                     PillButtonTone::Primary => theme().primary_foreground,
@@ -893,6 +895,47 @@ pub(crate) fn panel_button<T>(
 where
     T: Fn() + 'static,
 {
+    panel_pill_button(
+        label_en,
+        label_zh,
+        test_id,
+        primary,
+        PillButtonSize::Small,
+        on_press,
+    )
+}
+
+pub(crate) fn panel_compact_button<T>(
+    label_en: &'static str,
+    label_zh: &'static str,
+    test_id: &str,
+    primary: bool,
+    on_press: T,
+) -> impl IntoElement + use<T>
+where
+    T: Fn() + 'static,
+{
+    panel_pill_button(
+        label_en,
+        label_zh,
+        test_id,
+        primary,
+        PillButtonSize::Compact,
+        on_press,
+    )
+}
+
+fn panel_pill_button<T>(
+    label_en: &'static str,
+    label_zh: &'static str,
+    test_id: &str,
+    primary: bool,
+    size: PillButtonSize,
+    on_press: T,
+) -> impl IntoElement + use<T>
+where
+    T: Fn() + 'static,
+{
     let label = move || tr(label_en, label_zh);
     pill_button(
         Some(test_id),
@@ -903,7 +946,7 @@ where
         } else {
             PillButtonTone::Secondary
         },
-        PillButtonSize::Small,
+        size,
         on_press,
     )
 }
