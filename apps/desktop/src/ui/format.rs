@@ -31,6 +31,19 @@ fn format_scaled_tenths(tenths: u128, suffix: &str) -> String {
     }
 }
 
+/// Exact token count with thousands separators for tooltips (`1,183,329`).
+pub(crate) fn format_tokens_exact(tokens: u64) -> String {
+    let digits = tokens.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// Generation speed in output tokens per second.
 pub(crate) fn format_speed(tps: f64) -> String {
     if tps >= 100.0 {
@@ -68,5 +81,16 @@ mod tests {
         assert_eq!(format_speed(45.24), "45.2 tok/s");
         assert_eq!(format_speed(100.0), "100 tok/s");
         assert_eq!(format_speed(2_000.0), "2000 tok/s");
+    }
+
+    #[test]
+    fn formats_exact_token_counts_with_thousands_separators() {
+        assert_eq!(format_tokens_exact(0), "0");
+        assert_eq!(format_tokens_exact(999), "999");
+        assert_eq!(format_tokens_exact(1_000), "1,000");
+        assert_eq!(format_tokens_exact(12_345), "12,345");
+        assert_eq!(format_tokens_exact(1_183_329), "1,183,329");
+        assert_eq!(format_tokens_exact(1_000_000_000), "1,000,000,000");
+        assert_eq!(format_tokens_exact(u64::MAX), "18,446,744,073,709,551,615");
     }
 }

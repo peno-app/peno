@@ -408,6 +408,49 @@ fn large_turn_output_tokens_are_compact_in_the_reply_footer() {
 }
 
 #[test]
+fn large_turn_output_tokens_show_exact_value_in_footer_tooltip() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("large-turn-tooltip", Some(nsh_core::platform::Os::MacOs));
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "1183329");
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    app.hover("id:message-2").unwrap();
+    app.wait_until(
+        "turn stats revealed with the reply footer",
+        std::time::Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:message-stats-2")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.effective_opacity >= 0.99)
+        },
+    )
+    .unwrap();
+    app.hover("id:message-stats-2").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:message-stats-tooltip-2").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("Output 1,183,329 tokens")),
+        "tooltip should show the exact output token count: {texts:?}"
+    );
+}
+
+#[test]
 fn composer_local_slash_commands_and_model_menu() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("slash-local");

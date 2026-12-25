@@ -28,7 +28,7 @@ use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::{chinese, tr};
 use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
 use crate::ui::controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton};
-use crate::ui::format::{format_speed, format_tokens};
+use crate::ui::format::{format_speed, format_tokens, format_tokens_exact};
 
 // Stroke icons (lucide-style, `currentColor` follows the theme).
 const CIRCLE_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;
@@ -488,16 +488,8 @@ fn assistant_view(
     let data = slot.data;
     let hovered = signal(false);
     let has_time = slot.created_at_ms.is_some_and(|ms| ms > 0);
-    let stats = computed(move || {
-        turn_result
-            .map(|slot| {
-                slot.data.with(|data| match data {
-                    ItemData::TurnResult(summary) => turn_stats_line(summary),
-                    _ => String::new(),
-                })
-            })
-            .unwrap_or_default()
-    });
+    let stats = computed(move || turn_result_line(turn_result, false));
+    let stats_exact = computed(move || turn_result_line(turn_result, true));
     let streaming = computed(move || {
         data.with(|item| {
             matches!(
@@ -581,6 +573,7 @@ fn assistant_view(
                         move || !stats.get().is_empty(),
                         move || {
                             let stats_test_id = format!("message-stats-{}", slot.key);
+                            let tooltip_id = format!("message-stats-tooltip-{}", slot.key);
                             view()
                                 .test_id(&stats_test_id)
                                 .flex_row()
@@ -588,6 +581,15 @@ fn assistant_view(
                                 .gap(px(4.0))
                                 .ml(px(2.0))
                                 .min_w(px(0.0))
+                                .tooltip(
+                                    tooltip()
+                                        .placement(Placement::Top)
+                                        .offset(Points(6.0))
+                                        .child(footer_tooltip_bubble(
+                                            Some(&tooltip_id),
+                                            move || stats_exact.get(),
+                                        )),
+                                )
                                 .child(when(
                                     move || has_time,
                                     move || {
@@ -637,22 +639,9 @@ fn message_time_view(slot: ItemSlot, store: Store, hovered: Signal<bool>) -> imp
             tooltip()
                 .placement(Placement::Top)
                 .offset(Points(6.0))
-                .child(
-                    view()
-                        .test_id(&tooltip_id)
-                        .px(px(9.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .border_curve(BorderCurve::Continuous)
-                        .border_1()
-                        .border_color(move || theme().border.opacity(0.4))
-                        .bg(move || theme().card.opacity(0.96))
-                        .child(
-                            text(absolute)
-                                .text_size(px(11.5))
-                                .text_color(move || theme().foreground),
-                        ),
-                ),
+                .child(footer_tooltip_bubble(Some(&tooltip_id), move || {
+                    absolute.clone()
+                })),
         )
         .child(
             text(move || relative.get())
@@ -681,30 +670,40 @@ fn copy_icon_action(
     copy_button(label_en, label_zh, content, true)
 }
 
-fn copy_tooltip(
-    label_en: &'static str,
-    label_zh: &'static str,
-    copied: Signal<bool>,
+fn footer_tooltip_bubble(
+    test_id: Option<&str>,
+    label: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    view()
+    let mut bubble = view()
         .px(px(9.0))
         .py(px(6.0))
         .rounded(px(8.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || theme().border.opacity(0.4))
-        .bg(move || theme().card.opacity(0.96))
-        .child(
-            text(move || {
-                if copied.get() {
-                    tr("Copied", "已复制")
-                } else {
-                    tr(label_en, label_zh)
-                }
-            })
+        .bg(move || theme().card.opacity(0.96));
+    if let Some(test_id) = test_id {
+        bubble = bubble.test_id(test_id);
+    }
+    bubble.child(
+        text(label)
             .text_size(px(11.5))
             .text_color(move || theme().foreground),
-        )
+    )
+}
+
+fn copy_tooltip(
+    label_en: &'static str,
+    label_zh: &'static str,
+    copied: Signal<bool>,
+) -> impl IntoElement {
+    footer_tooltip_bubble(None, move || {
+        if copied.get() {
+            tr("Copied", "已复制")
+        } else {
+            tr(label_en, label_zh)
+        }
+    })
 }
 
 fn copy_button(
@@ -878,6 +877,14 @@ fn turn_summary_line(summary: &TurnSummary) -> String {
 }
 
 fn turn_stats_line(summary: &TurnSummary) -> String {
+    turn_stats_line_with(summary, format_tokens)
+}
+
+fn turn_stats_exact_line(summary: &TurnSummary) -> String {
+    turn_stats_line_with(summary, format_tokens_exact)
+}
+
+fn turn_stats_line_with(summary: &TurnSummary, format_count: fn(u64) -> String) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(duration) = summary.duration_ms {
         parts.push(format!("{:.1}s", duration as f64 / 1000.0));
@@ -898,13 +905,25 @@ fn turn_stats_line(summary: &TurnSummary) -> String {
         parts.push(format!(
             "{} {} tokens",
             tr("Output", "输出"),
-            format_tokens(tokens)
+            format_count(tokens)
         ));
     }
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
     }
     parts.join(" · ")
+}
+
+fn turn_result_line(turn_result: Option<ItemSlot>, exact: bool) -> String {
+    turn_result
+        .map(|slot| {
+            slot.data.with(|data| match data {
+                ItemData::TurnResult(summary) if exact => turn_stats_exact_line(summary),
+                ItemData::TurnResult(summary) => turn_stats_line(summary),
+                _ => String::new(),
+            })
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1029,6 +1048,19 @@ mod tests {
         assert_eq!(
             turn_stats_line(&turn_summary(Some(1_183_329))),
             "Output 1.2M tokens"
+        );
+    }
+
+    #[test]
+    fn turn_stats_tooltip_line_keeps_exact_output_tokens() {
+        let mut summary = turn_summary(Some(1_183_329));
+        summary.duration_ms = Some(12_340);
+        summary.num_turns = Some(1);
+        summary.cost_usd = Some(0.1234);
+        summary.speed_tps = Some(45.24);
+        assert_eq!(
+            turn_stats_exact_line(&summary),
+            "12.3s · 1 turn · $0.123 · Output 1,183,329 tokens · 45.2 tok/s"
         );
     }
 }
