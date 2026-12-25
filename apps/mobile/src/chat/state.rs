@@ -605,6 +605,7 @@ impl Chat {
         if !s.writable || !sendable {
             return;
         }
+        dismiss_keyboard();
         let text = self.draft.get_untracked().trim().to_owned();
         let has_attachments = self.attachments.with_untracked(|files| !files.is_empty());
         if (text.is_empty() && !has_attachments) || text.len() > MAX_PROMPT_BYTES {

@@ -661,10 +661,79 @@ impl Chat {
                         .w_full()
                         .flex_1()
                         .max_w(px(620.))
-                        .pb_safe_area_plus(px(10.))
+                        // Above the home indicator, unless the keyboard covers it.
+                        .pb(composer_bottom_padding)
                         .child(self.conversation()),
                 ),
         )
+    }
+}
+
+fn composer_bottom_padding() -> Points {
+    px(10.0)
+        + if keyboard_height() > px(0.0) {
+            px(0.0)
+        } else {
+            safe_area().bottom
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+
+    #[test]
+    fn composer_bottom_padding_drops_safe_area_above_keyboard() -> Result<(), String> {
+        #[component]
+        fn Fixture() -> impl IntoElement {
+            view()
+                .w_full()
+                .h_full()
+                .flex_col()
+                .pb_keyboard()
+                .child(
+                    view()
+                        .w_full()
+                        .flex_1()
+                        .flex_col()
+                        .justify_end()
+                        .pb(composer_bottom_padding)
+                        .child(view().test_id("composer-bar").w_full().h(px(44.))),
+                )
+        }
+
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
+        config.viewport = Size::new(px(390.), px(844.));
+        config.environment.safe_area.bottom = px(34.);
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+        app.wait_for("id:composer-bar")?;
+        let hidden_bottom = app
+            .screen()
+            .layout("id:composer-bar")?
+            .ok_or("missing composer bar")?
+            .bounds
+            .origin
+            .y;
+        assert!(
+            (hidden_bottom.0 - (844. - 10. - 34. - 44.)).abs() < 0.5,
+            "hidden_bottom={hidden_bottom:?}, expected 756"
+        );
+
+        app.set_environment("keyboard shown", |env| env.keyboard_height = px(300.))?;
+        let keyboard_bottom = app
+            .screen()
+            .layout("id:composer-bar")?
+            .ok_or("missing composer bar")?
+            .bounds
+            .origin
+            .y;
+        assert!(
+            (keyboard_bottom.0 - (844. - 300. - 10. - 44.)).abs() < 0.5,
+            "keyboard_bottom={keyboard_bottom:?}, expected 490"
+        );
+        Ok(())
     }
 }
 

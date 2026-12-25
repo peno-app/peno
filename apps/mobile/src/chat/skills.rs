@@ -425,4 +425,75 @@ mod tests {
         assert_eq!(app.screen().input_text(INPUT)?, Some("/clear "));
         Ok(())
     }
+
+    #[test]
+    fn send_dismisses_keyboard_and_reply_does_not_refocus_input() -> Result<(), String> {
+        #[component]
+        fn ReplyFixture() -> impl IntoElement {
+            let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+            chat.phase.set(Phase::Online);
+            chat.current.set(Some(Session {
+                id: 7,
+                title: "Demo".into(),
+                agent: "Fake".into(),
+                agent_id: None,
+                last_message: None,
+                status: Status::Idle,
+                writable: true,
+                pinned: false,
+                updated_at_ms: None,
+            }));
+            let (tx, mut rx) = mpsc::channel(1);
+            chat.commands.replace(Some(tx));
+            spawn(async move {
+                while let Some(command) = rx.recv().await {
+                    if let Command::Send { session, text, .. } = command {
+                        batch(|| {
+                            chat.sending.set(false);
+                            chat.pending.set(false);
+                            chat.apply(
+                                View::Conversation {
+                                    session: Session {
+                                        id: session,
+                                        title: "Demo".into(),
+                                        agent: "Fake".into(),
+                                        agent_id: None,
+                                        last_message: None,
+                                        status: Status::Running,
+                                        writable: true,
+                                        pinned: false,
+                                        updated_at_ms: None,
+                                    },
+                                    messages: vec![Message::User {
+                                        id: 1,
+                                        text,
+                                        thumbnails: Vec::new(),
+                                    }],
+                                    interaction: None,
+                                    queued: Vec::new(),
+                                    controls: Box::new(empty_controls()),
+                                    has_more: false,
+                                    truncated: false,
+                                    capabilities: Capabilities::default(),
+                                },
+                                true,
+                            );
+                        });
+                    }
+                }
+            });
+            view().flex_1().child(chat.conversation())
+        }
+
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<ReplyFixture>()))
+            .map_err(|e| e.to_string())?;
+        app.wait_for(INPUT)?;
+        app.type_text(INPUT, "hello")?;
+        app.clear_commands();
+        app.press("id:chat-send")?;
+        assert!(app.screen().sent(&nsh_core::Command::Blur));
+        app.wait_for_gone("Sending…", Duration::from_secs(2))?;
+        assert!(!app.screen().sent(&nsh_core::Command::Focus));
+        Ok(())
+    }
 }

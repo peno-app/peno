@@ -639,7 +639,6 @@ impl Chat {
                                                     .max(px(44.));
                                                 self.composer_height.set(height);
                                             })
-                                            .readonly(move || self.sending.get())
                                             .multiline(true)
                                             .flex_1()
                                             .min_w(px(0.))

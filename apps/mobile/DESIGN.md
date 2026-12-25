@@ -83,6 +83,7 @@ Use independent disclosures in one scrolling list in desktop order. At startup o
 | Streamed assistant, thinking or running tool becomes visible | Let the active timeline item carry progress; remove the generic waiting row. | Same state, without the spin. |
 | Turn ends or approval is requested | Remove the waiting row; the approval panel communicates the next action. | Same immediate state change. |
 | Composer actions | Controls stay 44 × 44 pt so settings, attachment and send/stop share one touch target. | Same geometry. |
+| Keyboard visibility | The composer rides above the keyboard without adding the home-indicator inset; with the keyboard hidden it keeps a 10 pt bottom margin above the safe area. Sending dismisses the keyboard and never refocuses the input or toggles its editability. | Same layout, using the keyboard's system transition. |
 
 The waiting row follows local send state and the session’s running state. It must not depend on a `Thinking` message, which some providers omit.
 
