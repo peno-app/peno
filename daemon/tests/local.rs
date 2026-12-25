@@ -2,11 +2,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use peno_daemon::local::{DesktopMessage, ServerMessage, read_endpoint, send_line};
-use peno_daemon::state::{SavedLink, load_saved_link, save_saved_link};
-use peno_relay_probe::sessions::Credentials;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use peno_daemon::state::{LinkRecord, load_identity, load_links, save_links};
+use peno_link::app::{Command, Query, View};
+use peno_link::{Credentials, Identity};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::oneshot;
+use tokio::time::{Instant, sleep, timeout};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nsh-daemon-{tag}-{}", std::process::id()));
@@ -14,38 +17,44 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn sample_link() -> SavedLink {
-    SavedLink {
+fn sample_link() -> LinkRecord {
+    LinkRecord {
+        link_id: 1,
         workspace: "/example/project".into(),
         workspace_name: "project".into(),
         credentials: Credentials {
-            url: "ws://127.0.0.1:1/v1/ws".into(),
+            url: "ws://127.0.0.1:1/v2/ws".into(),
             device_id: "host_01".into(),
             token: "token".into(),
-            private_key: "private".into(),
-            public_key: "public".into(),
+            private_key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+            public_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
             pairing_id: "pair_01".into(),
             peer_id: "mobile_01".into(),
-            peer_key: "peer".into(),
-            secret: "secret".into(),
+            peer_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+            secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+            direct: Vec::new(),
+            last_direct: None,
         },
     }
 }
 
 #[test]
-fn saved_link_round_trips_and_clears() {
+fn host_identity_persists_and_links_round_trip() {
     let dir = temp_dir("state");
-    save_saved_link(&dir, Some(&sample_link())).unwrap();
-    assert_eq!(load_saved_link(&dir), Some(sample_link()));
-    save_saved_link(&dir, None).unwrap();
-    assert_eq!(load_saved_link(&dir), None);
+    let first = load_identity(&dir).unwrap();
+    assert_eq!(load_identity(&dir).unwrap(), first);
+    assert!(load_links(&dir).is_empty());
+    save_links(&dir, &[sample_link()]).unwrap();
+    assert_eq!(load_links(&dir), vec![sample_link()]);
+    save_links(&dir, &[]).unwrap();
+    assert!(load_links(&dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
 async fn local_bridge_authenticates_and_reports_saved_workspace() {
     let dir = temp_dir("bridge");
-    save_saved_link(&dir, Some(&sample_link())).unwrap();
+    save_links(&dir, &[sample_link()]).unwrap();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(peno_daemon::server::serve_until(dir.clone(), async move {
         let _ = shutdown_rx.await;
@@ -96,7 +105,7 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
         ServerMessage::Welcome {
             saved_workspace: Some("/example/project".into()),
             saved_workspace_name: Some("project".into()),
-            saved_address: Some("ws://127.0.0.1:1/v1/ws".into()),
+            saved_address: Some("ws://127.0.0.1:1/v2/ws".into()),
         }
     );
 
@@ -115,7 +124,7 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
             status: peno_daemon::local::HostStatus::Off
         }
     ));
-    assert_eq!(load_saved_link(&dir), None);
+    assert!(load_links(&dir).is_empty());
 
     drop(writer);
     drop(lines);
@@ -152,5 +161,645 @@ async fn second_daemon_for_same_dir_leaves_the_endpoint_alone() {
 
     let _ = shutdown_tx.send(());
     let _ = first.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+type DesktopLines = Lines<BufReader<OwnedReadHalf>>;
+
+async fn start_server(
+    dir: PathBuf,
+) -> (
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let (shutdown, rx) = oneshot::channel();
+    let server = tokio::spawn(peno_daemon::server::serve_until(dir, async move {
+        let _ = rx.await;
+    }));
+    (shutdown, server)
+}
+
+async fn connect_desktop(dir: &std::path::Path) -> (OwnedWriteHalf, DesktopLines, ServerMessage) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let endpoint = loop {
+        if let Some(endpoint) = read_endpoint(dir) {
+            break endpoint;
+        }
+        assert!(Instant::now() < deadline, "daemon endpoint was not written");
+        sleep(Duration::from_millis(20)).await;
+    };
+    let stream = TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .unwrap();
+    let (reader, mut writer) = stream.into_split();
+    send_line(
+        &mut writer,
+        &DesktopMessage::Hello {
+            token: endpoint.token,
+        },
+    )
+    .await
+    .unwrap();
+    let mut lines = BufReader::new(reader).lines();
+    let line = timeout(Duration::from_secs(5), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let welcome = serde_json::from_str(&line).unwrap();
+    (writer, lines, welcome)
+}
+
+async fn read_desktop(lines: &mut DesktopLines) -> ServerMessage {
+    let line = timeout(Duration::from_secs(15), lines.next_line())
+        .await
+        .expect("daemon reply timed out")
+        .expect("daemon closed local IPC")
+        .expect("missing daemon reply");
+    serde_json::from_str(&line).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn daemon_auto_resumes_saved_link_after_restart() {
+    let dir = temp_dir("restart-link");
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: relay.into(),
+            workspace: "/example/project".into(),
+            workspace_name: "project".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Verify { .. } => {
+                send_line(&mut desktop, &DesktopMessage::Confirm)
+                    .await
+                    .unwrap();
+            }
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&invitation, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Verify { .. } => {
+                send_line(&mut desktop, &DesktopMessage::Confirm)
+                    .await
+                    .unwrap();
+                break;
+            }
+            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    let (mut paired, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    paired
+        .send(&Query {
+            id: 1,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    let reply = loop {
+        let update = timeout(Duration::from_secs(10), paired.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 1 {
+            break update;
+        }
+    };
+    assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    drop(paired);
+    let _ = desktop.shutdown().await;
+    drop(lines);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    sleep(Duration::from_millis(100)).await;
+
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, lines, welcome) = connect_desktop(&dir).await;
+    match welcome {
+        ServerMessage::Welcome {
+            saved_workspace,
+            saved_workspace_name,
+            saved_address,
+        } => {
+            assert_eq!(saved_workspace.as_deref(), Some("/example/project"));
+            assert_eq!(saved_workspace_name.as_deref(), Some("project"));
+            assert_eq!(saved_address.as_deref(), Some(relay));
+        }
+        other => panic!("unexpected welcome: {other:?}"),
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut resumed = loop {
+        match peno_link::phone_resume(&credentials).await {
+            Ok(link) => break link,
+            Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(500)).await,
+            Err(err) => panic!("phone did not resume after daemon restart: {err:?}"),
+        }
+    };
+    resumed
+        .send(&Query {
+            id: 2,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    let reply = loop {
+        let update = timeout(Duration::from_secs(10), resumed.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 2 {
+            break update;
+        }
+    };
+    assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    resumed.unpair().await;
+    drop(resumed);
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn call_desktop(
+    desktop: &mut OwnedWriteHalf,
+    lines: &mut DesktopLines,
+    id: u64,
+    method: &str,
+    args: serde_json::Value,
+) -> peno_daemon::state::snapshot::StateSnapshot {
+    send_line(
+        desktop,
+        &DesktopMessage::Call {
+            id,
+            method: method.into(),
+            args,
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        match read_desktop(lines).await {
+            ServerMessage::CallResult {
+                id: got,
+                result,
+                snapshot,
+            } if got == id => {
+                result.unwrap();
+                return snapshot;
+            }
+            ServerMessage::CallResult { .. }
+            | ServerMessage::State { .. }
+            | ServerMessage::Status { .. }
+            | ServerMessage::Invitation { .. }
+            | ServerMessage::Verify { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn lan_direct_pair_resume_and_revoke() {
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let dir = temp_dir("lan-direct");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+
+    let snapshot = call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    assert!(snapshot.lan_access);
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: String::new(),
+            workspace: "/example/project".into(),
+            workspace_name: "project".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let invite = peno_link::invite::parse(&invitation).unwrap();
+    assert!(invite.relay.is_none());
+    assert_eq!(invite.direct.len(), 1);
+
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&invitation, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Verify { .. } => {
+                send_line(&mut desktop, &DesktopMessage::Confirm)
+                    .await
+                    .unwrap();
+                break;
+            }
+            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    let (mut paired, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(credentials.url.is_empty());
+    assert!(credentials.token.is_empty());
+    assert!(credentials.last_direct.is_some());
+    assert_eq!(credentials.direct, invite.direct);
+
+    paired
+        .send(&Query {
+            id: 1,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    let reply = loop {
+        let update = timeout(Duration::from_secs(10), paired.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 1 {
+            break update;
+        }
+    };
+    assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    drop(paired);
+    let resumed = timeout(Duration::from_secs(10), async {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match peno_link::phone_resume(&credentials).await {
+                Ok(phone) => break phone,
+                Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
+                Err(error) => panic!("direct resume failed: {error:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let mut resumed = resumed;
+    resumed
+        .send(&Query {
+            id: 2,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    let reply = loop {
+        let update = timeout(Duration::from_secs(10), resumed.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 2 {
+            break update;
+        }
+    };
+    assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    assert!(load_links(&dir).is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let closed = loop {
+        if Instant::now() >= deadline {
+            break false;
+        }
+        match timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            resumed.recv(),
+        )
+        .await
+        {
+            Ok(Err(_)) => break true,
+            Ok(Ok(_)) => continue,
+            Err(_) => break false,
+        }
+    };
+    assert!(closed, "revocation must close the active direct session");
+    drop(resumed);
+    let attempts = timeout(Duration::from_secs(8), async {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match peno_link::phone_resume(&credentials).await {
+                Ok(phone) => break Some(phone),
+                Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(150)).await,
+                Err(_) => break None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        attempts.is_none(),
+        "revoked pairing must reject direct resume"
+    );
+
+    let snapshot = call_desktop(
+        &mut desktop,
+        &mut lines,
+        2,
+        "set_lan_access",
+        serde_json::json!({ "enabled": false }),
+    )
+    .await;
+    assert!(!snapshot.lan_access);
+    sleep(Duration::from_millis(200)).await;
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: String::new(),
+            workspace: "/example/project".into(),
+            workspace_name: "project".into(),
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status:
+                    peno_daemon::local::HostStatus::Failed {
+                        failure: peno_daemon::local::FailureKind::Address,
+                    },
+            } => break,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn begin_lan_with_relay(
+    desktop: &mut OwnedWriteHalf,
+    lines: &mut DesktopLines,
+    relay: &str,
+) -> String {
+    send_line(
+        desktop,
+        &DesktopMessage::Begin {
+            address: relay.into(),
+            workspace: "/example/project".into(),
+            workspace_name: "project".into(),
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        match read_desktop(lines).await {
+            ServerMessage::Invitation { ticket } => return ticket,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+}
+
+async fn wait_verify_and_confirm(desktop: &mut OwnedWriteHalf, lines: &mut DesktopLines) {
+    loop {
+        match read_desktop(lines).await {
+            ServerMessage::Verify { .. } => {
+                send_line(desktop, &DesktopMessage::Confirm).await.unwrap();
+                return;
+            }
+            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn direct_candidate_wins_over_relay_and_cancels_offer() {
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let dir = temp_dir("direct-relay-race");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    let invitation = begin_lan_with_relay(&mut desktop, &mut lines, relay).await;
+    let invite = peno_link::invite::parse(&invitation).unwrap();
+    assert_eq!(invite.relay.as_deref(), Some(relay));
+    assert!(!invite.direct.is_empty());
+
+    let phone_invitation = invitation.clone();
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&phone_invitation, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    wait_verify_and_confirm(&mut desktop, &mut lines).await;
+    let (mut paired, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(credentials.url.is_empty());
+    assert!(credentials.token.is_empty());
+    assert!(credentials.last_direct.is_some());
+    paired
+        .send(&Query {
+            id: 1,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    loop {
+        let update = timeout(Duration::from_secs(10), paired.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 1 {
+            break;
+        }
+    }
+    drop(paired);
+
+    let links = load_links(&dir);
+    assert_eq!(links.len(), 1);
+    assert!(links[0].credentials.url.is_empty());
+    assert!(links[0].credentials.token.is_empty());
+
+    // The invitation is single-use across both transports and the relay offer was cancelled.
+    let replay = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&invitation, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    let replay = timeout(Duration::from_secs(10), replay)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(replay.is_err(), "replayed invitation must fail");
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn unreachable_direct_candidate_falls_back_to_relay() {
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let dir = temp_dir("direct-relay-fallback");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    let invitation = begin_lan_with_relay(&mut desktop, &mut lines, relay).await;
+    let mut invite = peno_link::invite::parse(&invitation).unwrap();
+    invite.direct = vec!["ws://127.0.0.1:1/v2/link".into()];
+    let fallback = invite.to_url().unwrap();
+
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&fallback, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    wait_verify_and_confirm(&mut desktop, &mut lines).await;
+    let (mut paired, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(credentials.url, relay);
+    assert!(!credentials.token.is_empty());
+    paired
+        .send(&Query {
+            id: 1,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    loop {
+        let update = timeout(Duration::from_secs(10), paired.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 1 {
+            break;
+        }
+    }
+    drop(paired);
+
+    let links = load_links(&dir);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].credentials.url, relay);
+    assert!(!links[0].credentials.direct.is_empty());
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

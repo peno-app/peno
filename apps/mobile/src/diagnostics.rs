@@ -1,7 +1,7 @@
 use super::*;
 
 // The two bends show the outbound and return paths; light them only after verification.
-fn route(report: Signal<Report>, desktop: Signal<bool>) -> impl IntoElement {
+fn route(report: Signal<Report>) -> impl IntoElement {
     const ROUTE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 58" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="10" y="9" width="25" height="40" rx="6"/><path d="M20 44h5M19 14h7"/>
       <path d="M48 24h15l8-8h42m-5-5 5 5-5 5M113 35H97l-8 8H48m5-5-5 5 5 5"/>
@@ -35,13 +35,7 @@ fn route(report: Signal<Report>, desktop: Signal<bool>) -> impl IntoElement {
                 [
                     text(move || tr("Phone", "手机")),
                     text(move || tr("Relay", "中继")),
-                    text(move || {
-                        if desktop.get() {
-                            tr("Desktop", "桌面端")
-                        } else {
-                            tr("Test host", "测试主机")
-                        }
-                    }),
+                    text(move || tr("Test host", "测试主机")),
                 ]
                 .map(|label| {
                     label
@@ -132,48 +126,6 @@ fn step_divider() -> impl IntoElement {
     view().w_full().h(px(1.0)).bg(MUTED.opacity(0.10))
 }
 
-fn mode(model: Model, desktop: bool) -> impl IntoElement {
-    let label = move || {
-        if desktop {
-            tr("Desktop test", "桌面联测")
-        } else {
-            tr("Self-test", "单机自测")
-        }
-    };
-    nsh_base::tab()
-        .test_id(if desktop {
-            "mode-desktop"
-        } else {
-            "mode-local"
-        })
-        .selected(move || model.desktop.get() == desktop)
-        .disabled(move || model.running())
-        .flex_1()
-        .h(px(38.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(10.0))
-        .on_press(move |_: &()| {
-            if !model.running() && model.desktop.get() != desktop {
-                model.desktop.set(desktop);
-                model.ticket.set(String::new());
-                model.report.set(Report::default());
-            }
-        })
-        .child(
-            text(label)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(13.0))
-                .text_color(move || {
-                    if model.desktop.get() == desktop {
-                        BLUE
-                    } else {
-                        MUTED
-                    }
-                }),
-        )
-}
-
 fn field_label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(name)
         .font_weight(FontWeight::MEDIUM)
@@ -185,16 +137,6 @@ fn controls(model: Model) -> impl IntoElement {
     view()
         .gap(px(12.0))
         .child(
-            nsh_base::tabs()
-                .flex_row()
-                .p(px(3.0))
-                .rounded(px(14.0))
-                .bg(MUTED.opacity(0.08))
-                .indicator_style(|s| s.top(px(3.)).bottom(px(3.)).rounded(px(10.)).bg(PANEL))
-                .child(mode(model, false))
-                .child(mode(model, true)),
-        )
-        .child(
             view()
                 .gap(px(6.0))
                 .child(field_label(|| tr("Relay address", "中继地址")))
@@ -203,7 +145,7 @@ fn controls(model: Model) -> impl IntoElement {
                         .test_id("relay-url")
                         .label(move || tr("Relay address", "中继地址"))
                         .value(move || model.address.get())
-                        .placeholder("wss://relay.example.com/v1/ws")
+                        .placeholder("wss://relay.example.com/v2/ws")
                         .bg(PANEL)
                         .text_color(INK)
                         .text_size(px(14.0))
@@ -221,43 +163,11 @@ fn controls(model: Model) -> impl IntoElement {
                         .readonly(move || model.running())
                         .on_change(move |value: &str| {
                             model.address.set(value.to_owned());
-                            model.ticket.set(String::new());
                             model.report.set(Report::default());
                         })
                         .on_submit(move |_: &str| model.run()),
                 ),
         )
-        .child(when(move || model.desktop.get(), move || {
-            view()
-                .gap(px(6.0))
-                .child(field_label(|| tr("Desktop invitation", "桌面测试邀请")))
-                .child(
-                    input()
-                        .test_id("desktop-ticket")
-                        .masked(true)
-                        .label(move || tr("Desktop invitation", "桌面测试邀请"))
-                        .placeholder(move || tr("Paste invitation from desktop settings", "粘贴桌面端「设置 → 手机联测」的邀请"))
-                        .value(move || model.ticket.get())
-                        .readonly(move || model.running())
-                        .auto_correct(false)
-                        .auto_capitalize(AutoCapitalize::None)
-                        .max_length(160)
-                        .bg(PANEL)
-                        .text_color(INK)
-                        .text_size(px(14.0))
-                        .h(px(48.0))
-                        .px(px(12.0))
-                        .border_1()
-                        .border_color(MUTED.opacity(0.16))
-                        .rounded(px(14.0))
-                        .focus(|s| s.border_color(BLUE))
-                        .on_change(move |value: &str| {
-                            model.ticket.set(value.to_owned());
-                            model.report.set(Report::default());
-                        })
-                        .on_submit(move |_: &str| model.run()),
-                )
-        }))
         .child(
             button()
                 .test_id("run-probe")
@@ -320,7 +230,7 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
                 .text_size(px(11.0))
                 .text_color(BLUE),
         )
-        .child(route(report, model.desktop))
+        .child(route(report))
         .child(controls(model))
         .child(
             view()
@@ -338,7 +248,7 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
                                 .text_color(INK),
                         )
                         .child(
-                            text("relay / v1")
+                            text("relay / v2")
                                 .font_family("monospace")
                                 .text_color(MUTED)
                                 .text_size(px(11.0)),
@@ -355,18 +265,15 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
                         .py(px(4.0))
                         .child(step_row(report, 0, || tr("Connect to relay", "建立连接"), "WebSocket"))
                         .child(step_divider())
-                        .child(step_row(report, 1, || tr("Register phone", "注册测试手机"), "hello → welcome"))
+                        .child(step_row(report, 1, || tr("Register test devices", "注册测试设备"), "hello → welcome"))
                         .child(step_divider())
-                        .child(step_row(report, 2, || tr("Pair and bind", "配对并绑定"), "pair_confirm → splice"))
+                        .child(step_row(report, 2, || tr("Pair and splice", "配对并绑定"), "pair_confirm → splice"))
                         .child(step_divider())
                         .child(step_row(report, 3, || tr("Verify round trip", "校验往返数据"), "data → echo · 32 B")),
                 )
                 .child(
-                    text(move || if model.desktop.get() {
-                        tr("Use the same relay as the desktop. Only random test packets are exchanged, not sessions or commands.", "请和桌面端使用同一个中继。仅收发随机测试包，不传输会话或命令。")
-                    } else {
-                        tr("Both test devices run here. Only random test packets go through the relay. Sockets close after the test.", "本机模拟手机和主机，仅通过中继收发随机测试包。测试结束后自动断开。")
-                    })
+                    text(move || tr("Both test devices run here. Only random test packets go through the relay. Sockets close after the test.", "本机模拟手机和主机，仅通过中继收发随机测试包。测试结束后自动断开。")
+                    )
                     .text_size(px(12.5))
                     .line_height(px(19.0))
                     .text_color(MUTED),
@@ -384,7 +291,6 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
             )
             .pop_on_back(move || !model.running())
             .on_dismiss(move || {
-                model.ticket.set(String::new());
                 model.report.set(Report::default());
                 close_diagnostics(routes);
             }),

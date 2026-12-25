@@ -47,7 +47,7 @@ func (s *testRelay) dial() *peer {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), 5*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(s.http.URL, "https")+"/v1/ws", &websocket.DialOptions{HTTPClient: s.http.Client()})
+	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(s.http.URL, "https")+"/v2/ws", &websocket.DialOptions{HTTPClient: s.http.Client()})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -55,11 +55,11 @@ func (s *testRelay) dial() *peer {
 	return &peer{t: s.t, ws: ws}
 }
 
-func (p *peer) send(kind string, fields ...string) {
+func (p *peer) send(kind string, fields ...any) {
 	p.t.Helper()
-	f := frame{"v": 1, "type": kind}
+	f := frame{"v": 2, "type": kind}
 	for i := 0; i < len(fields); i += 2 {
-		f[fields[i]] = fields[i+1]
+		f[fields[i].(string)] = fields[i+1]
 	}
 	ctx, cancel := context.WithTimeout(p.t.Context(), 3*time.Second)
 	defer cancel()
@@ -76,7 +76,7 @@ func (p *peer) recv(kind string) frame {
 	if err := wsjson.Read(ctx, p.ws, &f); err != nil {
 		p.t.Fatalf("want %s: %v", kind, err)
 	}
-	if f["type"] != kind || f["v"] != float64(1) {
+	if f["type"] != kind || f["v"] != float64(2) {
 		p.t.Fatalf("want %s, got %v", kind, f)
 	}
 	return f
@@ -92,23 +92,38 @@ func (p *peer) expectError(code string) {
 func (s *testRelay) register(role string) *peer {
 	s.t.Helper()
 	p := s.dial()
-	p.send("hello", "role", role, "public_key", pairing.Random(32))
+	id := role + "_" + pairing.Random(9)
+	p.send("hello", "role", role, "device_id", id, "public_key", pairing.Random(32))
 	f := p.recv("welcome")
 	p.id, p.token = f["device_id"].(string), f["token"].(string)
-	if f["role"] != role || f["push"] != (s.server.push != nil) {
+	if p.id != id || f["role"] != role || f["push"] != (s.server.push != nil) {
 		s.t.Fatal("bad welcome")
 	}
 	return p
 }
 
+func offer(t *testing.T, h *peer) (string, string) {
+	t.Helper()
+	id := "pair_" + pairing.Random(9)
+	code := pairing.Random(24)
+	expires := time.Now().Add(pairing.TTL).Unix()
+	h.send("offer_register", "pairing_id", id, "code", code, "expires_at", expires)
+	f := h.recv("offer_registered")
+	if f["pairing_id"] != id || f["expires_at"] != float64(expires) {
+		t.Fatalf("bad offer: %v", f)
+	}
+	return id, code
+}
+
 func pair(t *testing.T, h, m *peer) string {
 	t.Helper()
-	h.send("pair_register")
-	code := h.recv("pair_code")["code"].(string)
+	id, code := offer(t, h)
 	m.send("pair_claim", "code", code)
 	status := h.recv("pair_status")
-	id := status["pairing_id"].(string)
-	if status["peer_id"] != m.id || m.recv("pair_status")["peer_id"] != h.id {
+	if status["pairing_id"] != id || status["peer_id"] != m.id || status["state"] != "pending" || status["confirmed"] != false {
+		t.Fatalf("bad pending status: %v", status)
+	}
+	if m.recv("pair_status")["peer_id"] != h.id {
 		t.Fatal("wrong peer")
 	}
 	m.send("pair_claim", "code", code)
@@ -193,6 +208,18 @@ func TestPairForwardReconnectAndUnpair(t *testing.T) {
 	resumed.expectError("invalid_pairing")
 }
 
+func TestCancelOffer(t *testing.T) {
+	s := setup(t, nil)
+	h, m := s.register("host"), s.register("mobile")
+	id, code := offer(t, h)
+	h.send("unpair", "pairing_id", id)
+	if got := h.recv("unpaired")["pairing_id"]; got != id {
+		t.Fatalf("wrong canceled offer: %v", got)
+	}
+	m.send("pair_claim", "code", code)
+	m.expectError("invalid_code")
+}
+
 func TestMultipleRoutesAndSocketReplacement(t *testing.T) {
 	s := setup(t, nil)
 	h, first, second := s.register("host"), s.register("mobile"), s.register("mobile")
@@ -236,14 +263,17 @@ func TestMultipleRoutesAndSocketReplacement(t *testing.T) {
 	}
 }
 
-func TestVersionAndRevoke(t *testing.T) {
+func TestVersionConflictAndRevoke(t *testing.T) {
 	s := setup(t, nil)
 	bad := s.dial()
-	if err := wsjson.Write(t.Context(), bad.ws, frame{"v": 2, "type": "hello"}); err != nil {
+	if err := wsjson.Write(t.Context(), bad.ws, frame{"v": 1, "type": "hello"}); err != nil {
 		t.Fatal(err)
 	}
 	bad.expectError("unsupported_version")
 	h, m := s.register("host"), s.register("mobile")
+	conflict := s.dial()
+	conflict.send("hello", "role", "host", "device_id", h.id, "public_key", pairing.Random(32))
+	conflict.expectError("device_conflict")
 	id := pair(t, h, m)
 	bind(t, h, m, id)
 	w := httptest.NewRecorder()
@@ -257,6 +287,11 @@ func TestVersionAndRevoke(t *testing.T) {
 	bad = s.dial()
 	bad.send("hello", "device_id", m.id, "token", m.token)
 	bad.expectError("unauthorized")
+	w = httptest.NewRecorder()
+	s.server.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v2/ws", nil))
+	if w.Code == 404 {
+		t.Fatal("websocket endpoint not routed")
+	}
 	w = httptest.NewRecorder()
 	s.server.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/devices", nil))
 	if w.Code != 404 {
@@ -316,7 +351,7 @@ func TestOversizeAndMalformed(t *testing.T) {
 	p.send("pair_list", "extra", "bad")
 	p.expectError("bad_frame")
 	p = s.register("host")
-	raw, _ := json.Marshal(frame{"v": 1, "type": "data", "pairing_id": "a", "payload": strings.Repeat("x", 256<<10)})
+	raw, _ := json.Marshal(frame{"v": 2, "type": "data", "pairing_id": "a", "payload": strings.Repeat("x", 256<<10)})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	if err := p.ws.Write(ctx, websocket.MessageText, raw); err != nil {

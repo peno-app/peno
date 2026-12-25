@@ -120,7 +120,11 @@ func (h *hub) forward(c *client, r control.Request, raw []byte) error {
 func (h *hub) handshake(c *client, p pairing.Pair, raw []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.enqueue(h.clients[p.Peer(c.device.ID).ID], raw, false) {
+	if h.clients[c.device.ID] != c || c.ctx.Err() != nil {
+		return pairing.ErrAuth
+	}
+	peer := h.clients[p.Peer(c.device.ID).ID]
+	if !h.enqueue(peer, raw, false) {
 		return control.ErrOffline
 	}
 	return nil

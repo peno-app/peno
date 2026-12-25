@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 peno-chat-presentation = { path = "../peno-chat-presentation" }
-peno-relay-probe = { path = "../peno-relay-probe" }
+peno-link = { path = "../peno-link" }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"

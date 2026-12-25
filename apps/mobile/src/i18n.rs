@@ -29,7 +29,13 @@ pub fn notifications(permission: nsh_core::notifications::NotificationPermission
     }
 }
 
-pub fn push_status(supported: Option<bool>, registered: bool) -> &'static str {
+pub fn push_status(supported: Option<bool>, registered: bool, direct_only: bool) -> &'static str {
+    if direct_only {
+        return tr(
+            "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
+            "仅局域网配对不支持后台推送。通过中继重新配对后可开启通知。",
+        );
+    }
     match supported {
         None => tr(
             "Connect to check background notifications.",
@@ -110,18 +116,13 @@ pub fn upload_status(percent: usize) -> String {
 pub fn invitation_error(ticket: &str) -> &'static str {
     if ticket.trim().is_empty() {
         tr(
-            "Paste a session invitation from your desktop first.",
-            "请先粘贴桌面端的会话邀请。",
-        )
-    } else if ticket.trim().starts_with("test1:") {
-        tr(
-            "This is a test invitation. On desktop, cancel the test and choose Create session invitation.",
-            "这是测试邀请。请在桌面取消测试，点击「生成会话邀请」，再复制会话邀请。",
+            "Paste an invitation from your desktop first.",
+            "请先粘贴桌面端的邀请。",
         )
     } else {
         tr(
-            "Paste the entire invitation starting with chat1:, not the relay address.",
-            "请粘贴以 chat1: 开头的完整会话邀请，而不是中继地址。",
+            "Paste the complete invitation link starting with peno://pair? from your desktop.",
+            "请粘贴以 peno://pair? 开头的完整邀请链接。",
         )
     }
 }
@@ -129,16 +130,16 @@ pub fn invitation_error(ticket: &str) -> &'static str {
 pub fn link_error(error: Failure) -> &'static str {
     match error {
         Failure::Invitation => tr(
-            "Invitation expired, already used, removed, or from another relay. Create a new session invitation.",
-            "会话邀请已过期、已使用、配对已被移除或来自其他中继。请核对中继后重新生成会话邀请。",
+            "Invitation expired, already used, removed, or from another relay. Create a new invitation.",
+            "邀请已过期、已使用、配对已被移除或来自其他中继。请核对中继后重新生成邀请。",
         ),
         Failure::Timeout => tr(
             "Connection timed out. Create a new invitation.",
-            "连接超时，请重新生成会话邀请。",
+            "连接超时，请重新生成邀请。",
         ),
         Failure::Mismatch | Failure::Protocol => tr(
             "Could not verify this desktop. Check the address and invitation.",
-            "无法验证桌面端，请检查中继地址和会话邀请。",
+            "无法验证桌面端，请检查中继地址和邀请。",
         ),
         Failure::Transport | Failure::Cancelled => tr(
             "Disconnected. Check the desktop and relay, then use a new invitation.",
@@ -153,6 +154,52 @@ pub fn delete_session_message(title: &str) -> String {
         format!("“{title}”将被永久删除，此操作无法撤销。")
     } else {
         format!("“{title}” will be permanently deleted. This cannot be undone.")
+    }
+}
+
+pub fn direct_reconnect_reason(error: Failure, dropped: bool) -> &'static str {
+    if dropped {
+        return match error {
+            Failure::Transport => tr("LAN direct connection was lost", "局域网直连已断开"),
+            Failure::Timeout => tr("LAN direct connection timed out", "局域网直连超时"),
+            Failure::Invitation | Failure::Mismatch | Failure::Protocol | Failure::Cancelled => {
+                tr("Connection lost", "连接已断开")
+            }
+            other => reconnect_reason(other, true),
+        };
+    }
+    match error {
+        Failure::Transport | Failure::Address => tr(
+            "Cannot reach this desktop on the local network. Check you are on the same Wi-Fi and LAN access is on.",
+            "无法在局域网内连接桌面端。请确认处于同一网络，且桌面端已开启局域网访问。",
+        ),
+        Failure::Timeout => tr(
+            "LAN direct connection timed out. Check you are on the same network.",
+            "局域网直连超时，请确认与桌面端处于同一网络。",
+        ),
+        Failure::PeerOffline => tr(
+            "Desktop is offline on the local network",
+            "桌面端在局域网内不在线",
+        ),
+        Failure::RateLimited => tr(
+            "LAN pairing attempts are rate limited",
+            "局域网配对尝试已限流",
+        ),
+        Failure::Rejected => tr(
+            "Desktop rejected the LAN connection",
+            "桌面端拒绝了局域网连接",
+        ),
+        other => reconnect_reason(other, false),
+    }
+}
+
+pub fn direct_link_error(error: Failure) -> &'static str {
+    match error {
+        Failure::Transport | Failure::Timeout | Failure::Address | Failure::PeerOffline => tr(
+            "Could not reach this desktop on the local network. Check you are on the same Wi-Fi and LAN access is on.",
+            "无法通过局域网连接桌面端。请确认处于同一网络，且桌面端已开启局域网访问。",
+        ),
+        other => link_error(other),
     }
 }
 
@@ -493,12 +540,12 @@ pub fn tr(en: &'static str, zh: &'static str) -> &'static str {
 pub fn problem(failure: Failure) -> &'static str {
     match failure {
         Failure::Invitation => tr(
-            "Copy a fresh test invitation from Desktop → Settings → Mobile test.",
-            "请从桌面端「设置 → 手机联测」复制新的测试邀请。",
+            "Relay rejected the test invitation. Check that the relay is running and supports Link v2.",
+            "中继拒绝了测试请求，请确认中继服务可用并支持 Link v2。",
         ),
         Failure::Address => tr(
-            "Use wss://host/v1/ws without credentials or query parameters. ws:// is for local testing only.",
-            "请使用 wss://主机/v1/ws，不要附带凭据或查询参数。ws:// 仅限本机调试。",
+            "Use wss://host/v2/ws, or ws:// for local testing only.",
+            "请使用 wss://主机/v2/ws，ws:// 仅限本机调试。",
         ),
         Failure::Transport => tr(
             "Check the relay address and make sure relayd is running. On a phone, use a reachable WSS server.",
@@ -525,8 +572,8 @@ pub fn problem(failure: Failure) -> &'static str {
             "中继拒绝了请求，请检查服务配置。",
         ),
         Failure::Protocol => tr(
-            "Unexpected response. Check that the server supports relay v1.",
-            "响应异常，请确认服务支持中继协议 v1。",
+            "Unexpected response. Check that the server supports Link v2.",
+            "响应异常，请确认服务支持 Link v2。",
         ),
         Failure::Mismatch => tr(
             "The returned packet did not match the test packet.",
@@ -537,6 +584,7 @@ pub fn problem(failure: Failure) -> &'static str {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod language_tests {
     use super::prefers_chinese;
     use nsh_core::platform::{Languages, Locale};
@@ -738,8 +786,8 @@ pub fn usage_ago_label(seconds: u64) -> String {
     }
 }
 
-pub fn usage_error_detail(name: &str, error: Option<&peno_relay_probe::app::QuotaError>) -> String {
-    use peno_relay_probe::app::QuotaError::*;
+pub fn usage_error_detail(name: &str, error: Option<&crate::probe::app::QuotaError>) -> String {
+    use crate::probe::app::QuotaError::*;
     match error {
         Some(NotSignedIn) => {
             if chinese() {

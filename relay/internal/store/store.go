@@ -65,7 +65,7 @@ func (s *Store) init() error {
 		case 0:
 			_, err := tx.Exec(schema)
 			return err
-		case 1:
+		case 2:
 			return nil
 		default:
 			return fmt.Errorf("unsupported database version %d", version)
@@ -88,12 +88,31 @@ func (s *Store) transaction(fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (s *Store) Register(role, key, name string) (pairing.Device, string, error) {
-	d := pairing.Device{ID: pairing.Random(16), Role: role, Key: key, Name: name}
+func (s *Store) Register(id, role, key, name string) (pairing.Device, string, error) {
+	d := pairing.Device{ID: id, Role: role, Key: key, Name: name}
+	exists, err := s.exists(id)
+	if err != nil {
+		return pairing.Device{}, "", err
+	}
+	if exists {
+		return pairing.Device{}, "", pairing.ErrConflict
+	}
 	token := pairing.Random(32)
-	_, err := s.db.Exec(`INSERT INTO devices(id,role,public_key,name,token_hash,created_at) VALUES(?,?,?,?,?,?)`,
+	_, err = s.db.Exec(`INSERT INTO devices(id,role,public_key,name,token_hash,created_at) VALUES(?,?,?,?,?,?)`,
 		d.ID, d.Role, d.Key, d.Name, pairing.Digest(token), s.now().Unix())
+	if err != nil {
+		return pairing.Device{}, "", err
+	}
 	return d, token, err
+}
+
+func (s *Store) exists(id string) (bool, error) {
+	var found int
+	err := s.db.QueryRow(`SELECT 1 FROM devices WHERE id=?`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *Store) Authenticate(id, token string) (pairing.Device, error) {
@@ -127,16 +146,51 @@ func (s *Store) Devices() ([]pairing.Device, error) {
 	return devices, rows.Err()
 }
 
-func (s *Store) Issue(d pairing.Device) (string, int64, error) {
+func (s *Store) OfferRegister(d pairing.Device, pairingID, code string, expiresAt int64) (pairing.Offer, error) {
+	o := pairing.Offer{PairingID: pairingID, HostID: d.ID, Expires: expiresAt}
 	if d.Role != pairing.Host {
-		return "", 0, pairing.ErrForbidden
+		return o, pairing.ErrForbidden
 	}
-	code := pairing.NewCode()
-	expires := s.now().Add(pairing.TTL).Unix()
-	_, err := s.db.Exec(`INSERT INTO pairing_codes(handle,code_hash,host_id,expires_at) VALUES(?,?,?,?)
-		ON CONFLICT(host_id) DO UPDATE SET handle=excluded.handle,code_hash=excluded.code_hash,
-		expires_at=excluded.expires_at,attempts=0`, pairing.Handle(code), pairing.Digest(code), d.ID, expires)
-	return code, expires, err
+	err := s.transaction(func(tx *sql.Tx) error {
+		now := s.now().Unix()
+		if _, err := tx.Exec(`DELETE FROM offers WHERE expires_at<=?`, now); err != nil {
+			return err
+		}
+		var live int
+		if err := tx.QueryRow(`SELECT count(*) FROM pairings WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)`, pairingID, now).Scan(&live); err != nil {
+			return err
+		}
+		if live != 0 {
+			return pairing.ErrPair
+		}
+		var owner string
+		err := tx.QueryRow(`SELECT host_id FROM offers WHERE pairing_id=?`, pairingID).Scan(&owner)
+		if err == nil {
+			if owner != d.ID {
+				return pairing.ErrPair
+			}
+			if _, err = tx.Exec(`DELETE FROM offers WHERE pairing_id=?`, pairingID); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT INTO offers(pairing_id,code_hash,host_id,expires_at) VALUES(?,?,?,?)`,
+			pairingID, pairing.Digest(code), d.ID, expiresAt); err != nil {
+			return pairing.ErrPair
+		}
+		return nil
+	})
+	return o, err
+}
+
+func (s *Store) CancelOffer(hostID, pairingID string) (bool, error) {
+	result, err := s.db.Exec(`DELETE FROM offers WHERE pairing_id=? AND host_id=?`, pairingID, hostID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n != 0, err
 }
 
 func (s *Store) Claim(d pairing.Device, code string) (pairing.Pair, error) {
@@ -146,23 +200,22 @@ func (s *Store) Claim(d pairing.Device, code string) (pairing.Pair, error) {
 	}
 	err := s.transaction(func(tx *sql.Tx) error {
 		now := s.now()
-		handle := pairing.Handle(code)
-		var hash []byte
-		var host string
-		err := tx.QueryRow(`SELECT host_id,code_hash FROM pairing_codes WHERE handle=? AND expires_at>? AND attempts<?`,
-			handle, now.Unix(), pairing.MaxAttempts).Scan(&host, &hash)
+		if _, err := tx.Exec(`DELETE FROM offers WHERE expires_at<=?`, now.Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM pairings WHERE expires_at IS NOT NULL AND expires_at<=?`, now.Unix()); err != nil {
+			return err
+		}
+		var pairingID, host string
+		err := tx.QueryRow(`SELECT pairing_id,host_id FROM offers WHERE code_hash=? AND expires_at>?`,
+			pairing.Digest(code), now.Unix()).Scan(&pairingID, &host)
 		if errors.Is(err, sql.ErrNoRows) {
 			return pairing.ErrCode
 		}
 		if err != nil {
 			return err
 		}
-		if subtle.ConstantTimeCompare(hash, pairing.Digest(code)) != 1 {
-			// Commit the attempt even though the caller gets an invalid-code error.
-			_, err = tx.Exec(`UPDATE pairing_codes SET attempts=attempts+1 WHERE handle=?`, handle)
-			return err
-		}
-		if _, err = tx.Exec(`DELETE FROM pairings WHERE expires_at<=?`, now.Unix()); err != nil {
+		if _, err = tx.Exec(`DELETE FROM offers WHERE pairing_id=?`, pairingID); err != nil {
 			return err
 		}
 		var hosts, mobiles, duplicate int
@@ -178,21 +231,14 @@ func (s *Store) Claim(d pairing.Device, code string) (pairing.Pair, error) {
 		if duplicate != 0 {
 			return pairing.ErrPair
 		}
-		if _, err = tx.Exec(`DELETE FROM pairing_codes WHERE handle=?`, handle); err != nil {
-			return err
-		}
-		id := pairing.Random(16)
 		_, err = tx.Exec(`INSERT INTO pairings(id,host_id,mobile_id,created_at,expires_at) VALUES(?,?,?,?,?)`,
-			id, host, d.ID, now.Unix(), now.Add(pairing.TTL).Unix())
+			pairingID, host, d.ID, now.Unix(), now.Add(pairing.TTL).Unix())
 		if err != nil {
 			return err
 		}
-		p, err = getPair(tx, d.ID, id, now.Unix())
+		p, err = getPair(tx, d.ID, pairingID, now.Unix())
 		return err
 	})
-	if err == nil && p.ID == "" {
-		err = pairing.ErrCode
-	}
 	return p, err
 }
 
@@ -289,7 +335,7 @@ func (s *Store) Revoke(id string) error {
 		if _, err = tx.Exec(`UPDATE pairings SET revoked_at=? WHERE revoked_at IS NULL AND (host_id=? OR mobile_id=?)`, now, id, id); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`DELETE FROM pairing_codes WHERE host_id=?`, id); err != nil {
+		if _, err = tx.Exec(`DELETE FROM offers WHERE host_id=?`, id); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM push_tokens WHERE device_id=?`, id)

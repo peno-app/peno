@@ -3,7 +3,4 @@
 //! mirrors it for Rust consumers.
 
 pub mod app;
-pub mod envelope;
-
-/// Version carried in the hello handshake and negotiated between peers.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub mod link;

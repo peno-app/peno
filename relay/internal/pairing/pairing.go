@@ -5,16 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"strings"
 	"time"
 )
 
 const (
-	Host        = "host"
-	Mobile      = "mobile"
-	TTL         = 5 * time.Minute
-	MaxAttempts = 5
-	MaxPairs    = 64
+	Host     = "host"
+	Mobile   = "mobile"
+	TTL      = 5 * time.Minute
+	MaxPairs = 64
 )
 
 var (
@@ -23,6 +21,7 @@ var (
 	ErrPair      = errors.New("invalid_pairing")
 	ErrLimit     = errors.New("rate_limited")
 	ErrForbidden = errors.New("forbidden")
+	ErrConflict  = errors.New("device_conflict")
 )
 
 // These are relay credentials, not the keys used for endpoint authentication.
@@ -37,16 +36,14 @@ func Digest(secret string) []byte {
 	return sum[:]
 }
 
-// The public lookup handle permits per-code attempt limits without storing the secret.
-func NewCode() string { return Random(12) + "." + Random(16) }
-
-func Handle(code string) string {
-	handle, _, _ := strings.Cut(code, ".")
-	return handle
-}
-
 type Device struct {
 	ID, Role, Key, Name string
+}
+
+type Offer struct {
+	PairingID string
+	HostID    string
+	Expires   int64
 }
 
 type Pair struct {

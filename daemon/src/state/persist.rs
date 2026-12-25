@@ -47,6 +47,10 @@ pub struct PersistedState {
     /// Absent or false leaves the host's sleep behavior untouched.
     #[serde(default)]
     pub prevent_sleep: Option<bool>,
+    /// Whether the daemon listens for LAN direct phone connections.
+    /// Absent or false keeps the listener and mDNS advertisement off.
+    #[serde(default)]
+    pub lan_access: Option<bool>,
     /// Explicit HTTP proxy URL for usage requests and agent processes.
     /// Absent or empty keeps inherited proxy environment behavior.
     #[serde(default)]
@@ -632,6 +636,7 @@ impl Store {
             );
             let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
             let prevent_sleep = Some(i.prevent_sleep.with_untracked(|value| *value));
+            let lan_access = Some(i.lan_access.with_untracked(|value| *value));
             let http_proxy = Some(i.http_proxy.with_untracked(|value| value.clone()));
             let http_proxy_bypass = Some(i.http_proxy_bypass.with_untracked(|value| value.clone()));
             let quota_providers = i.quota_providers.with_untracked(|value| {
@@ -655,6 +660,7 @@ impl Store {
                 language,
                 auto_title_summary,
                 prevent_sleep,
+                lan_access,
                 http_proxy,
                 http_proxy_bypass,
                 quota_providers,
@@ -762,6 +768,7 @@ mod tests {
             language: Some("zh".into()),
             auto_title_summary: Some(true),
             prevent_sleep: Some(true),
+            lan_access: Some(true),
             http_proxy: Some("http://127.0.0.1:7890".into()),
             http_proxy_bypass: Some("*.internal".into()),
             quota_providers: Some(vec!["claude".into(), "codex".into()]),
@@ -780,6 +787,7 @@ mod tests {
         assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.auto_title_summary, None);
         assert_eq!(legacy.prevent_sleep, None);
+        assert_eq!(legacy.lan_access, None);
         assert_eq!(legacy.http_proxy, None);
         assert_eq!(legacy.http_proxy_bypass, None);
         assert_eq!(legacy.quota_providers, None);

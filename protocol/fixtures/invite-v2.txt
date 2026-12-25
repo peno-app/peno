@@ -1,0 +1,2 @@
+peno://pair?v=2&host=host_01&key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&pairing=pair_01&code=cde0123456789abcdef0123456789ab&secret=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&relay=wss%3A%2F%2Frelay.example.com%2Fv2%2Fws&direct=ws%3A%2F%2F192.168.1.20%3A6769%2Fv2%2Flink&direct=ws%3A%2F%2F%5Bfd00%3A%3A20%5D%3A6769%2Fv2%2Flink
+peno://pair?v=2&host=host_02&key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&pairing=pair_02&code=cde0123456789abcdef0123456789ab&secret=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&direct=ws%3A%2F%2F192.168.1.30%3A6769%2Fv2%2Flink

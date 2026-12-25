@@ -8,14 +8,13 @@ CREATE TABLE devices (
     revoked_at INTEGER
 );
 
-CREATE TABLE pairing_codes (
-    handle TEXT PRIMARY KEY,
-    code_hash BLOB NOT NULL,
-    host_id TEXT NOT NULL UNIQUE REFERENCES devices(id),
-    expires_at INTEGER NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0
+CREATE TABLE offers (
+    pairing_id TEXT PRIMARY KEY,
+    code_hash BLOB NOT NULL UNIQUE,
+    host_id TEXT NOT NULL REFERENCES devices(id),
+    expires_at INTEGER NOT NULL
 );
-CREATE INDEX codes_expiry ON pairing_codes(expires_at);
+CREATE INDEX offers_expiry ON offers(expires_at);
 
 CREATE TABLE pairings (
     id TEXT PRIMARY KEY,
@@ -37,4 +36,4 @@ CREATE TABLE push_tokens (
     updated_at INTEGER NOT NULL,
     last_push INTEGER
 );
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

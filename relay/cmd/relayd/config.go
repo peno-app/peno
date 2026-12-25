@@ -74,8 +74,8 @@ func (c config) validate() error {
 	}
 	if c.PublicURL != "" {
 		u, err := url.Parse(c.PublicURL)
-		if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.Path != "/v1/ws" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("public_url must be wss://<host>/v1/ws")
+		if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.Path != "/v2/ws" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("public_url must be wss://<host>/v2/ws")
 		}
 	}
 	l := c.Limits

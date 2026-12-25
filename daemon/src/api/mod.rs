@@ -376,6 +376,11 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.set_prevent_sleep(enabled);
             ok()
         }
+        "set_lan_access" => {
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_lan_access(enabled);
+            ok()
+        }
         "set_http_proxy" => {
             let value: String = arg(&args, "value")?;
             store.set_http_proxy(&value)?;

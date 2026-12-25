@@ -5,6 +5,46 @@ use nsh_app_peno_mobile::App;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const SECRET: &str = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
+
+fn invitation(relay: &str) -> String {
+    peno_link::Invite {
+        host: "host_01".into(),
+        key: KEY.into(),
+        pairing: "pair_01".into(),
+        code: "cde0123456789abcdef0123456789ab".into(),
+        secret: SECRET.into(),
+        relay: Some(relay.into()),
+        direct: Vec::new(),
+    }
+    .to_url()
+    .unwrap()
+}
+
+fn credentials(relay: &str) -> serde_json::Value {
+    serde_json::json!({
+        "url": relay,
+        "device_id": "mobile_01",
+        "token": "A".repeat(43),
+        "private_key": "A".repeat(43),
+        "public_key": "A".repeat(43),
+        "pairing_id": "pair_01",
+        "peer_id": "host_01",
+        "peer_key": "A".repeat(43),
+        "secret": "A".repeat(43),
+    })
+}
+
+fn devices(entries: Vec<serde_json::Value>) -> String {
+    serde_json::json!({
+        "serial": entries.len(),
+        "active": 1,
+        "entries": entries,
+    })
+    .to_string()
+}
+
 fn screen(url: &str) -> Headless {
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
     app.wait_for("id:chat-invite").unwrap();
@@ -20,15 +60,20 @@ fn diagnostics_cannot_grant_access_to_chats() {
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
     app.wait_for("id:chat-invite").unwrap();
     app.press("id:chat-connect").unwrap();
-    app.wait_for("Paste a session invitation from your desktop first.")
+    app.wait_for("Paste an invitation from your desktop first.")
         .unwrap();
-    app.set_clipboard(Some("test1:not-a-session-invitation".to_owned()));
+    app.set_clipboard(Some("not-an-invitation".to_owned()));
     app.press("id:chat-paste").unwrap();
-    app.wait_for("This is a test invitation. On desktop, cancel the test and choose Create session invitation.").unwrap();
+    app.wait_for(
+        "Paste the complete invitation link starting with peno://pair? from your desktop.",
+    )
+    .unwrap();
     app.type_text("id:chat-invite", "ws://127.0.0.1").unwrap();
     app.press("id:chat-connect").unwrap();
-    app.wait_for("Paste the entire invitation starting with chat1:, not the relay address.")
-        .unwrap();
+    app.wait_for(
+        "Paste the complete invitation link starting with peno://pair? from your desktop.",
+    )
+    .unwrap();
     app.press("id:show-diagnostics").unwrap();
     app.wait_for("id:run-probe").unwrap();
     app.back().unwrap();
@@ -57,43 +102,20 @@ fn invalid_address_can_be_edited_and_an_in_flight_test_cancelled() {
 }
 
 #[test]
-fn desktop_mode_requires_an_invitation_and_never_falls_back_to_self_test() {
-    let mut app = screen("ws://127.0.0.1:8080");
-    app.press("id:mode-desktop").unwrap();
-    app.wait_for("id:desktop-ticket").unwrap();
-    app.type_text("id:desktop-ticket", "not-an-invitation")
-        .unwrap();
-    app.press("id:run-probe").unwrap();
-    app.wait_for("Copy a fresh test invitation from Desktop → Settings → Mobile test.")
-        .unwrap();
-    app.press("id:mode-local").unwrap();
-    app.wait_for_gone("id:desktop-ticket", Duration::from_secs(2))
-        .unwrap();
-    app.wait_for("Relay test").unwrap();
-}
-
-#[test]
 fn saved_pairing_restores_reconnect_and_forget_clears_it() {
-    let credentials = serde_json::json!({
-        "url": "ws://127.0.0.1:1/v1/ws",
-        "device_id": "mobile_01",
-        "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "pairing_id": "pair_01",
-        "peer_id": "host_01",
-        "peer_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    });
-    let storage =
-        nsh_testing::MemoryStorage::new([("session_link_v1".to_owned(), credentials.to_string())]);
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Reconnecting to your desktop…").unwrap();
     app.wait_for("id:chat-forget").unwrap();
     app.press("id:chat-devices").unwrap();
-    app.wait_for("Approval notifications").unwrap();
+    app.wait_for("APPROVAL NOTIFICATIONS").unwrap();
     app.wait_for("text:/Self-hosted relay/").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Cancel".into()));
     app.press("id:chat-disconnect").unwrap();
@@ -106,26 +128,23 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
     app.press("id:chat-forget").unwrap();
     app.wait_for("id:chat-invite").unwrap();
-    assert!(!storage.entries().contains_key("session_link_v1"));
-    assert!(!storage.entries()["desktops_v2"].contains("mobile_01"));
+    let saved: serde_json::Value = serde_json::from_str(&storage.entries()["link_v2"]).unwrap();
+    assert!(saved["entries"].as_array().unwrap().is_empty());
+    assert!(!storage.entries()["link_v2"].contains("mobile_01"));
 }
 
 #[test]
 fn switching_and_unpairing_keep_other_desktops_and_drafts() {
     let device = |id: u64, workspace: &str| {
         serde_json::json!({
-            "id": id, "workspace": workspace,
-            "credentials": {
-                "url": "ws://127.0.0.1:1/v1/ws", "device_id": format!("phone_{id}"),
-                "token": "A".repeat(43), "private_key": "A".repeat(43), "public_key": "A".repeat(43),
-                "pairing_id": format!("pair_{id}"), "peer_id": format!("host_{id}"),
-                "peer_key": "A".repeat(43), "secret": "A".repeat(43)
-            }
+            "id": id,
+            "workspace": workspace,
+            "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
         })
     };
-    let devices = serde_json::json!({"serial":2, "active":1, "entries":[device(1,"Studio"),device(2,"Home")]});
+    let stored = devices(vec![device(1, "Studio"), device(2, "Home")]);
     let storage = nsh_testing::MemoryStorage::new([
-        ("desktops_v2".into(), devices.to_string()),
+        ("link_v2".into(), stored),
         (
             "desktop_drafts_v2:1".into(),
             r#"{"7":"studio draft"}"#.into(),
@@ -140,7 +159,7 @@ fn switching_and_unpairing_keep_other_desktops_and_drafts() {
     app.wait_for("Studio").unwrap();
     app.press("id:desktop-2").unwrap();
     app.wait_for("id:chat-forget").unwrap();
-    let state: serde_json::Value = serde_json::from_str(&storage.entries()["desktops_v2"]).unwrap();
+    let state: serde_json::Value = serde_json::from_str(&storage.entries()["link_v2"]).unwrap();
     assert_eq!(state["active"], 2);
     assert_eq!(state["entries"].as_array().unwrap().len(), 2);
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
@@ -158,19 +177,12 @@ fn switching_and_unpairing_keep_other_desktops_and_drafts() {
 
 #[test]
 fn reconnect_card_shows_reason_attempts_logs_and_retry() {
-    let credentials = serde_json::json!({
-        "url": "ws://127.0.0.1:1/v1/ws",
-        "device_id": "mobile_01",
-        "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "pairing_id": "pair_01",
-        "peer_id": "host_01",
-        "peer_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    });
-    let storage =
-        nsh_testing::MemoryStorage::new([("session_link_v1".to_owned(), credentials.to_string())]);
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
@@ -202,7 +214,7 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
 #[test]
 #[ignore = "requires a local relayd on 127.0.0.1:8080"]
 fn real_relay_round_trip() {
-    let mut app = screen("ws://127.0.0.1:8080/v1/ws");
+    let mut app = screen("ws://127.0.0.1:8080/v2/ws");
     app.press("id:run-probe").unwrap();
     app.wait_for_within("Round trip passed", Duration::from_secs(17))
         .unwrap();
@@ -221,12 +233,7 @@ fn real_relay_round_trip() {
 
 #[test]
 fn scanned_pairing_link_fills_the_fields_and_connects() {
-    let ticket = format!(
-        "chat1:host_01:{}:abc.def:{}",
-        "A".repeat(43),
-        "A".repeat(43)
-    );
-    let link = peno_relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
+    let link = invitation("ws://127.0.0.1:1/v2/ws");
     let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
     let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
     app.wait_for("Disconnected. Check the desktop and relay, then use a new invitation.")
@@ -234,12 +241,43 @@ fn scanned_pairing_link_fills_the_fields_and_connects() {
 }
 
 #[test]
-fn scanned_diagnostic_link_opens_the_desktop_test() {
-    let key = "TlNILXByb2JlLXYxOgAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let ticket = format!("test1:{key}:abc.def");
-    let link = peno_relay_probe::pair_link("ws://127.0.0.1:1", &ticket).unwrap();
+fn invalid_pairing_link_leaves_the_pairing_form_visible() {
     let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
-    app.wait_for("Connection steps").unwrap();
-    app.wait_for("Test failed").unwrap();
+    let mut app =
+        Headless::start_with_link(EngineConfig::new(root), "peno://pair?v=2&host=host_01").unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+}
+
+#[test]
+fn direct_only_pairing_shows_lan_route_and_endpoint() {
+    let direct_url = "ws://192.168.1.20:6769/v2/link";
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": {
+            "url": "",
+            "device_id": "mobile_01",
+            "token": "",
+            "private_key": "A".repeat(43),
+            "public_key": "A".repeat(43),
+            "pairing_id": "pair_01",
+            "peer_id": "host_01",
+            "peer_key": "A".repeat(43),
+            "secret": "A".repeat(43),
+            "direct": [direct_url],
+            "last_direct": direct_url,
+        },
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.storage = Some(storage);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("text:/LAN direct only/").unwrap();
+    app.wait_for("text:/192.168.1.20:6769/").unwrap();
+    app.wait_for(
+        "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
+    )
+    .unwrap();
 }

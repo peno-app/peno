@@ -68,6 +68,7 @@ impl Chat {
         self.close_approval_notice();
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
         self.pending_open.replace(None);
+        self.opening_new.replace(false);
         self.refresh.replace(false);
         self.clear_usage_timeout();
         self.quotas.set(Vec::new());
@@ -341,13 +342,12 @@ impl Chat {
                 more: _,
             } => {
                 self.apply_workspaces(active, workspaces, agent, agents, agent_icons, capabilities);
-                if let Some((target_ws, target_session)) = self.workspace_target.replace(None) {
-                    if self.conversation_route_id() == Some(target_session)
-                        && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
-                            == Some(target_session)
-                    {
-                        self.select_workspace_for_open(target_ws, target_session);
-                    }
+                if let Some((target_ws, target_session)) = self.workspace_target.replace(None)
+                    && self.conversation_route_id() == Some(target_session)
+                    && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
+                        == Some(target_session)
+                {
+                    self.select_workspace_for_open(target_ws, target_session);
                 }
             }
             View::Sessions {
@@ -441,6 +441,7 @@ impl Chat {
                 self.queued.set(queued);
                 self.controls.set(*controls);
                 let previous = self.current.get_untracked();
+                let opening = self.opening_new.replace(false);
                 if sent
                     || previous
                         .as_ref()
@@ -467,9 +468,9 @@ impl Chat {
                     self.sheet_open.set(false);
                     self.composer_height.set(px(44.));
                     self.follow_animated.set(false);
-                    // Do not pull the user back into a conversation after they
-                    // already popped back to the list; only confirm an active route.
-                    if self.conversation_route_id().is_some() {
+                    // Enter a freshly created session even from the list; a late
+                    // ticker frame must not pull a user back into an old one.
+                    if self.conversation_route_id().is_some() || opening {
                         self.set_conversation_route(Some(session.id));
                     }
                 } else {
@@ -549,6 +550,7 @@ impl Chat {
                 }
             }
             View::Error { reason } => {
+                self.opening_new.replace(false);
                 let switching = self.workspace_target.replace(None).is_some();
                 self.pending_open.replace(None);
                 self.error.set(if switching && reason == Problem::Missing {
@@ -649,9 +651,13 @@ impl Chat {
                 .agents
                 .with_untracked(|agents| agents.iter().any(|agent| agent.id == id))
         {
+            self.opening_new.replace(true);
             self.request(Command::New {
                 agent: Some(id.to_owned()),
             });
+            if !self.pending.get_untracked() {
+                self.opening_new.replace(false);
+            }
         }
     }
 

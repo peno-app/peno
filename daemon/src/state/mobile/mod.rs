@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use peno_relay_probe::app::{Capabilities, Problem, View};
+use peno_link::app::{Capabilities, Problem, View};
 
 use super::{SessionId, WorkspaceId};
 

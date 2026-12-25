@@ -5,7 +5,7 @@ use super::conversation::{Built, MESSAGE_OVERHEAD, build_message};
 use super::*;
 use crate::agent::reducer::{ToolItem, ToolStatus as DesktopToolStatus};
 use crate::state::ItemData;
-use peno_relay_probe::app::{Message, ToolStatus};
+use peno_link::app::{Message, ToolStatus};
 
 #[test]
 fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
@@ -14,7 +14,7 @@ fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
         ProviderKind,
         skills::{AgentSkill, SkillOrigin},
     };
-    use peno_relay_probe::app::{MAX_FRAME_BYTES, SlashGroup, Update};
+    use peno_link::app::{MAX_FRAME_BYTES, SlashGroup, Update};
 
     let catalog: Vec<_> = (0..200)
         .map(|n| AgentSkill {
@@ -62,7 +62,7 @@ fn slash_pages_include_local_commands_and_stay_within_the_wire_budget() {
 
 #[test]
 fn uploads_are_ordered_verified_and_consumed_once() {
-    use peno_relay_probe::app::{AttachmentMeta, PhoneFrame};
+    use peno_link::app::{AttachmentMeta, PhoneFrame};
     let mut host = SharedWorkspace::new(1);
     host.open = Some(7);
     let meta = AttachmentMeta {

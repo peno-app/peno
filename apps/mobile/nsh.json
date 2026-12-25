@@ -7,5 +7,16 @@
   "root": "App",
   "icon": "icon.png",
   "schemes": ["peno"],
-  "locales": ["zh-CN"]
+  "locales": ["zh-CN"],
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "Peno connects to your paired computer on the local network to control desktop sessions without a relay.",
+      "NSBonjourServices": ["_peno._tcp"]
+    },
+    "infoPlistStrings": {
+      "zh-Hans": {
+        "NSLocalNetworkUsageDescription": "Peno 在本地网络中连接已配对的电脑，无需中继即可控制桌面会话。"
+      }
+    }
+  }
 }

@@ -1,6 +1,6 @@
 //! Phone projection of provider subscription quota cards.
 
-use peno_relay_probe::app::{
+use peno_link::app::{
     MAX_FRAME_BYTES, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow, Update, View,
 };
 
@@ -214,19 +214,19 @@ mod tests {
         store.add_workspace(std::path::PathBuf::from("/tmp/peno-usage-proj"));
         let mut host = super::super::SharedWorkspace::new(0);
         assert!(matches!(
-            host.dispatch(store, peno_relay_probe::app::Command::Workspaces {}),
+            host.dispatch(store, peno_link::app::Command::Workspaces {}),
             View::Workspaces { .. }
         ));
 
         // Quota commands never disturb the directory or session subscription.
         assert!(matches!(
-            host.dispatch(store, peno_relay_probe::app::Command::Quotas {}),
+            host.dispatch(store, peno_link::app::Command::Quotas {}),
             View::Usage { .. }
         ));
         assert!(matches!(
             host.dispatch(
                 store,
-                peno_relay_probe::app::Command::RefreshQuotas {
+                peno_link::app::Command::RefreshQuotas {
                     provider: Some("claude".into()),
                 },
             ),
@@ -236,7 +236,7 @@ mod tests {
         assert!(matches!(
             host.dispatch(
                 store,
-                peno_relay_probe::app::Command::RefreshQuotas {
+                peno_link::app::Command::RefreshQuotas {
                     provider: Some("not-a-provider".into()),
                 }
             ),

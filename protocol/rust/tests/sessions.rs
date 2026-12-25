@@ -2,8 +2,8 @@ use peno_protocol::app::{Query, Update};
 use serde_json::Value;
 
 #[test]
-fn sessions_v1_round_trips() {
-    for line in include_str!("../../fixtures/sessions-v1.jsonl").lines() {
+fn app_v2_round_trips() {
+    for line in include_str!("../../fixtures/app-v2.jsonl").lines() {
         let expected: Value = serde_json::from_str(line).unwrap();
         let query = serde_json::from_str::<Query>(line);
         let update = serde_json::from_str::<Update>(line);
@@ -26,7 +26,7 @@ fn sessions_v1_round_trips() {
 #[test]
 fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
     use peno_protocol::app::{DirectoryReceiver, MAX_FRAME_BYTES, View};
-    let frames: Vec<Update> = include_str!("../../fixtures/sessions-v1.jsonl")
+    let frames: Vec<Update> = include_str!("../../fixtures/app-v2.jsonl")
         .lines()
         .filter_map(|line| serde_json::from_str::<Update>(line).ok())
         .filter(|update| update.reply == 25)

@@ -1,7 +1,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-const KEY: &str = "desktops_v2";
+const KEY: &str = "link_v2";
 #[cfg(target_os = "ios")]
 const ACCOUNT: &str = "desktop_keychain_account";
 #[cfg(target_os = "ios")]
@@ -9,6 +10,10 @@ const SERVICE: &str = "app.peno.mobile.pairings";
 
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 pub(super) struct Devices {
+    #[serde(default)]
+    identity: Option<probe::Identity>,
+    #[serde(default)]
+    relay_tokens: BTreeMap<String, String>,
     entries: Vec<Device>,
     active: Option<u64>,
     serial: u64,
@@ -45,7 +50,7 @@ impl Device {
 
 pub(super) enum Target {
     Desktop(u64),
-    Add(Option<probe::PairLink>),
+    Add(Option<String>),
 }
 
 impl Devices {
@@ -56,13 +61,21 @@ impl Devices {
         };
         #[cfg(target_os = "ios")]
         if let Some(account) = Storage::get_item(ACCOUNT) {
-            return security_framework::passwords::get_generic_password(SERVICE, &account)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_else(locked);
+            let mut devices =
+                security_framework::passwords::get_generic_password(SERVICE, &account)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                    .unwrap_or_else(locked);
+            if !devices.locked && devices.ensure_identity() {
+                let _ = devices.save();
+            }
+            return devices;
         }
         if let Some(text) = Storage::get_item(KEY) {
-            let devices: Self = serde_json::from_str(&text).unwrap_or_else(|_| locked());
+            let mut devices: Self = serde_json::from_str(&text).unwrap_or_else(|_| locked());
+            if !devices.locked && devices.ensure_identity() && !devices.save() {
+                return locked();
+            }
             #[cfg(target_os = "ios")]
             if !devices.locked && devices.save() {
                 Storage::remove_item(KEY);
@@ -70,19 +83,41 @@ impl Devices {
             return devices;
         }
         let mut devices = Self::default();
-        if let Some(credentials) = load_link() {
-            devices.add(credentials);
-            if let Some(text) = Storage::get_item(DRAFTS_KEY)
-                && Storage::set_item(devices.draft_key().unwrap(), text).is_err()
-            {
-                return devices;
+        devices.ensure_identity();
+        let _ = devices.save();
+        devices
+    }
+
+    fn ensure_identity(&mut self) -> bool {
+        if self.locked || self.identity.is_some() {
+            return false;
+        }
+        match probe::Identity::generate() {
+            Ok(identity) => {
+                self.identity = Some(identity);
+                true
             }
-            if devices.save() {
-                Storage::remove_item(LINK_KEY);
-                Storage::remove_item(DRAFTS_KEY);
+            Err(_) => {
+                self.locked = true;
+                false
             }
         }
-        devices
+    }
+
+    pub(super) fn phone_identity(&self) -> Option<probe::Identity> {
+        self.identity.clone()
+    }
+
+    pub(super) fn relay_token(&self, relay: &str) -> Option<String> {
+        if relay.is_empty() {
+            return None;
+        }
+        self.relay_tokens.get(relay).cloned().or_else(|| {
+            self.entries
+                .iter()
+                .find(|entry| entry.credentials.url == relay)
+                .map(|entry| entry.credentials.token.clone())
+        })
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -132,6 +167,10 @@ impl Devices {
     }
 
     fn add(&mut self, credentials: Credentials) {
+        if !credentials.token.is_empty() {
+            self.relay_tokens
+                .insert(credentials.url.clone(), credentials.token.clone());
+        }
         if let Some(existing) = self.entries.iter_mut().find(|entry| {
             entry.credentials.url == credentials.url
                 && entry.credentials.device_id == credentials.device_id
@@ -153,6 +192,16 @@ impl Devices {
         });
     }
 
+    pub(super) fn replace_credentials(&mut self, credentials: &Credentials) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| Some(entry.id) == self.active)
+        {
+            entry.credentials = credentials.clone();
+        }
+    }
+
     pub(super) fn current(&self) -> Option<Credentials> {
         self.entries
             .iter()
@@ -172,7 +221,7 @@ impl Chat {
         self.persist_devices();
     }
 
-    fn persist_devices(self) {
+    pub(super) fn persist_devices(self) {
         if !self.devices.with_untracked(Devices::save) {
             self.error.set(
                 tr(
@@ -332,8 +381,6 @@ impl Chat {
                 d.entries.retain(|e| Some(e.id) != old);
             });
             self.persist_devices();
-            Storage::remove_item(LINK_KEY);
-            Storage::remove_item(DRAFTS_KEY);
         }
         self.routes.set(vec![Route::Home]);
     }
@@ -368,6 +415,7 @@ impl Chat {
         self.cancel.replace(None);
         self.pending.set(false);
         self.reconnect.set(None);
+        self.transport.set(None);
         self.clear_diag();
         self.invitation.set(String::new());
         self.error.set(String::new());
@@ -383,7 +431,7 @@ impl Chat {
         self.address.set(
             saved
                 .as_ref()
-                .map(|c| c.url.clone())
+                .map(endpoint_display)
                 .unwrap_or_else(probe::default_url),
         );
         self.saved.replace(saved);
@@ -395,20 +443,24 @@ impl Chat {
                     .with(|all| all.remove(&key).unwrap_or_default()),
             );
             self.resume();
-        } else if let Target::Add(Some(link)) = target {
-            self.accept_link(link);
+        } else if let Target::Add(Some(invitation)) = target {
+            self.accept_invitation(invitation);
         }
         true
     }
 
-    pub(super) fn offer_pairing(self, link: probe::PairLink) {
+    pub(super) fn offer_pairing(self, invitation: String) {
         self.owner.run(|| {
             spawn(async move {
+                let relay = probe::Invite::parse(&invitation)
+                    .ok()
+                    .and_then(|invite| invite.relay)
+                    .unwrap_or_default();
                 let answer = alert_dialog()
                     .title(tr("Connect another desktop?", "连接另一台电脑？"))
                     .description(format!(
                         "{}\n{}",
-                        link.relay,
+                        relay,
                         tr(
                             "Your current pairing will be saved.",
                             "当前电脑的配对将保留。"
@@ -419,7 +471,7 @@ impl Chat {
                     .show()
                     .await;
                 if answer.is_ok_and(|v| v.action.as_deref() == Some("add")) {
-                    self.switch(Target::Add(Some(link)));
+                    self.switch(Target::Add(Some(invitation)));
                 }
             })
         });
@@ -591,7 +643,7 @@ impl Chat {
                             )),
                     )
                     .child(
-                        text(move || entry.with(|e| e.credentials.url.clone()))
+                        text(move || entry.with(|e| endpoint_display(&e.credentials)))
                             .text_xs()
                             .text_color(MUTED)
                             .number_of_lines(1)
@@ -621,12 +673,22 @@ impl Chat {
                             )
                             .child(
                                 text(move || {
-                                    let relay = if entry
+                                    let route = if entry.with(|e| e.credentials.url.is_empty()) {
+                                        tr("LAN direct only", "仅局域网直连").to_owned()
+                                    } else if entry
                                         .with(|e| e.credentials.url == probe::OFFICIAL_URL)
                                     {
-                                        tr("Official relay", "官方中继")
+                                        tr("Official relay", "官方中继").to_owned()
                                     } else {
-                                        tr("Self-hosted relay", "自托管中继")
+                                        tr("Self-hosted relay", "自托管中继").to_owned()
+                                    };
+                                    let transport = if online() {
+                                        self.transport.get().map(|transport| match transport {
+                                            probe::link::Transport::Direct => tr("Direct", "直连"),
+                                            probe::link::Transport::Relay => tr("Relay", "中继"),
+                                        })
+                                    } else {
+                                        None
                                     };
                                     let status = if !active() {
                                         tr("Not connected", "未连接")
@@ -635,7 +697,12 @@ impl Chat {
                                     } else {
                                         tr("Reconnecting…", "正在重连…")
                                     };
-                                    format!("{relay} · {status}")
+                                    match transport {
+                                        Some(transport) => {
+                                            format!("{route} · {transport} · {status}")
+                                        }
+                                        None => format!("{route} · {status}"),
+                                    }
                                 })
                                 .text_xs()
                                 .text_color(move || {
@@ -841,6 +908,9 @@ impl Chat {
                                                                         crate::i18n::push_status(
                                                                             self.relay_push.get(),
                                                                             self.registered.get(),
+                                                                            self.saved.with(|saved| {
+                                                                                saved.as_ref().is_some_and(|c| c.url.is_empty())
+                                                                            }),
                                                                         )
                                                                     })
                                                                     .text_sm()
@@ -977,7 +1047,7 @@ mod tests {
 
     fn credentials(token: &str, peer_id: &str) -> Credentials {
         Credentials {
-            url: "wss://relay.example/v1/ws".into(),
+            url: "wss://relay.example/v2/ws".into(),
             device_id: "phone-1".into(),
             token: token.into(),
             private_key: "private".into(),
@@ -986,6 +1056,8 @@ mod tests {
             peer_id: peer_id.into(),
             peer_key: "peer-key".into(),
             secret: "secret".into(),
+            direct: Vec::new(),
+            last_direct: None,
         }
     }
 
@@ -1275,5 +1347,36 @@ mod tests {
         devices.add(credentials("other-peer-token", "desktop-2"));
         assert_eq!(devices.entries.len(), 2);
         assert_ne!(devices.draft_key(), old_key);
+    }
+    #[test]
+    fn direct_only_credentials_use_direct_endpoint_and_skip_relay_tokens() {
+        let mut devices = Devices::default();
+        let first = "ws://192.168.1.20:6769/v2/link";
+        let second = "ws://192.168.1.21:6769/v2/link";
+        let mut direct = Credentials {
+            url: String::new(),
+            device_id: "phone-1".into(),
+            token: String::new(),
+            private_key: "private".into(),
+            public_key: "public".into(),
+            pairing_id: "pair-1".into(),
+            peer_id: "host-1".into(),
+            peer_key: "peer-key".into(),
+            secret: "secret".into(),
+            direct: vec![first.into(), second.into()],
+            last_direct: Some(first.into()),
+        };
+        devices.add(direct.clone());
+        assert!(devices.relay_token("").is_none());
+        assert_eq!(endpoint_display(&direct), first);
+        let saved = devices.current().unwrap();
+        assert_eq!(endpoint_display(&saved), first);
+
+        direct.last_direct = Some(second.into());
+        devices.replace_credentials(&direct);
+        let saved = devices.current().unwrap();
+        assert_eq!(saved.last_direct.as_deref(), Some(second));
+        assert_eq!(endpoint_display(&saved), second);
+        assert_eq!(devices.entries.len(), 1);
     }
 }

@@ -17,7 +17,7 @@ func TestConfig(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "test.json")
 	for _, body := range []string{
-		`{"listen":"0.0.0.0:8080"}`, `{"tls_key":"key"}`, `{"public_url":"ws://example.com/v1/ws"}`,
+		`{"listen":"0.0.0.0:8080"}`, `{"tls_key":"key"}`, `{"public_url":"ws://example.com/v2/ws"}`,
 		`{"limits":{"frame_bytes":-1}}`, `{"limits":{"queue_depth":0}}`, `{"unknown":false}`, `{} {}`,
 		`{"trusted_proxy":"127.0.0.1"}`, `{"trusted_proxy":"0.0.0.0/0"}`, `{"tls_cert":"c","tls_key":"k","trusted_proxy":"127.0.0.1/32"}`,
 	} {
@@ -46,7 +46,7 @@ func TestProxyTrust(t *testing.T) {
 		{"127.0.0.1:4321", "invalid", "https", 403},
 		{"192.0.2.1:4321", "2001:db8::2", "https", 403},
 	} {
-		r := httptest.NewRequest("GET", "/v1/ws", nil)
+		r := httptest.NewRequest("GET", "/v2/ws", nil)
 		r.RemoteAddr = tc.remote
 		r.Header.Set("X-Real-IP", tc.ip)
 		r.Header.Set("X-Forwarded-Proto", tc.proto)

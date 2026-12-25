@@ -1,6 +1,6 @@
 # relay
 
-Single-instance Go relay for the [v1 control protocol](../protocol/frames.md). A host daemon
+Single-instance Go relay for the [Link v2 control protocol](../protocol/frames.md). A host daemon
 and mobile client each open an outbound WSS connection. The relay authenticates each socket,
 coordinates pairing and forwards opaque envelopes. It does **not** implement endpoint key
 verification, encryption, agent execution, message storage or replay. Use synthetic payloads
@@ -15,7 +15,7 @@ Run in `relay/` with Go 1.27 (the module selects Go 1.27.5):
 go run ./cmd/relayd
 ```
 
-Defaults: `ws://127.0.0.1:8080/v1/ws` (local development only), `GET /healthz`, `relay.db`,
+Defaults: `ws://127.0.0.1:8080/v2/ws` (local development only), `GET /healthz`, `relay.db`,
 `.relay-admin/admin.sock`, push disabled. Paths are relative to the working directory.
 From another terminal in the same directory:
 
@@ -44,7 +44,7 @@ node --test tests/relay-smoke.mjs
 
 The Node test (22.13+) builds an isolated binary, uses two simulated clients, restarts the
 process with the same SQLite database and verifies admin revocation. The Go tests include
-WSS, [golden frames](../protocol/fixtures/relay-v1.jsonl), backpressure, timeouts, code expiry
+WSS, [golden frames](../protocol/fixtures/relay-v2.jsonl), backpressure, timeouts, code expiry
 and APNs using a stub transport. No Apple account or agent CLI is needed.
 
 ## Self-host
@@ -55,7 +55,7 @@ set resource and traffic limits for the deployment and monitor database growth.
 
 - **Compose + Caddy**: point a DNS name at the host and allow TCP 80/443. From `relay/`, run
   `export RELAY_DOMAIN=relay.example.com` then `docker compose up -d --build` and check
-  `curl -fsS https://$RELAY_DOMAIN/healthz`. Clients dial `wss://$RELAY_DOMAIN/v1/ws`.
+  `curl -fsS https://$RELAY_DOMAIN/healthz`. Clients dial `wss://$RELAY_DOMAIN/v2/ws`.
   `docker compose exec relay /relayd -config /etc/relay.json metrics` uses the private socket.
   Only Caddy publishes ports; the relay trusts Caddy's fixed IP. If changing the private
   subnet, update both `compose.yaml` and `deploy/container.json`. Preserve the named volumes.

@@ -1,13 +1,16 @@
-// Wire-contract types for the mobile client.
+// Link v2 wire-contract types for clients.
 // `protocol/frames.md` is the source of truth; keep this file in sync.
 
-export const PROTOCOL_VERSION = 1;
+export const LINK_VERSION = 2;
+export const MAX_DIRECT_ENDPOINTS = 4;
+export const OFFER_TTL_SECONDS = 300;
 
-type Envelope = { v: typeof PROTOCOL_VERSION };
+type Envelope = { v: typeof LINK_VERSION };
+export type Transport = "relay" | "direct";
 export type Role = "host" | "mobile";
 
 export type Hello =
-  | { role: Role; public_key: string; name?: string; device_id?: never; token?: never }
+  | { role: Role; device_id: string; public_key: string; name?: string; token?: never }
   | { device_id: string; token: string; role?: never; public_key?: never; name?: never };
 
 export type Pairing = {
@@ -27,6 +30,7 @@ export type ErrorCode =
   | "forbidden"
   | "invalid_code"
   | "invalid_pairing"
+  | "device_conflict"
   | "peer_offline"
   | "rate_limited"
   | "push_unavailable"
@@ -37,34 +41,67 @@ type Forwarded =
   | { type: "pair_handshake"; pairing_id: string; payload: string }
   | { type: "data"; pairing_id: string; payload: string; droppable?: boolean };
 
-export type RelayRequest = Envelope & (
-  | ({ type: "hello" } & Hello)
-  | { type: "pair_register" }
-  | { type: "pair_claim"; code: string }
-  | { type: "pair_list" }
-  | { type: "pair_confirm"; pairing_id: string }
-  | { type: "splice"; pairing_id: string }
-  | { type: "unpair"; pairing_id: string }
-  | { type: "device_revoke" }
-  | { type: "push_register"; push_token: string }
-  | { type: "push_request"; pairing_id: string }
-  | Forwarded
-);
+export type RelayRequest = Envelope &
+  (
+    | ({ type: "hello" } & Hello)
+    | { type: "offer_register"; pairing_id: string; code: string; expires_at: number }
+    | { type: "pair_claim"; code: string }
+    | { type: "pair_confirm"; pairing_id: string }
+    | { type: "pair_list" }
+    | { type: "splice"; pairing_id: string }
+    | { type: "unpair"; pairing_id: string }
+    | { type: "device_revoke" }
+    | { type: "push_register"; push_token: string }
+    | { type: "push_request"; pairing_id: string }
+    | Forwarded
+  );
 
-export type RelayResponse = Envelope & (
-  | { type: "welcome"; device_id: string; role: Role; push: boolean; token?: string }
-  | { type: "pair_code"; code: string; expires_at: number }
-  | ({ type: "pair_status" } & Pairing)
-  | { type: "pairs"; pairs: Pairing[] }
-  | { type: "splice_status"; pairing_id: string; online: boolean }
-  | { type: "unpaired"; pairing_id: string }
-  | { type: "push_registered" }
-  | { type: "push_result"; pairing_id: string; sent: boolean }
-  | { type: "error"; error: ErrorCode; pairing_id?: string }
-  | Forwarded
-);
+export type RelayResponse = Envelope &
+  (
+    | { type: "welcome"; device_id: string; role: Role; push: boolean; token?: string }
+    | { type: "offer_registered"; pairing_id: string; expires_at: number }
+    | ({ type: "pair_status" } & Pairing)
+    | { type: "pairs"; pairs: Pairing[] }
+    | { type: "splice_status"; pairing_id: string; online: boolean }
+    | { type: "unpaired"; pairing_id: string }
+    | { type: "push_registered" }
+    | { type: "push_result"; pairing_id: string; sent: boolean }
+    | { type: "error"; error: ErrorCode; pairing_id?: string }
+    | Forwarded
+  );
 
-// Session v1 application frames, never part of the relay envelope.
+export type DirectMode = "pair" | "resume";
+
+// Direct transport frames carry the same Noise handshake and ciphertext as relay frames.
+export type DirectRequest = Envelope &
+  (
+    | { type: "hello"; host_id: string; pairing_id: string; mode: DirectMode }
+    | { type: "pair_claim"; code: string; phone_id: string; public_key: string }
+    | { type: "handshake"; payload: string }
+    | { type: "data"; payload: string }
+    | { type: "error"; error: ErrorCode }
+  );
+
+export type DirectResponse = Envelope &
+  (
+    | { type: "hello"; host_id: string; pairing_id: string; mode: DirectMode }
+    | { type: "handshake"; payload: string }
+    | { type: "data"; payload: string }
+    | { type: "error"; error: ErrorCode }
+  );
+
+// Parsed `peno://pair?v=2` query. The URL form is specified in protocol/frames.md.
+export type PairInvite = {
+  host: string;
+  key: string;
+  pairing: string;
+  code: string;
+  secret: string;
+  relay?: string;
+  direct: string[];
+};
+
+// Link v2 application frames, never part of the relay or direct envelopes.
 export const MAX_PROMPT_BYTES = 16 * 1024;
 export const MAX_FRAME_BYTES = 60 * 1024;
 export const MAX_ATTACHMENTS = 8;

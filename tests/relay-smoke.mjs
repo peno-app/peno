@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const relay = fileURLToPath(new URL('../relay/', import.meta.url));
 const random = () => randomBytes(32).toString('base64url');
+const code = () => randomBytes(24).toString('base64url');
 
 async function connect(url, hello) {
   const socket = new WebSocket(url);
@@ -23,10 +24,10 @@ async function connect(url, hello) {
     if (waiting.length) waiting.shift()(frame);
     else frames.push(frame);
   };
-  const send = (type, fields) => socket.send(JSON.stringify({ v: 1, type, ...fields }));
+  const send = (type, fields = {}) => socket.send(JSON.stringify({ v: 2, type, ...fields }));
   const read = async type => {
     const frame = frames.shift() ?? await new Promise(resolve => waiting.push(resolve));
-    assert.equal(frame.v, 1);
+    assert.equal(frame.v, 2);
     assert.equal(frame.type, type);
     return frame;
   };
@@ -57,7 +58,7 @@ test('relayd binary: pair, splice, restart, restore and revoke', { timeout: 9000
     const response = await fetch(`http://${address}/healthz`);
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'ok\n');
-    return `ws://${address}/v1/ws`;
+    return `ws://${address}/v2/ws`;
   }
   t.after(async () => {
     try { await stop(); } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -65,17 +66,23 @@ test('relayd binary: pair, splice, restart, restore and revoke', { timeout: 9000
   execFileSync('go', ['build', '-o', bin, './cmd/relayd'], { cwd: relay });
   writeFileSync(join(cwd, 'config.json'), JSON.stringify({ listen: '127.0.0.1:0' }));
   let url = await start();
-  let host = await connect(url, { role: 'host', public_key: random() });
-  let mobile = await connect(url, { role: 'mobile', public_key: random() });
+  let host = await connect(url, { role: 'host', device_id: `host_${random()}`, public_key: random() });
+  let mobile = await connect(url, { role: 'mobile', device_id: `mobile_${random()}`, public_key: random() });
   const credentials = async peer => {
     const { device_id, token } = await peer.read('welcome');
     return { device_id, token };
   };
   const h = await credentials(host), m = await credentials(mobile);
   assert.equal(admin('devices').trim().split('\n').length, 2);
-  host.send('pair_register');
-  mobile.send('pair_claim', { code: (await host.read('pair_code')).code });
-  const { pairing_id } = await mobile.read('pair_status');
+  const pairing_id = `pair_${random()}`;
+  const invite_code = code();
+  const expires_at = Math.floor(Date.now() / 1000) + 300;
+  host.send('offer_register', { pairing_id, code: invite_code, expires_at });
+  assert.deepEqual(await host.read('offer_registered'), { v: 2, type: 'offer_registered', pairing_id, expires_at });
+  mobile.send('pair_claim', { code: invite_code });
+  const pending = await mobile.read('pair_status');
+  assert.equal(pending.pairing_id, pairing_id);
+  assert.equal(pending.state, 'pending');
   assert.equal((await host.read('pair_status')).pairing_id, pairing_id);
   for (const peer of [host, mobile]) {
     peer.send('pair_confirm', { pairing_id });

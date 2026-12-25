@@ -1,13 +1,13 @@
-//! Pairing QR codes: the desktop displays a link the phone's camera app opens directly.
+//! Pairing QR codes: the desktop displays the invitation link the phone's camera app opens directly.
 use nsh_base::theme;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use peno_relay_probe::pair_link;
 use qrcode::{EcLevel, QrCode, render::svg as qr_svg};
 
 use super::super::tr;
 
 fn markup(link: &str) -> Option<String> {
+    peno_link::Invite::parse(link).ok()?;
     let code = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::M).ok()?;
     let rendered = code
         .render::<qr_svg::Color>()
@@ -18,13 +18,12 @@ fn markup(link: &str) -> Option<String> {
 }
 
 pub(super) fn panel(
-    relay: &str,
-    ticket: &str,
+    invitation: &str,
     test_id: &'static str,
     hint_en: &'static str,
     hint_zh: &'static str,
 ) -> impl IntoElement + use<> {
-    let markup = pair_link(relay, ticket).and_then(|link| markup(&link));
+    let markup = markup(invitation);
     let has_qr = markup.is_some();
     view()
         .test_id(test_id)
@@ -59,20 +58,25 @@ pub(super) fn panel(
 mod tests {
     use super::*;
 
-    fn ticket() -> String {
-        format!(
-            "chat1:host_01:{}:abc.def:{}",
-            "A".repeat(43),
-            "A".repeat(43)
-        )
+    fn invitation() -> String {
+        peno_link::Invite {
+            host: "host_01".into(),
+            key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+            pairing: "pair_01".into(),
+            code: "cde0123456789abcdef0123456789ab".into(),
+            secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+            relay: Some("wss://agent-relay.isaced.com/v2/ws".into()),
+            direct: Vec::new(),
+        }
+        .to_url()
+        .unwrap()
     }
 
     #[test]
     fn renders_qr_svg_for_a_valid_pairing_link() {
-        let link = pair_link("wss://agent-relay.isaced.com/v1/ws", &ticket()).unwrap();
-        let markup = markup(&link).unwrap();
-        assert!(markup.starts_with("<svg"));
-        assert!(markup.contains("shape-rendering"));
-        assert!(pair_link("not-a-relay", &ticket()).is_none());
+        let rendered = markup(&invitation()).unwrap();
+        assert!(rendered.starts_with("<svg"));
+        assert!(rendered.contains("shape-rendering"));
+        assert!(markup("not-a-link").is_none());
     }
 }

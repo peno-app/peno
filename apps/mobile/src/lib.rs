@@ -1,10 +1,11 @@
-//! Desktop sessions over a confirmed link, plus separate one-shot diagnostics.
+//! Desktop sessions over a confirmed Link v2 pairing, plus relay self-test diagnostics.
 mod chat;
 mod diagnostics;
 mod i18n;
 mod push;
 mod ui;
-use peno_relay_probe as probe;
+use peno_link as probe;
+use peno_link::probe as relay_probe;
 
 use std::time::Duration;
 
@@ -99,8 +100,6 @@ impl Report {
 struct Model {
     owner: Owner,
     address: Signal<String>,
-    desktop: Signal<bool>,
-    ticket: Signal<String>,
     report: Signal<Report>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
     links: Stored<bool>,
@@ -119,19 +118,11 @@ impl Model {
             spawn(async move {
                 loop {
                     let url = next_url_scheme_open().await;
-                    let Some(link) = probe::parse_pair_link(&url) else {
+                    if probe::Invite::parse(&url).is_err() {
                         continue;
-                    };
-                    if probe::sessions::is_session_invitation(&link.ticket) {
-                        close_diagnostics(routes);
-                        chat.accept_link(link);
-                    } else if probe::is_test_invitation(&link.ticket) {
-                        self.address.set(link.relay);
-                        self.desktop.set(true);
-                        self.ticket.set(link.ticket);
-                        open_diagnostics(routes);
-                        self.run();
                     }
+                    close_diagnostics(routes);
+                    chat.accept_invitation(url);
                 }
             });
         });
@@ -149,13 +140,11 @@ impl Model {
             state: State::Running,
             ..Report::default()
         });
-        let ticket = self.desktop.get().then(|| self.ticket.get());
         self.owner.run(|| {
             spawn(async move {
                 let mut step = 0;
-                let result = probe::run(
+                let result = relay_probe::run(
                     &address,
-                    ticket.as_deref(),
                     |elapsed| {
                         self.report
                             .update(|report| report.timings[step] = Some(elapsed));
@@ -165,7 +154,6 @@ impl Model {
                 )
                 .await;
                 self.cancel.replace(None);
-                self.ticket.set(String::new());
                 self.report.update(|report| {
                     report.state = match result {
                         Ok(()) => State::Passed,
@@ -182,27 +170,23 @@ pub fn App() -> impl IntoElement {
     let report = signal(Report::default());
     let model = Model {
         owner: Owner::current(),
-        address: signal(probe::default_url()),
-        desktop: signal(false),
-        ticket: signal(String::new()),
+        address: signal(probe::default_relay_url()),
         report,
         cancel: stored(None),
         links: stored(false),
     };
     let routes = signal(vec![Route::Home]);
-    let chat = chat::Chat::new(signal(probe::default_url()), routes);
+    let chat = chat::Chat::new(signal(probe::default_relay_url()), routes);
     chat.start();
     model.listen(chat, routes);
     // The opt-in integration test launches the simulator app with a one-use invitation.
     // Never accept a relay URL or a command from the environment.
     #[cfg(all(target_os = "ios", target_env = "sim"))]
     if app_info().is_some_and(|info| info.development)
-        && let Ok(ticket) = std::env::var("NSH_RELAY_TEST_INVITATION")
+        && let Ok(invitation) = std::env::var("NSH_RELAY_TEST_INVITATION")
+        && probe::Invite::parse(&invitation).is_ok()
     {
-        open_diagnostics(routes);
-        model.desktop.set(true);
-        model.ticket.set(ticket);
-        model.run();
+        chat.accept_invitation(invitation);
     }
     view()
         .flex_1()

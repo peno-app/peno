@@ -321,13 +321,22 @@ impl Chat {
             return;
         }
         dismiss_keyboard();
-        let address = self.address.get_untracked();
         let ticket = self.invitation.get_untracked();
-        if !sessions::is_session_invitation(&ticket) {
-            self.error
-                .set(crate::i18n::invitation_error(&ticket).into());
+        let invite = match probe::Invite::parse(&ticket) {
+            Ok(invite) => invite,
+            Err(_) => {
+                self.error
+                    .set(crate::i18n::invitation_error(&ticket).into());
+                return;
+            }
+        };
+        let relay = invite.relay.clone().unwrap_or_default();
+        let direct_only = invite.relay.is_none();
+        let Some(identity) = self.devices.with_untracked(|d| d.phone_identity()) else {
+            self.error.set(crate::i18n::pairings_locked().into());
             return;
-        }
+        };
+        let token = self.devices.with_untracked(|d| d.relay_token(&relay));
         self.invitation.set(String::new());
         self.error.set(String::new());
         self.clear_diag();
@@ -341,7 +350,7 @@ impl Chat {
                 let paired = tokio::select! {
                     biased;
                     _ = &mut stop => None,
-                    result = sessions::phone_pair(&address, &ticket, |code, tx| {
+                    result = probe::phone_pair(&ticket, &identity, token.as_deref(), |code, tx| {
                         self.approval.replace(Some(tx));
                         self.phase.set(Phase::Verify(code));
                     }) => Some(result),
@@ -353,7 +362,7 @@ impl Chat {
                 match result {
                     Ok((link, credentials)) => {
                         self.remember(credentials.clone());
-                        self.address.set(credentials.url.clone());
+                        self.address.set(endpoint_display(&credentials));
                         self.approval.replace(None);
                         self.phase.set(Phase::Online);
                         self.check_permission(false);
@@ -363,7 +372,14 @@ impl Chat {
                         self.approval.replace(None);
                         self.cancel.replace(None);
                         self.phase.set(Phase::Offline);
-                        self.error.set(link_error(err).to_owned());
+                        self.error.set(
+                            if direct_only {
+                                crate::i18n::direct_link_error(err)
+                            } else {
+                                link_error(err)
+                            }
+                            .to_owned(),
+                        );
                     }
                 }
             });
@@ -386,6 +402,7 @@ impl Chat {
         self.saved.replace(None);
         self.forget_active();
         self.reconnect.set(None);
+        self.transport.set(None);
         self.clear_diag();
         self.reset_view();
         self.pending.set(false);
@@ -394,7 +411,7 @@ impl Chat {
         if let Some(credentials) = credentials {
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
-                sessions::revoke_phone_credentials(credentials),
+                probe::unpair(credentials, probe::link::Role::Mobile),
             )
             .await;
         }
@@ -407,6 +424,7 @@ impl Chat {
         self.saved.replace(None);
         self.forget_active();
         self.reconnect.set(None);
+        self.transport.set(None);
         self.clear_diag();
         self.reset_view();
         self.pending.set(false);
@@ -416,8 +434,8 @@ impl Chat {
 
     async fn drive(
         self,
-        initial: Option<sessions::Phone>,
-        credentials: Credentials,
+        initial: Option<probe::Phone>,
+        mut credentials: Credentials,
         stop: &mut oneshot::Receiver<()>,
     ) {
         let mut pending = initial;
@@ -433,7 +451,7 @@ impl Chat {
                             self.finish_stopped(Some(&credentials)).await;
                             return;
                         }
-                        result = sessions::phone_resume(&credentials) => result,
+                        result = probe::phone_resume(&credentials) => result,
                     };
                     match result {
                         Ok(link) => link,
@@ -474,24 +492,25 @@ impl Chat {
             retry = Duration::from_millis(500);
             attempt = 0;
             self.reconnect.set(None);
-            self.log_event(DiagEvent::Connected);
+            self.note_link(&mut credentials, &link);
             let end = self.serve_link(&mut link, stop).await;
             self.sending.set(false);
             self.upload.set(None);
             self.push_tx.replace(None);
             self.relay_push.set(None);
             self.registered.set(false);
+            self.transport.set(None);
             if self.complete_switch() {
                 return;
             }
             match end {
                 ServeEnd::Stopped => {
-                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(1), link.unpair()).await;
                     self.finish_stopped(None).await;
                     return;
                 }
                 ServeEnd::Failed(err) if is_permanent(err) => {
-                    let _ = tokio::time::timeout(Duration::from_secs(1), link.revoke()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(1), link.unpair()).await;
                     self.expire(err);
                     return;
                 }
@@ -529,7 +548,7 @@ impl Chat {
 
     async fn send_attachments(
         self,
-        link: &mut sessions::Phone,
+        link: &mut probe::Phone,
         attachments: &[DraftAttachment],
     ) -> Result<(), Failure> {
         use base64::Engine;
@@ -567,9 +586,26 @@ impl Chat {
         Ok(())
     }
 
+    fn note_link(self, credentials: &mut Credentials, link: &probe::Phone) {
+        let transport = link.transport();
+        self.transport.set(Some(transport));
+        let Some(url) = link.direct_url().map(str::to_owned) else {
+            self.log_event(DiagEvent::ConnectedRelay);
+            return;
+        };
+        self.log_event(DiagEvent::ConnectedDirect);
+        if credentials.last_direct.as_deref() != Some(url.as_str()) {
+            credentials.last_direct = Some(url);
+            self.saved.replace(Some(credentials.clone()));
+            self.devices
+                .update(|devices| devices.replace_credentials(credentials));
+            self.persist_devices();
+        }
+    }
+
     async fn serve_link(
         self,
-        link: &mut sessions::Phone,
+        link: &mut probe::Phone,
         stop: &mut oneshot::Receiver<()>,
     ) -> ServeEnd {
         let (tx, mut rx) = mpsc::channel(1);

@@ -1,13 +1,13 @@
 # Peno Architecture
 
-> Status: current implementation and target architecture, 2026-12-24.
+> Status: current implementation and target architecture, 2026-12-25.
 > The background `peno-daemon` process owns agent subprocesses, authoritative session/workspace
-> state, persistence, approvals, automations, bots, skills and the relay session host. The
+> state, persistence, approvals, automations, bots, skills and the Link v2 session host. The
 > desktop UI is a local-IPC client that mirrors daemon snapshots into NSH signals and sends
 > commands; drafts, dialogs and window state stay in the UI. Phone commands and snapshots
 > dispatch directly against the daemon engine, so turns keep running and remote control remains
 > available when the desktop app is closed. The standalone [Go relay](../relay/README.md) and
-> [control v1](../protocol/frames.md) can be tested independently with simulated endpoints.
+> [Link v2](../protocol/frames.md) can be tested independently with simulated endpoints.
 
 ## Goals
 
@@ -16,9 +16,11 @@
   workspaces.
 - Let agents keep running when the desktop window is closed.
 - Let a phone remote-control the same sessions: watch streams, send prompts, answer approvals.
+- Prefer a direct LAN connection when the phone and daemon share a network, while the relay
+  remains the zero-config pairing, remote fallback and push path.
 - Make the UI replaceable: desktop and mobile are both clients of the same daemon protocol.
 - Offer an official hosted relay with zero setup, and allow self-hosted relays with the same
-  open-source binary. The relay must never be able to read session content.
+  relay binary. The relay must never be able to read session content.
 - No accounts required for the MVP.
 
 ## System overview
@@ -30,8 +32,8 @@ The table describes the target split. For the current division of responsibiliti
 |---|---|---|---|
 | Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
 | Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
-| Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, outbound relay links, E2EE, pairing. |
-| Relay | `relay` | Go static binary + SQLite | Pairing, connection splicing, control plane, frame forwarding, APNs push (optional capability). Never parses business frames. |
+| Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, Link v2 pairing, relay links, an opt-in LAN direct listener, E2EE and pairing identity. |
+| Relay | `relay` | Go static binary + SQLite | Link v2 relay control v2, offer/device registration, connection splicing, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
 Design principles:
 
@@ -40,12 +42,18 @@ Design principles:
   possible at all.
 - **The UI is only a client.** Desktop and mobile speak the same application protocol to the
   daemon. If NSH fails validation, desktop can switch to pure Swift without touching the daemon.
-- **The relay only passes messages.** Desktop daemon and phone both dial out to the relay (WSS
-  443); the relay splices the two sessions and forwards frames. Business frames are end-to-end
-  encrypted; the relay sees only ciphertext and minimal routing metadata.
-- **Same relay binary for hosted and self-hosted.** Official relay = the open-source binary with
-  hosted config, APNs credentials, monitoring and backups. Self-hosters run the same binary with
-  their own config.
+- **Two transports, one encrypted session.** Daemon and phone speak Link v2 over either an
+  outbound relay WSS connection or an opt-in LAN direct listener (`ws://…/v2/link`). Both use the
+  same persistent host/phone identities, Noise KKpsk0 session and application frames; the relay
+  only splices and forwards opaque ciphertext, so it sees minimal routing metadata.
+- **LAN direct is opt-in and private-only.** The daemon starts its direct listener only when LAN
+  access is enabled in desktop **Settings → Mobile test** (TCP 6769 unless
+  `NSH_PENO_DIRECT_PORT` configures another port), accepts private/CGNAT addresses only, and still
+  encrypts and mutually authenticates every connection with Noise. mDNS discovery only supplies
+  candidates; it never authenticates a host.
+- **Same relay binary for hosted and self-hosted.** Official relay = the same binary with hosted
+  config, APNs credentials, monitoring and backups. Self-hosters run the same binary with their
+  own config.
 - **No accounts to start.** Pairing uses a one-time code plus public-key pinning. Accounts, if
   ever added, are an official-relay feature (billing/quotas); the protocol does not depend on them.
 
@@ -76,7 +84,7 @@ peno/
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
-    peno-relay-probe/            # shared WebSocket plumbing, session links and isolated probes
+    peno-link/                   # Link v2 identity, pairing, session primitives, transport codecs and self-test
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
       agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, antigravity, acp
@@ -84,7 +92,7 @@ peno/
       approval/             # approval policy, permission-gate, pi extension
       api/                  # transport-agnostic command/event dispatcher
       local/                # UDS / named-pipe server for the desktop UI
-      link/                 # outbound relay connections (one per relay), pairing, E2EE, device keys
+      link/                 # Link v2 host: relay links, LAN direct listener, pairing, E2EE, device keys
       workspace/            # workspaces, file index, attachments, git status
       settings/             # provider detection, enabled/default agents, config
     Cargo.toml
@@ -92,14 +100,14 @@ peno/
     cmd/relayd/             # Entrypoint and config loading
     internal/
       control/              # envelope/control codec, handshake, limits
-      pairing/              # pairing codes, device registration, revocation
+      pairing/              # offers, device registration, pairing and revocation
       splice/               # connection splicing, forwarding, backpressure
       push/                 # APNs push (optional capability)
       store/                # SQLite schema, migrations, admin queries
     go.mod
   protocol/
-    frames.md               # Human-readable spec: envelope, control, app frames
-    rust/                   # Rust crate: app frames + envelope/control
+    frames.md               # Human-readable Link v2 spec: identities, relay/direct transport, app frames
+    rust/                   # Rust types: Link v2 control/direct frames + application frames
     ts/                     # TypeScript contract and conformance checks
     fixtures/               # Golden frames for conformance tests across Rust/Go/TS
   docs/
@@ -118,8 +126,9 @@ Rationale:
    `CARGO_MANIFEST_DIR/tests/fixtures`, so `e2e.rs` and `fixtures/` must move to
    `apps/desktop/tests/` when `Cargo.toml` moves. Root `tests/` is then free for cross-process
    suites.
-3. **`daemon` has an `api/` layer.** Both `local/` (desktop) and `link/` (phone via relay) are
-   transports that call the same `api` dispatcher. Otherwise desktop and mobile behavior diverge.
+3. **`daemon` has an `api/` layer.** Both `local/` (desktop) and `link/` (phone over relay or
+   LAN direct) are transports that call the same `api` dispatcher. Otherwise desktop and mobile
+   behavior diverge.
 4. **`workspace/` and `settings/` are part of the daemon**, because sessions, file mentions,
    attachments and provider detection must be consistent across clients.
 5. **`protocol/` is split by audience.** Envelope/control messages are shared by daemon, relay and
@@ -174,11 +183,20 @@ turns alive.
 
 ### Phase 2 — Relay, pairing and remote control
 
-**Status:** The Go relay, one-time mutually confirmed foreground pairing, reconnect, session
-commands, timeline snapshots, approval handling, foreground push registration and bounded
-attachment upload are implemented. Session commands and snapshots now dispatch in the daemon
-over daemon-owned sessions, including while the desktop app is closed; broader production
-operations remain planned.
+**Status:** Implemented: the Go relay, Link v2 one-time mutually confirmed pairing and resume
+over relay and opt-in LAN direct transports, direct-only pairings, session commands, timeline
+snapshots, approval handling, foreground push registration and bounded attachment upload. Session
+commands and snapshots dispatch in the daemon over daemon-owned sessions, including while the
+desktop app is closed; broader production operations remain planned.
+
+**Link v2:** The single target wire protocol is specified in
+[`protocol/frames.md`](../protocol/frames.md) and mirrored by `protocol/rust` and `protocol/ts`
+with golden fixtures in `protocol/fixtures/`. It replaces the earlier relay control v1 and
+foreground sessions v1 envelopes with persistent host/phone identities, `peno://pair?v=2`
+invitations, [relay control v2](../protocol/frames.md#relay-control-v2) and an opt-in
+[LAN direct transport](../protocol/frames.md#direct-transport) using the same Noise session.
+Development state from v1 is discarded rather than migrated; runtime migration proceeds against
+the Link v2 contract.
 
 1. Build the Go relay: control envelope, pairing, splice/backpressure, store, push capability,
    config, deployment docs and self-host kit.
@@ -187,10 +205,10 @@ operations remain planned.
 3. Add desktop pairing UI: show QR, show/confirm SAS, list paired phones, revoke.
 4. Tests: pairing expiry/rate limits, splice, backpressure/coalescing, reconnect/resync, E2EE
    fixtures, revocation, self-host smoke via Docker Compose.
-5. Current exit criterion met: the mobile client pairs through an official or self-hosted relay,
-   watches a session stream, sends text and attachments, and answers approvals while the desktop
-   app remains running. Still pending: daemon-owned agent sessions, delivery while the desktop
-   app is closed, and production operations.
+5. Exit criterion met: the mobile client pairs through an official or self-hosted relay or an
+   opt-in LAN direct connection, watches a session stream, sends text and attachments, and
+   answers approvals while the daemon remains running. Still pending: broader production
+   operations.
 
 ### Phase 3 — Mobile app
 
@@ -346,9 +364,10 @@ Each run creates a new session in the target workspace (automation name as a use
 on the session and persisted) and sends the prompt through the provider-neutral send path with the
 automation's provider, model, effort, and permission mode. The run settles to succeeded/failed from the
 existing turn-finished, spawn-failed, process-exit, and session-deleted hooks; pending approvals behave
-like any other session and leave the run running. The sidebar's Automations entry switches the main pane to the Automations page (highlighted like
-Orca's active view; sessions, new-session actions and workspace opens switch back to chat) for
-creating, editing, toggling, running now, and inspecting history; run rows link back to their
+like any other session and leave the run running. The sidebar's Automations entry switches the
+main pane to the Automations page (sessions, new-session actions and workspace opens switch back
+to chat) for creating, editing, toggling, running now, and inspecting history; run rows link back
+to their
 session. The page header exposes creation as an icon-only button, an empty list shows a centered
 empty-state icon with its own create entry, and the create/edit form opens as a modal overlay above
 the list instead of replacing it.
@@ -421,7 +440,7 @@ Other failures keep the last successful windows and timestamp beside a provider-
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
 inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane
 renders the cards and all user-facing copy is localized through `src/i18n.rs`. The mobile
-client reaches the same store through foreground sessions v1 when `capabilities.quotas`
+client reaches the same store through Link v2 application frames when `capabilities.quotas`
 is set: `quotas` fetches the current `View::Usage` snapshot, and while connected the daemon
 also pushes `View::Usage` (`reply: 0`) alongside the 160 ms snapshot tick whenever quota cards
 change — independently of the session or directory subscription, so mobile can render an
@@ -464,31 +483,39 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
   by default. (If a JS/TSX client ever needs the daemon, revisit: NSH JS net only supports TCP
   host/port and string writes, so that path would need loopback TCP + token + capability allowlist
   validation or a native host bridge.)
-- The daemon's device keypair and paired-phone public keys are stored locally. Private keys go in
-  the OS keychain (macOS Keychain, Windows DPAPI/CNG, Linux Secret Service) with a 0600 file
-  fallback. The relay only ever sees public keys and hashed bearer tokens.
+- The daemon stores its persistent Link v2 host identity and per-relay bearer tokens in
+  `identity.json` and the pairing registry in `links.json` (mode 0600) in its private state
+  directory. The phone stores its persistent identity, relay tokens and paired-host profiles in
+  the device-only Keychain on iOS and app-private storage elsewhere. The relay only ever sees
+  public keys and hashed bearer tokens; secret material is redacted from debug output and logs.
 
 ## Protocol
 
 Single source of truth: `protocol/frames.md`, with `protocol/rust` (daemon, desktop, NSH mobile),
 `protocol/ts` (TypeScript) and `protocol/fixtures/` (golden frames). Types are synced by hand
 with the spec as arbiter; golden fixtures are run against every implementation so drift fails CI.
-The handshake carries a protocol/control version; desktop and daemon upgrade independently, and
-self-hosted relays may lag. Minimum-version mismatches produce an explicit error, not a hang.
+There is one wire version, Link v2 (`v: 2`); the relay, daemon and clients must speak it.
+Incompatible versions produce an explicit error, not a hang. Development state from the earlier
+v1 envelopes is discarded rather than migrated.
 
 ### Two layers
 
-The current application contract also includes `attachment_start`, `attachment_chunk` and
-`send_attachments`; their size, order, integrity and temporary-storage rules are specified in
-[foreground sessions v1](../protocol/frames.md#attachment-uploads).
-1. **Envelope and control frames** — visible to the relay. Pairing code register/claim, splice
-   binding, hello/version, heartbeat, push token registration, push request, unpair/revoke,
-   capacity/quota errors and close codes. The outer envelope exposes only what the relay needs
-   (version, type, `droppable`, opaque routing identifiers). No business content.
-2. **Application frames** — end-to-end encrypted between daemon and client. Commands (send
-   prompt, stop, respond to approval, rename, delete, subscribe), events (normalized agent events,
-   timeline changes, approval requests/resolutions, session state, usage), snapshots, attachment
-   transfer. The relay never parses these.
+1. **Link control** — visible to the relay only on the relay transport. Persistent identity
+   registration, offer registration/claim, relayed Noise handshake, confirmation, splice binding,
+   push token registration/requests, unpair/revoke, capacity/limit errors and close codes. On
+   the direct transport the same session establishment runs in direct frames between phone and
+   daemon without relay involvement. The relay sees only the outer envelope fields (version,
+   type, `droppable`, opaque routing identifiers) and ciphertext payloads; it never sees
+   application content.
+2. **Application frames** — end-to-end encrypted between daemon and client inside the Noise
+   session, identical on relay and direct transports. Commands (send prompt, stop, respond to
+   approval, rename, delete, subscribe), events (normalized agent events, timeline changes,
+   approval requests/resolutions, session state, usage), snapshots and attachment transfer.
+   The relay never parses these.
+
+Application frames include `attachment_start`, `attachment_chunk` and `send_attachments`; their
+size, order, integrity and temporary-storage rules are specified in
+[Link v2 application frames](../protocol/frames.md#attachment-uploads).
 
 ### Reliability classes and batching
 
@@ -506,42 +533,58 @@ The current application contract also includes `attachment_start`, `attachment_c
 
 ## Pairing, device identity and E2EE
 
-### QR payload
+### Invitation payload
 
-The desktop shows a QR containing: relay URL (wss), desktop device id, one-time pairing code,
-desktop public-key fingerprint, protocol/control version and optional display name. The phone
-connects to that relay URL after scanning; no global relay setting is required on the phone.
+The daemon creates a Link v2 invitation URL:
+`peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>&code=<code>&secret=<psk>[&relay=<url>][&direct=<url>...]`.
+It carries the daemon's persistent host id and public key, a locally generated pairing id, a
+one-time code, a 32-byte PSK and optional relay/direct endpoints. The desktop renders it as a QR
+code and copyable text; the mobile app claims the `peno` URL scheme so the system camera can
+open it. Clients validate every field after scanning and treat the link as untrusted input;
+the whole URL is secret because it contains the code and PSK.
 
 ### Mutual authentication
 
-- The phone pins the desktop public key from the QR; every frame must match it. This stops the
-  relay from impersonating the desktop.
-- The desktop must also authenticate the phone's public key. A phone key relayed without
-  authentication lets the relay impersonate the phone to the desktop. Pairing therefore shows a
-  short authentication string (SAS) on both devices for confirmation, or uses a PAKE exchange.
-  "Desktop shows a final confirmation" means both devices compare the same short code.
-- Pairing codes are single-use, expire in minutes, and are rate-limited on the relay by code and
-  by source. The desktop shows the pairing and the SAS; the user confirms on both sides.
-- Pairings are bound to `(desktop, phone, relay_url)`. A daemon's `link` supports multiple relay
-  connections; one phone can pair with several desktops and vice versa. Switching relay means
-  re-pairing. The mobile UI shows whether a pairing uses the official relay or a self-hosted one.
+- The phone pins the daemon's static public key from the invitation on every transport, and
+  every Noise handshake uses that static key plus the invitation PSK. This stops the relay or a
+  LAN attacker from impersonating the daemon.
+- The daemon pins the phone's persistent static public key from the claim and both users compare
+  and confirm the SAS on first pairing; resumes authenticate with the saved static keys and PSK
+  without a prompt. "Desktop shows a final confirmation" means both devices compare the same
+  short code.
+- Pairing codes are single-use, expire after 5 minutes, and are rate-limited on the relay and on
+  the direct listener; pending direct attempts also have connection, frame and timeout limits.
+- Pairings are bound to the local `(host_id, phone_id, pairing_id)` identities and PSK, not to a
+  relay URL. A pairing may carry relay credentials (for relay fallback and push) or be
+  direct-only (LAN only, no relay fallback or push until re-paired with a relay). A daemon can
+  hold multiple pairings and a phone can pair with several desktops; the mobile UI shows the
+  endpoint/route and whether the pairing uses the official relay, a self-hosted relay or direct
+  LAN only.
 
-### E2EE requirements (exact suite to be locked in `frames.md`)
+### E2EE requirements (locked in `frames.md`)
 
-- Mutual authentication as above (QR pinning + SAS/PAKE).
-- Session key agreement with forward secrecy; AEAD for all application frames.
+- Suite: `Noise_KKpsk0_25519_ChaChaPoly_SHA256` with persistent static keys and the per-pairing
+  PSK. The handshake prologue binds `peno-link-v2`, the transport (`relay` or `direct`),
+  `host_id`, `phone_id` and `pairing_id`, preventing cross-transport reflection.
+- Mutual authentication as above; fresh ephemeral keys per connection with no resumed Noise
+  state; AEAD for every application frame; encrypted `peno-link-v2:ready` exchange after
+  handshake.
 - Sequence numbers and replay protection inside the encrypted payload; the relay cannot reorder,
   drop or inject reliably-delivered frames without detection.
-- Key rotation/rekeying and clean revocation.
+- Key rotation/rekeying and clean revocation remain required; removing a pairing revokes it on
+  its relay and closes matching direct sessions.
 
 ### Revocation and trust model
 
-- Unpair from desktop: remove local pairing, revoke the device on every relay the pairing uses,
-  and close active splices. Lost phone: revoke its tokens on the relay; the next connection from
-  that device is rejected. Self-hosted admins get an admin CLI for the same operation.
-- E2EE protects content from the relay (official included). The relay still sees metadata: IP
-  addresses, connection times, frame sizes and which devices are paired. Official relay logs are
-  minimized and retention documented; self-hosting is the way to avoid even that metadata.
+- Unpair from either side removes that pairing locally, removes it on the relay and closes its
+  active splices; the persistent device identity and its bearer token remain for other pairings.
+  Lost phone: revoke its relay tokens and remove its pairings on the daemon; the next relay or
+  direct connection is rejected. Self-hosted admins get an admin CLI for the same operation.
+- E2EE protects content from the relay (official included) and from LAN observers on the direct
+  transport. The relay still sees metadata: IP addresses, connection times, frame sizes and
+  which devices are paired. mDNS advertises only host id, port, version and display name on the
+  local network while LAN access is enabled. Official relay logs are minimized and retention
+  documented; self-hosting is the way to avoid even relay metadata.
 
 ## Relay design (Go)
 
@@ -565,27 +608,36 @@ connects to that relay URL after scanning; no global relay setting is required o
 
 ### Control plane
 
-- Pairing code register (daemon) / claim (phone), splice binding, hello/version and capability
-  negotiation (e.g. `push: supported`), heartbeat.
+- Link v2 persistent device registration (`host_id`/`phone_id` + public key, relay-issued bearer
+  token), host-generated pairing offers (`pairing_id`, code hash, expiry), phone claim, relayed
+  Noise handshake, mutual confirmation, splice binding and capability negotiation (e.g.
+  `push: supported`).
+- One device socket may splice multiple pairings; `data` and `pair_handshake` frames route by
+  `pairing_id`. The relay never inspects Noise ciphertext or application frames.
 - Push token register/update from the phone; push request from the daemon. A push request carries
-  only what the relay needs to route and wake (device/pairing id + opaque or generic payload),
-  never business plaintext.
-- Unpair/revoke from either side; the relay revokes tokens, drops active splices and rejects
-  future connections.
+  only what the relay needs to route and wake (pairing id + opaque or generic payload), never
+  business plaintext. The daemon does not request a wake while a direct session for that pairing
+  is active.
+- Unpair/revoke from either side: unpair removes one pairing and drops its active splice;
+  device revoke invalidates the device token and all its pairings, and the relay rejects future
+  connections with that identity.
 - Quota/limit failures are control-level errors or close codes, never business frames, so
   self-hosted relays without quotas can ignore them.
 
 ### Store (starting schema)
 
-- `devices` (id, role host|mobile, public key, name, created_at, revoked_at)
-- `pairings` (id, host_id, mobile_id, host_ok, mobile_ok, created_at, expires_at, revoked_at)
-- `pairing_codes` (public handle, code hash, host_id, expires_at, attempts; deleted on claim)
-- `push_tokens` (device_id, APNs token, updated_at, last_push)
+- `devices` (client-proposed id: `host_id`/`phone_id`, role host|mobile, public key, name,
+  token hash, created_at, revoked_at)
+- `pairing_offers` (pairing_id, host_id, code hash, expires_at, attempts, consumed/revoked)
+- `pairings` (client pairing_id, host_id, mobile_id, host_ok, mobile_ok, created_at, expires_at,
+  revoked_at)
+- `push_tokens` (phone device_id, APNs token, updated_at, last_push)
 - revocation state via `revoked_at` columns plus a revoked-token table as needed
+- schema v2; development relay state from v1 is discarded rather than migrated
 
 Device bearer tokens are stored hashed; only public keys are stored; APNs tokens are
-access-restricted. The schema supports M:N pairings from day one even if the MVP UI only exposes
-1:1.
+access-restricted. The schema supports M:N pairings from day one; multiple pairings can share a
+device socket. Direct-only pairings have no relay rows.
 
 ### APNs push as an optional capability
 
@@ -602,7 +654,7 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
 - Rate-limit pairing attempts, cap connections per device/IP, cap frame size and queue depth,
   limit push frequency; the relay is a public service and is designed as scanned-from-day-one.
 - Minimize logs; never log frame payloads. Health/metrics endpoints; backups of SQLite; version
-  upgrades keep control compatibility with the previous protocol version.
+  upgrades stay on the single Link v2 control protocol and reject incompatible clients explicitly.
 
 ## Official hosted relay and self-hosting
 
@@ -620,19 +672,19 @@ access-restricted. The schema supports M:N pairings from day one even if the MVP
   mobile UI states whether the current relay supports push.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
-  suggested default). The official URL (`wss://agent-relay.isaced.com/v1/ws`) is built in as the
+  suggested default). The official URL (`wss://agent-relay.isaced.com/v2/ws`) is built in as the
   default address for desktop and mobile, including the iOS simulator, overridable in settings
   or with `NSH_RELAY_URL`.
-- **Version skew:** self-hosters may run older relay versions; hello negotiates the control
-  protocol and reports an explicit minimum-version error when incompatible. Control-plane
-  stability is the point of keeping the relay blind to the business protocol.
+- **Version skew:** there is one Link v2 control protocol. Relay, daemon and clients must speak
+  `v: 2`; incompatible versions return an explicit error instead of hanging. Self-hosters
+  upgrade the relay together with clients.
 - **Conformance kit:** run `protocol/fixtures/` control-frame tests and local splice tests against
   every relay build (including self-host smoke in CI) so self-hosted and official do not drift.
 
 ## Mobile app
 
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
-shared workspace at a time using [foreground sessions v1](../protocol/frames.md#foreground-sessions-v1).
+shared workspace at a time using [Link v2 application frames](../protocol/frames.md#application-frames).
 The session index lists open workspaces as independent inline disclosures and opens the selected
 workspace by default. At startup or pairing it also opens workspaces with `collapsed: false` in the
 first desktop directory. Later refreshes and transient reconnects preserve the phone's local choices.
@@ -654,24 +706,33 @@ If a list omits a preview, the phone can reuse a message it has already read for
 session revision on this connection. It does not open other sessions to fetch previews.
 The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINavigationController`
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
-session list, and opening a session or relay diagnostics pushes a page (popping it leaves the
-session or resets the probe). Invitations are shown as QR codes encoding `peno://pair?v=1&relay=…&ticket=…` links; the
-mobile app claims that URL scheme and listens for links at launch and while running, so scanning
-with the system camera opens the app and fills both the relay address and invitation.
-`apps/peno-relay-probe/src/sessions.rs` handles the endpoint-only Noise link. After the one-time
-invitation pairing, both sides save their device credentials, pinned peer key and PSK. The iOS
-client uses the device-only Keychain; the desktop daemon uses its private state directory. They
-reconnect automatically with backoff when the link drops; the desktop
-also resumes a saved pairing when its app restarts and the workspace is still open. Explicit
-unpairing removes the selected pairing locally and attempts remote revocation. Switching
-computers closes the active connection without revoking the pairing.
+session list, and opening a session or connection diagnostics pushes a page (popping it leaves
+the session or resets the probe). Invitations are shown as QR codes encoding
+`peno://pair?v=2&host=…&key=…&pairing=…&code=…&secret=…[&relay=…][&direct=…]` links; the mobile
+app claims that URL scheme and listens for links at launch and while running, so scanning with
+the system camera opens the app and fills the pairing.
+`apps/peno-link` handles both transports with one Noise session: persistent `phone_id` and static keypair, per-host profile
+(pinned host key, pairing id, PSK, relay and direct endpoints) and the invitation-derived PSK.
+The phone tries the last successful direct endpoint, other saved or invitation direct endpoints
+and mDNS candidates before falling back to the relay. Direct pairing carries no relay credentials
+and is LAN-only until paired again through a relay. The iOS client uses the device-only Keychain;
+the desktop daemon uses its private state directory and enables its LAN listener (TCP 6769 unless
+`NSH_PENO_DIRECT_PORT` configures another port) only when **LAN access** is on. mDNS advertises
+only host id, port, version and display name while enabled. They reconnect automatically with
+backoff when the link drops; the daemon resumes its active saved pairing on startup, and the
+desktop also resumes a saved pairing when its app restarts and the workspace is still open.
+Explicit unpairing removes the selected pairing locally and attempts remote revocation over the
+relay; daemon revocation closes matching direct sessions and rejects later direct connections.
+Switching computers closes the active connection without revoking the pairing.
 
 ### Device storage and recovery
 
-The phone migrates the original single pairing and scopes drafts and notification IDs by
-computer. On iOS the pairing registry lives in the device-only Keychain, accessible after
-first unlock. Android currently uses app-private storage. **My desktops** shows the relay
-identity, advertised push capability, registration and OS notification permission.
+On iOS the pairing registry and phone identity live in the device-only Keychain, accessible after
+first unlock. Android currently uses app-private storage; development state from earlier formats
+is discarded. **My desktops** shows the endpoint, route (official relay, self-hosted relay, LAN
+direct only) and connection state for saved profiles; an active direct session also shows its
+transport, and successful direct resumes update the saved last direct endpoint. Direct candidates
+carried by an invitation become active with the LAN direct transport.
 
 On reconnect or return from the background, the phone requests `open` for the visible
 conversation or `workspaces` for the session index. If another request is pending, it defers the
@@ -680,12 +741,12 @@ refresh or notification navigation until the reply arrives. It does not replay m
 ### Session ownership and synchronization
 
 The background `peno-daemon` process owns agent subprocesses, authoritative session state,
-persistence, the relay host link, saved pairing credentials, reconnect loop and push wake
-requests. The desktop UI connects over local loopback IPC, subscribes to state snapshots and
-sends commands; it no longer needs to be running for sessions or phone control. Mobile link
-commands dispatch directly against the daemon session engine, which checks membership and Ask
-policy, uses the provider-neutral history and send paths and sends bounded snapshots (sampled
-every 160 ms). Selection and drafts are independent on the phone. The host advertises stop,
+persistence, the Link v2 host (outbound relay links, opt-in LAN direct listener, pairing
+registry), saved credentials, reconnect loop and push wake requests. The desktop UI connects
+over local loopback IPC, subscribes to state snapshots and commands; it no longer needs to be
+running for sessions or phone control. Mobile link commands dispatch directly against the daemon
+session engine, which checks membership and Ask policy, uses the provider-neutral history and
+send paths and sends bounded snapshots (sampled every 160 ms). The host advertises stop,
 approval and allow-always capabilities; the phone can stop the active turn and answer the
 single pending approval request (allowing once or for the session, or denying).
 Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)
@@ -725,17 +786,18 @@ a successful command reply, not when the last chunk leaves the phone.
 
 Pending approvals can raise a local notification with a badge. Tapping it opens the session
 for the active pairing. iOS uses `nsh-extra` to obtain an APNs token. The phone registers it
-only when the relay advertises push support. The daemon can request a content-free wake for
-an offline phone. A wake triggers synchronization, not approval or automatic prompt submission.
+only when the relay advertises push support. Push stays relay-based: a pairing with relay
+credentials keeps relay fallback and wake requests, and the daemon suppresses wakes for pairings
+with an active direct session; when a direct session drops, the daemon reconnects the relay for
+fallback and wake requests. Direct-only pairings have no push until re-paired with a relay. A
+wake triggers synchronization, not approval or automatic prompt submission.
 Overlapping wakes share a refresh; the mobile bridge completes system wake handling after refresh
 or a 20-second fallback.
 Remote control requires `peno-daemon` to be running, but not the desktop app window.
 
-Separate diagnostics still test relay v1 with a desktop peer or with both endpoints on the
-phone. Both diagnostic endpoints register disposable identities,
-pair and splice, then each verifies its own 32-byte test packet. The invitation pins the synthetic
-host marker and key; it is not authenticated pairing. No agent data is accepted. Test tokens are
-not saved; revocation is best effort. This is not a daemon connection.
+Diagnostics use Link v2 candidate probes for relay and direct endpoints. They never accept agent
+data, never save credentials and report only endpoint kinds, timings and error codes. This is
+not a daemon connection.
 
 See the [integration tests](../tests/README.md) for local verification and the
 [Phase 3 checklist](#phase-3--mobile-app) for remaining platform work.
@@ -791,19 +853,19 @@ protocol and relay are unaffected.
   provider fixtures and golden JSONL become harness contract tests shared by the daemon.
 - `protocol/fixtures/` golden frames are tested by every implementation (Rust, Go, TS) to catch
   hand-sync drift.
-- Root `tests/` holds cross-process suites: daemon + client, relay pairing/splice/backpressure/
-  limit/revocation, E2EE pairing/SAS flow, self-host Docker Compose smoke.
+- Root `tests/` holds cross-process suites: daemon + client, Link v2 relay pairing/splice/
+  backpressure/limit/revocation, direct LAN session and offline pairing, E2EE/SAS flow and
+  self-host Docker Compose smoke.
 - `nsh check` / `nsh test` / `cargo test` stay the default gates; benchmark the NSH kill criteria
   when touching chat rendering or streaming.
 
 ## Open decisions
 
-- Exact E2EE primitives and handshake (e.g. Noise XX / X25519 + HKDF + AEAD) and SAS vs PAKE.
 - Push payload policy (content-free wake vs encrypted preview) and whether/when to add an official
   push gateway for self-hosted relays.
 - Mobile runtime: NSH mobile validation outcome vs native client.
 - Daemon store format/schema (SQLite recommended), event-log retention and long-term attachment
-  retention. Foreground upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
+  retention. Link v2 upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
 - Local IPC framing (length-prefixed vs JSONL); whether desktop UI ever moves to TSX (not planned).

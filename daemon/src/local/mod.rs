@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::state::snapshot::StateSnapshot;
+use peno_link::Failure;
 use peno_protocol::app::{Command as SessionCommand, View};
-use peno_relay_probe::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

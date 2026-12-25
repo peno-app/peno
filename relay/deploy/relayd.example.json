@@ -1,6 +1,6 @@
 {
   "listen": "127.0.0.1:8080",
-  "public_url": "wss://relay.example.com/v1/ws",
+  "public_url": "wss://relay.example.com/v2/ws",
   "trusted_proxy": "127.0.0.1/32",
   "database": "/var/lib/relayd/relay.db",
   "admin_dir": "/var/lib/relayd/admin",

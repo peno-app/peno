@@ -14,10 +14,17 @@ Implemented:
   OpenCode, DeepSeek Harness, fx and shared ACP)
 - desktop UI as a client: `apps/desktop/src/state` mirrors daemon snapshots into NSH signals,
   sends commands over local IPC, and keeps drafts, dialogs, image preview and window state local
-- saved host relay credentials in the daemon's private state directory (`link.json`, mode 0600)
+- persistent Link v2 host identity and per-relay bearer tokens in `identity.json`, plus the
+  pairing registry in `links.json` (both mode 0600 in the daemon's private state directory)
 - pairing, reconnect/backoff, approval push wake requests and relay session hosting via
-  `peno-relay-probe`; phone commands, snapshots and attachment frames dispatch directly against
-  the daemon session engine without a connected desktop client
+  `peno-link`; phone commands, snapshots and attachment frames dispatch directly against the
+  daemon session engine without a connected desktop client
+- opt-in LAN direct hosting (off by default; toggle **LAN access** in desktop Mobile test
+  settings): a private-address-only WebSocket listener on TCP 6769 (`NSH_PENO_DIRECT_PORT`
+  overrides the port) with mDNS `_peno._tcp` advertisement while enabled, direct pairing and
+  resume with the same Noise session as the relay, direct-only credentials without relay fallback
+  or push, and revocation that closes matching direct sessions and rejects future direct
+  connections
 - opt-in idle-sleep prevention (`prevent_sleep`) while the daemon runs: `/usr/bin/caffeinate -i -w
   <pid>` on macOS and `systemd-inhibit --what=idle --mode=block … cat` on Linux, supervised on the
   engine thread and released when disabled or when the daemon exits
@@ -26,10 +33,12 @@ The daemon hosts one shared workspace and phone pairing at a time. A phone can s
 such hosts and switch between them without revocation. Agent processes keep running after the
 desktop app disconnects; closing the desktop window does not stop turns.
 
-The desktop UI connects to the daemon at `NSH_PENO_DAEMON_DIR` (or the app data directory),
-bridges state snapshots and commands over local IPC, and automatically resumes a saved pairing
-when its workspace is open. `daemon/target/debug/peno-daemon` is located automatically in
-development builds, or set `NSH_DAEMON_BIN`.
+The desktop UI connects to the daemon at `NSH_PENO_DAEMON_DIR` (or the app data directory) and
+bridges state snapshots and commands over local IPC. The daemon resumes its active saved pairing
+on startup, waiting for a direct LAN resume when the pairing has no relay credentials; the
+desktop also reattaches a saved pairing when its workspace is open.
+`daemon/target/debug/peno-daemon` is located automatically in development builds, or set
+`NSH_DAEMON_BIN`.
 
 Run and test:
 

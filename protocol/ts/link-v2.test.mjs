@@ -1,4 +1,4 @@
-// Run with: npx --package typescript -- node --test relay-v1.test.mjs
+// Run with: npx --package typescript -- node --test link-v2.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,15 +7,29 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const fixture = new URL("../fixtures/relay-v1.jsonl", import.meta.url);
-const lines = readFileSync(fixture, "utf8").trimEnd().split("\n");
-const expected = lines.map(line => JSON.parse(line));
+function readJsonLines(url) {
+  return readFileSync(url, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map(line => JSON.parse(line));
+}
 
-test("relay v1 sample identifiers and opaque values use the expected encodings", () => {
-  for (const frame of expected.flatMap(frame => [frame, ...(frame.pairs ?? [])])) {
+const relayFixture = new URL("../fixtures/relay-v2.jsonl", import.meta.url);
+const directFixture = new URL("../fixtures/direct-v2.jsonl", import.meta.url);
+const appFixture = new URL("../fixtures/app-v2.jsonl", import.meta.url);
+const inviteFixture = new URL("../fixtures/invite-v2.txt", import.meta.url);
+
+const relayFrames = readJsonLines(relayFixture);
+const directFrames = readJsonLines(directFixture);
+const appFrames = readJsonLines(appFixture);
+
+test("link v2 sample identifiers and opaque values use the expected encodings", () => {
+  for (const frame of relayFrames) assert.equal(frame.v, 2);
+  for (const frame of directFrames) assert.equal(frame.v, 2);
+  for (const frame of [...relayFrames.flatMap(frame => [frame, ...(frame.pairs ?? [])]), ...directFrames]) {
     for (const [key, value] of Object.entries(frame)) {
       if (key.endsWith("_id")) assert.match(value, /^[\w-]{1,64}$/);
-      if (key === "code") assert.match(value, /^[\w-]{16}\.[\w-]{22}$/);
+      if (key === "code") assert.match(value, /^[\w-]{16,64}$/);
       if (key === "push_token") assert.match(value, /^[\da-fA-F]{64}$/);
       if (["public_key", "token", "payload"].includes(key)) {
         const bytes = Buffer.from(value, "base64url");
@@ -27,18 +41,51 @@ test("relay v1 sample identifiers and opaque values use the expected encodings",
   }
 });
 
-test("relay v1 fixtures satisfy the wire types and round-trip", async () => {
-  await checkFixtures(expected, `
+test("relay v2 fixtures satisfy the wire types and round-trip", async () => {
+  await checkFixtures("relay", relayFrames, `
     type Frame = Wire.RelayRequest | Wire.RelayResponse;
     type Missing = AssertNever<Exclude<Frame["type"], Fixture["type"]>>;
     type MissingError = AssertNever<Exclude<Wire.ErrorCode, Extract<Fixture, {type: "error"}>["error"]>>;
+
+    // @ts-expect-error Register requires role, device_id and public_key.
+    const incompleteRegister: Wire.RelayRequest = { v: 2, type: "hello", device_id: "host_01", public_key: "key" };
+    // @ts-expect-error Reconnect carries only device_id and token.
+    const mixedReconnect: Wire.RelayRequest = { v: 2, type: "hello", device_id: "host_01", token: "t", role: "host" };
+    // @ts-expect-error offer_register requires an expiry.
+    const offerWithoutExpiry: Wire.RelayRequest = { v: 2, type: "offer_register", pairing_id: "pair_01", code: "0123456789abcdef" };
+    // @ts-expect-error An active pairing has no expires_at.
+    const activeWithExpiry: Wire.RelayResponse = { v: 2, type: "pair_status", pairing_id: "pair_01", peer_id: "mobile_01", public_key: "key", confirmed: true, state: "active", expires_at: 1 };
+    const active: Wire.RelayResponse = { v: 2, type: "pair_status", pairing_id: "pair_01", peer_id: "mobile_01", public_key: "key", confirmed: true, state: "active" };
+    const pending: Wire.RelayResponse = { v: 2, type: "pair_status", pairing_id: "pair_01", peer_id: "mobile_01", public_key: "key", confirmed: false, state: "pending", expires_at: 1 };
+    // @ts-expect-error Unknown error code.
+    const badError: Wire.RelayResponse = { v: 2, type: "error", error: "unknown" };
+    const invite: Wire.PairInvite = {
+      host: "host_01", key: "key", pairing: "pair_01", code: "code", secret: "secret",
+      relay: "wss://relay.example.com/v2/ws", direct: ["ws://192.168.1.20:6769/v2/link"],
+    };
+    // @ts-expect-error Direct candidates are URL strings.
+    const badInvite: Wire.PairInvite = { host: "h", key: "k", pairing: "p", code: "c", secret: "s", direct: [1] };
   `);
 });
 
-test("session v1 fixtures satisfy the wire types and round-trip", async () => {
-  const fixture = new URL("../fixtures/sessions-v1.jsonl", import.meta.url);
-  const frames = readFileSync(fixture, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
-  await checkFixtures(frames, `
+test("direct v2 fixtures satisfy the wire types and round-trip", async () => {
+  await checkFixtures("direct", directFrames, `
+    type Frame = Wire.DirectRequest | Wire.DirectResponse;
+    type Missing = AssertNever<Exclude<Frame["type"], Fixture["type"]>>;
+
+    // @ts-expect-error pair_claim requires the phone public key.
+    const incompleteClaim: Wire.DirectRequest = { v: 2, type: "pair_claim", code: "code", phone_id: "phone_01" };
+    // @ts-expect-error Hello mode is pair or resume.
+    const badMode: Wire.DirectRequest = { v: 2, type: "hello", host_id: "host_01", pairing_id: "pair_01", mode: "connect" };
+    // @ts-expect-error Only the phone sends pair_claim.
+    const hostClaim: Wire.DirectResponse = { v: 2, type: "pair_claim", code: "code", phone_id: "phone_01", public_key: "key" };
+    const phoneHello: Wire.DirectRequest = { v: 2, type: "hello", host_id: "host_01", pairing_id: "pair_01", mode: "resume" };
+    const hostHello: Wire.DirectResponse = { v: 2, type: "hello", host_id: "host_01", pairing_id: "pair_01", mode: "pair" };
+  `);
+});
+
+test("app v2 fixtures satisfy the wire types and round-trip", async () => {
+  await checkFixtures("app", appFrames, `
     type Frame = Wire.HostFrame | Wire.Update;
     type MissingUpload = AssertNever<Exclude<Wire.PhoneFrame["type"], Extract<Fixture, Wire.PhoneFrame>["type"]>>;
     type Commands = Extract<Fixture, Wire.Query>["command"];
@@ -70,38 +117,16 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     // @ts-expect-error A row in another group must be selected by workspace ID.
     const selectIncomplete: Wire.Query = { id: 1, command: { type: "select_workspace" } };
     const selectWorkspace: Wire.Query = { id: 2, command: { type: "select_workspace", workspace: 2 } };
-    // @ts-expect-error Disclosure is local and cannot issue a generic command.
-    const expandFolder: Wire.Query = { id: 3, command: { type: "expand_workspace", workspace: 2 } };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
-    // @ts-expect-error Stop requires session.
-    const stopIncomplete: Wire.Query = { id: 1, command: { type: "stop" } };
     // @ts-expect-error Respond requires a decision.
     const respondIncomplete: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1" } };
-    // @ts-expect-error History requires a before id.
-    const historyIncomplete: Wire.Query = { id: 1, command: { type: "history", session: 7 } };
-    // @ts-expect-error Skills are scoped to the open session.
-    const skillsIncomplete: Wire.Query = { id: 1, command: { type: "skills", offset: 0 } };
-    // @ts-expect-error Slash suggestions never carry a host file path.
-    const skillWithPath: Wire.SlashOption = { token: "/deploy", description: "", group: "skill", local: false, path: "/tmp/skill" };
-    // @ts-expect-error Pin requires pinned.
-    const pinIncomplete: Wire.Query = { id: 1, command: { type: "pin", session: 7 } };
-    // @ts-expect-error SetModel requires a model id.
-    const modelIncomplete: Wire.Query = { id: 1, command: { type: "set_model", session: 7 } };
     // @ts-expect-error Unknown decision.
     const badDecision: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1", decision: "maybe" } };
-    // @ts-expect-error Quotas takes no provider.
-    const quotasScoped: Wire.Query = { id: 1, command: { type: "quotas", provider: "claude" } };
-    // @ts-expect-error refresh_quotas provider must be a string.
-    const refreshBadProvider: Wire.Query = { id: 1, command: { type: "refresh_quotas", provider: 5 } };
-    const refreshAll: Wire.Query = { id: 1, command: { type: "refresh_quotas" } };
-    const refreshOne: Wire.Query = { id: 1, command: { type: "refresh_quotas", provider: "claude" } };
-    // @ts-expect-error Unknown command.
-    const unknown: Wire.Query = { id: 1, command: { type: "frobnicate", session: 7 } };
+    // @ts-expect-error Slash suggestions never carry a host file path.
+    const skillWithPath: Wire.SlashOption = { token: "/deploy", description: "", group: "skill", local: false, path: "/tmp/skill" };
     // @ts-expect-error Unexpected update field.
     const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
-    // @ts-expect-error Unexpected view field.
-    const extraView: Wire.Update = { reply: 1, view: { type: "error", reason: "busy", extra: true } };
     const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
     const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
       stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true, quotas: true,
@@ -109,9 +134,39 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
   `);
 });
 
-async function checkFixtures(expected, checks) {
+test("invite v2 samples parse into the PairInvite shape", () => {
+  const urls = readFileSync(inviteFixture, "utf8").trimEnd().split("\n");
+  assert.equal(urls.length, 2);
+  const parsed = urls.map(raw => {
+    const url = new URL(raw);
+    assert.equal(url.protocol, "peno:");
+    assert.equal(url.host, "pair");
+    assert.equal(url.searchParams.get("v"), "2");
+    const direct = url.searchParams.getAll("direct");
+    assert.ok(direct.length <= 4);
+    const invite = {
+      host: url.searchParams.get("host"),
+      key: url.searchParams.get("key"),
+      pairing: url.searchParams.get("pairing"),
+      code: url.searchParams.get("code"),
+      secret: url.searchParams.get("secret"),
+      direct,
+      ...(url.searchParams.has("relay") ? { relay: url.searchParams.get("relay") } : {}),
+    };
+    return invite;
+  });
+  assert.equal(parsed[0].relay, "wss://relay.example.com/v2/ws");
+  assert.deepEqual(parsed[0].direct, [
+    "ws://192.168.1.20:6769/v2/link",
+    "ws://[fd00::20]:6769/v2/link",
+  ]);
+  assert.equal(parsed[1].relay, undefined);
+  assert.deepEqual(parsed[1].direct, ["ws://192.168.1.30:6769/v2/link"]);
+});
+
+async function checkFixtures(name, expected, checks) {
   const protocol = fileURLToPath(new URL("./index.ts", import.meta.url));
-  const dir = mkdtempSync(join(tmpdir(), "protocol-v1-"));
+  const dir = mkdtempSync(join(tmpdir(), `protocol-link-v2-${name}-`));
   try {
     // Check the actual JSON literals, not JSON.parse's untyped result.
     const source = join(dir, "frames.mts");

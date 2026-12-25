@@ -53,63 +53,34 @@ fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
     app.type_text("id:desktop-relay-url", "http://localhost")
         .unwrap();
     app.press("id:desktop-probe-start").unwrap();
-    app.wait_for("Use wss://host/v1/ws, or ws:// for local testing only.")
+    app.wait_for("Use wss://host/v2/ws, or ws:// for local testing only.")
         .unwrap();
     app.wait_for("id:desktop-probe-start").unwrap();
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "requires relayd on localhost:8080 and the mobile development app installed in the selected simulator"]
-fn mobile_test_with_ios_simulator() {
+#[ignore = "requires relayd on localhost:8080"]
+fn relay_self_test_round_trip() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let udid = std::env::var("NSH_TEST_SIMULATOR")
-        .expect("Set NSH_TEST_SIMULATOR to a booted simulator UDID");
-    let (mut app, _, _) = start_app("mobile-ios");
+    let (mut app, _, _) = start_app("relay-probe");
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
-    app.clear("id:desktop-relay-url").unwrap();
-    app.type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v1/ws")
-        .unwrap();
     app.press("id:desktop-diagnostics").unwrap();
-    app.press("id:desktop-probe-start").unwrap();
-    app.wait_for("id:desktop-probe-copy").unwrap();
-    let screen = app.screen();
-    let ticket = screen
-        .texts()
-        .into_iter()
-        .find(|s| s.starts_with("test1:"))
-        .expect("test invitation");
-    // Keep the single-use invitation off argv, the system clipboard and test logs.
-    let launched = std::process::Command::new("xcrun")
-        .args([
-            "simctl",
-            "launch",
-            "--terminate-running-process",
-            &udid,
-            "app.peno.mobile",
-            "-AppleLanguages",
-            "(zh-Hans)",
-            "-AppleLocale",
-            "zh_CN",
-        ])
-        .env("SIMCTL_CHILD_NSH_RELAY_TEST_INVITATION", ticket)
-        .status()
+    app.clear("id:desktop-relay-url").unwrap();
+    app.type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v2/ws")
         .unwrap();
-    assert!(launched.success());
-    // Don't print a screen dump containing an unconsumed invitation on timeout.
-    assert!(
-        app.wait_for_within(
-            "Phone round trip passed",
-            std::time::Duration::from_secs(45)
-        )
-        .is_ok()
-    );
-    assert!(!app.screen().texts().iter().any(|s| s.starts_with("test1:")));
+    app.press("id:desktop-probe-start").unwrap();
+    app.wait_for_within(
+        "Relay round trip passed",
+        std::time::Duration::from_secs(17),
+    )
+    .unwrap();
+    app.wait_for("id:desktop-probe-start").unwrap();
 }
 
 fn with_mobile_session(
     tag: &str,
+    direct: bool,
     setup: impl FnOnce(&std::path::Path),
     run: impl FnOnce(&mut Headless, &mut Headless),
 ) {
@@ -118,6 +89,12 @@ fn with_mobile_session(
     let daemon_dir =
         std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&daemon_dir);
+    let previous_direct_port = std::env::var_os("NSH_PENO_DIRECT_PORT");
+    if direct {
+        unsafe {
+            std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+        }
+    }
     let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
     unsafe {
         std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
@@ -135,19 +112,36 @@ fn with_mobile_session(
     desktop.wait_for("Received: desktop question").unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
-    desktop.clear("id:desktop-relay-url").unwrap();
-    desktop
-        .type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v1/ws")
-        .unwrap();
+    if direct {
+        desktop.press("id:setting-lan-access").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let state = std::fs::read_to_string(daemon_dir.join("state.json")).unwrap_or_default();
+            if state.contains("\"lan_access\": true") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "daemon did not persist LAN access: {state}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        desktop.clear("id:desktop-relay-url").unwrap();
+    } else {
+        desktop.clear("id:desktop-relay-url").unwrap();
+        desktop
+            .type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v2/ws")
+            .unwrap();
+    }
     desktop.press("id:share-start").unwrap();
     desktop.wait_for("id:share-copy").unwrap();
     desktop.press("id:share-copy").unwrap();
     let ticket = desktop
         .screen()
         .clipboard()
-        .expect("session invitation")
+        .expect("pairing invitation")
         .to_owned();
-    assert!(ticket.starts_with("chat1:"));
+    assert!(ticket.starts_with("peno://pair?"));
     use nsh_core::picker::{FilePickRequest, PickFuture, PickRequest, PickedFile, PickerBackend};
     struct Picker;
     impl PickerBackend for Picker {
@@ -169,9 +163,11 @@ fn with_mobile_session(
     let mut phone = Headless::start(config).unwrap();
     phone.wait_for("id:chat-invite").unwrap();
     phone.clear("id:chat-relay").unwrap();
-    phone
-        .type_text("id:chat-relay", "ws://127.0.0.1:8080/v1/ws")
-        .unwrap();
+    if !direct {
+        phone
+            .type_text("id:chat-relay", "ws://127.0.0.1:8080/v2/ws")
+            .unwrap();
+    }
     phone.set_clipboard(Some(ticket));
     phone.press("id:chat-paste").unwrap();
     phone.press("id:chat-connect").unwrap();
@@ -201,6 +197,10 @@ fn with_mobile_session(
     drop(daemon);
     unsafe {
         std::env::remove_var("NSH_PENO_DAEMON_DIR");
+        match previous_direct_port {
+            Some(value) => std::env::set_var("NSH_PENO_DIRECT_PORT", value),
+            None => std::env::remove_var("NSH_PENO_DIRECT_PORT"),
+        }
     }
     let _ = std::fs::remove_dir_all(&daemon_dir);
 }
@@ -210,6 +210,7 @@ fn with_mobile_session(
 fn mobile_sessions_share_workspace_skills_without_auto_sending() {
     with_mobile_session(
         "mobile-skills",
+        false,
         |project| {
             let skill = project.join(".claude/skills/ship");
             std::fs::create_dir_all(&skill).unwrap();
@@ -241,7 +242,37 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
 #[test]
 #[ignore = "requires local relayd on 127.0.0.1:8080"]
 fn mobile_sessions_share_a_workspace_and_stream_a_fake_agent_reply() {
-    with_mobile_session("mobile-sessions", |_| {}, exercise_mobile_session);
+    with_mobile_session("mobile-sessions", false, |_| {}, exercise_mobile_session);
+}
+
+#[test]
+fn mobile_sessions_connect_directly_on_lan() {
+    with_mobile_session(
+        "mobile-direct",
+        true,
+        |_| {},
+        |desktop, phone| {
+            desktop.wait_for("Sharing with phone").unwrap();
+            phone.press("id:chat-devices").unwrap();
+            phone.wait_for("text:/LAN direct only/").unwrap();
+            phone.wait_for("text:/Direct · Connected/").unwrap();
+            phone
+            .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
+            .unwrap();
+            phone.back().unwrap();
+            desktop.press("id:settings-open").unwrap();
+            desktop
+                .wait_for_gone("id:settings-nav-mobile", std::time::Duration::from_secs(2))
+                .unwrap();
+            phone.press("id:chat-open-1").unwrap();
+            phone.wait_for("id:chat-input").unwrap();
+            phone.type_text("id:chat-input", "direct question").unwrap();
+            phone.press("id:chat-send").unwrap();
+            desktop.wait_for("Received: direct question").unwrap();
+            phone.wait_for("Received: direct question").unwrap();
+            desktop.press("id:share-disconnect").unwrap();
+        },
+    );
 }
 
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {

@@ -12,7 +12,7 @@ import (
 	"github.com/peno-app/peno/relay/internal/pairing"
 )
 
-const Version = 1
+const Version = 2
 
 var (
 	ErrFrame   = errors.New("bad_frame")
@@ -28,8 +28,9 @@ type Request struct {
 	Name      string `json:"name,omitempty"`
 	DeviceID  string `json:"device_id,omitempty"`
 	Token     string `json:"token,omitempty"`
-	Code      string `json:"code,omitempty"`
 	PairingID string `json:"pairing_id,omitempty"`
+	Code      string `json:"code,omitempty"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
 	Payload   string `json:"payload,omitempty"`
 	Droppable bool   `json:"droppable,omitempty"`
 	PushToken string `json:"push_token,omitempty"`
@@ -51,10 +52,12 @@ func PairStatus(p pairing.Pair, id string) Status {
 		confirmed = p.MobileOK
 	}
 	state := "pending"
+	expires := p.Expires
 	if p.Active() {
 		state = "active"
+		expires = 0
 	}
-	return Status{PairingID: p.ID, PeerID: peer.ID, PublicKey: peer.Key, State: state, Confirmed: &confirmed, ExpiresAt: p.Expires}
+	return Status{PairingID: p.ID, PeerID: peer.ID, PublicKey: peer.Key, State: state, Confirmed: &confirmed, ExpiresAt: expires}
 }
 
 type Response struct {
@@ -65,7 +68,6 @@ type Response struct {
 	Role     string    `json:"role,omitempty"`
 	Token    string    `json:"token,omitempty"`
 	Push     *bool     `json:"push,omitempty"`
-	Code     string    `json:"code,omitempty"`
 	Pairs    *[]Status `json:"pairs,omitempty"`
 	Online   *bool     `json:"online,omitempty"`
 	Sent     *bool     `json:"sent,omitempty"`
@@ -81,7 +83,7 @@ func (r Response) Encode() []byte {
 func Failure(err error, id string) Response {
 	code := "internal"
 	switch err {
-	case ErrFrame, ErrVersion, ErrOffline, ErrPush, pairing.ErrAuth, pairing.ErrCode, pairing.ErrPair, pairing.ErrLimit, pairing.ErrForbidden:
+	case ErrFrame, ErrVersion, ErrOffline, ErrPush, pairing.ErrAuth, pairing.ErrCode, pairing.ErrPair, pairing.ErrLimit, pairing.ErrForbidden, pairing.ErrConflict:
 		code = err.Error()
 	}
 	return Response{Type: "error", Error: code, Status: Status{PairingID: id}}
@@ -124,10 +126,12 @@ func Decode(b []byte) (Request, error) {
 			dest = &r.DeviceID
 		case "token":
 			dest = &r.Token
-		case "code":
-			dest = &r.Code
 		case "pairing_id":
 			dest = &r.PairingID
+		case "code":
+			dest = &r.Code
+		case "expires_at":
+			dest = &r.ExpiresAt
 		case "payload":
 			dest = &r.Payload
 		case "droppable":
@@ -159,41 +163,76 @@ func Decode(b []byte) (Request, error) {
 	return r, nil
 }
 
-func (r Request) valid(fields map[string]bool) bool {
-	hasPair := fields["pairing_id"] && len(r.PairingID) > 0 && len(r.PairingID) <= 64
-	switch r.Type {
-	case "hello":
-		if fields["device_id"] {
-			return len(fields) == 2 && len(r.DeviceID) > 0 && len(r.DeviceID) <= 64 && len(r.Token) == 43
-		}
-		delete(fields, "name")
-		if len(fields) != 2 || (r.Role != pairing.Host && r.Role != pairing.Mobile) || len(r.Name) > 64 || len(r.PublicKey) > 172 {
+func validID(s string) bool {
+	return len(s) > 0 && len(s) <= 64 && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	}) < 0
+}
+
+func validCode(s string) bool {
+	return len(s) >= 16 && len(s) <= 64 && validID(s)
+}
+
+func validKey(s string) bool {
+	if len(s) != 43 || strings.ContainsAny(s, "\r\n") {
+		return false
+	}
+	key, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil || len(key) != 32 {
+		return false
+	}
+	return base64.RawURLEncoding.EncodeToString(key) == s
+}
+
+func validToken(s string) bool {
+	_, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	return err == nil && len(s) == 43
+}
+
+func validPushToken(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
 			return false
 		}
-		key, err := base64.RawURLEncoding.Strict().DecodeString(r.PublicKey)
-		return err == nil && !strings.ContainsAny(r.PublicKey, "\r\n") && len(key) >= 32 && len(key) <= 128
-	case "pair_list", "pair_register", "device_revoke":
+	}
+	return true
+}
+
+func validPayload(s string) bool {
+	return s != "" && len(s)%4 != 1 && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	}) < 0
+}
+
+func (r Request) valid(fields map[string]bool) bool {
+	hasPair := fields["pairing_id"] && validID(r.PairingID)
+	switch r.Type {
+	case "hello":
+		if fields["token"] {
+			return len(fields) == 2 && validID(r.DeviceID) && validToken(r.Token)
+		}
+		delete(fields, "name")
+		return len(fields) == 3 && (r.Role == pairing.Host || r.Role == pairing.Mobile) &&
+			validID(r.DeviceID) && len(r.Name) <= 64 && validKey(r.PublicKey)
+	case "pair_list", "device_revoke":
 		return len(fields) == 0
+	case "offer_register":
+		return len(fields) == 3 && validID(r.PairingID) && validCode(r.Code) && r.ExpiresAt > 0 &&
+			fields["pairing_id"] && fields["code"] && fields["expires_at"]
 	case "pair_claim":
-		return len(fields) == 1 && len(r.Code) > 0 && len(r.Code) <= 64
+		return len(fields) == 1 && fields["code"] && validCode(r.Code)
 	case "pair_confirm", "splice", "unpair", "push_request":
 		return len(fields) == 1 && hasPair
 	case "push_register":
-		return len(fields) == 1 && len(r.PushToken) > 0 && len(r.PushToken) <= 256
+		return len(fields) == 1 && fields["push_token"] && validPushToken(r.PushToken)
 	case "data", "pair_handshake":
 		if r.Type == "data" {
 			delete(fields, "droppable")
 		}
-		if len(fields) != 2 || !hasPair || r.Payload == "" || len(r.Payload)%4 == 1 {
-			return false
-		}
-		// Check the transport alphabet only. Do not decode endpoint ciphertext.
-		for _, c := range r.Payload {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-				return false
-			}
-		}
-		return true
+		return len(fields) == 2 && hasPair && fields["payload"] && validPayload(r.Payload)
 	}
 	return false
 }

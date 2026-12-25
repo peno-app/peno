@@ -1,0 +1,8 @@
+{"v":2,"type":"hello","host_id":"host_01","pairing_id":"pair_01","mode":"pair"}
+{"v":2,"type":"hello","host_id":"host_01","pairing_id":"pair_01","mode":"resume"}
+{"v":2,"type":"pair_claim","code":"cde0123456789abcdef0123456789ab","phone_id":"mobile_01","public_key":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"}
+{"v":2,"type":"handshake","payload":"dGVzdC1oYW5kc2hha2U"}
+{"v":2,"type":"data","payload":"dGVzdC1jaXBoZXJ0ZXh0"}
+{"v":2,"type":"error","error":"invalid_code"}
+{"v":2,"type":"error","error":"invalid_pairing"}
+{"v":2,"type":"error","error":"rate_limited"}

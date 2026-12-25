@@ -1,0 +1,1615 @@
+//! Link v2 sessions: pairing, resume, Noise channels and device revocation
+//! over the relay and direct LAN transports.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::marker::PhantomData;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use peno_protocol::app;
+use peno_protocol::link::{
+    self, Data, DirectClientFrame, DirectHostFrame, DirectMode, Hello, InviteError, PairHandshake,
+    PairState, Pairing, Request, Response, Role,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use snow::{Builder, HandshakeState, TransportState};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use crate::discovery;
+use crate::endpoint;
+use crate::identity::Identity;
+use crate::invite::{self, Invite};
+use crate::pairing::offer_deadline;
+use crate::transport::direct::Connection;
+use crate::transport::relay::{self, Socket};
+use crate::transport::{decode_payload, encode_payload};
+
+pub use peno_protocol::link::{MAX_FRAME_BYTES, READY, REJECT, Transport, prologue};
+
+pub const NOISE_PARAMS: &str = "Noise_KKpsk0_25519_ChaChaPoly_SHA256";
+pub const MAX_HANDSHAKE_BYTES: usize = 256;
+
+const SETUP: Duration = Duration::from_secs(15);
+const PAIR: Duration = Duration::from_secs(300);
+const RESUME: Duration = Duration::from_secs(6);
+const DIRECT_TOTAL: Duration = Duration::from_millis(600);
+const DIRECT_ATTEMPT: Duration = Duration::from_millis(300);
+const DIRECT_DISCOVER: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Failure {
+    Address,
+    Invitation,
+    Transport,
+    Tls,
+    Timeout,
+    PeerOffline,
+    RateLimited,
+    Rejected,
+    Protocol,
+    Mismatch,
+    Cancelled,
+}
+
+/// Format the first four Noise handshake hash bytes as the user-compared SAS.
+pub fn sas(hash: &[u8]) -> Option<String> {
+    let bytes: [u8; 4] = hash.get(..4)?.try_into().ok()?;
+    Some(format!(
+        "{:02X}{:02X} {:02X}{:02X}",
+        bytes[0], bytes[1], bytes[2], bytes[3]
+    ))
+}
+
+pub fn handshake_size_valid(decoded_len: usize) -> bool {
+    (1..=MAX_HANDSHAKE_BYTES).contains(&decoded_len)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub pairing_id: String,
+    pub code: String,
+    pub secret: String,
+    pub expires_at: i64,
+}
+
+impl Offer {
+    pub fn new() -> Result<Self, Failure> {
+        Ok(Self {
+            pairing_id: random_id()?,
+            code: random_code()?,
+            secret: URL_SAFE_NO_PAD.encode(random_bytes::<32>()?),
+            expires_at: offer_deadline(now_secs()?),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Credentials {
+    pub url: String,
+    pub device_id: String,
+    pub token: String,
+    pub private_key: String,
+    pub public_key: String,
+    pub pairing_id: String,
+    pub peer_id: String,
+    pub peer_key: String,
+    pub secret: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_direct: Option<String>,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials")
+            .field("url", &self.url)
+            .field("device_id", &self.device_id)
+            .field("token", &"<redacted>")
+            .field("private_key", &"<redacted>")
+            .field("public_key", &self.public_key)
+            .field("pairing_id", &self.pairing_id)
+            .field("peer_id", &self.peer_id)
+            .field("peer_key", &self.peer_key)
+            .field("secret", &"<redacted>")
+            .field("direct", &self.direct)
+            .field("last_direct", &self.last_direct)
+            .finish()
+    }
+}
+
+pub type Host = Channel<app::Update, app::HostFrame>;
+pub type Phone = Channel<app::Query, app::Update>;
+
+enum Wire {
+    Relay(Socket),
+    Direct { conn: Connection, role: Role },
+}
+
+pub struct Channel<Out, In> {
+    wire: Wire,
+    pairing_id: String,
+    cipher: TransportState,
+    direction: PhantomData<(Out, In)>,
+    push_supported: bool,
+    pending: VecDeque<In>,
+    direct_url: Option<String>,
+}
+
+impl<Out, In> Channel<Out, In> {
+    fn from_parts(
+        wire: Wire,
+        pairing_id: String,
+        cipher: TransportState,
+        push_supported: bool,
+        direct_url: Option<String>,
+    ) -> Self {
+        Self {
+            wire,
+            pairing_id,
+            cipher,
+            direction: PhantomData,
+            push_supported,
+            pending: VecDeque::new(),
+            direct_url,
+        }
+    }
+
+    pub fn transport(&self) -> Transport {
+        match &self.wire {
+            Wire::Relay(_) => Transport::Relay,
+            Wire::Direct { .. } => Transport::Direct,
+        }
+    }
+
+    pub fn direct_url(&self) -> Option<&str> {
+        self.direct_url.as_deref()
+    }
+
+    pub fn push_supported(&self) -> bool {
+        self.push_supported && matches!(&self.wire, Wire::Relay(_))
+    }
+
+    pub(crate) async fn close(&mut self) {
+        match &mut self.wire {
+            Wire::Relay(socket) => {
+                let _ = socket.close(None).await;
+            }
+            Wire::Direct { conn, .. } => conn.close().await,
+        }
+    }
+
+    pub(crate) async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if bytes.len() > app::MAX_FRAME_BYTES {
+            return Err(Failure::Protocol);
+        }
+        let mut sealed = vec![0; bytes.len() + 16];
+        let len = self
+            .cipher
+            .write_message(bytes, &mut sealed)
+            .map_err(|_| Failure::Protocol)?;
+        let payload = encode_payload(&sealed[..len]);
+        timeout(SETUP, async {
+            match &mut self.wire {
+                Wire::Relay(socket) => {
+                    relay::send_request(
+                        socket,
+                        Request::Data(Data {
+                            pairing_id: self.pairing_id.clone(),
+                            payload,
+                            droppable: None,
+                        }),
+                    )
+                    .await
+                }
+                Wire::Direct {
+                    conn,
+                    role: Role::Host,
+                } => conn.send_host(DirectHostFrame::Data { payload }).await,
+                Wire::Direct {
+                    conn,
+                    role: Role::Mobile,
+                } => conn.send_client(DirectClientFrame::Data { payload }).await,
+            }
+        })
+        .await
+        .map_err(|_| Failure::Timeout)?
+    }
+
+    async fn next_payload(&mut self) -> Result<String, Failure> {
+        loop {
+            match &mut self.wire {
+                Wire::Relay(socket) => match relay::read(socket).await? {
+                    Response::Data(data)
+                        if data.pairing_id == self.pairing_id
+                            && !data.droppable.unwrap_or(false) =>
+                    {
+                        return Ok(data.payload);
+                    }
+                    Response::Data(_) => continue,
+                    Response::SpliceStatus { pairing_id, online }
+                        if pairing_id == self.pairing_id =>
+                    {
+                        if online {
+                            continue;
+                        }
+                        return Err(Failure::PeerOffline);
+                    }
+                    Response::Unpaired { .. } => return Err(Failure::Invitation),
+                    _ => return Err(Failure::Protocol),
+                },
+                Wire::Direct {
+                    conn,
+                    role: Role::Host,
+                } => match conn.recv_client().await? {
+                    DirectClientFrame::Data { payload } => return Ok(payload),
+                    _ => return Err(Failure::Protocol),
+                },
+                Wire::Direct {
+                    conn,
+                    role: Role::Mobile,
+                } => match conn.recv_host().await? {
+                    DirectHostFrame::Data { payload } => return Ok(payload),
+                    _ => return Err(Failure::Protocol),
+                },
+            }
+        }
+    }
+
+    pub(crate) async fn receive_bytes(&mut self) -> Result<Vec<u8>, Failure> {
+        let payload = self.next_payload().await?;
+        self.decrypt_payload(&payload)
+    }
+
+    fn decrypt_payload(&mut self, payload: &str) -> Result<Vec<u8>, Failure> {
+        let sealed = decode_payload(payload).ok_or(Failure::Protocol)?;
+        if !(16..=app::MAX_FRAME_BYTES + 16).contains(&sealed.len()) {
+            return Err(Failure::Protocol);
+        }
+        let mut bytes = vec![0; sealed.len()];
+        let len = self
+            .cipher
+            .read_message(&sealed, &mut bytes)
+            .map_err(|_| Failure::Mismatch)?;
+        bytes.truncate(len);
+        Ok(bytes)
+    }
+
+    pub async fn unpair(&mut self) {
+        match &mut self.wire {
+            Wire::Relay(socket) => {
+                let _ = timeout(
+                    SETUP,
+                    relay::send_request(
+                        socket,
+                        Request::Unpair {
+                            pairing_id: self.pairing_id.clone(),
+                        },
+                    ),
+                )
+                .await;
+            }
+            Wire::Direct { .. } => self.close().await,
+        }
+    }
+}
+
+impl Phone {
+    pub async fn send_aux(&mut self, frame: &app::PhoneFrame) -> Result<(), Failure> {
+        self.send_bytes(&serde_json::to_vec(frame).map_err(|_| Failure::Protocol)?)
+            .await
+    }
+
+    /// Register this phone's push token with the relay, if supported.
+    pub async fn register_push(&mut self, token: &str) -> Result<(), Failure> {
+        match timeout(
+            SETUP,
+            self.control(Request::PushRegister {
+                push_token: token.into(),
+            }),
+        )
+        .await
+        .map_err(|_| Failure::Timeout)??
+        {
+            Response::PushRegistered {} => Ok(()),
+            _ => Err(Failure::Protocol),
+        }
+    }
+}
+
+impl<Out: Serialize, In: DeserializeOwned> Channel<Out, In> {
+    pub async fn send(&mut self, value: &Out) -> Result<(), Failure> {
+        self.send_bytes(&serde_json::to_vec(value).map_err(|_| Failure::Protocol)?)
+            .await
+    }
+
+    pub async fn recv(&mut self) -> Result<In, Failure> {
+        if let Some(value) = self.pending.pop_front() {
+            return Ok(value);
+        }
+        serde_json::from_slice(&self.receive_bytes().await?).map_err(|_| Failure::Protocol)
+    }
+}
+
+impl<Out, In: DeserializeOwned> Channel<Out, In> {
+    async fn control(&mut self, frame: Request) -> Result<Response, Failure> {
+        {
+            let Wire::Relay(socket) = &mut self.wire else {
+                return Err(Failure::Protocol);
+            };
+            timeout(SETUP, relay::send_request(socket, frame))
+                .await
+                .map_err(|_| Failure::Timeout)??;
+        }
+        loop {
+            let payload = {
+                let Wire::Relay(socket) = &mut self.wire else {
+                    return Err(Failure::Protocol);
+                };
+                match relay::read(socket).await? {
+                    Response::Data(data)
+                        if data.pairing_id == self.pairing_id
+                            && !data.droppable.unwrap_or(false) =>
+                    {
+                        Some(data.payload)
+                    }
+                    Response::SpliceStatus { pairing_id, online }
+                        if pairing_id == self.pairing_id =>
+                    {
+                        if online {
+                            None
+                        } else {
+                            return Err(Failure::PeerOffline);
+                        }
+                    }
+                    Response::Unpaired { .. } => return Err(Failure::Invitation),
+                    other => return Ok(other),
+                }
+            };
+            let Some(payload) = payload else {
+                continue;
+            };
+            let bytes = self.decrypt_payload(&payload)?;
+            let value = serde_json::from_slice(&bytes).map_err(|_| Failure::Protocol)?;
+            self.pending.push_back(value);
+        }
+    }
+
+    pub async fn push_request(&mut self) -> Result<bool, Failure> {
+        if !matches!(&self.wire, Wire::Relay(_)) {
+            return Ok(false);
+        }
+        match self
+            .control(Request::PushRequest {
+                pairing_id: self.pairing_id.clone(),
+            })
+            .await?
+        {
+            Response::PushResult { pairing_id, sent } if pairing_id == self.pairing_id => Ok(sent),
+            _ => Err(Failure::Protocol),
+        }
+    }
+}
+
+struct Auth {
+    socket: Socket,
+    token: String,
+    push: bool,
+}
+
+pub(crate) async fn register(
+    socket: &mut Socket,
+    identity: &Identity,
+    role: Role,
+    name: &str,
+) -> Result<(String, bool), Failure> {
+    let hello = Hello::Register {
+        role,
+        device_id: identity.device_id.clone(),
+        public_key: identity.public_key.clone(),
+        name: Some(name.into()),
+    };
+    timeout(SETUP, relay::send_request(socket, Request::Hello(hello)))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let response = timeout(SETUP, relay::read(socket))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    match response {
+        Response::Welcome {
+            device_id,
+            role: actual,
+            push,
+            token: Some(token),
+        } if device_id == identity.device_id && actual == role && !token.is_empty() => {
+            Ok((token, push))
+        }
+        _ => Err(Failure::Protocol),
+    }
+}
+
+pub(crate) async fn reconnect(
+    socket: &mut Socket,
+    identity: &Identity,
+    role: Role,
+    token: &str,
+) -> Result<bool, Failure> {
+    let hello = Hello::Reconnect {
+        device_id: identity.device_id.clone(),
+        token: token.into(),
+    };
+    timeout(SETUP, relay::send_request(socket, Request::Hello(hello)))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let response = timeout(SETUP, relay::read(socket))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    match response {
+        Response::Welcome {
+            device_id,
+            role: actual,
+            push,
+            token: None,
+        } if device_id == identity.device_id && actual == role => Ok(push),
+        _ => Err(Failure::Protocol),
+    }
+}
+
+async fn authenticate(
+    relay_url: &str,
+    identity: &Identity,
+    role: Role,
+    token: Option<&str>,
+    name: &str,
+) -> Result<Auth, Failure> {
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    let mut socket = timeout(SETUP, relay::connect(relay_url))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let (token, push) = match token {
+        Some(token) if !token.is_empty() => {
+            let push = reconnect(&mut socket, identity, role, token).await?;
+            (token.to_owned(), push)
+        }
+        _ => register(&mut socket, identity, role, name).await?,
+    };
+    Ok(Auth {
+        socket,
+        token,
+        push,
+    })
+}
+
+/// Ensure this host identity has a relay bearer token without starting pairing.
+pub async fn ensure_relay_token(
+    relay: &str,
+    identity: &Identity,
+    token: Option<&str>,
+) -> Result<String, Failure> {
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
+    let auth = authenticate(&relay_url, identity, Role::Host, token, "Peno host").await?;
+    Ok(auth.token)
+}
+
+pub(crate) fn noise_state(
+    local_private: &str,
+    peer_public: &str,
+    secret: &str,
+    prologue: &str,
+    initiator: bool,
+) -> Result<HandshakeState, Failure> {
+    let private = link::decode_key(local_private).ok_or(Failure::Invitation)?;
+    let remote = link::decode_key(peer_public).ok_or(Failure::Invitation)?;
+    let psk = link::decode_key(secret).ok_or(Failure::Invitation)?;
+    let builder = Builder::new(NOISE_PARAMS.parse().map_err(|_| Failure::Protocol)?)
+        .local_private_key(&private)
+        .and_then(|b| b.remote_public_key(&remote))
+        .and_then(|b| b.psk(0, &psk))
+        .and_then(|b| b.prologue(prologue.as_bytes()))
+        .map_err(|_| Failure::Protocol)?;
+    if initiator {
+        builder.build_initiator().map_err(|_| Failure::Protocol)
+    } else {
+        builder.build_responder().map_err(|_| Failure::Protocol)
+    }
+}
+
+pub(crate) async fn handshake(
+    socket: &mut Socket,
+    pairing_id: &str,
+    noise: &mut HandshakeState,
+) -> Result<(), Failure> {
+    let mut buf = [0; 256];
+    while !noise.is_handshake_finished() {
+        if noise.is_my_turn() {
+            let n = noise
+                .write_message(&[], &mut buf)
+                .map_err(|_| Failure::Mismatch)?;
+            relay::send_request(
+                socket,
+                Request::PairHandshake(PairHandshake {
+                    pairing_id: pairing_id.into(),
+                    payload: encode_payload(&buf[..n]),
+                }),
+            )
+            .await?;
+        } else {
+            match relay::read(socket).await? {
+                Response::PairHandshake(msg) if msg.pairing_id == pairing_id => {
+                    let raw = decode_payload(&msg.payload).ok_or(Failure::Protocol)?;
+                    if !handshake_size_valid(raw.len()) {
+                        return Err(Failure::Mismatch);
+                    }
+                    if noise
+                        .read_message(&raw, &mut buf)
+                        .map_err(|_| Failure::Mismatch)?
+                        != 0
+                    {
+                        return Err(Failure::Protocol);
+                    }
+                }
+                Response::PairHandshake(_) => return Err(Failure::Mismatch),
+                Response::Unpaired { .. } => return Err(Failure::Invitation),
+                _ => return Err(Failure::Protocol),
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn direct_handshake(
+    conn: &mut Connection,
+    noise: &mut HandshakeState,
+    role: Role,
+) -> Result<(), Failure> {
+    let mut buf = [0; 256];
+    while !noise.is_handshake_finished() {
+        if noise.is_my_turn() {
+            let n = noise
+                .write_message(&[], &mut buf)
+                .map_err(|_| Failure::Mismatch)?;
+            let payload = encode_payload(&buf[..n]);
+            match role {
+                Role::Host => {
+                    conn.send_host(DirectHostFrame::Handshake { payload })
+                        .await?;
+                }
+                Role::Mobile => {
+                    conn.send_client(DirectClientFrame::Handshake { payload })
+                        .await?;
+                }
+            }
+        } else {
+            let payload = match role {
+                Role::Host => match conn.recv_client().await? {
+                    DirectClientFrame::Handshake { payload } => payload,
+                    _ => return Err(Failure::Protocol),
+                },
+                Role::Mobile => match conn.recv_host().await? {
+                    DirectHostFrame::Handshake { payload } => payload,
+                    _ => return Err(Failure::Protocol),
+                },
+            };
+            let raw = decode_payload(&payload).ok_or(Failure::Protocol)?;
+            if !handshake_size_valid(raw.len()) {
+                return Err(Failure::Mismatch);
+            }
+            if noise
+                .read_message(&raw, &mut buf)
+                .map_err(|_| Failure::Mismatch)?
+                != 0
+            {
+                return Err(Failure::Protocol);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn wait_pending(
+    socket: &mut Socket,
+    pairing_id: &str,
+) -> Result<Pairing, Failure> {
+    match relay::read(socket).await? {
+        Response::PairStatus(p) if p.pairing_id == pairing_id => {
+            if p.confirmed || !matches!(p.state, PairState::Pending { .. }) {
+                return Err(Failure::Protocol);
+            }
+            if !link::valid_id(&p.peer_id) || link::decode_key(&p.public_key).is_none() {
+                return Err(Failure::Protocol);
+            }
+            Ok(p)
+        }
+        Response::Unpaired { .. } => Err(Failure::Invitation),
+        _ => Err(Failure::Protocol),
+    }
+}
+
+pub(crate) async fn confirm_pair(
+    socket: &mut Socket,
+    pairing_id: &str,
+    mut approval: oneshot::Receiver<()>,
+) -> Result<(), Failure> {
+    let mut confirmed = false;
+    loop {
+        tokio::select! {
+            approved = &mut approval, if !confirmed => {
+                approved.map_err(|_| Failure::Cancelled)?;
+                confirmed = true;
+                relay::send_request(socket, Request::PairConfirm { pairing_id: pairing_id.into() }).await?;
+            }
+            result = relay::read(socket) => match result? {
+                Response::PairStatus(p) if p.pairing_id == pairing_id => {
+                    if matches!(p.state, PairState::Active {}) {
+                        return if confirmed && p.confirmed { Ok(()) } else { Err(Failure::Mismatch) };
+                    }
+                }
+                Response::Unpaired { .. } => return Err(Failure::Invitation),
+                _ => return Err(Failure::Protocol),
+            }
+        }
+    }
+}
+
+pub(crate) async fn splice(socket: &mut Socket, pairing_id: &str) -> Result<(), Failure> {
+    relay::send_request(
+        socket,
+        Request::Splice {
+            pairing_id: pairing_id.into(),
+        },
+    )
+    .await?;
+    loop {
+        match relay::read(socket).await? {
+            Response::SpliceStatus {
+                pairing_id: id,
+                online,
+            } if id == pairing_id => {
+                if online {
+                    return Ok(());
+                }
+            }
+            Response::Unpaired { .. } => return Err(Failure::Invitation),
+            _ => return Err(Failure::Protocol),
+        }
+    }
+}
+
+async fn finish_channel<Out, In>(
+    wire: Wire,
+    pairing_id: String,
+    noise: HandshakeState,
+    push_supported: bool,
+    direct_url: Option<String>,
+) -> Result<Channel<Out, In>, Failure> {
+    let cipher = noise.into_transport_mode().map_err(|_| Failure::Mismatch)?;
+    let mut link: Channel<Out, In> =
+        Channel::from_parts(wire, pairing_id, cipher, push_supported, direct_url);
+    link.send_bytes(READY).await?;
+    if link.receive_bytes().await? != READY {
+        return Err(Failure::Mismatch);
+    }
+    Ok(link)
+}
+
+async fn reject_wire(wire: Wire, pairing_id: String, noise: HandshakeState) -> Failure {
+    let Ok(cipher) = noise.into_transport_mode() else {
+        return Failure::Mismatch;
+    };
+    let mut link = Channel::<(), ()>::from_parts(wire, pairing_id, cipher, false, None);
+    let _ = link.send_bytes(REJECT).await;
+    link.close().await;
+    Failure::Cancelled
+}
+
+pub(crate) async fn finish_transport<Out, In>(
+    socket: Socket,
+    pairing_id: String,
+    noise: HandshakeState,
+    push_supported: bool,
+) -> Result<Channel<Out, In>, Failure> {
+    finish_channel(Wire::Relay(socket), pairing_id, noise, push_supported, None).await
+}
+
+pub(crate) fn now_secs() -> Result<i64, Failure> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Failure::Protocol)?
+        .as_secs();
+    i64::try_from(seconds).map_err(|_| Failure::Protocol)
+}
+
+pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N], Failure> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|_| Failure::Protocol)?;
+    Ok(bytes)
+}
+
+pub(crate) fn random_id() -> Result<String, Failure> {
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<16>()?))
+}
+
+pub(crate) fn random_code() -> Result<String, Failure> {
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<24>()?))
+}
+
+fn invite_failure(error: InviteError) -> Failure {
+    match error {
+        InviteError::Address => Failure::Address,
+        _ => Failure::Invitation,
+    }
+}
+
+async fn run_relay_pair_steps(
+    socket: &mut Socket,
+    identity: &Identity,
+    offer: &Offer,
+    verify: impl FnOnce(String, oneshot::Sender<()>),
+) -> Result<(HandshakeState, String, String), Failure> {
+    let pending = timeout(PAIR, wait_pending(socket, &offer.pairing_id))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let context = prologue(
+        Transport::Relay,
+        &identity.device_id,
+        &pending.peer_id,
+        &offer.pairing_id,
+    );
+    let mut noise = noise_state(
+        &identity.private_key,
+        &pending.public_key,
+        &offer.secret,
+        &context,
+        false,
+    )?;
+    timeout(SETUP, handshake(socket, &offer.pairing_id, &mut noise))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let code = sas(noise.get_handshake_hash()).ok_or(Failure::Protocol)?;
+    let (tx, rx) = oneshot::channel();
+    verify(code, tx);
+    timeout(PAIR, confirm_pair(socket, &offer.pairing_id, rx))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    timeout(SETUP, splice(socket, &offer.pairing_id))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    Ok((noise, pending.peer_id, pending.public_key))
+}
+
+/// First pairing on the host relay path. The caller supplies a pre-registered
+/// offer and bearer token, and may cancel with a best-effort relay unpair.
+#[allow(clippy::too_many_arguments)]
+pub async fn host_pair_relay(
+    relay: &str,
+    identity: &Identity,
+    token: &str,
+    offer: &Offer,
+    direct: &[String],
+    publish: impl FnOnce(String),
+    verify: impl FnOnce(String, oneshot::Sender<()>),
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<(Host, Credentials), Failure> {
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
+    let mut auth = authenticate(&relay_url, identity, Role::Host, Some(token), "Peno host").await?;
+    timeout(SETUP, async {
+        relay::send_request(
+            &mut auth.socket,
+            Request::OfferRegister {
+                pairing_id: offer.pairing_id.clone(),
+                code: offer.code.clone(),
+                expires_at: offer.expires_at,
+            },
+        )
+        .await?;
+        match relay::read(&mut auth.socket).await? {
+            Response::OfferRegistered {
+                pairing_id: got,
+                expires_at: got_expires,
+            } if got == offer.pairing_id && got_expires == offer.expires_at => Ok(()),
+            _ => Err(Failure::Protocol),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let invite = Invite {
+        host: identity.device_id.clone(),
+        key: identity.public_key.clone(),
+        pairing: offer.pairing_id.clone(),
+        code: offer.code.clone(),
+        secret: offer.secret.clone(),
+        relay: Some(relay_url.clone()),
+        direct: direct.to_vec(),
+    };
+    publish(invite::encode(&invite).map_err(invite_failure)?);
+    let outcome = {
+        let steps = run_relay_pair_steps(&mut auth.socket, identity, offer, verify);
+        tokio::pin!(steps);
+        tokio::select! {
+            _ = &mut cancel => None,
+            result = &mut steps => Some(result),
+        }
+    };
+    let (noise, peer_id, peer_key) = match outcome {
+        Some(result) => result?,
+        None => {
+            let _ = timeout(
+                SETUP,
+                relay::send_request(
+                    &mut auth.socket,
+                    Request::Unpair {
+                        pairing_id: offer.pairing_id.clone(),
+                    },
+                ),
+            )
+            .await;
+            let _ = timeout(SETUP, relay::read(&mut auth.socket)).await;
+            return Err(Failure::Cancelled);
+        }
+    };
+    let host = timeout(
+        SETUP,
+        finish_transport::<app::Update, app::HostFrame>(
+            auth.socket,
+            offer.pairing_id.clone(),
+            noise,
+            auth.push,
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let credentials = Credentials {
+        url: relay_url,
+        device_id: identity.device_id.clone(),
+        token: auth.token,
+        private_key: identity.private_key.clone(),
+        public_key: identity.public_key.clone(),
+        pairing_id: offer.pairing_id.clone(),
+        peer_id,
+        peer_key,
+        secret: offer.secret.clone(),
+        direct: direct.to_vec(),
+        last_direct: None,
+    };
+    Ok((host, credentials))
+}
+
+/// Host direct handshake after the listener has validated hello and claim.
+pub struct DirectResponder {
+    conn: Connection,
+    pairing_id: String,
+    noise: HandshakeState,
+}
+
+impl DirectResponder {
+    pub fn sas(&self) -> Option<String> {
+        sas(self.noise.get_handshake_hash())
+    }
+
+    pub async fn finish(self, approved: bool) -> Result<Host, Failure> {
+        let wire = Wire::Direct {
+            conn: self.conn,
+            role: Role::Host,
+        };
+        if !approved {
+            return Err(reject_wire(wire, self.pairing_id, self.noise).await);
+        }
+        timeout(
+            SETUP,
+            finish_channel::<app::Update, app::HostFrame>(
+                wire,
+                self.pairing_id,
+                self.noise,
+                false,
+                None,
+            ),
+        )
+        .await
+        .map_err(|_| Failure::Timeout)?
+    }
+}
+
+pub async fn direct_server_handshake(
+    mut conn: Connection,
+    identity: &Identity,
+    pairing_id: &str,
+    peer_id: &str,
+    peer_key: &str,
+    secret: &str,
+) -> Result<DirectResponder, Failure> {
+    let context = prologue(Transport::Direct, &identity.device_id, peer_id, pairing_id);
+    let mut noise = noise_state(&identity.private_key, peer_key, secret, &context, false)?;
+    direct_handshake(&mut conn, &mut noise, Role::Host).await?;
+    Ok(DirectResponder {
+        conn,
+        pairing_id: pairing_id.to_owned(),
+        noise,
+    })
+}
+
+struct PreparedPhonePair {
+    conn: Connection,
+    noise: HandshakeState,
+    sas: String,
+    url: String,
+    credentials: Credentials,
+}
+
+async fn prepare_direct_pair(
+    url: &str,
+    invite: &Invite,
+    identity: &Identity,
+) -> Result<PreparedPhonePair, Failure> {
+    let mut conn = Connection::connect(url).await?;
+    conn.send_client(DirectClientFrame::Hello {
+        host_id: invite.host.clone(),
+        pairing_id: invite.pairing.clone(),
+        mode: DirectMode::Pair,
+    })
+    .await?;
+    match conn.recv_host().await? {
+        DirectHostFrame::Hello {
+            host_id,
+            pairing_id,
+            mode,
+        } if host_id == invite.host && pairing_id == invite.pairing && mode == DirectMode::Pair => {
+        }
+        _ => return Err(Failure::Protocol),
+    }
+    conn.send_client(DirectClientFrame::PairClaim {
+        code: invite.code.clone(),
+        phone_id: identity.device_id.clone(),
+        public_key: identity.public_key.clone(),
+    })
+    .await?;
+    let context = prologue(
+        Transport::Direct,
+        &invite.host,
+        &identity.device_id,
+        &invite.pairing,
+    );
+    let mut noise = noise_state(
+        &identity.private_key,
+        &invite.key,
+        &invite.secret,
+        &context,
+        true,
+    )?;
+    direct_handshake(&mut conn, &mut noise, Role::Mobile).await?;
+    let code = sas(noise.get_handshake_hash()).ok_or(Failure::Protocol)?;
+    let mut direct = vec![url.to_owned()];
+    for candidate in &invite.direct {
+        if candidate != url && !direct.contains(candidate) {
+            direct.push(candidate.clone());
+        }
+    }
+    let credentials = Credentials {
+        url: String::new(),
+        device_id: identity.device_id.clone(),
+        token: String::new(),
+        private_key: identity.private_key.clone(),
+        public_key: identity.public_key.clone(),
+        pairing_id: invite.pairing.clone(),
+        peer_id: invite.host.clone(),
+        peer_key: invite.key.clone(),
+        secret: invite.secret.clone(),
+        direct,
+        last_direct: Some(url.to_owned()),
+    };
+    Ok(PreparedPhonePair {
+        conn,
+        noise,
+        sas: code,
+        url: url.to_owned(),
+        credentials,
+    })
+}
+
+async fn prepare_direct_pair_candidates(
+    invite: &Invite,
+    identity: &Identity,
+) -> Result<PreparedPhonePair, Failure> {
+    let mut urls = invite.direct.clone();
+    if urls.is_empty() {
+        return Err(Failure::Address);
+    }
+    let discovery = discovery::discover_urls(&invite.host, DIRECT_DISCOVER);
+    tokio::pin!(discovery);
+    let mut discovery_polled = false;
+    let deadline = tokio::time::Instant::now() + DIRECT_TOTAL;
+    let mut index = 0;
+    let mut last = Failure::Transport;
+    loop {
+        if index < urls.len() {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let url = urls[index].clone();
+            index += 1;
+            let attempt = timeout(
+                remaining.min(DIRECT_ATTEMPT),
+                prepare_direct_pair(&url, invite, identity),
+            );
+            match attempt.await {
+                Ok(Ok(prepared)) => return Ok(prepared),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = Failure::Timeout,
+            }
+            continue;
+        }
+        if !discovery_polled {
+            discovery_polled = true;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining > Duration::from_millis(20)
+                && let Ok(found) = timeout(remaining, &mut discovery).await
+            {
+                let before = urls.len();
+                for url in found {
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                }
+                if urls.len() != before {
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    Err(last)
+}
+
+async fn finish_direct_phone_pair(
+    prepared: PreparedPhonePair,
+    verify: impl FnOnce(String, oneshot::Sender<()>),
+) -> Result<(Phone, Credentials), Failure> {
+    let (tx, rx) = oneshot::channel();
+    verify(prepared.sas, tx);
+    let approved = timeout(PAIR, rx)
+        .await
+        .map_err(|_| Failure::Timeout)?
+        .is_ok();
+    let wire = Wire::Direct {
+        conn: prepared.conn,
+        role: Role::Mobile,
+    };
+    if !approved {
+        return Err(reject_wire(wire, prepared.credentials.pairing_id, prepared.noise).await);
+    }
+    let phone = timeout(
+        SETUP,
+        finish_channel::<app::Query, app::Update>(
+            wire,
+            prepared.credentials.pairing_id.clone(),
+            prepared.noise,
+            false,
+            Some(prepared.url),
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    Ok((phone, prepared.credentials))
+}
+
+async fn phone_pair_relay(
+    invite: &Invite,
+    relay: &str,
+    identity: &Identity,
+    token: Option<&str>,
+    verify: impl FnOnce(String, oneshot::Sender<()>),
+) -> Result<(Phone, Credentials), Failure> {
+    let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
+    let mut auth = authenticate(&relay_url, identity, Role::Mobile, token, "Peno phone").await?;
+    timeout(
+        SETUP,
+        relay::send_request(
+            &mut auth.socket,
+            Request::PairClaim {
+                code: invite.code.clone(),
+            },
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let pending = timeout(SETUP, wait_pending(&mut auth.socket, &invite.pairing))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    if pending.peer_id != invite.host || pending.public_key != invite.key {
+        return Err(Failure::Mismatch);
+    }
+    let context = prologue(
+        Transport::Relay,
+        &invite.host,
+        &identity.device_id,
+        &invite.pairing,
+    );
+    let mut noise = noise_state(
+        &identity.private_key,
+        &invite.key,
+        &invite.secret,
+        &context,
+        true,
+    )?;
+    timeout(
+        SETUP,
+        handshake(&mut auth.socket, &invite.pairing, &mut noise),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let code = sas(noise.get_handshake_hash()).ok_or(Failure::Protocol)?;
+    let (tx, rx) = oneshot::channel();
+    verify(code, tx);
+    timeout(PAIR, confirm_pair(&mut auth.socket, &invite.pairing, rx))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    timeout(SETUP, splice(&mut auth.socket, &invite.pairing))
+        .await
+        .map_err(|_| Failure::Timeout)??;
+    let phone = timeout(
+        SETUP,
+        finish_transport::<app::Query, app::Update>(
+            auth.socket,
+            invite.pairing.clone(),
+            noise,
+            auth.push,
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let credentials = Credentials {
+        url: relay_url,
+        device_id: identity.device_id.clone(),
+        token: auth.token,
+        private_key: identity.private_key.clone(),
+        public_key: identity.public_key.clone(),
+        pairing_id: invite.pairing.clone(),
+        peer_id: invite.host.clone(),
+        peer_key: invite.key.clone(),
+        secret: invite.secret.clone(),
+        direct: invite.direct.clone(),
+        last_direct: None,
+    };
+    Ok((phone, credentials))
+}
+
+/// First pairing on the phone side. `verify` must confirm the SAS before granting access.
+pub async fn phone_pair(
+    raw_invitation: &str,
+    identity: &Identity,
+    token: Option<&str>,
+    verify: impl FnOnce(String, oneshot::Sender<()>),
+) -> Result<(Phone, Credentials), Failure> {
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    let invite = invite::parse(raw_invitation).map_err(invite_failure)?;
+    let direct_error = if invite.direct.is_empty() {
+        None
+    } else {
+        match prepare_direct_pair_candidates(&invite, identity).await {
+            Ok(prepared) => return finish_direct_phone_pair(prepared, verify).await,
+            Err(error) => Some(error),
+        }
+    };
+    match invite.relay.as_deref() {
+        Some(relay) => phone_pair_relay(&invite, relay, identity, token, verify).await,
+        None => Err(direct_error.unwrap_or(Failure::Address)),
+    }
+}
+
+fn credential_identity(credentials: &Credentials) -> Result<Identity, Failure> {
+    let has_relay = !credentials.url.is_empty() || !credentials.token.is_empty();
+    if has_relay && (credentials.url.is_empty() || credentials.token.is_empty()) {
+        return Err(Failure::Invitation);
+    }
+    if !has_relay && credentials.direct.is_empty() && credentials.last_direct.is_none() {
+        return Err(Failure::Invitation);
+    }
+    if !link::valid_id(&credentials.device_id)
+        || !link::valid_id(&credentials.peer_id)
+        || !link::valid_id(&credentials.pairing_id)
+        || link::decode_key(&credentials.peer_key).is_none()
+        || link::decode_key(&credentials.secret).is_none()
+    {
+        return Err(Failure::Invitation);
+    }
+    let identity = Identity {
+        device_id: credentials.device_id.clone(),
+        public_key: credentials.public_key.clone(),
+        private_key: credentials.private_key.clone(),
+    };
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    Ok(identity)
+}
+
+pub async fn host_resume(credentials: &Credentials) -> Result<Host, Failure> {
+    if credentials.url.is_empty() || credentials.token.is_empty() {
+        return Err(Failure::Address);
+    }
+    let identity = credential_identity(credentials)?;
+    resume_relay(credentials, &identity, Role::Host).await
+}
+
+pub async fn phone_resume(credentials: &Credentials) -> Result<Phone, Failure> {
+    let identity = credential_identity(credentials)?;
+    let has_direct = credentials.last_direct.is_some() || !credentials.direct.is_empty();
+    let direct_error = if has_direct {
+        match prepare_direct_resume_candidates(credentials, &identity).await {
+            Ok(phone) => return Ok(phone),
+            Err(error) => Some(error),
+        }
+    } else {
+        None
+    };
+    if !credentials.url.is_empty() && !credentials.token.is_empty() {
+        return resume_relay(credentials, &identity, Role::Mobile).await;
+    }
+    Err(direct_error.unwrap_or(Failure::Address))
+}
+
+fn direct_candidates(credentials: &Credentials) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Some(last) = &credentials.last_direct {
+        urls.push(last.clone());
+    }
+    for url in &credentials.direct {
+        if !urls.contains(url) {
+            urls.push(url.clone());
+        }
+    }
+    urls
+}
+
+async fn prepare_direct_resume(url: &str, credentials: &Credentials) -> Result<Phone, Failure> {
+    let mut conn = Connection::connect(url).await?;
+    conn.send_client(DirectClientFrame::Hello {
+        host_id: credentials.peer_id.clone(),
+        pairing_id: credentials.pairing_id.clone(),
+        mode: DirectMode::Resume,
+    })
+    .await?;
+    match conn.recv_host().await? {
+        DirectHostFrame::Hello {
+            host_id,
+            pairing_id,
+            mode,
+        } if host_id == credentials.peer_id
+            && pairing_id == credentials.pairing_id
+            && mode == DirectMode::Resume => {}
+        _ => return Err(Failure::Protocol),
+    }
+    let context = prologue(
+        Transport::Direct,
+        &credentials.peer_id,
+        &credentials.device_id,
+        &credentials.pairing_id,
+    );
+    let mut noise = noise_state(
+        &credentials.private_key,
+        &credentials.peer_key,
+        &credentials.secret,
+        &context,
+        true,
+    )?;
+    direct_handshake(&mut conn, &mut noise, Role::Mobile).await?;
+    timeout(
+        SETUP,
+        finish_channel::<app::Query, app::Update>(
+            Wire::Direct {
+                conn,
+                role: Role::Mobile,
+            },
+            credentials.pairing_id.clone(),
+            noise,
+            false,
+            Some(url.to_owned()),
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+async fn prepare_direct_resume_candidates(
+    credentials: &Credentials,
+    _identity: &Identity,
+) -> Result<Phone, Failure> {
+    let mut urls = direct_candidates(credentials);
+    if urls.is_empty() {
+        return Err(Failure::Address);
+    }
+    let discovery = discovery::discover_urls(&credentials.peer_id, DIRECT_DISCOVER);
+    tokio::pin!(discovery);
+    let mut discovery_polled = false;
+    let deadline = tokio::time::Instant::now() + DIRECT_TOTAL;
+    let mut index = 0;
+    let mut last = Failure::Transport;
+    loop {
+        if index < urls.len() {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let url = urls[index].clone();
+            index += 1;
+            let attempt = timeout(
+                remaining.min(DIRECT_ATTEMPT),
+                prepare_direct_resume(&url, credentials),
+            );
+            match attempt.await {
+                Ok(Ok(phone)) => return Ok(phone),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = Failure::Timeout,
+            }
+            continue;
+        }
+        if !discovery_polled {
+            discovery_polled = true;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining > Duration::from_millis(20)
+                && let Ok(found) = timeout(remaining, &mut discovery).await
+            {
+                let before = urls.len();
+                for url in found {
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                }
+                if urls.len() != before {
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    Err(last)
+}
+
+async fn resume_relay<Out, In>(
+    credentials: &Credentials,
+    identity: &Identity,
+    role: Role,
+) -> Result<Channel<Out, In>, Failure> {
+    let relay_url = endpoint::normalize_relay(&credentials.url).map_err(|_| Failure::Address)?;
+    let mut auth = authenticate(
+        &relay_url,
+        identity,
+        role,
+        Some(&credentials.token),
+        "Peno link",
+    )
+    .await?;
+    let (host, phone) = match role {
+        Role::Host => (&credentials.device_id, &credentials.peer_id),
+        Role::Mobile => (&credentials.peer_id, &credentials.device_id),
+    };
+    let context = prologue(Transport::Relay, host, phone, &credentials.pairing_id);
+    let mut noise = noise_state(
+        &credentials.private_key,
+        &credentials.peer_key,
+        &credentials.secret,
+        &context,
+        role == Role::Mobile,
+    )?;
+    timeout(RESUME, async {
+        splice(&mut auth.socket, &credentials.pairing_id).await?;
+        handshake(&mut auth.socket, &credentials.pairing_id, &mut noise).await
+    })
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    timeout(
+        SETUP,
+        finish_channel(
+            Wire::Relay(auth.socket),
+            credentials.pairing_id.clone(),
+            noise,
+            auth.push,
+            None,
+        ),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+pub async fn host_push(credentials: &Credentials) -> Result<bool, Failure> {
+    if credentials.url.is_empty() || credentials.token.is_empty() {
+        return Ok(false);
+    }
+    let identity = credential_identity(credentials)?;
+    let relay_url = endpoint::normalize_relay(&credentials.url).map_err(|_| Failure::Address)?;
+    let mut auth = authenticate(
+        &relay_url,
+        &identity,
+        Role::Host,
+        Some(&credentials.token),
+        "Peno host",
+    )
+    .await?;
+    timeout(SETUP, async {
+        relay::send_request(
+            &mut auth.socket,
+            Request::PushRequest {
+                pairing_id: credentials.pairing_id.clone(),
+            },
+        )
+        .await?;
+        match relay::read(&mut auth.socket).await? {
+            Response::PushResult { pairing_id, sent } if pairing_id == credentials.pairing_id => {
+                Ok(sent)
+            }
+            _ => Err(Failure::Protocol),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+pub async fn unpair(credentials: &Credentials, role: Role) -> Result<(), Failure> {
+    let identity = credential_identity(credentials)?;
+    if credentials.url.is_empty() || credentials.token.is_empty() {
+        return Ok(());
+    }
+    let relay_url = endpoint::normalize_relay(&credentials.url).map_err(|_| Failure::Address)?;
+    let mut auth = authenticate(
+        &relay_url,
+        &identity,
+        role,
+        Some(&credentials.token),
+        "Peno link",
+    )
+    .await?;
+    timeout(SETUP, async {
+        relay::send_request(
+            &mut auth.socket,
+            Request::Unpair {
+                pairing_id: credentials.pairing_id.clone(),
+            },
+        )
+        .await?;
+        match relay::read(&mut auth.socket).await? {
+            Response::Unpaired { pairing_id } if pairing_id == credentials.pairing_id => Ok(()),
+            _ => Err(Failure::Protocol),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+pub(crate) async fn revoke_registered(relay: &str, identity: &Identity, role: Role, token: &str) {
+    let Ok(Ok(mut socket)) = timeout(SETUP, relay::connect(relay)).await else {
+        return;
+    };
+    if timeout(SETUP, reconnect(&mut socket, identity, role, token))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .is_none()
+    {
+        return;
+    }
+    let _ = timeout(SETUP, async {
+        relay::send_request(&mut socket, Request::DeviceRevoke {}).await
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prologue_golden_vectors_bind_transport_and_pairing() {
+        assert_eq!(
+            prologue(Transport::Relay, "host_01", "phone_01", "pair_01"),
+            "peno-link-v2\nrelay\nhost_01\nphone_01\npair_01"
+        );
+        assert_eq!(
+            prologue(Transport::Direct, "host_01", "phone_01", "pair_01"),
+            "peno-link-v2\ndirect\nhost_01\nphone_01\npair_01"
+        );
+        assert_ne!(
+            prologue(Transport::Relay, "host_01", "phone_01", "pair_01"),
+            prologue(Transport::Direct, "host_01", "phone_01", "pair_01")
+        );
+        assert_eq!(READY, b"peno-link-v2:ready");
+        assert_eq!(REJECT, b"peno-link-v2:reject");
+    }
+
+    #[test]
+    fn sas_uses_the_first_four_hash_bytes() {
+        assert_eq!(sas(&[0x0a, 0xbc, 0xde, 0xf1, 0x99]).unwrap(), "0ABC DEF1");
+        assert_eq!(sas(&[1, 2, 3, 4]).unwrap(), "0102 0304");
+        assert_eq!(sas(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn handshake_payload_size_is_bounded() {
+        assert!(!handshake_size_valid(0));
+        assert!(handshake_size_valid(1));
+        assert!(handshake_size_valid(MAX_HANDSHAKE_BYTES));
+        assert!(!handshake_size_valid(MAX_HANDSHAKE_BYTES + 1));
+    }
+
+    #[test]
+    fn credentials_debug_redacts_secrets_and_accepts_missing_direct() {
+        let credentials: Credentials = serde_json::from_str(
+            r#"{"url":"wss://relay.example.com/v2/ws","device_id":"phone_01","token":"bearer_value","private_key":"private_value","public_key":"public_value","pairing_id":"pair_01","peer_id":"host_01","peer_key":"peer_value","secret":"psk_value"}"#,
+        )
+        .unwrap();
+        let debug = format!("{credentials:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("bearer_value"));
+        assert!(!debug.contains("private_value"));
+        assert!(!debug.contains("psk_value"));
+        assert!(credentials.direct.is_empty());
+        assert_eq!(credentials.last_direct, None);
+    }
+
+    #[test]
+    fn offer_ttl_constant_is_used() {
+        assert_eq!(peno_protocol::link::OFFER_TTL_SECONDS, 300);
+    }
+    #[test]
+    fn direct_candidates_prefer_last_successful_then_saved_order() {
+        let identity = Identity::generate().unwrap();
+        let credentials = Credentials {
+            url: String::new(),
+            device_id: identity.device_id.clone(),
+            token: String::new(),
+            private_key: identity.private_key.clone(),
+            public_key: identity.public_key.clone(),
+            pairing_id: "pair_01".into(),
+            peer_id: "host_01".into(),
+            peer_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+            secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+            direct: vec![
+                "ws://192.168.1.10:6769/v2/link".into(),
+                "ws://192.168.1.20:6769/v2/link".into(),
+            ],
+            last_direct: Some("ws://192.168.1.20:6769/v2/link".into()),
+        };
+        assert_eq!(
+            direct_candidates(&credentials),
+            vec![
+                "ws://192.168.1.20:6769/v2/link".to_owned(),
+                "ws://192.168.1.10:6769/v2/link".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn credentials_validation_accepts_direct_only_and_rejects_partial_relay() {
+        let identity = Identity::generate().unwrap();
+        let base = Credentials {
+            url: String::new(),
+            device_id: identity.device_id.clone(),
+            token: String::new(),
+            private_key: identity.private_key.clone(),
+            public_key: identity.public_key.clone(),
+            pairing_id: "pair_01".into(),
+            peer_id: "host_01".into(),
+            peer_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+            secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+            direct: vec!["ws://192.168.1.10:6769/v2/link".into()],
+            last_direct: None,
+        };
+        assert!(credential_identity(&base).is_ok());
+        let mut missing_direct = base.clone();
+        missing_direct.direct.clear();
+        assert!(matches!(
+            credential_identity(&missing_direct),
+            Err(Failure::Invitation)
+        ));
+        let mut partial_relay = base.clone();
+        partial_relay.url = "wss://relay.example.com/v2/ws".into();
+        assert!(matches!(
+            credential_identity(&partial_relay),
+            Err(Failure::Invitation)
+        ));
+        partial_relay.token = "token".into();
+        assert!(credential_identity(&partial_relay).is_ok());
+    }
+}

@@ -257,6 +257,7 @@ pub(crate) struct StoreInner {
     pub language: Signal<LanguagePreference>,
     pub auto_title_summary: Signal<bool>,
     pub prevent_sleep: Signal<bool>,
+    pub lan_access: Signal<bool>,
     pub http_proxy: Signal<String>,
     pub http_proxy_bypass: Signal<String>,
     pub sidebar_width: Signal<f32>,
@@ -341,6 +342,7 @@ impl Store {
                 language: signal(LanguagePreference::Auto),
                 auto_title_summary: signal(false),
                 prevent_sleep: signal(false),
+                lan_access: signal(false),
                 http_proxy: signal(String::new()),
                 http_proxy_bypass: signal(String::new()),
                 sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
@@ -715,6 +717,10 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.prevent_sleep),
             snapshot.prevent_sleep,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.lan_access),
+            snapshot.lan_access,
         );
         set_if_changed(
             self.inner.with(|inner| inner.http_proxy),
@@ -1740,6 +1746,10 @@ impl Store {
         self.inner.with(|inner| inner.prevent_sleep)
     }
 
+    pub fn lan_access_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.lan_access)
+    }
+
     pub fn http_proxy_signal(&self) -> Signal<String> {
         self.inner.with(|inner| inner.http_proxy)
     }
@@ -1758,6 +1768,10 @@ impl Store {
 
     pub fn set_prevent_sleep(&self, enabled: bool) {
         self.call_or_log("set_prevent_sleep", json!({ "enabled": enabled }));
+    }
+
+    pub fn set_lan_access(&self, enabled: bool) {
+        self.call_or_log("set_lan_access", json!({ "enabled": enabled }));
     }
 
     pub fn set_http_proxy(&self, value: String) {

@@ -68,7 +68,7 @@ jobs:
             cargo_args: ""
           - crate: apps/peno-chat-presentation
             cargo_args: --locked
-          - crate: apps/peno-relay-probe
+          - crate: apps/peno-link
             cargo_args: --locked
           - crate: daemon
             cargo_args: --locked
@@ -190,7 +190,7 @@ jobs:
           for manifest in \
             protocol/rust/Cargo.toml \
             apps/peno-chat-presentation/Cargo.toml \
-            apps/peno-relay-probe/Cargo.toml \
+            apps/peno-link/Cargo.toml \
             daemon/Cargo.toml \
             apps/mobile/Cargo.toml \
             apps/desktop/Cargo.toml; do
@@ -241,7 +241,7 @@ jobs:
           node-version: "24"
       - name: Conformance tests
         working-directory: protocol/ts
-        run: npx --yes --package typescript -- node --test relay-v1.test.mjs
+        run: npx --yes --package typescript -- node --test link-v2.test.mjs
 
   ci-meta:
     name: CI meta (actionlint + zizmor)

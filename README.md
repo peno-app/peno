@@ -10,7 +10,7 @@
   Claude Code · Pi · Codex · Qoder · CodeBuddy · Antigravity · Command Code · OpenCode · DeepSeek Harness · fx
 </p>
 
-Peno is a desktop Agent IDE inspired by Orca. It puts your local agent CLIs in one workspace UI
+Peno is a desktop Agent IDE. It puts your local agent CLIs in one workspace UI
 with streaming Markdown, tool-call cards, approvals, attachments and session resume — and lets
 you continue the same sessions from your phone.
 
@@ -40,7 +40,8 @@ you continue the same sessions from your phone.
 - **Updates** — packaged macOS builds check for signed releases on launch and from Settings →
   About, verify the manifest signature and archive checksum, then install and restart.
 - **Mobile remote control** — pair a phone to watch live sessions, send prompts and attachments,
-  answer approvals and switch between multiple desktops.
+  answer approvals and switch between multiple desktops, over a relay or an opt-in LAN direct
+  connection.
 
 ## Get started
 
@@ -78,6 +79,12 @@ The desktop can then be closed; `peno-daemon` keeps the sessions and link alive 
 daemon and computer stay awake. Enable **Keep computer awake** in Settings → Mobile test to
 prevent idle sleep while remote control is enabled (the screen can still turn off; closing a
 laptop lid still sleeps). Network drops reconnect automatically without a new invitation.
+
+**LAN direct:** turn on **LAN access** in Settings → Mobile test to start the daemon's private
+network listener (TCP 6769) and include local endpoints in new invitations. Clear the Relay
+address before creating an invitation for a LAN-only pairing with no relay fallback or background
+push; keeping a relay address lets the phone try LAN first and fall back to the relay. Direct
+connections still use the same Noise end-to-end encryption and SAS verification.
 
 From the phone you can:
 
@@ -119,8 +126,9 @@ for fixture overrides, mobile/relay test setup and the full repository layout.
 apps/desktop/              NSH desktop UI and daemon client
 apps/mobile/               NSH mobile remote-control app
 apps/peno-chat-presentation/  Shared process grouping, action summaries and en/zh chat labels
-apps/peno-relay-probe/     Shared relay transport, diagnostics and encrypted foreground links
-daemon/                    Agent harnesses, session state, local IPC and relay link host
+apps/peno-link/            Link v2 shared identity, pairing, E2EE session, relay/direct/LAN
+                           discovery codecs and disposable relay self-test
+daemon/                    Agent harnesses, session state, local IPC and Link v2 host
 relay/                     Go WebSocket relay for integration
 protocol/                  Protocol spec, Rust/TS contracts and fixtures
 scripts/desktop            Run a command inside apps/desktop

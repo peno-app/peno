@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 peno-protocol = { path = "../protocol/rust" }
-peno-relay-probe = { path = "../apps/peno-relay-probe" }
+peno-link = { path = "../apps/peno-link" }
 peno-chat-presentation = { path = "../apps/peno-chat-presentation" }
 aes = "0.9"
 base64 = "0.22"

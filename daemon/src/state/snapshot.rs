@@ -36,6 +36,9 @@ pub struct StateSnapshot {
     /// Older daemons omit this field; absent means off.
     #[serde(default)]
     pub prevent_sleep: bool,
+    /// Whether the daemon accepts LAN direct phone connections.
+    #[serde(default)]
+    pub lan_access: bool,
     /// Explicit HTTP proxy URL; absent or empty keeps inherited env behavior.
     #[serde(default)]
     pub http_proxy: String,
@@ -251,6 +254,7 @@ impl Store {
         let language = self.language_signal().get_untracked();
         let auto_title_summary = self.auto_title_summary_signal().get_untracked();
         let prevent_sleep = self.prevent_sleep_signal().get_untracked();
+        let lan_access = self.lan_access_signal().get_untracked();
         let http_proxy = self.http_proxy_signal().get_untracked();
         let http_proxy_bypass = self.http_proxy_bypass_signal().get_untracked();
         let quotas = self.quotas_signal().get_untracked();
@@ -277,6 +281,7 @@ impl Store {
             language: language.as_str().to_owned(),
             auto_title_summary,
             prevent_sleep,
+            lan_access,
             http_proxy,
             http_proxy_bypass,
             quotas,

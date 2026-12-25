@@ -15,12 +15,12 @@ use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::storage::Storage;
 use probe::{
+    Credentials,
     app::{
         ATTACHMENT_CHUNK_BYTES, AgentOption, Capabilities, Command, Decision, Interaction,
         MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone,
         Problem, ProviderQuota, Query, Session, SessionControls, Status, ToolStatus, Update, View,
     },
-    sessions::{self, Credentials},
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -40,11 +40,9 @@ mod skills;
 mod state;
 mod usage;
 
-const LINK_KEY: &str = "session_link_v1";
-const PUSH_TOKEN_KEY: &str = "push_token_v1";
-const DRAFTS_KEY: &str = "drafts_v1";
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
+const PUSH_TOKEN_KEY: &str = "push_token_v1";
 const DIAG_KEY: &str = "reconnect_diag_v1";
 const MAX_DIAG_ENTRIES: usize = 30;
 
@@ -55,6 +53,8 @@ enum DiagEvent {
     AttemptFailed(Failure),
     ConnectionLost(Failure),
     Connected,
+    ConnectedDirect,
+    ConnectedRelay,
     RetryNow,
 }
 
@@ -76,6 +76,8 @@ impl DiagEvent {
                 reconnect_reason(error, true)
             ),
             Self::Connected => tr("Connected to desktop", "已连接桌面端").to_owned(),
+            Self::ConnectedDirect => tr("Connected over LAN direct", "已通过局域网直连").to_owned(),
+            Self::ConnectedRelay => tr("Connected through relay", "已通过中继连接").to_owned(),
             Self::RetryNow => tr("Retry requested", "手动重试").to_owned(),
         }
     }
@@ -85,6 +87,17 @@ impl DiagEvent {
 struct DiagEntry {
     time: String,
     event: DiagEvent,
+}
+
+pub(super) fn endpoint_display(credentials: &Credentials) -> String {
+    if !credentials.url.is_empty() {
+        return credentials.url.clone();
+    }
+    credentials
+        .last_direct
+        .clone()
+        .or_else(|| credentials.direct.first().cloned())
+        .unwrap_or_else(|| tr("LAN direct", "局域网直连").to_owned())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,10 +117,6 @@ impl ReconnectState {
             retry_ms: 0,
         }
     }
-}
-
-fn load_link() -> Option<Credentials> {
-    Storage::get_item(LINK_KEY).and_then(|text| serde_json::from_str(&text).ok())
 }
 
 fn load_push_token() -> String {
@@ -239,6 +248,7 @@ pub(super) struct Chat {
     settings_available: Signal<bool>,
     relay_push: Signal<Option<bool>>,
     registered: Signal<bool>,
+    transport: Signal<Option<probe::link::Transport>>,
     refresh: Stored<bool>,
     quotas: Signal<Vec<ProviderQuota>>,
     provider_icons: Signal<BTreeMap<String, String>>,
@@ -253,6 +263,7 @@ pub(super) struct Chat {
     // Queued navigation intent: (target workspace, session). Flushed in order once
     // the single command slot is idle; never blocks entering the conversation page.
     pending_open: Stored<Option<(u64, u64)>>,
+    opening_new: Stored<bool>,
     started: Stored<bool>,
 }
 
@@ -265,7 +276,7 @@ impl Chat {
             .map(|key| load_drafts(&key))
             .unwrap_or_default();
         if let Some(credentials) = &saved {
-            address.set(credentials.url.clone());
+            address.set(endpoint_display(credentials));
         }
         let phase = if saved.is_some() {
             Phase::Reconnecting
@@ -329,6 +340,7 @@ impl Chat {
             settings_available: signal(false),
             relay_push: signal(None),
             registered: signal(false),
+            transport: signal(None),
             refresh: stored(false),
             quotas: signal(Vec::new()),
             provider_icons: signal(BTreeMap::new()),
@@ -357,6 +369,7 @@ impl Chat {
             retry_wake: stored(Arc::new(Notify::new())),
             notice: stored(None),
             pending_open: stored(None),
+            opening_new: stored(false),
             started: stored(false),
         }
     }
@@ -371,16 +384,20 @@ impl Chat {
         }
     }
 
-    pub(super) fn accept_link(self, link: probe::PairLink) {
+    pub(super) fn accept_invitation(self, invitation: String) {
         if self.phase.get_untracked() != Phase::Offline {
             if self.saved.with(|v| v.is_some()) {
-                self.offer_pairing(link);
+                self.offer_pairing(invitation);
             }
             return;
         }
         self.routes.set(vec![Route::Home]);
-        self.address.set(link.relay);
-        self.invitation.set(link.ticket);
+        if let Ok(invite) = probe::Invite::parse(&invitation)
+            && let Some(relay) = invite.relay
+        {
+            self.address.set(relay);
+        }
+        self.invitation.set(invitation);
         self.connect();
     }
 

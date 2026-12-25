@@ -129,6 +129,8 @@ pub(crate) struct StoreInner {
     pub auto_title_summary: Signal<bool>,
     /// Whether to prevent idle system sleep for phone remote control.
     pub prevent_sleep: Signal<bool>,
+    /// Whether the daemon accepts LAN direct phone connections.
+    pub lan_access: Signal<bool>,
     /// Explicit HTTP proxy URL for usage requests and agent processes.
     pub http_proxy: Signal<String>,
     /// Comma-separated hosts that bypass the explicit HTTP proxy.
@@ -325,6 +327,7 @@ impl Store {
             .unwrap_or(LanguagePreference::Auto);
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
         let prevent_sleep = persisted.prevent_sleep.unwrap_or(false);
+        let lan_access = persisted.lan_access.unwrap_or(false);
         let http_proxy = persisted.http_proxy.take().unwrap_or_default();
         let http_proxy_bypass = persisted.http_proxy_bypass.take().unwrap_or_default();
         let quota_providers = persisted.quota_providers.take().map(|names| {
@@ -370,6 +373,7 @@ impl Store {
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
                 prevent_sleep: signal(prevent_sleep),
+                lan_access: signal(lan_access),
                 http_proxy: signal(http_proxy),
                 http_proxy_bypass: signal(http_proxy_bypass),
                 quota_providers: signal(quota_providers),

@@ -21,8 +21,8 @@ impl Chat {
                         view().gap(px(14.))
                             .child(
                                 text(move || tr(
-                                    "Open a project on your computer. In Settings → Mobile test, create a session invitation, then scan its QR code with your camera (or copy the invitation).",
-                                    "在电脑上打开项目，前往「设置 → 手机联测」，生成会话邀请后用相机扫描二维码（或复制邀请）。",
+                                    "Open a project on your computer. In Settings → Mobile test, create an invitation, then scan its QR code with your camera (or copy the link).",
+                                    "在电脑上打开项目，前往「设置 → 手机联测」，生成邀请后用相机扫描二维码（或复制邀请链接）。",
                                 ))
                                 .text_size(px(15.))
                                 .line_height(px(22.))
@@ -83,7 +83,7 @@ impl Chat {
                                                         input()
                                                             .test_id("chat-invite")
                                                             .label(move || tr("Session invitation", "会话邀请"))
-                                                            .placeholder(move || tr("Paste chat1:… from your desktop", "粘贴以 chat1: 开头的邀请"))
+                                                            .placeholder(move || tr("Paste peno://pair?… from your desktop", "粘贴以 peno://pair? 开头的邀请"))
                                                             .auto_fill(AutoFill::Off)
                                                             .auto_correct(false)
                                                             .auto_capitalize(AutoCapitalize::None)
@@ -115,7 +115,7 @@ impl Chat {
                                                                 self.owner.run(|| { spawn(async move {
                                                                     let pasted = answer.await;
                                                                     if !idle() { return; }
-                                                                    if sessions::is_session_invitation(&pasted) {
+                                                                    if probe::Invite::parse(&pasted).is_ok() {
                                                                         self.invitation.set(pasted.trim().to_owned());
                                                                         self.error.set(String::new());
                                                                     } else {
@@ -153,6 +153,13 @@ impl Chat {
                                 .get()
                                 .unwrap_or_else(ReconnectState::initial)
                         });
+                        let direct_only = move || {
+                            self.saved.with(|saved| {
+                                saved
+                                    .as_ref()
+                                    .is_some_and(|credentials| credentials.url.is_empty())
+                            })
+                        };
                         view()
                             .w_full()
                             .rounded(px(22.))
@@ -174,7 +181,14 @@ impl Chat {
                                 text(move || {
                                     let state = state.get();
                                     match state.last_error {
+                                        Some(error) if direct_only() => {
+                                            crate::i18n::direct_reconnect_reason(error, state.dropped)
+                                        }
                                         Some(error) => reconnect_reason(error, state.dropped),
+                                        None if direct_only() => tr(
+                                            "Looking for this desktop on the local network…",
+                                            "正在局域网内查找桌面端…",
+                                        ),
                                         None => tr("Connecting to relay…", "正在连接中继…"),
                                     }
                                 })

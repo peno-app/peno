@@ -9,5 +9,11 @@
   "updater": {
     "github": "peno-app/peno",
     "publicKey": "NpuR5+QNR7P5ecjehztC1rBlynx4jDUpumRBdzMzL9w="
+  },
+  "macos": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "Peno lets paired phones connect to this computer on the local network when LAN access is enabled.",
+      "NSBonjourServices": ["_peno._tcp"]
+    }
   }
 }

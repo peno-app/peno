@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use peno_daemon::local::{
     DesktopMessage, HostStatus, ServerMessage, connect_or_spawn_in, send_line,
 };
-use peno_relay_probe::Failure;
+use peno_link::Failure;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::tcp::OwnedWriteHalf;
@@ -61,7 +61,7 @@ impl Share {
             owner: Owner::current(),
             phase: signal(Phase::Off),
             workspace: signal(String::new()),
-            address: signal(peno_relay_probe::default_url()),
+            address: signal(peno_link::default_relay_url()),
             ticket: stored(String::new()),
             bridge: stored(None),
             started: stored(false),
@@ -298,7 +298,7 @@ impl Share {
                 "Pair once with a private invitation. The phone reconnects automatically afterwards.",
                 "使用私密邀请配对一次，之后手机会自动重连。",
             ),
-            Phase::Connecting => tr("Connecting to relay…", "正在连接中继…"),
+            Phase::Connecting => tr("Preparing invitation…", "正在准备邀请…"),
             Phase::Invite => tr(
                 "Scan this QR code with your iPhone Camera, or paste the private invitation into Connect desktop within 5 minutes. Do not forward.",
                 "请在 5 分钟内用 iPhone 相机扫描二维码，或将私密邀请粘贴到手机「连接桌面」。请勿转发。",
@@ -308,8 +308,8 @@ impl Share {
                 "已复制会话邀请。请扫码或在手机端粘贴，点击「连接」。",
             ),
             Phase::CopyFailed => tr(
-                "Clipboard access was blocked. Select and copy the chat1:… invitation manually.",
-                "读取剪贴板被系统拦截。请手动选择并复制 chat1:… 会话邀请。",
+                "Clipboard access was blocked. Select and copy the peno://pair?… invitation manually.",
+                "读取剪贴板被系统拦截。请手动选择并复制 peno://pair? 开头的邀请。",
             ),
             Phase::Verify(_) => tr(
                 "Compare both codes. Only allow access if they match.",
@@ -325,8 +325,8 @@ impl Share {
                 "手机已配对。可以关闭设置，请保持桌面应用运行。",
             ),
             Phase::Failed(Failure::Address) => tr(
-                "Use wss://host/v1/ws, or ws:// for local testing only.",
-                "请使用 wss://主机/v1/ws，ws:// 仅限本机调试。",
+                "Enter a wss://host/v2/ws relay address, or turn on LAN access and leave it blank for LAN-only pairing.",
+                "请填写 wss://主机/v2/ws 中继地址，或开启局域网访问后将地址留空以仅局域网配对。",
             ),
             Phase::Failed(Failure::Timeout | Failure::Invitation) => tr(
                 "Invitation expired or pairing was removed. Create another invitation.",
@@ -468,7 +468,6 @@ impl Share {
                         Phase::Invite | Phase::Copied | Phase::CopyFailed
                     ),
                     move || qr::panel(
-                        &self.address.get(),
                         &self.ticket.get(),
                         "share-qr",
                         "Scan with your iPhone Camera. The phone opens the app and connects automatically.",

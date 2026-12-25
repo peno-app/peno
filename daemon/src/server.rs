@@ -11,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::api::engine::EngineHandle;
+use crate::link::direct::{DirectHub, configured_port, spawn_lan_manager};
 use crate::link::{Channels, Control};
 use crate::local::{
     DesktopMessage, Endpoint, ServerMessage, endpoint_path, random_token, send_line, write_endpoint,
@@ -54,7 +55,19 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     let engine = EngineHandle::spawn(dir.clone()).map_err(std::io::Error::other)?;
     let (link_control_tx, link_control_rx) = mpsc::unbounded_channel::<Control>();
     let (link_events_tx, _) = broadcast::channel::<ServerMessage>(128);
-    let initial = state::load_saved_link(&dir);
+    let initial = state::load_links(&dir);
+    let identity = state::load_identity(&dir)
+        .map_err(std::io::Error::other)?
+        .identity;
+    let (direct_tx, direct_rx) = mpsc::unbounded_channel();
+    let direct = DirectHub::new(identity, &initial, direct_tx);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let lan_task = spawn_lan_manager(
+        direct.clone(),
+        configured_port(),
+        engine.subscribe(),
+        shutdown_rx.clone(),
+    );
     let link_task = tokio::spawn(crate::link::run_host(
         dir.clone(),
         initial,
@@ -62,9 +75,10 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             out: link_events_tx.clone(),
             control: link_control_rx,
             engine: engine.clone(),
+            direct,
+            direct_events: direct_rx,
         },
     ));
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let shared = Shared {
         dir: dir.clone(),
         token: Arc::new(token),
@@ -94,6 +108,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
         }
     }
     let _ = shutdown_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(2), lan_task).await;
     link_task.abort();
     let _ = std::fs::remove_file(endpoint_path(&dir));
     Ok(())
@@ -139,7 +154,7 @@ async fn handle_connection(
         Ok(DesktopMessage::Hello { token }) if token == *shared.token => {}
         _ => return Err("unauthorized".to_owned()),
     }
-    let saved = state::load_saved_link(&shared.dir);
+    let saved = state::load_links(&shared.dir).into_iter().last();
     let welcome = ServerMessage::Welcome {
         saved_workspace: saved.as_ref().map(|saved| saved.workspace.clone()),
         saved_workspace_name: saved.as_ref().map(|saved| saved.workspace_name.clone()),

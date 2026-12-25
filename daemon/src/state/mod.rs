@@ -11,8 +11,8 @@
 //! `chat` and `events`.
 
 pub use crate::link_state::{
-    ENDPOINT_FILE, STATE_FILE, SavedLink, has_saved_link, load_saved_link, save_saved_link,
-    set_private, state_path,
+    ENDPOINT_FILE, HostIdentityState, IDENTITY_FILE, LINKS_FILE, LinkRecord, has_saved_link,
+    identity_path, links_path, load_identity, load_links, save_identity, save_links, set_private,
 };
 
 mod automations;

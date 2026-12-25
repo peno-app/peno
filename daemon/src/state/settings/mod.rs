@@ -287,6 +287,19 @@ impl Store {
         self.save_state();
     }
 
+    pub fn lan_access_signal(&self) -> Signal<bool> {
+        self.inner.with(|i| i.lan_access)
+    }
+
+    /// Listen for LAN direct phone connections (off by default).
+    pub fn set_lan_access(&self, enabled: bool) {
+        if self.lan_access_signal().with_untracked(|current| *current) == enabled {
+            return;
+        }
+        self.lan_access_signal().set(enabled);
+        self.save_state();
+    }
+
     pub fn sidebar_width_signal(&self) -> Signal<f32> {
         self.inner.with(|i| i.sidebar_width)
     }

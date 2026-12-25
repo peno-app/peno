@@ -60,7 +60,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	mux.HandleFunc("GET /v1/ws", s.serve)
+	mux.HandleFunc("GET /v2/ws", s.serve)
 	return mux
 }
 
@@ -195,10 +195,10 @@ func (s *Server) hello(c *client, ws *websocket.Conn) error {
 	s.controlMu.Lock()
 	defer s.controlMu.Unlock()
 	var token string
-	if r.DeviceID != "" {
+	if r.Token != "" {
 		c.device, err = s.db.Authenticate(r.DeviceID, r.Token)
 	} else {
-		c.device, token, err = s.db.Register(r.Role, r.PublicKey, r.Name)
+		c.device, token, err = s.db.Register(r.DeviceID, r.Role, r.PublicKey, r.Name)
 	}
 	if err != nil {
 		return err
@@ -267,12 +267,12 @@ func (s *Server) dispatch(c *client, r control.Request, raw []byte) error {
 	defer s.controlMu.Unlock()
 	id := c.device.ID
 	switch r.Type {
-	case "pair_register":
-		code, expires, err := s.db.Issue(c.device)
+	case "offer_register":
+		offer, err := s.db.OfferRegister(c.device, r.PairingID, r.Code, r.ExpiresAt)
 		if err != nil {
 			return err
 		}
-		s.hub.reply(c, control.Response{Type: "pair_code", Code: code, Status: control.Status{ExpiresAt: expires}})
+		s.hub.reply(c, control.Response{Type: "offer_registered", Status: control.Status{PairingID: offer.PairingID, ExpiresAt: offer.Expires}})
 	case "pair_list":
 		pairs, err := s.db.Pairs(id)
 		if err != nil {
@@ -284,6 +284,16 @@ func (s *Server) dispatch(c *client, r control.Request, raw []byte) error {
 		}
 		s.hub.reply(c, control.Response{Type: "pairs", Pairs: &items})
 	case "pair_claim", "pair_confirm", "unpair":
+		if r.Type == "unpair" && c.device.Role == pairing.Host {
+			canceled, err := s.db.CancelOffer(id, r.PairingID)
+			if err != nil {
+				return err
+			}
+			if canceled {
+				s.hub.reply(c, control.Response{Type: "unpaired", Status: control.Status{PairingID: r.PairingID}})
+				return nil
+			}
+		}
 		var p pairing.Pair
 		var err error
 		switch r.Type {

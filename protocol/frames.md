@@ -1,205 +1,340 @@
-# Protocol frames (draft)
+# Peno Link v2 frames
 
-> Status: relay control v1, foreground sessions v1 and local daemon IPC. The persistent remote
-> daemon protocol (multi-client subscriber commands over the relay) is still a draft. This is
-> the wire specification for [`docs/architecture.md`](../docs/architecture.md); the Rust/TS
-> types and golden fixtures in this directory must follow it.
+> Status: Link v2 is the single wire contract for the daemon, relay and clients. There is no
+> compatibility mode for earlier protocol versions or ticket formats; development state from
+> earlier builds is discarded. `protocol/rust`, `protocol/ts` and `protocol/fixtures/` must
+> follow this document.
 
 ## Transport overview
 
 - Desktop UI ↔ daemon: local IPC (`daemon/src/local/`, authenticated loopback TCP with a
   per-launch token in a 0600 `endpoint.json`), newline-delimited UTF-8 JSON frames. After
   `hello`, clients send `subscribe` for `state` snapshots or `call { id, method, args }` for
-  command dispatch (`call_result { id, result, snapshot }`), plus pairing controls
-  (`begin`, `attach`, `switch`, `confirm`, `forget`) and `environment` sync. Snapshots are
-  serialized `peno_daemon::state::snapshot::StateSnapshot` values; shutdown is explicit.
-- Daemon ↔ relay ↔ mobile: WSS to the relay. The relay forwards frames between a spliced
-  daemon and mobile device.
-- Two layers: **envelope/control** (visible to the relay) and **application** (end-to-end
-  encrypted between daemon and client; never parsed by the relay).
+  command dispatch (`call_result { id, result, snapshot }`), plus pairing controls and
+  `environment` sync. Snapshots are serialized `peno_daemon::state::snapshot::StateSnapshot`
+  values; shutdown is explicit. Link v2 lives inside the daemon; the desktop UI does not
+  implement the relay or direct transports.
+- Daemon ↔ phone: **Link v2**. Every endpoint has a persistent identity (`host_id` or
+  `phone_id`) and a Noise static keypair. A phone opens one encrypted session per pairing over
+  either transport:
+  - **relay**: both endpoints dial `wss://<relay>/v2/ws`; the relay coordinates pairing, splices
+    connections, forwards opaque frames and may send APNs wakes.
+  - **direct**: the phone dials the daemon's opt-in LAN listener
+    `ws://<private-ip>:<port>/v2/link`. No TLS certificate is used; Noise provides
+    confidentiality and mutual authentication.
+  Application frames are identical on both transports. The phone tries saved direct candidates
+  first and falls back to the relay.
+- Two layers: **link control** (relay control v2 or direct transport frames; the relay sees only
+  envelope fields and opaque payloads) and **application frames** (end-to-end encrypted between
+  daemon and client; never parsed by the relay).
 
-## Versioning and handshake
+## Identities and endpoints
 
-Connect to `wss://<relay>/v1/ws` without URL credentials. Each WebSocket text message is one
-UTF-8 JSON object with `v: 1` (exact control version) and `type`. Fields below are additional;
-no duplicate or unknown request fields. Send one control request at a time. The first frame,
-within 10 s, must be one of:
+- `host_id` / `phone_id`: 128-bit random identifiers encoded as unpadded base64url, 1–64 chars
+  from `[A-Za-z0-9_-]`. The daemon creates `host_id` once per installation and stores it with its
+  X25519 static keypair in private daemon state (`identity.json`, 0600). A phone creates
+  `phone_id` once per installation and stores it with its static keypair in device-only Keychain
+  storage on iOS or app-private storage on Android.
+- Pairing: the daemon generates a random `pairing_id` (same id format), a one-time `code`
+  (16–64 chars from `[A-Za-z0-9_-]`, at least 128 bits of randomness) and a 32-byte PSK `secret`
+  for every invitation. Offers expire after 300 seconds and are single-use. Every `expires_at`
+  field is Unix time in seconds.
+- Public keys and PSKs are 32 bytes encoded as unpadded base64url (43 characters). Never log
+  codes, relay tokens, PSKs, private keys or raw invitations.
+- Relay endpoint: `wss://<host>[:port]/v2/ws` without userinfo, query or fragment. Plain `ws://`
+  is accepted only for loopback/`localhost` or the Android emulator alias `10.0.2.2`. Path `/` is
+  normalized to `/v2/ws`; `/v1/ws` is rejected.
+- Direct endpoint: `ws://<host>[:port]/v2/link` without userinfo, query or fragment. The host must
+  be loopback, RFC1918 private IPv4, IPv4 link-local, CGNAT `100.64.0.0/10`, IPv6
+  loopback/ULA/link-local, `localhost`, or a `.local` name. Public addresses are rejected.
+  Path `/` is normalized to `/v2/link`.
 
-- Registration: `hello` with `role` (`host` = daemon, `mobile` = phone), `public_key` (opaque
-  device public key, 32–128 bytes encoded as unpadded base64url) and optional `name` (≤64 bytes).
-- Reconnect: `hello` with `device_id` and secret `token` only. Never put tokens in URLs or logs.
+## Invitation link
 
-`welcome` returns `device_id`, `role`, `push` (boolean capability), and **only on registration**
-a random bearer `token`. Save it in app-private storage; never log it. The token authenticates
-the connection to this relay, not the peer's identity to the other endpoint. A new
-authenticated connection replaces the previous one for that device. Respond to WebSocket ping
-with pong; the default interval is 30 s with a 10 s timeout. See
-[wire examples](fixtures/relay-v1.jsonl).
+Desktop invitations are shown as QR codes and can be copied as text. The payload is a single
+URL:
 
-## Envelope and control frames
+```text
+peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>
+  &code=<code>&secret=<psk>[&relay=<relay_url>][&direct=<direct_url>...]
+```
 
-IDs are opaque strings. Times are Unix seconds. The server derives the sender and destination
-from authenticated membership; clients never supply a destination device id for routing.
+- `v` must be `2`. Unknown or duplicate fields are rejected. `direct` may repeat up to four
+  times; endpoints are normalized as described above and rebuilt in canonical order
+  (`v`, `host`, `key`, `pairing`, `code`, `secret`, `relay`, then `direct`).
+- At least one of `relay` or `direct` must be present. `direct` is present only when LAN
+  connections are enabled on the daemon.
+- Only this invitation form is accepted; earlier ticket formats and invitation versions are
+  rejected. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`) so the system
+  camera can open the link directly. The whole link is secret because it carries the invitation
+  code and PSK.
 
-1. Host sends `pair_register` → `pair_code` with `code`, `expires_at`. Only the newest code
-   is valid. Convey it privately via QR, never through a log. Mobile sends `pair_claim` with
-   `code`. A code expires after 5 minutes, is consumed once and is invalidated after 5 failed
-   secret attempts for that code id. Requests are also limited by source IP.
-2. Both receive `pair_status` with `pairing_id`, `peer_id`, `public_key` (the **peer's** key),
-   `state` (`pending` or `active`), `confirmed` (this side) and, while pending, `expires_at`.
-   Either may send `pair_list` → `pairs` with `pairs` (array of those fields without `v/type`).
-   Use it after reconnect or to recover missed notifications. Pending claims expire in 5 minutes.
-3. During pending pairing, `pair_handshake` with `pairing_id`, `payload` forwards opaque
-   endpoint handshake bytes to the connected peer. Neither endpoint may send application data
-   yet. Check the QR pin, authenticate the peer and compare the SAS on **both** endpoints before
-   each sends `pair_confirm` with `pairing_id`. Both get updated `pair_status`. Only both
-   confirmations activate the route. The relay cannot verify SAS; never trust status alone.
-   `pair_handshake` remains valid on an active pairing so a resumed link can run a fresh
-   endpoint handshake after splicing; it still forwards only to the connected peer.
-4. Each endpoint sends `splice` with an active `pairing_id` after every connect. `splice_status`
-   with `pairing_id`, `online` reports whether both sides are bound. Both are notified when the
-   other joins/leaves. One connection can bind multiple independent pairings.
-5. Only on an online splice, send `data` with `pairing_id`, `payload` (nonempty, unpadded
-   base64url ciphertext), optional `droppable` (default false). The relay forwards the same
-   logical envelope, without inspecting or storing the inner bytes. `pair_handshake` uses the
-   same encoding but is always reliable. Resume from endpoint sequence numbers after a gap,
-   offline error or disconnect. There is no relay backlog or delivery receipt.
-6. Either sends `unpair` with `pairing_id` (also rejects pending claims) → `unpaired` with
-   `pairing_id` to both. This revokes only that pairing. `device_revoke` disables the caller's
-   own token, removes all its routes and closes its socket. For a lost device use admin revoke.
-7. When `push` is true, mobile sends `push_register` with `push_token` (32–128 bytes of APNs
-   device token as contiguous hex pairs) → `push_registered`. Host sends `push_request` with
-   `pairing_id` → `push_result` with `pairing_id`, `sent` (true means APNs accepted the wake,
-   not that it was delivered). Only content-free background wakes are allowed. Active splices,
-   missing registrations and repeat attempts within 30 s of the last wake return `sent: false`.
-   On a foreground session link the phone registers its token through the same control frame;
-   the desktop requests a wake when an approval is pending and the phone is offline, and the
-   phone reconnects to fetch the pending interaction.
+## Link session and Noise handshake
 
-`error` has `error` and optionally `pairing_id`. Codes: `unsupported_version` (server `v` is
+- Both transports use `Noise_KKpsk0_25519_ChaChaPoly_SHA256` with the persistent static keys and
+  the invitation `secret` as pre-shared key. Every connection generates fresh ephemerals; Noise
+  transport state is never resumed across connections.
+- UTF-8 prologue separated by LF with no trailing LF:
+
+  ```text
+  peno-link-v2
+  <relay|direct>
+  <host_id>
+  <phone_id>
+  <pairing_id>
+  ```
+
+  The transport line binds the handshake to its transport and prevents relay/LAN reflection.
+- Handshake bytes travel in relay `pair_handshake` frames or direct `handshake` frames. After
+  the Noise handshake completes, each side sends a Noise-encrypted readiness literal; only after
+  receiving the peer's literal do application frames flow, one per Noise transport message.
+  Literals: `peno-link-v2:ready` and, for a rejected first pairing, `peno-link-v2:reject`.
+- First pairing derives the SAS from the first four Noise handshake hash bytes, shown as eight
+  uppercase hex digits (`XX XX XX XX`). Users compare and confirm the same code on both devices.
+  Resumes authenticate with the saved static keys and PSK and show no SAS prompt.
+
+## Pairing and resume
+
+### Offer creation
+
+1. The daemon creates `pairing_id`, `code`, `secret` and `expires_at` and stores a pending offer.
+   It builds the invitation with the configured relay URL (when used), the direct endpoints
+   advertised by its LAN listener, or both.
+2. When the invitation includes a relay, the daemon registers the offer on its authenticated
+   relay device connection with `offer_register { pairing_id, code, expires_at }`. The relay
+   stores only a hash of the code. An invitation without a relay is direct-only.
+3. The phone validates the invitation and creates or reuses its persistent `phone_id` and
+   keypair. Its candidates are the invitation's direct endpoints, mDNS-discovered endpoints,
+   saved manual endpoints, and the relay when present.
+
+### First pairing
+
+- **Relay path**
+  1. The phone registers or reconnects its device identity on the relay (`hello`) and sends
+     `pair_claim { code }`.
+  2. The relay resolves the code hash to the pending offer, creates a pending pairing that binds
+     the offer's `host_id` and the calling `phone_id`, and sends `pair_status` with
+     `state: "pending"` and the peer's device id/key to both endpoints. The daemon matches the
+     claimed `pairing_id`/`host_id` to its local offer.
+  3. The phone starts the Noise KKpsk0 handshake. Handshake bytes are forwarded through
+     `pair_handshake`. The daemon pins the phone's public key from `pair_status`.
+  4. Both endpoints show the SAS. Each user confirms locally; the endpoint then sends
+     `pair_confirm { pairing_id }`. The relay marks the pairing active after both confirmations
+     and notifies both endpoints. Active pairings may `splice`; after splicing, run a fresh Noise
+     handshake if needed, exchange `peno-link-v2:ready`, and continue.
+- **Direct path**
+  1. The phone connects to `ws://<lan-ip>:<port>/v2/link` and sends
+     `hello { host_id, pairing_id, mode: "pair" }`. The daemon echoes `hello` or replies `error`.
+  2. The phone sends `pair_claim { code, phone_id, public_key }`. The daemon validates the code,
+     expiry, attempt limit, `host_id` and `pairing_id`, and pins the phone's public key.
+  3. Noise handshake bytes travel in `handshake` frames. Both endpoints show the SAS. After local
+     confirmation each side sends the encrypted `peno-link-v2:ready`; a rejected SAS sends the
+     encrypted `peno-link-v2:reject` and closes. Direct transport has no `pair_confirm` frame.
+- Exactly one candidate attempt wins: the first completed confirmation activates the pairing.
+  The daemon cancels other attempts and sends `unpair` for a relay offer that was registered.
+  Codes are single-use and pending attempts expire. Both sides persist the pairing, bound
+  workspace and candidate endpoints.
+- A direct-only pairing has no relay credentials: it can connect on the LAN but has no relay
+  fallback or push notifications until it is paired again through a relay.
+
+### Resume
+
+- Candidate order: last successful direct endpoint, other saved/invitation direct endpoints,
+  mDNS-discovered endpoints, manual/CGNAT endpoints, then the relay.
+- Direct resume: send `hello { host_id, pairing_id, mode: "resume" }`, run Noise KKpsk0 with the
+  saved keys and PSK, exchange `peno-link-v2:ready`, then application frames.
+- Relay resume: `hello` reconnect with the device token, `splice { pairing_id }`, run a fresh
+  Noise handshake through `pair_handshake` on the active pairing, exchange
+  `peno-link-v2:ready`, then application frames.
+- Each endpoint keeps at most one active session per pairing. A new authenticated session
+  replaces the previous one for that pairing. Link loss never revokes the pairing; clients retry
+  with backoff. `unpaired`, `unauthorized`, `invalid_pairing` or `device_revoke` handling clears
+  saved credentials for that pairing and requires a new invitation.
+- Connection selection: direct candidates are tried with a short bounded timeout (about 600 ms
+  in total), then the relay. Reconnect backoff doubles from 500 ms to at most 4 seconds after
+  each failed attempt. Foreground return resets the order. Switching transports re-requests the
+  visible snapshot; pending mutations are not replayed.
+
+## Relay control v2
+
+Connect to `wss://<relay>/v2/ws` without URL credentials. Each WebSocket text message is one
+UTF-8 JSON object with `v: 2` and `type`. Fields are strict: unknown, duplicate or null fields
+are rejected, except that optional fields may be omitted and `droppable` may be `true`. Send one
+control request at a time; responses and forwarded frames may interleave.
+
+The first frame, within 10 s, must be one of:
+
+- Registration: `hello` with `role` (`host` or `mobile`), `device_id`, `public_key` (32 bytes
+  unpadded base64url) and optional `name` (at most 64 bytes). `device_id` is the persistent
+  `host_id` or `phone_id`. The relay stores the public key and returns a random bearer `token`.
+  A new `device_id` claims that identity; reusing an existing id with a different key returns
+  `device_conflict`.
+- Reconnect: `hello` with `device_id` and secret `token` only.
+
+`welcome` returns `device_id`, `role`, `push` (boolean capability) and `token` (registration
+only). Save the token in app-private storage; never log it. The token authenticates this device
+to the relay, not the peer's identity. A new authenticated connection replaces the previous
+socket for that device. Each device has one live socket; one host socket may splice multiple
+pairings concurrently.
+
+Requests and responses (all wrapped in the `v: 2` envelope):
+
+1. `offer_register { pairing_id, code, expires_at }` (host) → `offer_registered { pairing_id,
+   expires_at }`. The relay stores a code hash and associates the offer with the host device.
+   Only one live offer exists per `pairing_id`; offers expire after 300 seconds.
+2. `pair_claim { code }` (mobile) → both endpoints receive `pair_status` for the pending pairing
+   created from the matching offer. A code is consumed once and has at most 5 failed secret
+   attempts per code handle; claims are also rate-limited by source IP.
+3. `pair_status` carries `pairing_id`, `peer_id`, `public_key` (the peer's device id and key),
+   `confirmed` (whether the **receiving endpoint** has confirmed), and state: `pending` with
+   `expires_at`, or `active` without it. `pair_list {}` → `pairs { pairs: [...] }` reports the
+   same fields for every live pairing of the caller.
+4. During a pending pairing, `pair_handshake { pairing_id, payload }` forwards opaque endpoint
+   handshake bytes to the connected peer. `pair_handshake` also remains valid on an active
+   pairing for the fresh Noise handshake after reconnect. Neither endpoint sends application data
+   before the pairing is ready.
+5. Each endpoint sends `pair_confirm { pairing_id }` only after its user confirms the SAS. Both
+   confirmations activate the pairing; pending expiry is cleared and both receive the active
+   `pair_status`. Relay status alone never proves user confirmation.
+6. Each endpoint sends `splice { pairing_id }` after every connection. Only active pairings may
+   splice. `splice_status { pairing_id, online }` reports whether both sides are bound; both are
+   notified when the other joins or leaves.
+7. Only on an online splice, send `data { pairing_id, payload, droppable? }`. `payload` is a
+   nonempty unpadded base64url ciphertext. The relay forwards the logical envelope unchanged
+   without inspecting or storing the inner bytes. `pair_handshake` uses the same encoding and is
+   always reliable. Resume from endpoint sequence numbers after a gap, offline error or
+   disconnect; there is no relay backlog or delivery receipt.
+8. `unpair { pairing_id }` cancels a pending offer/pairing or revokes an active pairing;
+   the requester receives `unpaired { pairing_id }`, and an active peer is also notified.
+   `device_revoke {}` disables the caller's token, removes its pairings and closes its socket.
+9. When `push` is true, the phone sends `push_register { push_token }` (64 hex characters) →
+   `push_registered`. The host sends `push_request { pairing_id }` → `push_result { pairing_id,
+   sent }`; `sent` means APNs accepted a content-free wake, not that it was delivered. Active
+   splices, missing tokens, inactive pairings and repeat attempts within 30 seconds of the last
+   wake return `sent: false`. The host does not request a wake while a direct session for that
+   pairing is active.
+
+`error` carries `error` and optionally `pairing_id`. Codes: `unsupported_version` (server `v` is
 required), `bad_frame`, `unauthorized`, `forbidden`, `invalid_code`, `invalid_pairing`,
-`peer_offline`, `rate_limited`, `push_unavailable`, `internal`. A failed hello or incompatible
-version terminates the connection (1008); invalid framing may terminate it (1003/1008/1009).
-HTTP 429 before upgrade means capacity exceeded. On an abrupt close (including replacement,
-slow consumer or restart) reconnect with backoff, authenticate, list and re-splice.
+`device_conflict`, `peer_offline`, `rate_limited`, `push_unavailable`, `internal`. A failed hello
+or incompatible version closes the connection (1008); invalid framing may close it
+(1003/1008/1009). On an abrupt close (including replacement, slow consumer or restart), reconnect
+with backoff, authenticate, list and re-splice. Limit each connection's send queue as before:
+reliable frames are never dropped; droppable frames may be coalesced or dropped, and queue
+overflow disconnects the slow peer for resync. Defaults: 256 KiB per encoded message, 32 queued
+messages per connection, at most 64 live or pending pairings per device.
 
-## Application frames (E2EE)
+## Direct transport
 
-### Foreground sessions v1
+The daemon starts the direct listener only when LAN connections are enabled (opt-in, off by
+default), on TCP port `6769` unless configured. Only while enabled it advertises
+`_peno._tcp` over mDNS with TXT fields `host_id`, `port`, `v=2` and display name; it never
+advertises secrets. Phones authenticate candidates with the Noise handshake, not by trusting
+discovery. The listener accepts connections only from private/loopback/CGNAT peer addresses,
+rejects browser `Origin` headers, limits concurrent incomplete handshakes per IP and globally,
+and drops idle or out-of-order connections.
 
-The running desktop is the temporary host. Use **only** a dedicated session invitation
-`chat1:<host-id>:<host-public-key>:<relay-code>:<secret>` delivered privately, never logged.
-The invitation is one-use. On iOS, phone credentials are stored in the device-only Keychain;
-the desktop stores its host credentials in the daemon's private state directory. Android currently
-uses app-private storage. Both endpoints register a device identity with the relay and
-generate an X25519 static key pair for the pairing; the final field is 32 random bytes
-(unpadded base64url), never sent to the relay. The phone checks the host ID and public key
-against the invitation. Both bind their peer's advertised key as the Noise remote static and
-use the invitation secret as the PSK.
+Connect to `ws://<lan-ip>:<port>/v2/link`. Every WebSocket text message is one strict UTF-8 JSON
+object with `v: 2` and `type`:
 
-Before `pair_confirm`, exchange `Noise_KKpsk0_25519_ChaChaPoly_SHA256` via `pair_handshake`
-(phone initiates, no handshake payload; PSK is the invitation secret). Prologue: the UTF-8
-lines `sessions-v1`, normalized relay URL, host ID, phone ID, pairing ID separated by LF,
-no final LF. The Android emulator alias `ws://10.0.2.2:port` maps to Mac loopback. Display the
-first four handshake hash bytes as eight uppercase hex digits. Each user must compare and
-confirm before their endpoint sends `pair_confirm`. After splicing, both first send and verify
-the encrypted literal `sessions-v1:confirmed` before exchanging any app data. Relay status is
-not proof of user confirmation. Noise transport uses ordered implicit counters, one message
-per reliable `data` frame; reject unexpected routes, authentication failures and malformed data.
+1. The phone's first frame within 5 s is `hello { host_id, pairing_id, mode }`, where `mode` is
+   `pair` or `resume`. The daemon echoes `hello { host_id, pairing_id, mode }` if it accepts the
+   pairing id and host id, or sends `error`.
+2. In `pair` mode only, before the Noise handshake, the phone sends `pair_claim { code, phone_id,
+   public_key }`. The daemon validates the pending offer and pins the phone key.
+3. Both sides exchange Noise handshake bytes in `handshake { payload }` frames (nonempty
+   base64url, at most 256 decoded bytes). After the handshake completes, the first decrypted
+   `data` payload from each side is `peno-link-v2:ready` or `peno-link-v2:reject` (see Pairing
+   and resume). The encrypted readiness literal is required in both directions before
+   application frames; for a rejected first pairing the rejecting side closes after sending it.
+4. `data { payload }` carries one Noise transport ciphertext (base64url), decrypted payload at
+   most 60 KiB. Application frames are the compact UTF-8 JSON values specified below, one per
+   Noise message.
+5. Either side may send `error { error }` using the error codes above; the peer closes after
+   reporting it. Invalid frame order, an unpaired `pairing_id`, a wrong code/key/PSK, or a
+   connection for a revoked pairing closes the connection without dispatching application
+   frames.
 
-After a successful first link, each endpoint saves its credentials (relay URL, device id and
-token, Noise static key pair, pairing id, peer id and key, invitation secret). The iOS phone uses
-the device-only Keychain; the daemon stores its host credentials in its private state directory.
-Android currently uses app-private storage. On reconnect both authenticate to the relay with
-`hello` reconnect, verify the saved pairing with `splice`, and run a fresh Noise handshake over
-`pair_handshake` on the active
-pairing using the pinned static keys and saved PSK; no new invitation or SAS prompt is needed.
-Each connection still uses fresh Noise ephemerals and transport keys: never resume or replay
-transport state on a different connection. Link drops do not revoke the device; clients retry
-with backoff. An `unpaired` response, `unauthorized` or `invalid_pairing` clears saved
-credentials and requires a new invitation. Explicit disconnect/forget sends `device_revoke`
-(or `unpair`) and clears local credentials; disposing an unpaired first-time identity is
-best-effort revoked as before.
+## Application frames
 
-Subsequent plaintexts inside Noise are compact UTF-8 JSON, at most 60 KiB; see
-[golden frames](fixtures/sessions-v1.jsonl) and [Rust types](rust/src/app.rs).
+The application frame set is shared by both transports and carried inside Noise. It is unchanged
+from the previous session contract; see the [golden frames](fixtures/app-v2.jsonl) and
+[Rust types](rust/src/app.rs).
 
-- Phone sends `{id, command}` with positive increasing IDs per link and one outstanding
-  request. [Attachment uploads](#attachment-uploads) use additional reliable frames.
-  Repeated/out-of-order IDs close the link without dispatch. `workspaces` returns every workspace
-  currently open on the desktop and the workspace selected for the current mobile link. On startup
-  or pairing the phone expands the selected workspace and any others with `collapsed: false`.
-  Later snapshots preserve local disclosure choices. The `workspaces` request subscribes to the
-  full directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`,
-  `sessions` and `truncated`. Include every non-archived, non-bot session, pinned first and then
-  newest first. There is no per-group row cap. The first frame carries `agent`, `agents` and a
-  shared `agent_icons` map. If necessary, split a snapshot across consecutive reliable frames of
-  at most 60 KiB each, with the same `reply`, `active` and `capabilities`. Continuations use null
-  `agent`, empty `agents` and empty `agent_icons`. Append rows for a group that continues with
-  the same ID across a frame boundary. `more: true` means keep collecting; only `more: false`
-  completes the request and replaces the visible index. Discard incomplete snapshots on disconnect.
-  Return `unavailable` rather than a partial index if more than 512 frames would be required.
-  `select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply
-  when opening a row in another group. It does not narrow the directory subscription.
-  Changing selection updates the saved pairing selection used on desktop daemon reconnect.
-  `list` returns to the selected workspace, `open` takes a numeric `session`, `new` creates one with
-  an optional `agent` id from the advertised agents (default when omitted), and `send` takes the open
-  `session` and nonblank `text` (up to 16 KiB). When the session is
-  not idle, text-only `send` queues the prompt for dispatch after the active turn finishes
-  (up to 8 queued prompts). `stop` takes the open `session` and
-  interrupts its active turn, denying any pending approval first. `respond` takes the open
-  `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
-  or `deny`); an unknown or already resolved request returns `error` with `stale` without
-  changing state. `history` takes the open `session` and the oldest loaded message `before`
-  and returns an older page. `rename` sets a nonempty title; `pin` and `archive` toggle the
-  session flags; `delete` removes the session. `set_model`, `set_effort` and
-  `set_permission_mode` change the open session controls; unsupported values return
-  `unavailable`. No arbitrary paths or tool controls. Only active Ask-capable providers in Ask
-  mode are writable. Session commands remain scoped to the selected workspace, even when
-  summaries for other workspaces are visible.
-- Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and
-  changed snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.
-  Workspace, session and conversation views carry `capabilities`
-  (`stop`, `approvals`, `allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`);
-  the phone disables
-  actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
-  non-archived rows (pinned first, then most recently active), and each row has `pinned`.
-  A session's `agent` is the desktop display name. Its optional `agent_id` is the stable
-  provider ID. The optional `sessions.agent_icons` object maps those IDs to self-contained
-  monochrome SVG markup (`currentColor`), once per distinct agent in the list, including
-  read-only agents. It does not grant permission to create sessions. Icons are omitted before
-  dropping rows to fit the frame budget and never sent in conversation updates. Replace the
-  map on each snapshot. The phone uses `agent` for search and accessibility, not the subtitle.
-  A `sessions` row may carry `last_message`, a single-line preview of the latest nonblank
-  user or assistant message (first attachment name for an attachment-only prompt). The host
-  collapses whitespace and sends up to 80 characters plus an optional ellipsis. Skip tools,
-  thoughts and notices. Missing means no preview is available yet or it did not fit after
-  rows and icons; clipping a preview does not set `truncated`. Conversation headers omit it.
-  Upgrade strict v1 readers before deploying a host that sends these fields.
-  The optional `updated_at_ms` on a session is its last activity in Unix milliseconds;
-  missing or zero means unknown. For older hosts, an absent `attachments` capability is false.
-  `sessions` also carries `workspace_count`, the number of currently open desktop workspaces.
-  The value reflects the live desktop list even after the selected pairing reconnects.
-  `conversation` carries structured messages (`user`, `assistant` with `streaming`,
-  `thinking` with `streaming`/`duration_ms`, `tool` with
-  `name`/`summary`/`status`/optional bounded `output`, `notice` with `tone`), the single
-  pending `interaction` (currently `{"type":"approval","request_id","tool","summary"}` or
-  null), `queued` phone prompts, `controls` (current/available model, effort options and
-  permission modes), and `has_more`/`truncated` flags. The latest page is built from the tail within
-  the 60 KiB frame budget with no fixed item count. An item that does not fit on an empty page is
-  clipped with `truncated: true`. `history` returns an older page with its own
-  `has_more`/`truncated` flags and never replaces the host's latest window. Status is
-  `loading`, `idle`, `running` or `approval`. `error` carries a typed reason (`missing`,
-  `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots exclude raw tool inputs and original attachment bytes. A replayed `user` message
-  may include `thumbnails` (ordered standard-base64 JPEG previews, at most 8, each at most
-  12 KiB encoded, one per trailing `[Image]` line). Omit the whole set if it does not fit;
-  never send local paths. Upgrade strict v1 clients before enabling a host that sends this field.
-  A tool's `summary` carries the selected action text (for example, a command or path),
-  including whitespace and line breaks. Only the row header shortens this text. The action
-  and output both count toward the frame budget. A step that does not fit after newer
-  messages moves intact to the next history page instead of losing its beginning.
+Phone sends `{id, command}` with positive increasing IDs per link and one outstanding request.
+[Attachment uploads](#attachment-uploads) use additional reliable frames. Repeated/out-of-order
+IDs close the link without dispatch. `workspaces` returns every workspace currently open on the
+desktop and the workspace selected for the current mobile link. On startup or pairing the phone
+expands the selected workspace and any others with `collapsed: false`. Later snapshots preserve
+local disclosure choices. The `workspaces` request subscribes to the full directory, including
+empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
+Include every non-archived, non-bot session, pinned first and then newest first. There is no
+per-group row cap. The first frame carries `agent`, `agents` and a shared `agent_icons` map. If
+necessary, split a snapshot across consecutive reliable frames of at most 60 KiB each, with the
+same `reply`, `active` and `capabilities`. Continuations use null `agent`, empty `agents` and
+empty `agent_icons`. Append rows for a group that continues with the same ID across a frame
+boundary. `more: true` means keep collecting; only `more: false` completes the request and
+replaces the visible index. Discard incomplete snapshots on disconnect. Return `unavailable`
+rather than a partial index if more than 512 frames would be required.
 
-#### Slash suggestions
+`select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply when
+opening a row in another group. It does not narrow the directory subscription. Changing selection
+updates the saved pairing selection used on desktop daemon reconnect. `list` returns to the
+selected workspace, `open` takes a numeric `session`, `new` creates one with an optional `agent`
+id from the advertised agents (default when omitted), and `send` takes the open `session` and
+nonblank `text` (up to 16 KiB). When the session is not idle, text-only `send` queues the prompt
+for dispatch after the active turn finishes (up to 8 queued prompts). `stop` takes the open
+`session` and interrupts its active turn, denying any pending approval first. `respond` takes the
+open `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
+or `deny`); an unknown or already resolved request returns `error` with `stale` without changing
+state. `history` takes the open `session` and the oldest loaded message `before` and returns an
+older page. `rename` sets a nonempty title; `pin` and `archive` toggle the session flags;
+`delete` removes the session. `set_model`, `set_effort` and `set_permission_mode` change the open
+session controls; unsupported values return `unavailable`. No arbitrary paths or tool controls.
+Only active Ask-capable providers in Ask mode are writable. Session commands remain scoped to
+the selected workspace, even when summaries for other workspaces are visible.
+
+Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and changed
+snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.
+Workspace, session and conversation views carry `capabilities` (`stop`, `approvals`,
+`allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`); the phone disables
+actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
+non-archived rows (pinned first, then most recently active), and each row has `pinned`. A
+session's `agent` is the desktop display name. Its optional `agent_id` is the stable provider ID.
+The optional `sessions.agent_icons` object maps those IDs to self-contained monochrome SVG markup
+(`currentColor`), once per distinct agent in the list, including read-only agents. It does not
+grant permission to create sessions. Icons are omitted before dropping rows to fit the frame
+budget and never sent in conversation updates. Replace the map on each snapshot. The phone uses
+`agent` for search and accessibility, not the subtitle. A `sessions` row may carry
+`last_message`, a single-line preview of the latest nonblank user or assistant message (first
+attachment name for an attachment-only prompt). The host collapses whitespace and sends up to 80
+characters plus an optional ellipsis. Skip tools, thoughts and notices. Missing means no preview
+is available yet or it did not fit after rows and icons; clipping a preview does not set
+`truncated`. Conversation headers omit it. The optional `updated_at_ms` on a session is its last
+activity in Unix milliseconds; missing or zero means unknown. An absent `attachments` capability
+is false. `sessions` also carries `workspace_count`, the number of currently open desktop
+workspaces. The value reflects the live desktop list even after the selected pairing reconnects.
+
+`conversation` carries structured messages (`user`, `assistant` with `streaming`, `thinking` with
+`streaming`/`duration_ms`, `tool` with `name`/`summary`/`status`/optional bounded `output`,
+`notice` with `tone`), the single pending `interaction` (currently
+`{"type":"approval","request_id","tool","summary"}` or null), `queued` phone prompts, `controls`
+(current/available model, effort options and permission modes), and `has_more`/`truncated` flags.
+The latest page is built from the tail within the 60 KiB frame budget with no fixed item count.
+An item that does not fit on an empty page is clipped with `truncated: true`. `history` returns
+an older page with its own `has_more`/`truncated` flags and never replaces the host's latest
+window. Status is `loading`, `idle`, `running` or `approval`. `error` carries a typed reason
+(`missing`, `read_only`, `busy`, `invalid_prompt`, `no_agent`, `stale`, `unavailable`). Snapshots
+exclude raw tool inputs and original attachment bytes. A replayed `user` message may include
+`thumbnails` (ordered standard-base64 JPEG previews, at most 8, each at most 12 KiB encoded, one
+per trailing `[Image]` line). Omit the whole set if it does not fit; never send local paths.
+Upgrade strict app-frame readers before a daemon sends these optional fields. A tool's `summary`
+carries the selected action text (for example, a command or path), including whitespace and line
+breaks. Only the row header shortens this text. The action and output both count toward the frame
+budget. A step that does not fit after newer messages moves intact to the next history page
+instead of losing its beginning.
+
+### Slash suggestions
 
 When `capabilities.skills` is true, the phone may request `skills` for the open, writable
 `session` with a zero-based `offset` (start at zero). The `skills` reply contains `session`,
@@ -209,60 +344,59 @@ returned entries to get the next page. Pages fit the 60 KiB limit and never repl
 snapshots. Only complete invocation tokens and short descriptions are sent, not skill files or
 their paths. Filtering is local; choosing any option only edits the draft. The phone sends the
 final prompt as usual, and the desktop executes local commands using the same handler as its
-composer. An absent capability means unsupported. As with `thumbnails`, update strict v1 readers
-before deploying a host that advertises this field.
+composer. An absent capability means unsupported. As with `thumbnails`, update strict app-frame
+readers before a daemon advertises this field.
 
-#### Subscription usage (quotas)
+### Subscription usage (quotas)
 
 When `capabilities.quotas` is true (an absent flag means unsupported), the phone may send
 `quotas` (no fields) to subscribe to the host's provider usage cards and `refresh_quotas`
-(optional `provider`, a provider ID from `quota.provider`) to request an immediate refresh
-of one or all providers. Neither command requires an open session and both leave the
-phone's session selection unchanged; unsupported provider IDs return `error` with
-`unavailable`. Usage updates are independent of the workspace/session subscription: while
-connected, the daemon also pushes `View::Usage` (`reply: 0`) whenever the quota cards change,
-so a phone showing the inline Home carousel receives background refreshes without disturbing
-its current directory or conversation view.
+(optional `provider`, a provider ID from `quota.provider`) to request an immediate refresh of one
+or all providers. Neither command requires an open session and both leave the phone's session
+selection unchanged; unsupported provider IDs return `error` with `unavailable`. Usage updates
+are independent of the workspace/session subscription: while connected, the daemon also pushes
+`View::Usage` (`reply: 0`) whenever the quota cards change, so a phone showing the inline Home
+carousel receives background refreshes without disturbing its current directory or conversation
+view.
 
 A `usage` view is `{type: "usage", quotas: [...], provider_icons?, capabilities}` and fits a
-single frame of at most 60 KiB (`provider_icons` is added last, bounded by the remaining
-frame budget, and omitted when empty). Each card has `provider` (stable ID string such as
-`claude`), optional `account` (at most 120 characters) and `plan`, `status` (`loading`,
-`ready` or `error`), optional `windows`, optional typed `error` (`{"code":"not_signed_in"}`,
-`unauthorized`, `no_subscription`, `unsupported_plan` with `plan_id`, `rate_limited` with
-optional `retry_after_ms`, `http` with `status`, `timeout`, `network`, `invalid_response`),
-and optional `updated_at_ms` / `retry_after_ms`. Never serialize credentials, tokens,
-local paths or raw upstream error bodies. Each window has `id` (`five_hour`, `weekly`,
-`monthly`, credits IDs or provider-specific), optional `label`, optional `used_percent`
-(0–100), `used`, `limit`, `remaining`, `unit` and `resets_at_ms`. While a card refreshes
-with prior data present, `status` is `loading` with the last successful windows and
-`updated_at_ms` kept; a failed refresh keeps stale windows beside `error` rather than
-inventing zeros. Hosts bound each refresh batch to 20 s and settle cards still `loading` after that
-deadline into `timeout` (the phone also applies a 22 s local loading deadline so Home never spins
-indefinitely). Providers not signed in on the desktop are omitted from `quotas`. Desktop
-and phone localize labels and error copy in their own UI layers. Upgrade strict v1 readers
-before enabling a host that advertises this flag.
+single frame of at most 60 KiB (`provider_icons` is added last, bounded by the remaining frame
+budget, and omitted when empty). Each card has `provider` (stable ID string such as `claude`),
+optional `account` (at most 120 characters) and `plan`, `status` (`loading`, `ready` or `error`),
+optional `windows`, optional typed `error` (`{"code":"not_signed_in"}`, `unauthorized`,
+`no_subscription`, `unsupported_plan` with `plan_id`, `rate_limited` with optional
+`retry_after_ms`, `http` with `status`, `timeout`, `network`, `invalid_response`), and optional
+`updated_at_ms` / `retry_after_ms`. Never serialize credentials, tokens, local paths or raw
+upstream error bodies. Each window has `id` (`five_hour`, `weekly`, `monthly`, credits IDs or
+provider-specific), optional `label`, optional `used_percent` (0–100), `used`, `limit`,
+`remaining`, `unit` and `resets_at_ms`. While a card refreshes with prior data present, `status`
+is `loading` with the last successful windows and `updated_at_ms` kept; a failed refresh keeps
+stale windows beside `error` rather than inventing zeros. Hosts bound each refresh batch to 20 s
+and settle cards still `loading` after that deadline into `timeout` (the phone also applies a 22 s
+local loading deadline so Home never spins indefinitely). Providers not signed in on the desktop
+are omitted from `quotas`. Desktop and phone localize labels and error copy in their own UI
+layers. Upgrade strict app-frame readers before a daemon advertises this flag.
 
-#### Attachment uploads
+### Attachment uploads
 
 A phone may upload 1–8 files to the open, idle, writable session only when the host advertises
 `capabilities.attachments: true`. An absent flag means unsupported. All frames use the reliable
 Noise application channel. No new relay control messages are involved.
 
 1. For each file, send `{type: "attachment_start", meta, total}`. `meta` contains a positive
-   batch-unique `id`, a base `name` (not a path), `mime`, `size` (1 byte to 10 MiB) and
-   `sha256` (64 hexadecimal characters). `total` is the size divided by 24 KiB, rounded up.
+   batch-unique `id`, a base `name` (not a path), `mime`, `size` (1 byte to 10 MiB) and `sha256`
+   (64 hexadecimal characters). `total` is the size divided by 24 KiB, rounded up.
 2. Send `{type: "attachment_chunk", id, index, total, data}` in zero-based order. `data` is
-   unpadded base64url of 24 KiB of file bytes, or the remaining bytes for the last chunk.
-   Start and chunk frames do not consume command IDs or receive individual replies.
-3. Submit one numbered `send_attachments` command with `session`, optional `text` (up to
-   16 KiB) and `attachments` containing the same metadata. The desktop verifies completeness,
-   order, sizes and hashes before dispatch. Missing or invalid data returns `invalid_prompt`;
-   a busy session returns `busy` rather than queuing files.
+   unpadded base64url of 24 KiB of file bytes, or the remaining bytes for the last chunk. Start
+   and chunk frames do not consume command IDs or receive individual replies.
+3. Submit one numbered `send_attachments` command with `session`, optional `text` (up to 16 KiB)
+   and `attachments` containing the same metadata. The desktop verifies completeness, order,
+   sizes and hashes before dispatch. Missing or invalid data returns `invalid_prompt`; a busy
+   session returns `busy` rather than queuing files.
 
-The desktop discards staged data on completion, session navigation or link loss. Accepted
-files have host-generated paths and live with the session runtime. The returned user message
-includes names and sizes, not file contents. See the [wire examples](fixtures/sessions-v1.jsonl).
+The desktop discards staged data on completion, session navigation or link loss. Accepted files
+have host-generated paths and live with the session runtime. The returned user message includes
+names and sizes, not file contents. See the [golden frames](fixtures/app-v2.jsonl).
 
 ### Future daemon frames
 
@@ -281,27 +415,30 @@ TBD:
   resyncs.
 - Droppable frames: streaming deltas marked in the envelope; may be coalesced/dropped.
 - Sequence numbers live inside the encrypted payload; gap detection triggers snapshot resync.
-- Default relay limits: 256 KiB per encoded message, 32 queued messages per connection,
-  up to 64 live or pending pairings per device. Daemon batches deltas for 16–50 ms.
+- Daemon batches deltas for 16–50 ms.
+- Link v2 does not store messages or replay mutations. A reconnect re-authenticates, splices,
+  re-runs endpoint authentication, and re-requests snapshots through application commands.
 
-## Pairing and E2EE
+## Security and trust model
 
-Desktop invitations are displayed as QR codes encoding the pairing link
-`peno://pair?v=1&relay=<relay-wss-url>&ticket=<invitation>`. The link binds the WSS URL,
-the invitation and the link version; a `chat1` invitation carries the host id, host key,
-one-time code and secret, while a diagnostic `test1` invitation carries the synthetic host key
-and code. Clients validate the relay endpoint and invitation after scanning and treat the link
-as untrusted input. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`) so
-the system camera can open the link directly. Persistent device enrollment, rekeying and
-background QR scanning remain open. Use the foreground session protocol above or synthetic
-packets; never send plaintext app data. The disposable `apps/peno-relay-probe` diagnostic uses
-synthetic identities in the desktop and mobile apps or on the same device. Its local invitation
-format (`test1:<synthetic_host_key>:<code>`) is not a wire frame. The diagnostic marker and
-automatic confirmations are not authentication and must never be used for real pairings. Only
-diagnostic packets are exchanged.
-See `docs/architecture.md` for the required trust model.
+- The invitation pins the daemon's static key and carries a per-pairing PSK; the phone pins the
+  host key from the invitation on every transport. The daemon pins the phone key from the claim
+  and both users confirm the SAS on first pairing. This stops the relay or a LAN attacker from
+  impersonating either endpoint.
+- Relay path: the relay sees device ids, pairing ids, timing, sizes and connection metadata;
+  it cannot decrypt application frames or read the PSK. Direct path: traffic stays on the LAN or
+  private network and is still encrypted by Noise; mDNS advertises only host id, port, version
+  and display name. A spoofed discovery record can trigger a failed dial but cannot complete the
+  pinned Noise handshake.
+- Relay tokens, pairing codes, PSKs and private keys are never put in URLs, logs or application
+  frames. The invitation URL itself is secret.
+- Revocation: `unpair`/`device_revoke` remove relay routes and tokens; daemon revocation closes
+  matching direct sessions too. Lost phone = revoke the device on the relay and remove the
+  pairing on the daemon; direct-only pairings are revoked locally on the daemon.
 
 ## Fixtures
 
-`fixtures/relay-v1.jsonl` exercises the control layer. `fixtures/sessions-v1.jsonl` covers
-foreground session queries and updates before encryption.
+- `fixtures/relay-v2.jsonl` — relay control v2 requests, responses and forwarded frames.
+- `fixtures/direct-v2.jsonl` — direct transport frames.
+- `fixtures/invite-v2.txt` — canonical invitation links (online relay + direct, offline direct).
+- `fixtures/app-v2.jsonl` — application queries, updates, history and attachment frames.

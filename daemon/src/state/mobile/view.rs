@@ -9,7 +9,7 @@ use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 use crate::agent::events::ModelInfo;
 use crate::agent::icons::provider_icon;
 use crate::agent::provider::ALL_PROVIDERS;
-use peno_relay_probe::app::{
+use peno_link::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
     SlashOption, Update, View, Workspace,
 };
@@ -283,7 +283,7 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
     while used > MAX_FRAME_BYTES {
         let Some(row) = sessions.pop() else {
             return View::Error {
-                reason: peno_relay_probe::app::Problem::Unavailable,
+                reason: peno_link::app::Problem::Unavailable,
             };
         };
         used -= serde_json::to_vec(&row).expect("serialize session").len();
@@ -444,7 +444,7 @@ pub(super) fn controls(model: SessionModel) -> SessionControls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use peno_relay_probe::app::Status;
+    use peno_link::app::Status;
 
     fn snapshot(providers: &[ProviderKind], title: &str) -> View {
         let sessions = providers

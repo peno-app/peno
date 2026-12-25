@@ -14,7 +14,7 @@ nsh-core = { version = "0.11", features = ["svg"] }
 nsh-extra = { version = "=0.11.0", features = ["push"] }
 base64 = "0.22"
 sha2 = "0.11"
-peno-relay-probe = { path = "../peno-relay-probe" }
+peno-link = { path = "../peno-link" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time"] }

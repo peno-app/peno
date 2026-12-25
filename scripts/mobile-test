@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 nsh_version=$(tr -d '[:space:]' < "$ROOT/.nsh_version")
 STATE_DIR="$ROOT/.nsh/mobile-test"
-export NSH_RELAY_URL="${NSH_RELAY_URL:-wss://agent-relay.isaced.com/v1/ws}"
+export NSH_RELAY_URL="${NSH_RELAY_URL:-wss://agent-relay.isaced.com/v2/ws}"
 DESKTOP_PID=
 MOBILE_PID=
 DAEMON_PID=
