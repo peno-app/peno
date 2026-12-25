@@ -249,8 +249,7 @@ impl Drop for EnvCleanup {
 #[test]
 fn usage_page_loads_command_code_quota_and_refreshes() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, _log) =
-        start_app_with_os("usage", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _project, _log) = start_app_with_os("usage", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
