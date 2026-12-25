@@ -76,7 +76,13 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
                                 move || store.quotas_signal().get(),
                                 |quota| quota.provider.as_str(),
                                 move |quota, _| {
-                                    dynamic(move || quota_card(store, quota.get()).into_element())
+                                    let spin = motion();
+                                    effect(move || {
+                                        if quota.get().status != QuotaStatus::Loading {
+                                            spin.reset();
+                                        }
+                                    });
+                                    dynamic(move || quota_card(store, quota.get(), spin).into_element())
                                 },
                             )),
                     ),
@@ -92,6 +98,19 @@ fn header(store: Store) -> impl IntoElement {
             .iter()
             .any(|quota| quota.status == QuotaStatus::Loading)
     };
+    let spin = motion();
+    effect(move || {
+        let quotas = store.quotas_signal().get();
+        let global = !quotas.is_empty()
+            && quotas
+                .iter()
+                .all(|quota| quota.status == QuotaStatus::Loading);
+        if global && !reduce_motion() {
+            spin.play(MotionPreset::Spin);
+        } else {
+            spin.reset();
+        }
+    });
     view()
         .w_full()
         .h(px(48.0))
@@ -110,11 +129,6 @@ fn header(store: Store) -> impl IntoElement {
                 .text_color(move || theme().foreground)
                 .truncate(),
         )
-        .child(when(refreshing, move || {
-            text(move || tr("Refreshing…", "正在刷新…"))
-                .text_size(px(11.5))
-                .text_color(move || theme().muted_foreground)
-        }))
         .child(view().flex_1())
         .child(icon_button_with_disabled(
             "usage-refresh",
@@ -122,11 +136,13 @@ fn header(store: Store) -> impl IntoElement {
             30.0,
             refreshing,
             move || store.refresh_quotas(),
-            control_icon(REFRESH_ICON, 15.0),
+            view()
+                .bind_motion(&spin)
+                .child(control_icon(REFRESH_ICON, 15.0)),
         ))
 }
 
-fn quota_card(store: Store, quota: ProviderQuota) -> impl IntoElement {
+fn quota_card(store: Store, quota: ProviderQuota, spin: Motion) -> impl IntoElement {
     let provider = quota.provider;
     let has_windows = !quota.windows.is_empty();
     let loading = quota.status == QuotaStatus::Loading;
@@ -147,20 +163,20 @@ fn quota_card(store: Store, quota: ProviderQuota) -> impl IntoElement {
                 .p(px(18.0))
                 .flex_col()
                 .gap(px(14.0))
-                .child(card_header(store, &quota))
+                .child(card_header(store, &quota, spin))
                 .child(if has_windows {
-                    windows_block(store, &quota).into_element()
+                    windows_block(store, &quota, spin).into_element()
                 } else if loading {
                     loading_state().into_element()
                 } else if status == QuotaStatus::Error {
-                    error_state(store, &quota).into_element()
+                    error_state(store, &quota, spin).into_element()
                 } else {
                     no_limits_state().into_element()
                 }),
         )
 }
 
-fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
+fn card_header(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
     let provider = quota.provider;
     let plan = quota.plan.clone();
     let has_plan = plan.is_some();
@@ -169,7 +185,6 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
     let updated = quota.updated_at_ms;
     let has_meta = account.is_some() || updated.is_some();
     let loading = quota.status == QuotaStatus::Loading;
-    let refreshing = loading && !quota.windows.is_empty();
     view()
         .w_full()
         .flex_row()
@@ -197,14 +212,6 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
                         .child(when(
                             move || has_plan,
                             move || plan_badge(plan_for_badge.clone().unwrap_or_default()),
-                        ))
-                        .child(when(
-                            move || refreshing,
-                            move || {
-                                text(move || tr("Refreshing…", "正在刷新…"))
-                                    .text_size(px(11.0))
-                                    .text_color(move || theme().muted_foreground)
-                            },
                         )),
                 )
                 .child(when(
@@ -224,9 +231,26 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
             },
             28.0,
             move || loading,
-            move || store.refresh_provider_quota(provider),
-            control_icon(REFRESH_ICON, 14.0),
+            move || refresh_provider(store, provider, spin),
+            view()
+                .bind_motion(&spin)
+                .child(control_icon(REFRESH_ICON, 14.0)),
         ))
+}
+
+fn refresh_provider(store: Store, provider: ProviderKind, spin: Motion) {
+    if !reduce_motion() {
+        spin.play(MotionPreset::Spin);
+    }
+    store.refresh_provider_quota(provider);
+    let loading = store.quotas_signal().with_untracked(|quotas| {
+        quotas
+            .iter()
+            .any(|quota| quota.provider == provider && quota.status == QuotaStatus::Loading)
+    });
+    if !loading {
+        spin.reset();
+    }
 }
 
 fn plan_badge(plan: String) -> impl IntoElement {
@@ -274,10 +298,15 @@ fn meta_line(
     .truncate()
 }
 
-fn windows_block(store: Store, quota: &ProviderQuota) -> impl IntoElement {
+fn windows_block(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
     let mut block = view().w_full().flex_col().gap(px(14.0));
     if quota.status == QuotaStatus::Error {
-        block = block.child(error_banner(store, quota.provider, quota.error.as_ref()));
+        block = block.child(error_banner(
+            store,
+            quota.provider,
+            quota.error.as_ref(),
+            spin,
+        ));
     }
     let mut rows = view().w_full().flex_col().gap(px(12.0));
     for window in quota.windows.clone() {
@@ -427,14 +456,15 @@ fn skeleton_bar() -> impl IntoElement {
         .bg(move || theme().muted.opacity(0.45))
 }
 
-fn error_state(store: Store, quota: &ProviderQuota) -> impl IntoElement {
-    error_banner(store, quota.provider, quota.error.as_ref())
+fn error_state(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
+    error_banner(store, quota.provider, quota.error.as_ref(), spin)
 }
 
 fn error_banner(
     store: Store,
     provider: ProviderKind,
     error: Option<&QuotaError>,
+    spin: Motion,
 ) -> impl IntoElement {
     let message = error_message(provider, error);
     view()
@@ -459,7 +489,7 @@ fn error_banner(
             "usage-retry",
             tr("Retry", "重试"),
             CompactButtonTone::Outline,
-            move || store.refresh_provider_quota(provider),
+            move || refresh_provider(store, provider, spin),
         ))
 }
 

@@ -395,7 +395,23 @@ fn usage_page_shows_multiple_provider_cards() {
     server.set_credits_delay(Duration::from_millis(300));
     let baseline_requests = server.requests().len();
     app.press("id:usage-card-refresh-commandcode").unwrap();
-    app.wait_for("Refreshing…").unwrap();
+    app.wait_until(
+        "Command Code refresh starts",
+        Duration::from_secs(2),
+        |screen| {
+            !screen
+                .enabled("id:usage-card-refresh-commandcode")
+                .unwrap_or(true)
+        },
+    )
+    .unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts
+            .iter()
+            .all(|text| !text.contains("Refreshing") && !text.contains("正在刷新")),
+        "refreshing is shown by the spinner, not a text label: {texts:?}"
+    );
     assert!(
         !app.screen()
             .enabled("id:usage-card-refresh-commandcode")
