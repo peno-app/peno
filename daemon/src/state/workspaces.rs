@@ -64,6 +64,9 @@ impl Store {
 
     /// Add a workspace folder (or select it if it already exists).
     pub fn add_workspace(&self, path: PathBuf) {
+        if !path.is_dir() {
+            return;
+        }
         self.close_automations();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let existing = self.workspaces_signal().with_untracked(|list| {
@@ -568,5 +571,54 @@ impl Store {
         if workspace.git.with_untracked(|current| current != &next) {
             workspace.git.set(next);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_workspace_ignores_files_and_missing_directories() {
+        let dir = std::env::temp_dir().join(format!(
+            "peno-daemon-ws-guard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("note.txt");
+        std::fs::write(&file, b"not a directory").unwrap();
+        let missing = dir.join("missing");
+
+        unsafe {
+            std::env::set_var("NSH_PENO_NO_STATE", "1");
+            std::env::set_var("NSH_CLAUDE_BIN", "/nonexistent-peno-test/claude");
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let store = Store::new();
+            store.add_workspace(file);
+            store.add_workspace(missing);
+            assert!(
+                store.workspaces_signal().get_untracked().is_empty(),
+                "file or missing paths must not become workspaces"
+            );
+
+            store.add_workspace(dir.clone());
+            assert_eq!(
+                store.workspaces_signal().with_untracked(Vec::len),
+                1,
+                "a real directory still opens as a workspace"
+            );
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -329,34 +329,12 @@ pub fn add_uri(draft: &mut ComposerDraft, workspace: &Path, uri: &str) -> Result
     add_path(draft, workspace, &path)
 }
 
-fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    let decoded = percent_decode(rest);
-    if decoded.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(decoded))
+pub(crate) fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
+    let url = url::Url::parse(uri).ok()?;
+    if url.scheme() != "file" {
+        return None;
     }
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
-            if let Some(value) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(value);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    url.to_file_path().ok()
 }
 
 fn format_name(name: &str) -> String {
@@ -841,5 +819,24 @@ mod tests {
         let ranked = mention_candidates(&files, "main");
         assert_eq!(ranked, vec!["src/main.rs".to_owned()]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_file_uris_by_url_standard() {
+        assert_eq!(
+            file_uri_to_path("file:///tmp/a%20b"),
+            Some(PathBuf::from("/tmp/a b"))
+        );
+        assert_eq!(
+            file_uri_to_path("file://localhost/tmp/a%20b"),
+            Some(PathBuf::from("/tmp/a b"))
+        );
+        assert_eq!(
+            file_uri_to_path("FILE:///tmp/peno%20folder/%E4%B8%AD%E6%96%87"),
+            Some(PathBuf::from("/tmp/peno folder/中文"))
+        );
+        assert_eq!(file_uri_to_path("https://localhost/tmp/a"), None);
+        #[cfg(not(windows))]
+        assert_eq!(file_uri_to_path("file://remotehost/tmp/a"), None);
     }
 }
