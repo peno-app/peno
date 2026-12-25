@@ -19,19 +19,34 @@ use tokio::sync::oneshot;
 fn native(registry: &mut Registry) {
     push::install();
     registry.register::<App>();
+    registry.assets(assets!());
 }
 
-const PAPER: AdaptiveColor = AdaptiveColor::rgb(0xf4f6fb, 0x101522);
-const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x1c2436);
-const INK: AdaptiveColor = AdaptiveColor::rgb(0x15213c, 0xf4f6fb);
-const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x606e86, 0xa9b6d0);
-const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x92abff);
-const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x087765, 0x5de0bf);
-const RED: AdaptiveColor = AdaptiveColor::rgb(0xb02f47, 0xff91a2);
+// Peno logo brand palette: charcoal #312F2C, ivory #FFF9EF, warm orange #FF8001.
+// Surface and text tokens adapt to light/dark appearance; action buttons invert
+// (charcoal on light, ivory on dark) so button labels keep >=12:1 contrast.
+const PAPER: AdaptiveColor = AdaptiveColor::rgb(0xfaf9f6, 0x23211e);
+const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x312f2c);
+const INK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
+const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x6f685f, 0xbdb6ac);
+// Accent foregrounds (links, icons, selected labels) use deep amber on light
+// paper and bright orange on dark surfaces for readable text contrast.
+const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x984909, 0xff9a3d);
+// Solid primary action fill: deep charcoal on light, ivory on dark.
+pub(crate) const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
+// Foreground drawn on top of BLUE_BUTTON.
+pub(crate) const BUTTON_TEXT: AdaptiveColor = AdaptiveColor::rgb(0xfff9ef, 0x312f2c);
+// Pure logo orange reserved for non-text accents (dots, active bars, progress tracks, scan frame).
+pub(crate) const BRAND_ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xff8001, 0xff8001);
+// Soft orange highlight wash behind badges and selected tiles.
+pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd5, 0x514033);
+// Fixed dark hero surface for the unpaired brand card (same in light and dark).
+pub(crate) const HERO_DARK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0x312f2c);
+const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x337452, 0x7ac79e);
+const RED: AdaptiveColor = AdaptiveColor::rgb(0xb4453c, 0xf08c85);
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
-pub(crate) const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
-pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x080a10, 0x080a10);
+pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x23211e, 0x23211e);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Route {
@@ -41,7 +56,7 @@ pub(crate) enum Route {
 }
 
 fn header_style(page: NavPage) -> NavPage {
-    page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(BLUE))
+    page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
 }
 
 fn listen_for_links(owner: Owner, chat: chat::Chat) {

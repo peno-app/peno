@@ -394,7 +394,7 @@ fn user_bubbles_and_assistant_cards_use_the_new_visual_hierarchy() -> Result<(),
         .unwrap();
     assert_eq!(
         bubble_bg,
-        nsh_core::Color::from(BLUE_BUTTON.light).0
+        nsh_core::Color::from(ACCENT_TINT.light).0
     );
     Ok(())
 }

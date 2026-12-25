@@ -315,17 +315,6 @@ pub fn empty_folders_title() -> &'static str {
     tr("No workspaces yet", "还没有工作区")
 }
 
-pub fn pair_hero_title() -> &'static str {
-    tr("Continue desktop sessions on your phone", "在手机上继续桌面会话")
-}
-
-pub fn pair_hero_subtitle() -> &'static str {
-    tr(
-        "Connect to Peno on your computer to check progress, approve actions and chat.",
-        "连接电脑端 Peno，随时查看进度、审批权限与对话。",
-    )
-}
-
 pub fn pair_step_1_title() -> &'static str {
     tr("Open Peno on your computer", "在电脑端打开 Peno")
 }
@@ -399,10 +388,15 @@ pub fn projects_sessions_summary(projects: usize, sessions: usize) -> String {
     }
 }
 
-pub fn connection_route_label(direct: bool) -> &'static str {
-    match direct {
-        true => tr("LAN direct", "局域网直连"),
-        false => tr("Relay", "中继"),
+/// Connection kind label from the invitation / pairing type:
+/// official relay URL -> Official; custom relay URL -> Custom; no relay -> LAN direct.
+pub fn connection_route_label(relay_url: &str) -> &'static str {
+    if relay_url.is_empty() {
+        tr("LAN direct", "局域网直连")
+    } else if relay_url == crate::probe::OFFICIAL_URL {
+        tr("Official", "官方")
+    } else {
+        tr("Custom", "自定义")
     }
 }
 
@@ -495,7 +489,23 @@ pub fn preview_unavailable() -> &'static str {
 }
 
 pub fn search_sessions() -> &'static str {
-    tr("Search sessions", "搜索会话")
+    tr("Search all sessions", "搜索全部会话")
+}
+
+pub fn search_result_count(count: usize) -> String {
+    match (chinese(), count) {
+        (true, _) => format!("{count} 个匹配的会话"),
+        (false, 1) => "1 matching session".into(),
+        (false, _) => format!("{count} matching sessions"),
+    }
+}
+
+pub fn search_group_count(count: usize) -> String {
+    match (chinese(), count) {
+        (true, _) => format!("{count} 个工作区"),
+        (false, 1) => "1 workspace".into(),
+        (false, _) => format!("{count} workspaces"),
+    }
 }
 
 pub fn clear_search() -> &'static str {
@@ -519,8 +529,8 @@ pub fn empty_session_list(filtering: bool, can_create: bool) -> (&'static str, &
         (
             tr("No matching sessions", "没有匹配的会话"),
             tr(
-                "Try a different title or agent name.",
-                "试试其他会话标题或智能体名称。",
+                "Try a different title, agent, or workspace name.",
+                "试试其他会话标题、智能体或工作区名称。",
             ),
         )
     } else {

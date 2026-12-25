@@ -697,7 +697,10 @@ directory. Later refreshes preserve the phone's local disclosure choices.
 A single `workspaces` request subscribes to summaries for all visible workspaces, including
 collapsed and empty groups. The daemon sends changed directory snapshots while browsing. Large
 snapshots span ordered, bounded frames; the phone replaces the index only after the last frame.
-Disclosure is local and never fetches rows or changes the selection used for search and creation.
+Disclosure is local and never fetches rows. Session search on the phone matches titles, agent names and
+workspace names across all workspaces in the directory (not only the active workspace) and groups
+results under workspace folder headers so same-named sessions remain distinguishable; opening a match
+in another workspace switches that workspace first.
 To open a row in another group, the phone uses `select_workspace` and `open`.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.

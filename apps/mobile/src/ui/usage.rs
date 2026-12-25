@@ -12,7 +12,7 @@ pub(crate) fn percent_color(pct: u8) -> AdaptiveColor {
     match pct {
         pct if pct >= 90 => RED,
         pct if pct >= 70 => AMBER,
-        _ => BLUE,
+        _ => BRAND_ORANGE,
     }
 }
 
@@ -23,7 +23,7 @@ pub(crate) fn plan_badge(plan: String) -> impl IntoElement {
         .flex_row()
         .items_center()
         .rounded(px(6.))
-        .bg(BLUE.opacity(0.08))
+        .bg(ACCENT_TINT)
         .child(
             text(plan)
                 .text_xs()

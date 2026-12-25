@@ -202,7 +202,7 @@ impl Chat {
                     .text_size(if matches!(variant, DecisionStyle::NeutralWide) { px(13.) } else { px(14.5) })
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(match variant {
-                        DecisionStyle::Primary => WHITE,
+                        DecisionStyle::Primary => BUTTON_TEXT,
                         DecisionStyle::DangerTint => RED,
                         DecisionStyle::NeutralWide => INK,
                     }),
@@ -761,7 +761,7 @@ impl Chat {
                                                 })
                                                 .on_press(move || self.send())
                                                 .child(icon(ICON_ARROW_UP, 20.0, move || {
-                                                    if send_enabled() { WHITE } else { MUTED }
+                                                    if send_enabled() { BUTTON_TEXT } else { MUTED }
                                                 }))
                                         },
                                     )),

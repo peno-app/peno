@@ -295,20 +295,13 @@ impl Chat {
                             )
                             .child(
                                 text(move || {
-                                    let route = self
-                                        .transport
-                                        .get()
-                                        .map(|t| {
-                                            i18n::connection_route_label(
-                                                t == probe::link::Transport::Direct,
-                                            )
-                                        })
-                                        .unwrap_or("");
-                                    if route.is_empty() {
-                                        format!("{} · {}", i18n::online_label(), tr("Connected", "已连接"))
-                                    } else {
-                                        format!("{} · {}", i18n::online_label(), route)
-                                    }
+                                    let relay_url = self
+                                        .devices
+                                        .with(|d| d.current())
+                                        .map(|c| c.url)
+                                        .unwrap_or_default();
+                                    let route = i18n::connection_route_label(&relay_url);
+                                    format!("{} · {}", i18n::online_label(), route)
                                 })
                                 .text_xs()
                                 .text_color(MUTED)
@@ -459,10 +452,269 @@ impl Chat {
             .estimated_item_size(|| px(20. + 46. * font_scale().max(1.)))
             .separator(ui::session_separator)
             .header(when(
-                move || workspace == self.active_workspace.get(),
+                move || !searching.get() && workspace == self.active_workspace.get(),
                 move || self.session_list_header(searching),
             ))
             .empty(self.empty_list(workspace))
+            .w_full()
+        };
+        // Cross-workspace search: matches session title/agent and workspace name
+        // across every workspace in the directory, regardless of active selection.
+        let search_results = move || {
+            // Group matches by workspace so identically named sessions stay
+            // distinguishable under their folder header.
+            let matched_groups = computed(move || {
+                let query = self
+                    .query
+                    .with(|q| q.as_deref().unwrap_or_default().trim().to_lowercase());
+                self.workspaces.with(|lists| {
+                    lists
+                        .iter()
+                        .filter_map(|page| {
+                            let name_lower = page.name.to_lowercase();
+                            let sessions = page
+                                .sessions
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| {
+                                    query.is_empty()
+                                        || s.title.to_lowercase().contains(&query)
+                                        || s.agent.to_lowercase().contains(&query)
+                                        || name_lower.contains(&query)
+                                })
+                                .map(|(index, s)| (index, s.id))
+                                .collect::<Vec<_>>();
+                            (!sessions.is_empty()).then(|| {
+                                (
+                                    page.id,
+                                    page.name.clone(),
+                                    sessions.len(),
+                                    page.truncated,
+                                    sessions,
+                                )
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+            });
+            let total_matches = computed(move || {
+                matched_groups.with(|groups| groups.iter().map(|g| g.2).sum::<usize>())
+            });
+            let group_sessions = move |ws_id: u64, filtered: Memo<Vec<(usize, u64)>>| {
+                list(
+                    move || filtered.with(Vec::len),
+                    move |at| {
+                        // Key the inner button by session id so recycled cells update.
+                        each(
+                            move || {
+                                filtered.with(|rows| {
+                                    self.workspaces.with(|lists| {
+                                        lists
+                                            .iter()
+                                            .find(|w| w.id == ws_id)
+                                            .and_then(|page| {
+                                                rows.get(at.index())
+                                                    .and_then(|&(index, _)| page.sessions.get(index))
+                                            })
+                                            .cloned()
+                                            .into_iter()
+                                            .collect::<Vec<_>>()
+                                    })
+                                })
+                            },
+                            |s: &Session| s.id,
+                            move |row, _| {
+                                session_row(row, agent_icons, clock, move || {
+                                    dismiss_keyboard();
+                                    self.open_conversation(ws_id, row.get_untracked());
+                                })
+                            },
+                        )
+                    },
+                )
+                .viewport(ListViewport::Parent)
+                .key_at(move |i| filtered.with(|rows| rows.get(i).map(|&(_, id)| id)))
+                .estimated_item_size(|| px(20. + 46. * font_scale().max(1.)))
+                .separator(ui::session_separator)
+                .w_full()
+            };
+            list(
+                move || matched_groups.with(Vec::len),
+                move |at| {
+                    each(
+                        move || {
+                            matched_groups.with(|groups| {
+                                groups
+                                    .get(at.index())
+                                    .map(|(id, name, count, limited, _)| {
+                                        (*id, name.clone(), *count, *limited)
+                                    })
+                                    .into_iter()
+                                    .collect::<Vec<_>>()
+                            })
+                        },
+                        |group: &(u64, String, usize, bool)| group.0,
+                        move |group, _| {
+                            let ws_id = group.with_untracked(|g| g.0);
+                            let filtered = computed(move || {
+                                self.workspaces.with(|lists| {
+                                    lists
+                                        .iter()
+                                        .find(|w| w.id == ws_id)
+                                        .map(|page| {
+                                            let query = self
+                                                .query
+                                                .with(|q| {
+                                                    q.as_deref()
+                                                        .unwrap_or_default()
+                                                        .trim()
+                                                        .to_lowercase()
+                                                });
+                                            let name_lower = page.name.to_lowercase();
+                                            page.sessions
+                                                .iter()
+                                                .enumerate()
+                                                .filter(|(_, s)| {
+                                                    query.is_empty()
+                                                        || s.title.to_lowercase().contains(&query)
+                                                        || s.agent.to_lowercase().contains(&query)
+                                                        || name_lower.contains(&query)
+                                                })
+                                                .map(|(index, s)| (index, s.id))
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default()
+                                })
+                            });
+                            let has_rows = computed(move || filtered.with(|rows| !rows.is_empty()));
+                            view()
+                                .w_full()
+                                .pb(px(14.))
+                                .test_id(&format!("search-group-{ws_id}"))
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .rounded(px(20.))
+                                        .bg(PANEL)
+                                        .border_1()
+                                        .border_color(MUTED.opacity(0.12))
+                                        .overflow_hidden()
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .min_h(px(54.))
+                                                .px(px(14.))
+                                                .py(px(11.))
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(11.))
+                                                .child(
+                                                    view()
+                                                        .accessibility_elements_hidden(true)
+                                                        .flex_none()
+                                                        .size(px(34.))
+                                                        .rounded(px(10.))
+                                                        .bg(BLUE.opacity(0.11))
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(icon(
+                                                            crate::ui::ICON_FOLDER_OPEN,
+                                                            18.,
+                                                            BLUE,
+                                                        )),
+                                                )
+                                                .child(
+                                                    view()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .flex_wrap()
+                                                        .gap_x_2()
+                                                        .style_when(
+                                                            || font_scale() > 1.3,
+                                                            |s| s.flex_col().items_start().gap_1(),
+                                                        )
+                                                        .child(
+                                                            text(move || group.with(|g| g.1.clone()))
+                                                                .min_w_0()
+                                                                .flex_shrink(1.)
+                                                                .truncate()
+                                                                .style_when(
+                                                                    || font_scale() > 1.3,
+                                                                    |s| {
+                                                                        s.w_full().number_of_lines(2)
+                                                                    },
+                                                                )
+                                                                .text_size(px(15.))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(INK),
+                                                        )
+                                                        .child(
+                                                            text(move || {
+                                                                let g = group.get();
+                                                                i18n::session_count(g.2, g.3)
+                                                            })
+                                                            .flex_none()
+                                                            .tabular_nums()
+                                                            .text_xs()
+                                                            .text_color(MUTED),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .h(px(0.5))
+                                                .bg(MUTED.opacity(0.13))
+                                                .accessibility_elements_hidden(true),
+                                        )
+                                        .child(when(
+                                            move || has_rows.get(),
+                                            move || group_sessions(ws_id, filtered),
+                                        )),
+                                )
+                        },
+                    )
+                },
+            )
+            .test_id("chat-search-groups")
+            .viewport(ListViewport::Parent)
+            .key_at(move |i| matched_groups.with(|groups| groups.get(i).map(|g| g.0)))
+            .estimated_item_size(|| px(180.))
+            .header({
+                let limited = move || {
+                    self.workspaces.with(|lists| {
+                        lists.iter().any(|w| w.truncated && !w.sessions.is_empty())
+                    })
+                };
+                view()
+                    .w_full()
+                    .child(when(limited, || {
+                        text(|| tr("Recent sessions only", "仅显示最近会话"))
+                            .px_5()
+                            .pt_2()
+                            .text_sm()
+                            .text_color(MUTED)
+                    }))
+                    .child(
+                        text(move || {
+                            let count = total_matches.get();
+                            let groups = matched_groups.with(Vec::len);
+                            format!(
+                                "{} · {}",
+                                i18n::search_result_count(count),
+                                i18n::search_group_count(groups)
+                            )
+                        })
+                        .px_5()
+                        .pt_2()
+                        .pb_2()
+                        .text_xs()
+                        .text_color(MUTED),
+                    )
+            })
+            .empty(self.empty_list(u64::MAX))
             .w_full()
         };
         let groups = move || {
@@ -632,10 +884,7 @@ impl Chat {
                                 },
                                 move || self.usage_carousel(),
                             ))
-                            .child(
-                                when(searching, move || session_list(self.active_workspace.get()))
-                                    .otherwise(groups),
-                            )
+                            .child(when(searching, search_results).otherwise(groups))
                             .child(when(
                                 move || {
                                     !searching.get()

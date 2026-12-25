@@ -69,7 +69,7 @@ pub(super) fn timeline_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl I
                 let index = row.get()?.start;
                 chat.messages.with(|items| items.get(index).cloned())
             });
-            message_row(item, chat.expanded, chat.previews)
+            message_row(item, chat.expanded, chat.previews, chat)
         }),
     )
 }
@@ -192,7 +192,7 @@ fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> i
                 chat.messages
                     .with(|messages| messages.get(index).filter(|m| message_id(m) == id).cloned())
             });
-            message_row(item, chat.expanded, chat.previews)
+            message_row(item, chat.expanded, chat.previews, chat)
         },
     ))
 }
@@ -352,6 +352,7 @@ fn message_row(
     row: Memo<Option<Message>>,
     expanded: Signal<Disclosures>,
     previews: Previews,
+    chat: Chat,
 ) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
@@ -372,9 +373,9 @@ fn message_row(
                         .py(px(11.))
                         .rounded_t(px(20.))
                         .rounded_b(px(5.))
-                        .bg(BLUE_BUTTON)
+                        .bg(ACCENT_TINT)
                         .max_w(Percentage(0.82))
-                        .child(dynamic(move || previews.bubble_styled(row.get(), true))),
+                        .child(dynamic(move || previews.bubble_styled(row.get(), false))),
                 )
                 .into_element(),
             Some(MessageKind::Assistant) => view()
@@ -391,22 +392,36 @@ fn message_row(
                         .test_id("chat-assistant-agent")
                         .flex_row()
                         .items_center()
-                        .gap(px(7.))
-                        .child(
+                        .gap(px(8.))
+                        .child({
+                            let src_memo = chat.agent_icon_source(
+                                chat.current.with(|c| c.as_ref().and_then(|s| s.agent_id.clone())),
+                                chat.current.with(|c| c.as_ref().map(|s| s.agent.clone()).unwrap_or_default()),
+                            );
                             view()
-                                .size(px(22.))
-                                .rounded(px(6.))
-                                .bg(BLUE.opacity(0.10))
+                                .size(px(26.))
+                                .rounded(px(8.))
+                                .bg(ACCENT_TINT)
                                 .items_center()
                                 .justify_center()
                                 .accessibility_elements_hidden(true)
-                                .child(icon(crate::ui::ICON_SPARK, 13., BLUE)),
-                        )
+                                .child(dynamic(move || match src_memo.get() {
+                                    Some(src) => svg(src).size(px(18.)).into_element(),
+                                    None => icon(crate::ui::ICON_SPARK, 14., BLUE).into_element(),
+                                }))
+                        })
                         .child(
-                            text(|| tr("Assistant", "智能体"))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(MUTED),
+                            text(move || {
+                                chat.current.with(|c| {
+                                    c.as_ref()
+                                        .map(|s| s.agent.clone())
+                                        .filter(|a| !a.trim().is_empty())
+                                        .unwrap_or_else(|| tr("Assistant", "智能体").to_owned())
+                                })
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(INK),
                         ),
                 )
                 .child(

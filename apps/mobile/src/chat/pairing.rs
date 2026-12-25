@@ -1,8 +1,16 @@
 use super::*;
 
+fn current_ticket_trimmed(chat: &Chat, in_sheet: bool) -> String {
+    let raw = if in_sheet { chat.add_invitation.get() } else { chat.invitation.get() };
+    raw.trim().to_owned()
+}
+
 /// Compact three-step onboarding guide shown above the invitation field.
 fn pairing_steps_card() -> impl IntoElement {
-    let step = |num: u8, title: &'static str, subtitle: &'static str| {
+    let bg_card = PANEL;
+    let text_main = INK;
+    let text_sub = MUTED;
+    let step = move |num: u8, title: &'static str, subtitle: &'static str| {
         view()
             .w_full()
             .flex_row()
@@ -13,14 +21,14 @@ fn pairing_steps_card() -> impl IntoElement {
                     .flex_none()
                     .size(px(26.))
                     .rounded_full()
-                    .bg(BLUE.opacity(0.10))
+                    .bg(BRAND_ORANGE.opacity(0.18))
                     .items_center()
                     .justify_center()
                     .child(
                         text(format!("{num}"))
                             .text_size(px(13.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(BLUE),
+                            .text_color(BRAND_ORANGE),
                     ),
             )
             .child(
@@ -32,15 +40,15 @@ fn pairing_steps_card() -> impl IntoElement {
                         text(title)
                             .text_size(px(14.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(INK),
+                            .text_color(text_main),
                     )
-                    .child(text(subtitle).text_xs().text_color(MUTED)),
+                    .child(text(subtitle).text_xs().text_color(text_sub)),
             )
     };
     view()
         .w_full()
         .rounded(px(20.))
-        .bg(PANEL)
+        .bg(bg_card)
         .border_1()
         .border_color(MUTED.opacity(0.14))
         .p(px(16.))
@@ -52,7 +60,7 @@ fn pairing_steps_card() -> impl IntoElement {
             text(i18n::pair_sas_note())
                 .text_xs()
                 .line_height(px(17.))
-                .text_color(MUTED)
+                .text_color(text_sub)
                 .pt(px(2.)),
         )
 }
@@ -65,26 +73,39 @@ fn primary_connect_button(
     ready: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let ready = std::rc::Rc::new(ready);
+    let r1 = ready.clone();
+    let r2 = ready.clone();
     button()
         .test_id(id)
         .h(px(50.))
         .w_full()
-        .rounded(px(15.))
+        .rounded(px(14.))
+        .flex_row()
         .items_center()
         .justify_center()
+        .gap(px(9.))
         .transition_colors()
         .duration(120.)
         .ease_out()
-        .bg(move || if ready() { BLUE_BUTTON } else { BLUE_BUTTON.opacity(0.45) })
-        .hover(|s| s.bg(BLUE_BUTTON.opacity(0.88)))
+        .bg(move || {
+            if ready() { BLUE_BUTTON } else { MUTED.opacity(0.16) }
+        })
         .active(|s| s.opacity(0.82))
         .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
         .on_press(press)
         .child(
+            view()
+                .size(px(7.))
+                .rounded_full()
+                .accessibility_elements_hidden(true)
+                .bg(move || if r1() { BRAND_ORANGE } else { MUTED.opacity(0.5) }),
+        )
+        .child(
             text(label)
                 .text_size(px(16.))
-                .text_color(WHITE)
-                .font_weight(FontWeight::SEMIBOLD),
+                .text_color(move || if r2() { BUTTON_TEXT } else { INK })
+                .font_weight(FontWeight::BOLD),
         )
 }
 
@@ -155,30 +176,42 @@ impl Chat {
                             .child(
                                 view()
                                     .w_full()
+                                    .flex_row()
+                                    .items_center()
                                     .gap(px(12.))
-                                    .child(crate::ui::pair_hero_illustration())
+                                    .child(
+                                        image(asset!("logo.png"))
+                                            .w(px(48.))
+                                            .h(px(48.))
+                                            .rounded(px(13.)),
+                                    )
                                     .child(
                                         view()
-                                            .gap(px(6.))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(4.))
                                             .child(
-                                                text(i18n::pair_hero_title())
-                                                    .text_size(px(22.))
+                                                text(|| tr("Connect your computer", "连接你的电脑"))
+                                                    .text_size(px(21.))
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(INK),
                                             )
                                             .child(
-                                                text(i18n::pair_hero_subtitle())
-                                                    .text_size(px(14.))
-                                                    .line_height(px(20.))
+                                                text(|| tr("Paste an invitation link or scan the QR code", "粘贴会话邀请，或直接扫码连接"))
+                                                    .text_size(px(13.5))
+                                                    .line_height(px(19.))
                                                     .text_color(MUTED),
                                             ),
                                     ),
                             )
-                            .child(pairing_steps_card())
+                            .child(when(
+                                move || current_ticket_trimmed(&self, in_sheet).is_empty(),
+                                move || pairing_steps_card(),
+                            ))
                             .child(
                                 view()
                                     .w_full()
-                                    .rounded(px(22.))
+                                    .rounded(px(24.))
                                     .bg(PANEL)
                                     .border_1()
                                     .border_color(MUTED.opacity(0.14))
@@ -233,7 +266,7 @@ impl Chat {
                                                             .transition_colors()
                                                             .duration(120.)
                                                             .ease_out()
-                                                            .focus_within(|s| s.border_color(BLUE).bg(PANEL))
+                                                            .focus_within(|s| s.border_color(BRAND_ORANGE).bg(PANEL))
                                                             .child(
                                                                 input()
                                                                     .test_id(if in_sheet { "add-invite" } else { "chat-invite" })

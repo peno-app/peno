@@ -28,7 +28,7 @@ pub(super) fn control(id: &str) -> ButtonElement {
 pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     match status {
         Status::Idle => MUTED,
-        Status::Running => GREEN,
+        Status::Running => BRAND_ORANGE,
         Status::Loading => BLUE,
         Status::Approval => RED,
     }
@@ -43,10 +43,10 @@ fn agent_icon_tile(src: ImageSrc) -> impl IntoElement {
         .flex_none()
         .size(px(SIZE))
         .rounded(px(10.))
-        .bg(|| nsh_base::theme().muted.opacity(0.8))
+        .bg(MUTED.opacity(0.10))
         .items_center()
         .justify_center()
-        .text_color(|| nsh_base::theme().foreground)
+        .text_color(INK)
         .child(svg(src).flex_none().size(px(21.)))
 }
 
@@ -84,7 +84,7 @@ pub(crate) fn session_row(
                 .accessibility_elements_hidden(true)
                 .size(px(34.))
                 .rounded(px(10.))
-                .bg(BLUE.opacity(0.08))
+                .bg(ACCENT_TINT)
                 .items_center()
                 .justify_center()
                 .child(
@@ -136,17 +136,25 @@ pub(crate) fn session_row(
         .child(when(
             move || badge_text().is_some(),
             move || {
+                let fg_color = move || {
+                    let status = session.with(|s| s.status);
+                    if status == Status::Approval {
+                        RED
+                    } else {
+                        BLUE
+                    }
+                };
                 view()
                     .flex_none()
                     .py(px(1.5))
                     .px(px(6.))
                     .rounded(px(6.))
-                    .bg(move || tint().opacity(0.11))
+                    .bg(move || fg_color().opacity(0.10))
                     .child(
                         text(move || badge_text().unwrap_or(""))
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(tint),
+                            .text_color(fg_color),
                     )
             },
         ))
@@ -158,7 +166,7 @@ pub(crate) fn session_row(
                     .py(px(1.5))
                     .px(px(6.))
                     .rounded(px(6.))
-                    .bg(BLUE.opacity(0.09))
+                    .bg(ACCENT_TINT)
                     .child(
                         text(|| tr("Pinned", "已置顶"))
                             .text_size(px(11.))
@@ -188,8 +196,17 @@ pub(crate) fn session_row(
         .w_full()
         .px(px(14.))
         .py(px(11.))
+        .border_l(px(3.))
+        .border_l_color(move || if session.with(|s| s.status == Status::Running) { BRAND_ORANGE } else { PANEL.opacity(0.) })
+        .bg(move || {
+            if session.with(|s| s.status == Status::Running) {
+                ACCENT_TINT.opacity(0.28)
+            } else {
+                PANEL
+            }
+        })
         .flex_row()
-        .items_start()
+        .items_center()
         .gap(px(11.))
         .accessibility_label(move || {
             session.with(|s| {
@@ -232,7 +249,7 @@ pub(crate) fn separator() -> impl IntoElement {
 pub(crate) fn session_separator() -> impl IntoElement {
     // Aligns with the title after card inset (14) + icon tile (34) + gap (11) = 59 pt.
     view()
-        .ps(px(59.))
+        .ps(px(62.))
         .w_full()
         .child(
             view()
@@ -272,12 +289,12 @@ pub(crate) fn empty_new_session_button(
             .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
             .disabled(move || pending.get() || agents.with(Vec::is_empty))
             .disabled_style(|s| s.opacity(0.45))
-            .child(icon(ICON_PLUS, 18., if primary { WHITE } else { BLUE }))
+            .child(icon(ICON_PLUS, 18., if primary { BUTTON_TEXT } else { BLUE }))
             .child(
                 text(i18n::new_session())
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if primary { WHITE } else { BLUE }),
+                    .text_color(if primary { BUTTON_TEXT } else { BLUE }),
             )
     };
     when(
@@ -343,7 +360,7 @@ pub(crate) fn search_button(open: impl Fn() + 'static) -> impl IntoElement {
 fn new_session_trigger() -> ButtonElement {
     icon_button("chat-new", i18n::new_session(), ICON_PLUS)
         .size(px(38.))
-        .bg(BLUE.opacity(0.10))
+        .bg(ACCENT_TINT)
 }
 
 pub(crate) fn cancel_button(cancel: impl Fn() + 'static) -> impl IntoElement {

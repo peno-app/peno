@@ -369,7 +369,7 @@ fn detail_card(
                         .items_center()
                         .justify_center()
                         .rounded(px(13.))
-                        .bg(BLUE.opacity(0.10))
+                        .bg(ACCENT_TINT)
                         .child(
                             text(icon_fallback.to_string())
                                 .text_base()
@@ -481,7 +481,7 @@ fn detail_card(
                     .disabled_style(|s| s.opacity(0.55))
                     .accessibility_label(move || Some(SharedString::from(i18n::usage_refresh_all())))
                     .on_press(move || chat.refresh_provider_quota(&provider))
-                    .child(text(i18n::usage_refresh()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(WHITE)),
+                    .child(text(i18n::usage_refresh()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(BUTTON_TEXT)),
             )
         })
         .when(!has_windows && status == QuotaStatus::Ready, |v| {

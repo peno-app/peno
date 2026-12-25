@@ -21,77 +21,6 @@ pub(crate) const ICON_IMAGE_PICK: &str = r#"<svg xmlns="http://www.w3.org/2000/s
 pub(crate) const ICON_FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/></svg>"#;
 pub(crate) const ICON_FOLDER_OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17V6a2 2 0 0 1 2-2h5l2 3h8a2 2 0 0 1 2 2v2"/><path d="M2 17.5 5 11h17l-3 7a3 3 0 0 1-2.8 2H4a2 2 0 0 1-2-2.5Z"/></svg>"#;
 
-/// Pairing hero graphic composed from views and SVG icons (token colors only).
-pub(crate) fn pair_hero_illustration() -> impl IntoElement {
-    view()
-        .w_full()
-        .h(px(112.))
-        .rounded(px(22.))
-        .bg(BLUE.opacity(0.06))
-        .border_1()
-        .border_color(BLUE.opacity(0.12))
-        .items_center()
-        .justify_center()
-        .accessibility_elements_hidden(true)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .gap(px(18.))
-                // Laptop
-                .child(
-                    view()
-                        .w(px(70.))
-                        .h(px(48.))
-                        .rounded(px(9.))
-                        .bg(PANEL)
-                        .border(px(1.5))
-                        .border_color(BLUE)
-                        .p(px(9.))
-                        .gap(px(6.))
-                        .child(view().w(px(26.)).h(px(5.)).rounded_full().bg(BLUE.opacity(0.8)))
-                        .child(view().w(px(44.)).h(px(4.)).rounded_full().bg(MUTED.opacity(0.35)))
-                        .child(view().w(px(34.)).h(px(4.)).rounded_full().bg(MUTED.opacity(0.35))),
-                )
-                // End-to-end encrypted link badge
-                .child(
-                    view()
-                        .size(px(42.))
-                        .rounded_full()
-                        .bg(BLUE)
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ICON_SHIELD_CHECK, 24., WHITE)),
-                )
-                // Phone with QR card
-                .child(
-                    view()
-                        .w(px(46.))
-                        .h(px(78.))
-                        .rounded(px(11.))
-                        .bg(PANEL)
-                        .border(px(1.5))
-                        .border_color(BLUE)
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ICON_QR_CODE, 24., BLUE)),
-                ),
-        )
-}
-
-/// Bottom trust line with lock icon.
-pub(crate) fn trust_note(label: &'static str) -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .py(px(2.))
-        .child(icon(ICON_LOCK, 13., MUTED))
-        .child(text(label).text_xs().text_center().text_color(MUTED))
-}
 const ICON_SKILL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12m-8.7-5 8.7 5 8.7-5M7.5 4.27l9 5.15"/></svg>"#;
 const ICON_COMMAND: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></svg>"#;
 const ICON_AGENT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h.01M15 9h.01M8 14c1.3 1 2.7 1 4 0s2.7 0 4 0"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>"#;
@@ -115,6 +44,18 @@ pub(crate) enum FieldAction {
 
 /// Quiet 44×44pt touch target holding a small circular clear badge at the
 /// trailing edge of the invitation input. Shown only when the field has text.
+pub(crate) fn trust_note(label: &'static str) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .py(px(4.))
+        .child(icon(ICON_LOCK, 13., MUTED))
+        .child(text(label).text_xs().text_center().text_color(MUTED))
+}
+
 pub(crate) fn field_clear_button(
     id: &'static str,
     label_text: &'static str,

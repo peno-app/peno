@@ -171,11 +171,11 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
         let mark = bounds(icon);
         assert_eq!(mark.size, Size::new(px(34.), px(34.)));
         let tile = app.screen().view_style(icon)?.unwrap();
-        let muted = nsh_base::Theme::default().muted.opacity(0.8);
+        let background = MUTED.opacity(0.10);
         let background = if scheme == ColorScheme::Dark {
-            muted.dark
+            background.dark
         } else {
-            muted.light
+            background.light
         };
         assert_eq!(
             tile.background_color,
@@ -188,7 +188,7 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
         let row = bounds("id:chat-open-7");
         // Leading icon tile sits left of the title; time sits on the title row at the trailing edge.
         assert!(mark.right() <= title.origin.x);
-        assert_eq!(mark.origin.x, row.origin.x + px(14.));
+        assert_eq!(mark.origin.x, row.origin.x + px(17.));
         assert!((title.center().y.0 - time.center().y.0).abs() <= 1.0);
         assert_eq!(time.right(), row.right() - px(14.));
         // Preview line sits below the title line and stays inside the row's trailing inset.
@@ -595,7 +595,11 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
     }
     app.press("id:chat-search-open")?;
     app.wait_for("id:chat-open-7")?;
-    assert!(!app.screen().matches("id:chat-open-9")?);
+    // Search spans all workspaces, even collapsed ones.
+    app.wait_for("id:chat-open-9")?;
+    app.type_text("id:chat-search", "Review")?;
+    app.wait_for_gone("id:chat-open-9", Duration::from_secs(2))?;
+    app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
     app.wait_for("id:chat-open-9")?;
     assert!(!app.screen().matches("id:chat-open-7")?);
@@ -850,7 +854,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     assert_eq!(list.size.width, px(350.));
     assert!(add.origin.y < list.origin.y && add.size.height >= px(44.));
     app.wait_for("id:workspace-2 >> text:Studio")?;
-    app.press("role:button[Search sessions]")?;
+    app.press("role:button[Search all sessions]")?;
     assert!(!app.shows("id:chat-folders"));
     let bar = app.screen().layout("id:chat-search-bar")?.unwrap().bounds;
     let cancel = app
@@ -892,6 +896,43 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
 }
 
 #[test]
+fn search_spans_all_workspaces_and_groups_results_by_workspace() -> Result<(), String> {
+    let mut app = start_optimistic_open();
+    app.press("id:chat-search-open")?;
+    // Empty query lists every workspace's sessions grouped under workspace headers.
+    app.wait_for("id:chat-open-7")?;
+    app.wait_for("id:chat-open-8")?;
+    app.wait_for("id:chat-search-groups")?;
+    assert!(!app.shows("id:chat-folders"));
+    app.wait_for("id:search-group-1 >> text:Demo")?;
+    app.wait_for("id:search-group-2 >> text:Studio")?;
+    app.wait_for("text:2 matching sessions · 2 workspaces")?;
+
+    let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+    let demo_group = bounds("id:search-group-1");
+    let studio_group = bounds("id:search-group-2");
+    assert!(demo_group.origin.y <= bounds("id:chat-open-7").origin.y);
+    assert!(bounds("id:chat-open-7").bottom() <= demo_group.bottom() + px(1.));
+    assert!(demo_group.bottom() <= studio_group.origin.y);
+    assert!(bounds("id:chat-open-8").bottom() <= studio_group.bottom() + px(1.));
+
+    // Workspace name matches its sessions too; groups without matches disappear.
+    app.type_text("id:chat-search", "Workspace 2")?;
+    app.wait_for_gone("id:search-group-1", Duration::from_secs(2))?;
+    app.wait_for("id:search-group-2")?;
+    app.wait_for("text:1 matching session · 1 workspace")?;
+    app.wait_for("id:chat-open-8")?;
+    assert!(!app.screen().matches("id:chat-open-7")?);
+
+    app.press("id:chat-open-8")?;
+    app.wait_for("id:chat-timeline")?;
+    app.wait_for("text:log:workspaces,select:2,open:8")?;
+    app.press("id:deliver-8")?;
+    app.wait_for("Other reply")?;
+    Ok(())
+}
+
+#[test]
 fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
     config.environment.locale = Locale::parse("zh-CN").unwrap();
@@ -905,7 +946,7 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     app.wait_for("id:workspace-1 >> text:1 个会话")?;
     app.wait_for("role:button[Studio，0 个会话]")?;
     app.wait_for("role:button[新建会话]")?;
-    app.press("role:button[搜索会话]")?;
+    app.press("role:button[搜索全部会话]")?;
     app.type_text("id:chat-search", "不存在")?;
     app.wait_for("没有匹配的会话")?;
     app.compose("id:chat-search", "pin")?;

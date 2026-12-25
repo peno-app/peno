@@ -33,7 +33,6 @@ struct Device {
 const ICON_DESKTOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>"#;
 const ICON_PENCIL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>"#;
 const ICON_BELL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>"#;
-const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
 impl Device {
     fn label(&self) -> String {
@@ -247,17 +246,6 @@ impl Chat {
         }
     }
 
-    pub(super) fn active_desktop_alias(self) -> Option<String> {
-        self.devices.with(|d| {
-            d.entries
-                .iter()
-                .find(|entry| Some(entry.id) == d.active)
-                .map(|entry| entry.alias.trim())
-                .filter(|alias| !alias.is_empty())
-                .map(str::to_owned)
-        })
-    }
-
     pub(super) fn rename_desktop_alias(self, id: u64) {
         let previous = self.devices.with_untracked(|d| {
             d.entries
@@ -302,43 +290,6 @@ impl Chat {
                 self.persist_devices();
             });
         });
-    }
-
-    pub(super) fn home_title_view(self) -> impl IntoElement {
-        button()
-            .test_id("chat-home-desktop-title")
-            .accessibility_label(move || {
-                Some(
-                    format!(
-                        "{} · {}",
-                        self.active_desktop_alias().unwrap_or_default(),
-                        i18n::switch_desktop()
-                    )
-                    .into(),
-                )
-            })
-            .h(px(44.))
-            .max_w(px(240.))
-            .px_2()
-            .rounded_xl()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .active(|s| s.opacity(0.65))
-            .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
-            .on_press(move || self.open_devices())
-            .child(icon(ICON_DESKTOP, 15., BLUE))
-            .child(
-                text(move || self.active_desktop_alias().unwrap_or_default())
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(INK)
-                    .truncate(),
-            )
-            .child(icon(ICON_CHEVRON_DOWN, 14., MUTED))
     }
 
     fn alias_edit_button(
@@ -570,6 +521,10 @@ impl Chat {
             .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
     }
 
+    pub(super) fn has_active_device(self) -> bool {
+        self.devices.with(|d| d.entries.iter().any(|e| Some(e.id) == d.active))
+    }
+
     pub(super) fn has_devices(self) -> bool {
         self.devices.with(|d| !d.entries.is_empty())
     }
@@ -721,23 +676,9 @@ impl Chat {
                             )
                             .child(
                                 text(move || {
-                                    let route = if entry.with(|e| e.credentials.url.is_empty()) {
-                                        tr("LAN direct only", "仅局域网直连").to_owned()
-                                    } else if entry
-                                        .with(|e| e.credentials.url == probe::OFFICIAL_URL)
-                                    {
-                                        tr("Official relay", "官方中继").to_owned()
-                                    } else {
-                                        tr("Self-hosted relay", "自托管中继").to_owned()
-                                    };
-                                    let transport = if online() {
-                                        self.transport.get().map(|transport| match transport {
-                                            probe::link::Transport::Direct => tr("Direct", "直连"),
-                                            probe::link::Transport::Relay => tr("Relay", "中继"),
-                                        })
-                                    } else {
-                                        None
-                                    };
+                                    let route = i18n::connection_route_label(
+                                        &entry.with(|e| e.credentials.url.clone()),
+                                    );
                                     let status = if !active() {
                                         tr("Not connected", "未连接")
                                     } else if self.phase.get() == Phase::Online {
@@ -745,12 +686,7 @@ impl Chat {
                                     } else {
                                         tr("Reconnecting…", "正在重连…")
                                     };
-                                    match transport {
-                                        Some(transport) => {
-                                            format!("{route} · {transport} · {status}")
-                                        }
-                                        None => format!("{route} · {status}"),
-                                    }
+                                    format!("{route} · {status}")
                                 })
                                 .text_xs()
                                 .text_color(move || {
@@ -1323,7 +1259,7 @@ mod tests {
         ))
         .map_err(|e| e.to_string())?;
         app.answer_dialogs_myself();
-        app.wait_for("Sessions")?;
+        app.wait_for("id:chat-home-desktop-title >> text:Work")?;
 
         app.press("id:chat-devices")?;
         app.wait_for("id:desktop-add")?;
@@ -1342,7 +1278,7 @@ mod tests {
         app.press("id:chat-home-desktop-title")?;
         app.wait_for("id:desktop-add")?;
 
-        // Clearing the alias restores the workspace name and default Home title.
+        // Clearing the alias restores the workspace name on the Home title.
         app.press("id:desktop-alias-2")?;
         wait_dialog(&mut app)?;
         app.answer_dialog(DialogAnswer::TypeAndPress {
@@ -1350,7 +1286,7 @@ mod tests {
             button: "Save".into(),
         })?;
         app.press("id:back-home-test")?;
-        app.wait_for("text:Sessions")?;
+        app.wait_for("id:chat-home-desktop-title >> text:Work")?;
         assert!(!app.shows("办公室 Mac"));
         Ok(())
     }

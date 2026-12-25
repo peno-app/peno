@@ -1,5 +1,27 @@
 # Mobile design notes
 
+## Logo brand palette (Option A: charcoal primary buttons, orange accents)
+
+The mobile theme maps the Peno logo (charcoal `#312F2C`, ivory `#FFF9EF`, warm orange `#FF8001`) onto semantic tokens in `src/lib.rs`:
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `PAPER` | `#FAF9F6` (warm paper) | `#23211E` | Page canvas |
+| `PANEL` | `#FFFFFF` | `#312F2C` | Elevated cards |
+| `INK` | `#312F2C` (logo charcoal) | `#FFF9EF` (logo ivory) | Primary text and navigation icons |
+| `MUTED` | `#6F685F` | `#BDB6AC` | Secondary text |
+| `BLUE` (accent text) | `#984909` (deep amber) | `#FF9A3D` | Text links, icon foregrounds, focus rings (≥4.5:1 on cards) |
+| `BLUE_BUTTON` (action fill) | `#312F2C` (charcoal) | `#FFF9EF` (ivory) | Solid primary button fill (Option A) |
+| `BUTTON_TEXT` | `#FFF9EF` (ivory) | `#312F2C` (charcoal) | Text drawn on `BLUE_BUTTON` (12.7:1 contrast) |
+| `BRAND_ORANGE` | `#FF8001` | `#FF8001` | Non-text accents only: status dots, active markers, progress bars, scanner corners and scan line |
+| `ACCENT_TINT` | `#FFEBD5` | `#514033` | Soft orange-tint badge/tile background (user bubble, agent monogram tile, plan badge) |
+| `HERO_DARK` / `HERO_RAISED` | `#312F2C` / `#3C3935` | same | Fixed dark brand hero canvas and step card on the unpaired pairing page |
+
+Rules:
+- Never place semi-transparent `BRAND_ORANGE` under text (it turns muddy brown on charcoal). Disabled buttons on dark surfaces use `IVORY.opacity(0.13)` with `IVORY.opacity(0.85)` text (5.2:1); on light surfaces use `MUTED.opacity(0.16)` with `MUTED` text.
+- The pairing screen loads the real app icon via `image(asset!("logo.png"))` from `apps/mobile/assets/logo.png` (registered with `registry.assets(assets!())`). Unpaired Home uses the dark charcoal brand hero with an ivory form card; the Add-desktop sheet keeps the light surface.
+- Solid primary buttons may include a 7 pt `BRAND_ORANGE` dot marker next to `BUTTON_TEXT` labels.
+
 ## Secondary screens in the unified card language
 
 All secondary screens reuse the Home visual system: `PAPER` background, white rounded `PANEL` cards (16–20 pt radii)
@@ -68,7 +90,7 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
   When desktops are already paired, a My desktops card sits above the form for quick switching.
 - **Online status card & full workspace cards:** at the top of the shared scroll view, a white rounded 16 pt status
   card (`chat-online-status`) shows a 38 pt blue-tinted monitor tile, the active computer's label, a green dot +
-  `在线 · 局域网直连` / `在线 · 中继` (from `transport`, falling back to `在线 · 已连接`), and a blue `切换 ›` trailing cue
+  `在线 · 官方` / `在线 · 自定义` / `在线 · 局域网直连` (from the active pairing's invitation relay URL), and a blue `切换 ›` trailing cue
   that opens My desktops. Keeping it in the shared scroll container leaves `chat-sessions` viewport bounds identical
   in browse and search modes. A `工作区` section header with `N 个项目 · M 个会话` leads the list. Each workspace is a
   **full rounded 20 pt `PANEL` card** on the `PAPER` page background (14 pt horizontal inset shared with search,
@@ -152,7 +174,7 @@ Use independent disclosures in one scrolling list in desktop order. At startup o
 
 **Primary task:** recognize, switch and label the paired computers this phone connects to. Aliases live in the phone's `Devices` store (`devices_v2` entries, `#[serde(default)] alias`), never on the relay or desktop. Workspace names are synced metadata for context; a non-empty alias is the primary label on Home and in My desktops.
 
-- My desktops uses iOS grouped surfaces on `PAPER`: a Paired computers card (monitor badge, name, workspace subtitle when aliased, status dot + relay/status caption (relay URL itself stays hidden), trailing check or chevron cue, and a 44 pt Set alias pill), a Paired card footer row for Add desktop, and an Approval notifications card with icon, permission and push detail plus Open system settings row. Those groups scroll above a **pinned bottom footer**: a hairline, the Unpair current desktop destructive button and a muted footnote explaining only local pairing and drafts are removed (bottom safe area respected), so Unpair stays reachable without scrolling when many computers are paired.
+- My desktops uses iOS grouped surfaces on `PAPER`: a Paired computers card (monitor badge, name, workspace subtitle when aliased, status dot + connection type (`官方` / `自定义` / `局域网直连` from the pairing's relay URL) and connection status (`已连接` / `正在重连…` / `未连接`), with no extra `中继` transport suffix and the relay URL itself hidden, trailing check or chevron cue, and a 44 pt Set alias pill), a Paired card footer row for Add desktop, and an Approval notifications card with icon, permission and push detail plus Open system settings row. Those groups scroll above a **pinned bottom footer**: a hairline, the Unpair current desktop destructive button and a muted footnote explaining only local pairing and drafts are removed (bottom safe area respected), so Unpair stays reachable without scrolling when many computers are paired.
 - Tapping an active row returns Home; tapping another row switches to it. Add desktop **presents a native modal sheet** (`dialog()` with `ModalPresentation::PageSheet` on iOS, `FullScreen` elsewhere, over `PAPER`) with its own `NavStack` and an Add desktop page with system title and leading Cancel (`HeaderSystemItem::Cancel`). It never pops My desktops or disconnects the active desktop. The Add page reuses the pairing form (`peno://pair?…` invitation with clear badge and Paste/Scan row, Connect; the relay address is read internally from the invitation and never shown) with its own `add_phase` / `add_invitation` / `add_error` / `add_cancel` signals. Cancelling, Android back or swiping down dismisses the sheet and cancels only an in-flight Add pairing attempt; success switches `Devices.active` to the new computer and dismisses the sheet, while errors show inline inside the sheet. External `peno://pair` links close an open Add sheet first and run the normal invitation flow.
 - Set alias opens the native `alert_dialog` with input (`select_text_on_focus`, non-required so blank clears the alias) and persists immediately.
 - When the active desktop has an alias and Home is online and not searching, the Home navigation title becomes a tappable alias + monitor + chevron title view that opens My desktops; `header_back_title` stays "Sessions" / "会话". Without an alias the default `Sessions` title is unchanged.

@@ -42,6 +42,9 @@ mod skills;
 mod state;
 mod usage;
 
+#[cfg(test)]
+mod contrast_tests;
+
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
@@ -429,22 +432,36 @@ impl Chat {
         when(
             move || !self.error.get().is_empty(),
             move || {
-                text(move || self.error.get())
-                    .test_id("chat-error")
-                    .text_size(px(14.))
-                    .text_color(RED)
+                view()
+                    .w_full()
+                    .rounded(px(12.))
+                    .bg(RED.opacity(0.09))
+                    .border_1()
+                    .border_color(RED.opacity(0.16))
+                    .px(px(12.))
                     .py(px(8.))
+                    .my(px(4.))
+                    .child(
+                        text(move || self.error.get())
+                            .test_id("chat-error")
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(RED),
+                    )
             },
         )
     }
 
     pub(super) fn home_page(self, _routes: Signal<Vec<Route>>) -> NavPage {
         let online = move || self.phase.get() == Phase::Online;
-        let has_alias = computed(move || self.active_desktop_alias().is_some());
         let title = move || {
             if online() {
-                self.active_desktop_alias()
-                    .unwrap_or_else(|| tr("Sessions", "会话").to_owned())
+                let label = self.active_desktop_label();
+                if label != tr("电脑", "电脑") && !label.starts_with("Desktop ") {
+                    label
+                } else {
+                    tr("Sessions", "会话").to_owned()
+                }
             } else {
                 tr("Connect desktop", "连接桌面").to_owned()
             }
@@ -457,22 +474,23 @@ impl Chat {
             }
         };
         let searching = computed(move || self.query.with(Option::is_some));
+        let show_desktop_title = move || {
+            online() && !searching.get() && self.has_active_device()
+        };
         let devices = move || online() && !searching.get() && self.has_devices();
         nav_page()
             .title(title)
             .header_back_title(back_title)
             .header_style_with(move |s| {
-                s.bg(if online() { PANEL } else { PAPER })
-                    .text_color(INK)
-                    .tint_color(BLUE)
+                s.bg(PANEL).text_color(INK).tint_color(INK)
             })
             .header_title(when(
                 move || online() && searching.get(),
                 move || self.session_search(),
             ))
             .header_title(when(
-                move || online() && !searching.get() && has_alias.get(),
-                move || self.home_title_view(),
+                show_desktop_title,
+                move || self.home_online_title_view(),
             ))
             .header_left_items(move || {
                 if devices() {
@@ -516,6 +534,66 @@ impl Chat {
                             )),
                     ),
             )
+    }
+
+    fn home_online_title_view(self) -> impl IntoElement {
+        button()
+            .test_id("chat-home-desktop-title")
+            .accessibility_label(move || Some(SharedString::from(format!(
+                "{} · {}", self.active_desktop_label(), i18n::switch_desktop()
+            ))))
+            .h(px(44.))
+            .max_w(px(230.))
+            .px(px(8.))
+            .rounded(px(12.))
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(5.))
+            .active(|s| s.opacity(0.65))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+            .on_press(move || self.open_devices())
+            .child(
+                text(move || self.active_desktop_label())
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK)
+                    .truncate(),
+            )
+            .child(icon(ICON_CHEVRON_DOWN, 13., MUTED))
+    }
+
+    /// Resolve the provider SVG icon for a session's agent from the workspace icon catalog.
+    pub(super) fn agent_icon_source(
+        self,
+        agent_id: Option<String>,
+        agent_name: String,
+    ) -> Memo<Option<ImageSrc>> {
+        let agent_id_cloned = agent_id.clone();
+        let agent_name_cloned = agent_name.clone();
+        computed(move || {
+            let agent_id = agent_id_cloned.clone();
+            let agent_name = agent_name_cloned.clone();
+            self.workspace_agent_icons.with(|icons| {
+                if let Some(id) = agent_id.as_deref() {
+                    if let Some(svg) = icons.get(id) {
+                        if nsh_core::svg::size(svg.as_bytes()).is_ok() {
+                            return Some(ImageSrc::svg_markup(svg));
+                        }
+                    }
+                }
+                let want = agent_name.to_lowercase();
+                for (key, svg) in icons.iter() {
+                    let k = key.to_lowercase();
+                    if (want.contains(&k) || k.contains(&want)) && nsh_core::svg::size(svg.as_bytes()).is_ok() {
+                        return Some(ImageSrc::svg_markup(svg));
+                    }
+                }
+                None
+            })
+        })
     }
 
     pub(super) fn conversation_page(self) -> NavPage {
@@ -581,10 +659,11 @@ impl Chat {
                                         .truncate()
                                         .text_size(px(11.5))
                                         .text_color(move || {
-                                            self.current
-                                                .get()
-                                                .map(|s| crate::ui::sessions::status_color(s.status))
-                                                .unwrap_or(MUTED)
+                                            match self.current.get().map(|s| s.status) {
+                                                Some(Status::Approval) => RED,
+                                                Some(Status::Running | Status::Loading) => BLUE,
+                                                _ => MUTED,
+                                            }
                                         }),
                                 ),
                         ),
@@ -735,12 +814,14 @@ fn action<S: Into<SharedString> + 'static>(
         .items_center()
         .justify_center()
         .bg(BLUE_BUTTON)
-        .active(|s| s.opacity(0.78))
+        .transition_colors()
+        .duration(120.)
+        .active(|s| s.opacity(0.82))
         .on_press(press)
         .child(
             text(move || name().into())
                 .text_size(px(16.))
-                .text_color(WHITE)
+                .text_color(BUTTON_TEXT)
                 .font_weight(FontWeight::SEMIBOLD),
         )
 }
@@ -749,17 +830,28 @@ fn link(
     name: impl Fn() -> &'static str + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    link_styled(id, name, false, press)
+}
+
+fn link_styled(
+    id: &'static str,
+    name: impl Fn() -> &'static str + 'static,
+    dark: bool,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
     button()
         .test_id(id)
         .h(px(44.))
+        .px(px(12.))
+        .rounded(px(12.))
         .items_center()
         .justify_center()
-        .active(|s| s.opacity(0.65))
+        .active(|s| s.bg(WHITE.opacity(0.08)).opacity(0.8))
         .on_press(press)
         .child(
             text(name)
                 .text_size(px(15.))
-                .text_color(BLUE)
+                .text_color(if dark { BRAND_ORANGE } else { BLUE })
                 .font_weight(FontWeight::MEDIUM),
         )
 }

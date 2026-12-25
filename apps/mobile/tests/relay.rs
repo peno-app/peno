@@ -97,7 +97,7 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
     app.wait_for("id:chat-forget").unwrap();
     app.press("id:chat-devices").unwrap();
     app.wait_for("APPROVAL NOTIFICATIONS").unwrap();
-    app.wait_for("text:/Self-hosted relay/").unwrap();
+    app.wait_for("text:/Custom · /").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Cancel".into()));
     app.press("id:chat-disconnect").unwrap();
     app.wait_for("id:desktop-1").unwrap();
@@ -225,7 +225,7 @@ fn relay_address_from_invitation_is_not_displayed() {
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
     app.press("id:chat-devices").unwrap();
-    app.wait_for("text:/Self-hosted relay/").unwrap();
+    app.wait_for("text:/Custom · /").unwrap();
     assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
 }
 
@@ -244,6 +244,31 @@ fn invalid_pairing_link_leaves_the_pairing_form_visible() {
     let mut app =
         Headless::start_with_link(EngineConfig::new(root), "peno://pair?v=2&host=host_01").unwrap();
     app.wait_for("id:chat-invite").unwrap();
+}
+
+#[test]
+fn my_desktops_labels_connection_type_as_official_or_custom() {
+    let stored = devices(vec![
+        serde_json::json!({
+            "id": 1,
+            "workspace": "Official",
+            "credentials": credentials(peno_link::OFFICIAL_URL),
+        }),
+        serde_json::json!({
+            "id": 2,
+            "workspace": "Custom",
+            "credentials": credentials("wss://relay.example.com/v2/ws"),
+        }),
+    ]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>().url_schemes(["peno"]));
+    config.storage = Some(storage);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("id:desktop-1 >> text:/^Official · /").unwrap();
+    app.wait_for("id:desktop-2 >> text:/^Custom · /").unwrap();
+    assert!(!app.shows("Official relay") && !app.shows("Self-hosted relay"));
 }
 
 #[test]
@@ -273,7 +298,7 @@ fn direct_only_pairing_shows_lan_route_without_endpoint() {
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
     app.press("id:chat-devices").unwrap();
-    app.wait_for("text:/LAN direct only/").unwrap();
+    app.wait_for("text:/LAN direct · /").unwrap();
     assert!(app.screen().texts().iter().all(|t| !t.contains("192.168.1.20")));
     app.wait_for(
         "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
