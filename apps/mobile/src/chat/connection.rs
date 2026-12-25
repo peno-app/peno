@@ -58,26 +58,39 @@ impl Chat {
         if self.pending.get_untracked() || self.phase.get_untracked() != Phase::Online {
             return;
         }
-        let session = self.pending_open.replace(None);
-        if !self.refresh.replace(false) && session.is_none() {
+        let pending = self.pending_open.replace(None);
+        if !self.refresh.replace(false) && pending.is_none() {
             return;
         }
-        let target = session.or_else(|| {
-            self.routes.with_untracked(|routes| {
-                routes.iter().find_map(|r| match r {
-                    Route::Conversation(id) => Some(*id),
-                    _ => None,
-                })
-            })
-        });
-        if session.is_some() {
+        if pending.is_some() {
             self.routes
                 .update(|r| r.retain(|v| !matches!(v, Route::Devices | Route::Diagnostics)));
         }
-        self.request(match target {
-            Some(session) => Command::Open { session },
-            None => Command::Workspaces {},
-        });
+        // Cross-workspace opens go through `Workspaces` (which clears the host's
+        // open session) and `SelectWorkspace` before `Open`; the daemon rejects
+        // `SelectWorkspace` while any conversation is open on that link.
+        match pending {
+            Some((workspace, session)) => {
+                if workspace != 0 && workspace != self.active_workspace.get_untracked() {
+                    self.workspace_target.replace(Some((workspace, session)));
+                    self.request(Command::Workspaces {});
+                } else {
+                    self.request(Command::Open { session });
+                }
+            }
+            None => {
+                let route_session = self.routes.with_untracked(|routes| {
+                    routes.iter().find_map(|r| match r {
+                        Route::Conversation(id) => Some(*id),
+                        _ => None,
+                    })
+                });
+                self.request(match route_session {
+                    Some(session) => Command::Open { session },
+                    None => Command::Workspaces {},
+                });
+            }
+        }
     }
 
     pub(super) fn start_push(self) {
@@ -135,8 +148,18 @@ impl Chat {
 
     fn open_from_notice(self, session: u64) {
         if self.saved.with(|saved| saved.is_some()) {
-            self.pending_open.replace(Some(session));
-            self.sync_now();
+            let placeholder = Session {
+                id: session,
+                title: String::new(),
+                agent: String::new(),
+                agent_id: None,
+                status: Status::Loading,
+                writable: true,
+                pinned: false,
+                updated_at_ms: None,
+                last_message: None,
+            };
+            self.open_conversation(0, placeholder);
         }
     }
 

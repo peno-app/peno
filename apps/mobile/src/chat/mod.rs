@@ -249,7 +249,9 @@ pub(super) struct Chat {
     wake: Stored<Arc<Notify>>,
     retry_wake: Stored<Arc<Notify>>,
     notice: Stored<Option<u64>>,
-    pending_open: Stored<Option<u64>>,
+    // Queued navigation intent: (target workspace, session). Flushed in order once
+    // the single command slot is idle; never blocks entering the conversation page.
+    pending_open: Stored<Option<(u64, u64)>>,
     started: Stored<bool>,
 }
 
@@ -461,11 +463,28 @@ impl Chat {
     }
 
     pub(super) fn conversation_page(self) -> NavPage {
-        let title = move || self.current.get().map(|s| s.title).unwrap_or_default();
+        let title = move || {
+            self.current
+                .get()
+                .map(|s| {
+                    if s.title.is_empty() {
+                        tr("Loading…", "加载中…").to_string()
+                    } else {
+                        s.title
+                    }
+                })
+                .unwrap_or_default()
+        };
         let status = move || {
             self.current
                 .get()
-                .map(|s| format!("{} · {}", s.agent, status_label(s.status)))
+                .map(|s| {
+                    if s.agent.is_empty() {
+                        status_label(s.status).to_string()
+                    } else {
+                        format!("{} · {}", s.agent, status_label(s.status))
+                    }
+                })
                 .unwrap_or_default()
         };
         header_style(

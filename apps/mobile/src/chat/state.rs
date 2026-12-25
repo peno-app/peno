@@ -55,6 +55,7 @@ impl Chat {
     pub(super) fn reset_index(self) {
         // Drop link-scoped rows and requests on reconnect, not the phone's disclosure choices.
         self.workspace_target.replace(None);
+        self.pending_open.replace(None);
         self.workspaces.set(Vec::new());
         self.workspace_agent_icons.set(BTreeMap::new());
         self.active_workspace.set(0);
@@ -146,14 +147,71 @@ impl Chat {
         });
     }
 
-    pub(super) fn select_workspace(self, workspace: u64, session: u64) {
-        if self.pending.get_untracked() {
-            return;
-        }
+    fn select_workspace_for_open(self, workspace: u64, session: u64) {
+        self.workspace_target.replace(Some((workspace, session)));
         self.request(Command::SelectWorkspace { workspace });
-        if self.pending.get_untracked() {
-            self.workspace_target.replace(Some((workspace, session)));
+        if !self.pending.get_untracked() {
+            // No command is in flight to deliver the reply (e.g. offline);
+            // keep the target queued so `flush_navigation` can retry it.
+            self.pending_open.replace(Some((workspace, session)));
         }
+    }
+
+    pub(super) fn open_conversation(self, workspace: u64, session: Session) {
+        let target_workspace = if workspace != 0 {
+            workspace
+        } else {
+            self.active_workspace.get_untracked()
+        };
+        // If a draft or composer state belongs to a previously open conversation,
+        // keep its draft saved and reset transient composer fields for the new one.
+        let previous_id = self.current.get_untracked().map(|s| s.id);
+        if previous_id != Some(session.id) {
+            self.draft.set(
+                self.drafts
+                    .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
+            );
+            self.attachments.set(
+                self.file_drafts
+                    .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
+            );
+            self.attach_sheet_open.set(false);
+            self.pending_pick.replace(None);
+            self.picking.set(false);
+            self.messages.set(Vec::new());
+            self.expanded.set(Default::default());
+            self.has_more.set(false);
+            self.loading_older.set(false);
+            self.truncated.set(false);
+            self.interaction.set(None);
+            self.queued.set(Vec::new());
+            self.controls.set(empty_controls());
+            self.sheet_open.set(false);
+            self.follow_animated.set(false);
+        }
+        // Placeholder session metadata renders the header and loading state
+        // immediately, before `Open` finishes on the desktop.
+        let session_id = session.id;
+        let mut placeholder = session;
+        placeholder.status = Status::Loading;
+        self.current.set(Some(placeholder));
+        self.error.set(String::new());
+        self.set_conversation_route(Some(session_id));
+
+        // Navigation requests cannot interrupt an in-flight query, so queue
+        // the open target and let `flush_navigation` issue it once idle.
+        self.pending_open
+            .replace(Some((target_workspace, session_id)));
+        self.flush_navigation();
+    }
+
+    fn conversation_route_id(self) -> Option<u64> {
+        self.routes.with_untracked(|routes| {
+            routes.iter().rev().find_map(|route| match route {
+                Route::Conversation(id) => Some(*id),
+                _ => None,
+            })
+        })
     }
 
     fn apply_workspaces(
@@ -232,6 +290,11 @@ impl Chat {
         self.capabilities.set(capabilities);
         self.phase.set(Phase::Online);
         // A live index update must not rebuild navigation or clear ongoing UI state.
+        // Also keep an optimistic conversation page mounted if a directory snapshot
+        // requested earlier (e.g. just before a fast tap) arrives after we entered.
+        if self.conversation_route_id().is_some() {
+            return;
+        }
         if let Some(session) = self.current.get_untracked() {
             let text = self.draft.get_untracked();
             if !text.is_empty() {
@@ -277,6 +340,14 @@ impl Chat {
                 more: _,
             } => {
                 self.apply_workspaces(active, workspaces, agent, agents, agent_icons, capabilities);
+                if let Some((target_ws, target_session)) = self.workspace_target.replace(None) {
+                    if self.conversation_route_id() == Some(target_session)
+                        && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
+                            == Some(target_session)
+                    {
+                        self.select_workspace_for_open(target_ws, target_session);
+                    }
+                }
             }
             View::Sessions {
                 workspace,
@@ -324,8 +395,17 @@ impl Chat {
                 self.agent.set(agent);
                 self.agents.set(agents);
                 self.show_index(capabilities);
-                if let Some((_, session)) = target {
-                    self.request(Command::Open { session });
+                if let Some((_, session_id)) = target {
+                    // `SelectWorkspace` on the host already set `open = None` and
+                    // switched `self.id`; queue `Open` through `flush_navigation`
+                    // (also if the current command slot is still marked pending).
+                    if self.conversation_route_id() == Some(session_id)
+                        && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
+                            == Some(session_id)
+                    {
+                        self.pending_open.replace(Some((0, session_id)));
+                        self.flush_navigation();
+                    }
                 }
             }
             View::Conversation {
@@ -338,6 +418,14 @@ impl Chat {
                 truncated,
                 capabilities,
             } => {
+                // Ignore unsolicited conversation frames for a different session
+                // (e.g. the previous conversation's ticker push arriving late).
+                if self
+                    .conversation_route_id()
+                    .is_some_and(|id| id != session.id)
+                {
+                    return;
+                }
                 if capabilities.approvals
                     && let Some(Interaction::Approval { tool, summary, .. }) = &interaction
                 {
@@ -378,7 +466,11 @@ impl Chat {
                     self.sheet_open.set(false);
                     self.composer_height.set(px(44.));
                     self.follow_animated.set(false);
-                    self.set_conversation_route(Some(session.id));
+                    // Do not pull the user back into a conversation after they
+                    // already popped back to the list; only confirm an active route.
+                    if self.conversation_route_id().is_some() {
+                        self.set_conversation_route(Some(session.id));
+                    }
                 } else {
                     let old_first = self
                         .messages
@@ -455,23 +547,15 @@ impl Chat {
                 }
             }
             View::Error { reason } => {
-                self.error.set(request_error(reason).to_owned());
-                if self.workspace_target.replace(None).is_some() {
-                    if reason == Problem::Missing {
-                        self.error.set(i18n::workspace_unavailable().into());
-                    }
-                    return;
-                }
-                if reason == Problem::Missing && self.current.with_untracked(Option::is_some) {
-                    self.current.set(None);
-                    self.messages.set(vec![]);
-                    self.expanded.set(Default::default());
-                    self.has_more.set(false);
-                    self.interaction.set(None);
-                    self.draft.set(String::new());
-                    self.set_conversation_route(None);
-                    self.request(Command::Workspaces {});
-                }
+                let switching = self.workspace_target.replace(None).is_some();
+                self.pending_open.replace(None);
+                self.error.set(if switching && reason == Problem::Missing {
+                    i18n::workspace_unavailable().to_owned()
+                } else {
+                    request_error(reason).to_owned()
+                });
+                // Stay on an optimistically opened conversation page so the error
+                // is visible; Back pops normally without being forced.
             }
         }
     }
@@ -753,6 +837,8 @@ impl Chat {
     pub(super) fn leave_conversation(self) {
         self.pending_pick.replace(None);
         self.picking.set(false);
+        self.pending_open.replace(None);
+        self.workspace_target.replace(None);
         self.set_conversation_route(None);
         dismiss_keyboard();
         self.refresh.replace(true);

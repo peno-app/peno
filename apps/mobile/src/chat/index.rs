@@ -6,7 +6,6 @@ fn session_row(
     row: ReadSignal<Session>,
     agent_icons: Memo<BTreeMap<String, ImageSrc>>,
     clock: Signal<u64>,
-    pending: Signal<bool>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
     let source = computed(move || {
@@ -16,9 +15,7 @@ fn session_row(
         })
     });
     let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
-    ui::session_row(row, source, age)
-        .disabled(pending)
-        .on_press(open)
+    ui::session_row(row, source, age).on_press(open)
 }
 
 impl Chat {
@@ -246,14 +243,9 @@ impl Chat {
                         },
                         |s: &Session| s.id,
                         move |row, _| {
-                            let session = row.get_untracked().id;
-                            session_row(row, agent_icons, clock, self.pending, move || {
+                            session_row(row, agent_icons, clock, move || {
                                 dismiss_keyboard();
-                                if self.active_workspace.get_untracked() == workspace {
-                                    self.request(Command::Open { session });
-                                } else {
-                                    self.select_workspace(workspace, session);
-                                }
+                                self.open_conversation(workspace, row.get_untracked());
                             })
                         },
                     )

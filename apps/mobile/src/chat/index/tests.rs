@@ -326,6 +326,251 @@ fn WorkspaceFlow() -> impl IntoElement {
         }))
 }
 
+fn conversation_reply_for(id: u64, title: &str, text: &str) -> View {
+    View::Conversation {
+        session: Session {
+            id,
+            title: title.into(),
+            agent: "Future Agent".into(),
+            agent_id: Some("future".into()),
+            status: Status::Idle,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+            last_message: None,
+        },
+        messages: vec![Message::Assistant {
+            id: id * 10,
+            text: text.into(),
+            streaming: false,
+        }],
+        interaction: None,
+        queued: Vec::new(),
+        controls: Box::new(empty_controls()),
+        has_more: false,
+        truncated: false,
+        capabilities: Capabilities::default(),
+    }
+}
+
+fn directory_reply(active: u64) -> View {
+    let sessions = |mut sessions: Vec<Session>, workspace_id: u64| {
+        if workspace_id == 2 {
+            sessions[0].id = 8;
+            sessions[0].title = "Workspace 2 chat".into();
+        }
+        sessions
+    };
+    View::Workspaces {
+        active,
+        workspaces: vec![
+            Workspace {
+                id: 1,
+                name: "Demo".into(),
+                collapsed: false,
+                sessions: match snapshot("future") {
+                    View::Sessions { sessions, .. } => sessions,
+                    _ => unreachable!(),
+                },
+                truncated: false,
+            },
+            Workspace {
+                id: 2,
+                name: "Studio".into(),
+                collapsed: false,
+                sessions: sessions(
+                    match snapshot("future") {
+                        View::Sessions { sessions, .. } => sessions,
+                        _ => unreachable!(),
+                    },
+                    2,
+                ),
+                truncated: false,
+            },
+        ],
+        agent: Some("Future Agent".into()),
+        agents: Vec::new(),
+        agent_icons: BTreeMap::new(),
+        capabilities: Capabilities::default(),
+        more: false,
+    }
+}
+
+#[component]
+fn OptimisticOpenHarness() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(signal(String::new()), routes);
+    chat.phase.set(Phase::Online);
+    chat.active_workspace.set(1);
+    chat.workspace.set("Demo".into());
+    chat.apply(directory_reply(1), false);
+    let (tx, mut rx) = mpsc::channel(8);
+    chat.commands.replace(Some(tx));
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<View>();
+    let reply_tx_task = reply_tx.clone();
+    let reply_tx_first = reply_tx.clone();
+    let log = signal(Vec::<String>::new());
+    spawn(async move {
+        let mut active = 1;
+        while let Some(command) = rx.recv().await {
+            match command {
+                Command::Open { session } => {
+                    log.update(|l| l.push(format!("open:{session}")));
+                }
+                Command::Workspaces {} => {
+                    log.update(|l| l.push("workspaces".into()));
+                    let _ = reply_tx_task.send(directory_reply(active));
+                }
+                Command::SelectWorkspace { workspace } => {
+                    active = workspace;
+                    log.update(|l| l.push(format!("select:{workspace}")));
+                    let View::Sessions {
+                        workspace_count,
+                        sessions,
+                        truncated,
+                        capabilities,
+                        agent,
+                        agents,
+                        agent_icons,
+                        ..
+                    } = snapshot("future")
+                    else {
+                        unreachable!()
+                    };
+                    let mut sessions = sessions;
+                    if active == 2 {
+                        sessions[0].id = 8;
+                        sessions[0].title = "Workspace 2 chat".into();
+                    }
+                    let _ = reply_tx_task.send(View::Sessions {
+                        workspace: if active == 2 { "Studio" } else { "Demo" }.into(),
+                        workspace_count,
+                        sessions,
+                        truncated,
+                        capabilities,
+                        agent,
+                        agents,
+                        agent_icons,
+                    });
+                }
+                Command::List {} => {
+                    log.update(|l| l.push("list".into()));
+                    let _ = reply_tx_task.send(directory_reply(active));
+                }
+                other => panic!("unexpected command: {other:?}"),
+            }
+        }
+    });
+    spawn(async move {
+        while let Some(view) = reply_rx.recv().await {
+            batch(|| {
+                chat.pending.set(false);
+                chat.apply(view, false);
+                chat.flush_navigation();
+            });
+        }
+    });
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(each(
+            move || routes.get(),
+            |route: &Route| *route,
+            move |route, _| match route.get_untracked() {
+                Route::Home => chat.home_page(routes),
+                Route::Conversation(_) => chat.conversation_page(),
+                _ => chat.home_page(routes),
+            },
+        )))
+        .child(text(move || log.with(|l| format!("log:{}", l.join(",")))))
+        .child(
+            button()
+                .test_id("deliver-7")
+                .child(text("Deliver 7"))
+                .on_press(move || {
+                    let _ =
+                        reply_tx_first.send(conversation_reply_for(7, "Review", "Loaded reply"));
+                }),
+        )
+        .child(
+            button()
+                .test_id("deliver-8")
+                .child(text("Deliver 8"))
+                .on_press(move || {
+                    let _ =
+                        reply_tx.send(conversation_reply_for(8, "Workspace 2 chat", "Other reply"));
+                }),
+        )
+        .child(
+            button()
+                .test_id("leave")
+                .child(text("Leave"))
+                .on_press(move || chat.leave_conversation()),
+        )
+}
+
+fn start_optimistic_open() -> Headless {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<OptimisticOpenHarness>());
+    config.environment.color_scheme = ColorScheme::Light;
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(350.), px(844.));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-open-7").unwrap();
+    app
+}
+
+#[test]
+fn tapping_session_enters_page_immediately_before_open_reply() -> Result<(), String> {
+    let mut app = start_optimistic_open();
+    app.press("id:chat-open-7")?;
+    // The conversation page is mounted before `Open` receives a response.
+    app.wait_for("id:chat-timeline")?;
+    app.wait_for("Loading conversation…")?;
+    app.wait_for("text:log:open:7")?;
+    assert!(app.shows("Review"));
+    assert!(!app.shows("Loaded reply"));
+
+    app.press("id:deliver-7")?;
+    app.wait_for("Loaded reply")?;
+    assert!(!app.shows("Loading conversation…"));
+    Ok(())
+}
+
+#[test]
+fn leaving_optimistically_opened_page_ignores_late_conversation_reply() -> Result<(), String> {
+    let mut app = start_optimistic_open();
+    app.press("id:chat-open-7")?;
+    app.wait_for("id:chat-timeline")?;
+    // Pop back before the Open reply arrives.
+    app.press("id:leave")?;
+    app.wait_for("id:chat-open-7")?;
+    // Late reply for session 7 must not push the conversation route again.
+    app.press("id:deliver-7")?;
+    // The post-leave directory refresh completes and keeps us on the index.
+    app.wait_for("text:log:open:7,workspaces")?;
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        app.screen().matches("id:chat-open-7")?,
+        "{:?}",
+        app.screen().texts()
+    );
+    assert!(!app.shows("id:chat-timeline"));
+    assert!(!app.shows("Loading conversation…"));
+    Ok(())
+}
+
+#[test]
+fn cross_workspace_session_opens_immediately_then_switches_workspace() -> Result<(), String> {
+    let mut app = start_optimistic_open();
+    app.press("id:chat-open-8")?;
+    app.wait_for("id:chat-timeline")?;
+    app.wait_for("Workspace 2 chat")?;
+    // Daemon requires Workspaces -> SelectWorkspace before Open on another group.
+    app.wait_for("text:log:workspaces,select:2,open:8")?;
+    app.press("id:deliver-8")?;
+    app.wait_for("Other reply")?;
+    Ok(())
+}
+
 #[test]
 fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<WorkspaceFlow>());

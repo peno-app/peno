@@ -333,8 +333,10 @@ impl Chat {
                 && self.phase.get() == Phase::Online
         };
         let loading = move || {
-            self.current
-                .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Loading))
+            self.current.with(|s| {
+                s.as_ref()
+                    .is_some_and(|s| s.status == Status::Loading || s.title.is_empty())
+            }) && self.messages.with(Vec::is_empty)
         };
         let has_controls = move || {
             self.capabilities.with(|c| c.controls)
@@ -486,7 +488,7 @@ impl Chat {
                         move || view().px(px(8.)).child(self.error_view()),
                     ))
                     .child(when(
-                        move || !writable(),
+                        move || !writable() && !loading() && self.error.get().is_empty(),
                         move || {
                             view().w_full().items_center().py(px(8.)).child(
                                 text(|| request_error(Problem::ReadOnly))
