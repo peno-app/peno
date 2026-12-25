@@ -91,17 +91,6 @@ struct DiagEntry {
     event: DiagEvent,
 }
 
-pub(super) fn endpoint_display(credentials: &Credentials) -> String {
-    if !credentials.url.is_empty() {
-        return credentials.url.clone();
-    }
-    credentials
-        .last_direct
-        .clone()
-        .or_else(|| credentials.direct.first().cloned())
-        .unwrap_or_else(|| tr("LAN direct", "局域网直连").to_owned())
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ReconnectState {
     attempt: u32,
@@ -192,7 +181,6 @@ enum Phase {
 #[derive(Clone, Copy)]
 pub(super) struct Chat {
     owner: Owner,
-    address: Signal<String>,
     routes: Signal<Vec<Route>>,
     invitation: Signal<String>,
     phase: Signal<Phase>,
@@ -246,7 +234,6 @@ pub(super) struct Chat {
     saved: Stored<Option<Credentials>>,
     devices: Signal<Devices>,
     switching: Stored<Option<Target>>,
-    diag_model: Stored<Model>,
     add_open: Signal<bool>,
     add_error: Signal<String>,
     add_phase: Signal<Phase>,
@@ -254,7 +241,6 @@ pub(super) struct Chat {
     scan: crate::scan::ScanSheet,
     add_approval: Stored<Option<oneshot::Sender<()>>>,
     add_cancel: Stored<Option<oneshot::Sender<()>>>,
-    add_diag_open: Signal<bool>,
     permission: Signal<NotificationPermission>,
     settings_available: Signal<bool>,
     relay_push: Signal<Option<bool>>,
@@ -279,7 +265,7 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-    pub(super) fn new(address: Signal<String>, routes: Signal<Vec<Route>>) -> Self {
+    pub(super) fn new(routes: Signal<Vec<Route>>) -> Self {
         let self_slot = stored(None::<Chat>);
         let devices = Devices::load();
         let saved = devices.current();
@@ -287,9 +273,6 @@ impl Chat {
             .draft_key()
             .map(|key| load_drafts(&key))
             .unwrap_or_default();
-        if let Some(credentials) = &saved {
-            address.set(endpoint_display(credentials));
-        }
         let phase = if saved.is_some() {
             Phase::Reconnecting
         } else {
@@ -307,7 +290,6 @@ impl Chat {
         previews.restore(devices.draft_key());
         let chat = Self {
             owner: Owner::current(),
-            address,
             routes,
             invitation: signal(String::new()),
             phase: signal(phase),
@@ -348,13 +330,6 @@ impl Chat {
             drafts: stored(drafts),
             devices: signal(devices),
             switching: stored(None),
-            diag_model: stored(Model {
-                owner: Owner::current(),
-                address: signal(probe::default_relay_url()),
-                report: signal(Report::default()),
-                cancel: stored(None),
-                links: stored(true),
-            }),
             add_open: signal(false),
             add_error: signal(String::new()),
             add_phase: signal(Phase::Offline),
@@ -369,7 +344,6 @@ impl Chat {
             }),
             add_approval: stored(None),
             add_cancel: stored(None),
-            add_diag_open: signal(false),
             permission: signal(NotificationPermission::Default),
             settings_available: signal(false),
             relay_push: signal(None),
@@ -420,10 +394,6 @@ impl Chat {
         }
     }
 
-    pub(crate) fn set_diag_model(self, model: Model) {
-        self.diag_model.replace(model);
-    }
-
     pub(crate) fn close_scan(self) {
         self.scan.close();
     }
@@ -438,7 +408,6 @@ impl Chat {
         }
         self.add_open.set(true);
         self.add_error.set(String::new());
-        self.add_diag_open.set(false);
         self.add_invitation.set(invitation);
         self.connect_add();
     }
@@ -452,11 +421,6 @@ impl Chat {
         }
         self.close_add();
         self.routes.set(vec![Route::Home]);
-        if let Ok(invite) = probe::Invite::parse(&invitation)
-            && let Some(relay) = invite.relay
-        {
-            self.address.set(relay);
-        }
         self.invitation.set(invitation);
         self.connect();
     }
@@ -474,7 +438,7 @@ impl Chat {
         )
     }
 
-    pub(super) fn home_page(self, routes: Signal<Vec<Route>>) -> NavPage {
+    pub(super) fn home_page(self, _routes: Signal<Vec<Route>>) -> NavPage {
         let online = move || self.phase.get() == Phase::Online;
         let has_alias = computed(move || self.active_desktop_alias().is_some());
         let title = move || {
@@ -547,7 +511,7 @@ impl Chat {
                                         .w_full()
                                         .flex_1()
                                         .pb_safe_area_plus(px(10.))
-                                        .child(self.pairing(routes))
+                                        .child(self.pairing())
                                 },
                             )),
                     ),

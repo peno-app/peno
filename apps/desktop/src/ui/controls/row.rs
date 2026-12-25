@@ -35,7 +35,6 @@ pub(crate) struct RowButton {
     on_press: Option<ActionFn>,
     on_mouse_move: Option<MouseMoveFn>,
     role: Option<AccessibilityRole>,
-    centered: bool,
     children: Vec<AnyElement>,
 }
 
@@ -53,7 +52,6 @@ impl RowButton {
             on_press: None,
             on_mouse_move: None,
             role: None,
-            centered: false,
             children: Vec::new(),
         }
     }
@@ -108,11 +106,6 @@ impl RowButton {
         self
     }
 
-    pub(crate) fn centered(mut self) -> Self {
-        self.centered = true;
-        self
-    }
-
     pub(crate) fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_element());
         self
@@ -156,11 +149,6 @@ impl RowButton {
             .gap(px(8.0))
             .rounded(px(radius))
             .border_curve(BorderCurve::Continuous);
-        let base = if self.centered {
-            base.justify_center()
-        } else {
-            base
-        };
         let mut element = base.h(px(height));
         element = element
             .bg(move || {

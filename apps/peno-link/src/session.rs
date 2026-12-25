@@ -1497,24 +1497,6 @@ pub async fn unpair(credentials: &Credentials, role: Role) -> Result<(), Failure
     .map_err(|_| Failure::Timeout)?
 }
 
-pub(crate) async fn revoke_registered(relay: &str, identity: &Identity, role: Role, token: &str) {
-    let Ok(Ok(mut socket)) = timeout(SETUP, relay::connect(relay)).await else {
-        return;
-    };
-    if timeout(SETUP, reconnect(&mut socket, identity, role, token))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .is_none()
-    {
-        return;
-    }
-    let _ = timeout(SETUP, async {
-        relay::send_request(&mut socket, Request::DeviceRevoke {}).await
-    })
-    .await;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

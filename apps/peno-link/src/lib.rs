@@ -6,7 +6,6 @@ pub mod endpoint;
 pub mod identity;
 pub mod invite;
 pub mod pairing;
-pub mod probe;
 pub mod session;
 pub mod transport;
 

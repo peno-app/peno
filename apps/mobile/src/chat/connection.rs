@@ -64,7 +64,7 @@ impl Chat {
         }
         if pending.is_some() {
             self.routes
-                .update(|r| r.retain(|v| !matches!(v, Route::Devices | Route::Diagnostics)));
+                .update(|r| r.retain(|v| !matches!(v, Route::Devices)));
         }
         // Cross-workspace opens go through `Workspaces` (which clears the host's
         // open session) and `SelectWorkspace` before `Open`; the daemon rejects
@@ -362,7 +362,6 @@ impl Chat {
                 match result {
                     Ok((link, credentials)) => {
                         self.remember(credentials.clone());
-                        self.address.set(endpoint_display(&credentials));
                         self.approval.replace(None);
                         self.phase.set(Phase::Online);
                         self.check_permission(false);

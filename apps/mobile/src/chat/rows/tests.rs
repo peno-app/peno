@@ -67,7 +67,7 @@ fn only_adjacent_steps_group_and_prose_keeps_its_scroll_target() {
 
 #[component]
 fn Fixture() -> impl IntoElement {
-    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    let chat = Chat::new(signal(vec![Route::Home]));
     chat.phase.set(Phase::Online);
     chat.current.set(Some(Session {
         id: 3,
@@ -259,7 +259,7 @@ fn long_command() -> String {
 
 #[component]
 fn LongTool() -> impl IntoElement {
-    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    let chat = Chat::new(signal(vec![Route::Home]));
     chat.messages.set(vec![
         thought(1, "before"),
         Message::Tool {
@@ -303,7 +303,7 @@ fn expanded_tool_wraps_the_full_command_below_a_short_header() -> Result<(), Str
 
 #[component]
 fn SingleSteps() -> impl IntoElement {
-    let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+    let chat = Chat::new(signal(vec![Route::Home]));
     chat.messages.set(vec![
         Message::Thinking {
             id: 1,

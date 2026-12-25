@@ -145,7 +145,19 @@ pub fn link_error(error: Failure) -> &'static str {
             "Disconnected. Check the desktop and relay, then use a new invitation.",
             "连接已断开，请检查桌面端和中继，使用新邀请重新连接。",
         ),
-        _ => problem(error),
+        Failure::Tls => tr("Relay TLS verification failed", "中继证书校验失败"),
+        Failure::RateLimited => tr(
+            "Relay rate limit reached. Try again in a minute.",
+            "中继已限流，请稍等一分钟再试。",
+        ),
+        Failure::PeerOffline => tr(
+            "The desktop app is offline. Open the desktop app and retry.",
+            "桌面端不在线，请打开桌面端应用后重试。",
+        ),
+        _ => tr(
+            "Could not connect through this relay. Check the invitation and try again.",
+            "无法通过此中继连接，请核对邀请后重试。",
+        ),
     }
 }
 
@@ -531,52 +543,6 @@ use nsh_core::prelude::{locale, locale_settings};
 
 pub fn tr(en: &'static str, zh: &'static str) -> &'static str {
     if chinese() { zh } else { en }
-}
-
-pub fn problem(failure: Failure) -> &'static str {
-    match failure {
-        Failure::Invitation => tr(
-            "Relay rejected the test invitation. Check that the relay is running and supports Link v2.",
-            "中继拒绝了测试请求，请确认中继服务可用并支持 Link v2。",
-        ),
-        Failure::Address => tr(
-            "Use wss://host/v2/ws, or ws:// for local testing only.",
-            "请使用 wss://主机/v2/ws，ws:// 仅限本机调试。",
-        ),
-        Failure::Transport => tr(
-            "Check the relay address and make sure relayd is running. On a phone, use a reachable WSS server.",
-            "请检查地址和 relayd 服务。真机请使用手机可访问的 WSS 地址。",
-        ),
-        Failure::Tls => tr(
-            "Check the relay’s TLS certificate and hostname.",
-            "请检查中继的 TLS 证书和主机名。",
-        ),
-        Failure::Timeout => tr(
-            "No result within 15 seconds. Check your network and retry.",
-            "15 秒内未完成测试，请检查网络后重试。",
-        ),
-        Failure::PeerOffline => tr(
-            "The desktop app is not online. Open the desktop app and keep this pairing.",
-            "桌面端不在线。请打开桌面端应用并保持配对。",
-        ),
-        Failure::RateLimited => tr(
-            "Relay rate limit reached. Try again in a minute.",
-            "已触发中继限流，请稍等一分钟再试。",
-        ),
-        Failure::Rejected => tr(
-            "The relay rejected a request. Check the relay configuration.",
-            "中继拒绝了请求，请检查服务配置。",
-        ),
-        Failure::Protocol => tr(
-            "Unexpected response. Check that the server supports Link v2.",
-            "响应异常，请确认服务支持 Link v2。",
-        ),
-        Failure::Mismatch => tr(
-            "The returned packet did not match the test packet.",
-            "返回的数据与测试包不一致。",
-        ),
-        Failure::Cancelled => tr("Test cancelled", "测试已取消"),
-    }
 }
 
 #[cfg(test)]

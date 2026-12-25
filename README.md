@@ -132,7 +132,7 @@ apps/desktop/              NSH desktop UI and daemon client
 apps/mobile/               NSH mobile remote-control app
 apps/peno-chat-presentation/  Shared process grouping, action summaries and en/zh chat labels
 apps/peno-link/            Link v2 shared identity, pairing, E2EE session, relay/direct/LAN
-                           discovery codecs and disposable relay self-test
+                           discovery codecs
 daemon/                    Agent harnesses, session state, local IPC and Link v2 host
 relay/                     Go WebSocket relay for integration
 protocol/                  Protocol spec, Rust/TS contracts and fixtures

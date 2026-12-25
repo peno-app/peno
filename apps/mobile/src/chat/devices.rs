@@ -424,12 +424,6 @@ impl Chat {
         });
         self.persist_devices();
         let saved = self.devices.with_untracked(Devices::current);
-        self.address.set(
-            saved
-                .as_ref()
-                .map(endpoint_display)
-                .unwrap_or_else(probe::default_relay_url),
-        );
         self.saved.replace(saved);
         self.resume_saved_drafts();
         true
@@ -477,19 +471,11 @@ impl Chat {
     pub(super) fn offer_pairing(self, invitation: String) {
         self.owner.run(|| {
             spawn(async move {
-                let relay = probe::Invite::parse(&invitation)
-                    .ok()
-                    .and_then(|invite| invite.relay)
-                    .unwrap_or_default();
                 let answer = alert_dialog()
                     .title(tr("Connect another desktop?", "连接另一台电脑？"))
-                    .description(format!(
-                        "{}\n{}",
-                        relay,
-                        tr(
-                            "Your current pairing will be saved.",
-                            "当前电脑的配对将保留。"
-                        )
+                    .description(tr(
+                        "Your current pairing will be saved.",
+                        "当前电脑的配对将保留。"
                     ))
                     .cancel("cancel", tr("Cancel", "取消"))
                     .action("add", tr("Connect", "连接"))
@@ -668,14 +654,6 @@ impl Chat {
                                         .truncate()
                                 },
                             )),
-                    )
-                    .child(
-                        text(move || entry.with(|e| endpoint_display(&e.credentials)))
-                            .text_xs()
-                            .text_color(MUTED)
-                            .number_of_lines(1)
-                            .truncate()
-                            .selectable(false),
                     )
                     .child(
                         view()
@@ -1108,7 +1086,7 @@ mod tests {
     #[component]
     fn FolderPicker() -> impl IntoElement {
         let routes = signal(vec![Route::Home]);
-        let chat = Chat::new(signal(String::new()), routes);
+        let chat = Chat::new(routes);
         chat.devices
             .update(|d| d.add(credentials("token", "desktop")));
         let directory = move |names: Vec<String>| {
@@ -1268,7 +1246,7 @@ mod tests {
         #[component]
         fn AliasHarness() -> impl IntoElement {
             let routes = signal(vec![Route::Home]);
-            let chat = Chat::new(signal(String::new()), routes);
+            let chat = Chat::new(routes);
             chat.devices.update(|d| {
                 d.add(credentials("t1", "peer-1"));
                 d.add(credentials("t2", "peer-2"));
@@ -1348,7 +1326,7 @@ mod tests {
         #[component]
         fn BigTypeDevices() -> impl IntoElement {
             let routes = signal(vec![Route::Devices]);
-            let chat = Chat::new(signal(String::new()), routes);
+            let chat = Chat::new(routes);
             chat.devices.update(|d| {
                 d.add(credentials("t1", "peer-1"));
                 d.add(credentials("t2", "peer-2"));
@@ -1412,15 +1390,13 @@ mod tests {
         };
         devices.add(direct.clone());
         assert!(devices.relay_token("").is_none());
-        assert_eq!(endpoint_display(&direct), first);
         let saved = devices.current().unwrap();
-        assert_eq!(endpoint_display(&saved), first);
+        assert_eq!(saved.last_direct.as_deref(), Some(first));
 
         direct.last_direct = Some(second.into());
         devices.replace_credentials(&direct);
         let saved = devices.current().unwrap();
         assert_eq!(saved.last_direct.as_deref(), Some(second));
-        assert_eq!(endpoint_display(&saved), second);
         assert_eq!(devices.entries.len(), 1);
     }
 }

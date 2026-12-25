@@ -1,4 +1,3 @@
-use std::net::TcpListener;
 use std::time::Duration;
 
 use nsh_app_peno_mobile::App;
@@ -45,20 +44,13 @@ fn devices(entries: Vec<serde_json::Value>) -> String {
     .to_string()
 }
 
-fn screen(url: &str) -> Headless {
-    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
-    app.wait_for("id:chat-invite").unwrap();
-    app.press("id:show-diagnostics").unwrap();
-    app.wait_for("Relay test").unwrap();
-    app.clear("id:relay-url").unwrap();
-    app.type_text("id:relay-url", url).unwrap();
-    app
-}
-
 #[test]
-fn diagnostics_cannot_grant_access_to_chats() {
+fn pairing_form_has_no_relay_test_entry() {
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
     app.wait_for("id:chat-invite").unwrap();
+    assert!(!app.shows("仅测试连接"));
+    assert!(!app.shows("Test connection only"));
+    assert!(!app.screen().matches("id:show-diagnostics").unwrap());
     app.press("id:chat-connect").unwrap();
     app.wait_for("Paste an invitation from your desktop first.")
         .unwrap();
@@ -87,31 +79,6 @@ fn diagnostics_cannot_grant_access_to_chats() {
         "Paste the complete invitation link starting with peno://pair? from your desktop.",
     )
     .unwrap();
-    app.press("id:show-diagnostics").unwrap();
-    app.wait_for("id:run-probe").unwrap();
-    app.back().unwrap();
-    app.wait_for("id:chat-invite").unwrap();
-}
-
-#[test]
-fn invalid_address_can_be_edited_and_an_in_flight_test_cancelled() {
-    let mut app = screen("http://localhost:8080");
-    app.press("id:run-probe").unwrap();
-    app.wait_for("Test failed").unwrap();
-    // Leave the HTTP upgrade pending. No external network or timing-sensitive mock.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    app.clear("id:relay-url").unwrap();
-    app.type_text(
-        "id:relay-url",
-        &format!("ws://{}", listener.local_addr().unwrap()),
-    )
-    .unwrap();
-    app.wait_for("Test connection").unwrap();
-    app.submit("id:relay-url").unwrap();
-    app.wait_for("Cancel").unwrap();
-    app.press("id:run-probe").unwrap();
-    app.wait_for("Test cancelled").unwrap();
-    app.wait_for("Test again").unwrap();
 }
 
 #[test]
@@ -213,15 +180,18 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
             .any(|line| line.starts_with("Attempt ") && line.contains("retrying in")),
         "expected retry detail on screen: {texts}"
     );
+    assert!(
+        !texts.contains("ws://127.0.0.1:1/v2/ws"),
+        "relay URL must stay hidden on reconnect card: {texts}"
+    );
     app.press("id:chat-retry-now").unwrap();
     app.press("id:chat-reconnect-log-toggle").unwrap();
     app.wait_for("text:/Retry requested/").unwrap();
     app.wait_for("text:/Attempt failed · Cannot reach the relay/")
         .unwrap();
     assert!(storage.entries().contains_key("reconnect_diag_v1"));
-    app.press("id:chat-reconnect-diagnostics").unwrap();
-    app.wait_for("id:run-probe").unwrap();
-    app.back().unwrap();
+    assert!(!app.screen().matches("id:chat-reconnect-diagnostics").unwrap());
+    assert!(!app.shows("连接诊断"));
     app.wait_for("Cannot reach the relay").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
     app.press("id:chat-forget").unwrap();
@@ -230,23 +200,33 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
 }
 
 #[test]
-#[ignore = "requires a local relayd on 127.0.0.1:8080"]
-fn real_relay_round_trip() {
-    let mut app = screen("ws://127.0.0.1:8080/v2/ws");
-    app.press("id:run-probe").unwrap();
-    app.wait_for_within("Round trip passed", Duration::from_secs(17))
-        .unwrap();
-    assert_eq!(
-        app.screen()
-            .texts()
-            .iter()
-            .filter(|s| s.ends_with(" ms"))
-            .count(),
-        4
-    );
-    app.clear("id:relay-url").unwrap();
-    app.wait_for("Relay test").unwrap();
-    assert!(!app.screen().texts().iter().any(|s| s.ends_with(" ms")));
+fn relay_address_from_invitation_is_not_displayed() {
+    let relay = "wss://relay.example.com/v2/ws";
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
+    app.wait_for("id:chat-invite").unwrap();
+    assert!(app.shows("Session invitation"));
+    assert!(!app.shows("Relay address"));
+    assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
+
+    app.set_clipboard(Some(invitation(relay)));
+    app.press("id:chat-paste").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
+
+    // Device list shows route type labels, not the relay URL.
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials(relay),
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>().url_schemes(["peno"]));
+    config.storage = Some(storage);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("text:/Self-hosted relay/").unwrap();
+    assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
 }
 
 #[test]
@@ -267,7 +247,7 @@ fn invalid_pairing_link_leaves_the_pairing_form_visible() {
 }
 
 #[test]
-fn direct_only_pairing_shows_lan_route_and_endpoint() {
+fn direct_only_pairing_shows_lan_route_without_endpoint() {
     let direct_url = "ws://192.168.1.20:6769/v2/link";
     let stored = devices(vec![serde_json::json!({
         "id": 1,
@@ -294,7 +274,7 @@ fn direct_only_pairing_shows_lan_route_and_endpoint() {
     app.wait_for("id:chat-devices").unwrap();
     app.press("id:chat-devices").unwrap();
     app.wait_for("text:/LAN direct only/").unwrap();
-    app.wait_for("text:/192.168.1.20:6769/").unwrap();
+    assert!(app.screen().texts().iter().all(|t| !t.contains("192.168.1.20")));
     app.wait_for(
         "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
     )
@@ -350,13 +330,11 @@ fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
     assert!(!unpair.clipped, "unpair footer must not be clipped: {unpair:?}");
     assert!(unpair.bounds.origin.y + unpair.bounds.size.height <= nsh_core::element::px(844.0 - 20.0));
 
-    // Relay diagnostics push inside the modal's own stack.
+    // Add sheet has only invitation entry, no relay self-test entry.
     app.press("id:desktop-add").unwrap();
     app.wait_for("id:add-invite").unwrap();
-    app.press("id:add-test-connection").unwrap();
-    app.wait_for("id:run-probe").unwrap();
-    app.back().unwrap();
-    app.wait_for("id:add-invite").unwrap();
+    assert!(!app.screen().matches("id:add-test-connection").unwrap());
+    assert!(!app.shows("仅测试连接"));
 }
 
 #[test]

@@ -84,7 +84,7 @@ peno/
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
-    peno-link/                   # Link v2 identity, pairing, session primitives, transport codecs and self-test
+    peno-link/                   # Link v2 identity, pairing, session primitives and transport codecs
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
       agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, antigravity, acp
@@ -813,9 +813,8 @@ Overlapping wakes share a refresh; the mobile bridge completes system wake handl
 or a 20-second fallback.
 Remote control requires `peno-daemon` to be running, but not the desktop app window.
 
-Diagnostics use Link v2 candidate probes for relay and direct endpoints. They never accept agent
-data, never save credentials and report only endpoint kinds, timings and error codes. This is
-not a daemon connection.
+Session diagnostics on the phone show recent reconnect events without exposing the relay URL.
+The MVP relay self-test (`probe` module and the **Test connection only** UI) has been removed.
 
 See the [integration tests](../tests/README.md) for local verification and the
 [Phase 3 checklist](#phase-3--mobile-app) for remaining platform work.

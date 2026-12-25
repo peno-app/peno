@@ -41,7 +41,7 @@ fn snapshot(id: &str) -> View {
 #[component]
 fn Fixture() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
-    let chat = Chat::new(signal(String::new()), routes);
+    let chat = Chat::new(routes);
     chat.active_workspace.set(1);
     chat.workspace_expanded.set(HashSet::from([1]));
     chat.workspaces.set(vec![
@@ -244,7 +244,7 @@ fn workspace_snapshot(id: u64) -> View {
 #[component]
 fn WorkspaceFlow() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
-    let chat = Chat::new(signal(String::new()), routes);
+    let chat = Chat::new(routes);
     let (tx, mut rx) = mpsc::channel(1);
     chat.commands.replace(Some(tx));
     chat.phase.set(Phase::Online);
@@ -399,7 +399,7 @@ fn directory_reply(active: u64) -> View {
 #[component]
 fn OptimisticOpenHarness() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
-    let chat = Chat::new(signal(String::new()), routes);
+    let chat = Chat::new(routes);
     chat.phase.set(Phase::Online);
     chat.active_workspace.set(1);
     chat.workspace.set("Demo".into());
@@ -639,7 +639,7 @@ fn all_workspace_pages_are_ready_before_expansion_and_switch_only_when_opened() 
 #[component]
 fn PreviewList() -> impl IntoElement {
     let routes = signal(vec![Route::Home]);
-    let chat = Chat::new(signal(String::new()), routes);
+    let chat = Chat::new(routes);
     let list = |revision, workspace: &str| {
         let mut view = snapshot("future");
         if let View::Sessions {

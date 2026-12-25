@@ -308,7 +308,7 @@ mod tests {
 
     #[component]
     fn Fixture() -> impl IntoElement {
-        let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+        let chat = Chat::new(signal(vec![Route::Home]));
         chat.phase.set(Phase::Online);
         chat.capabilities.set(Capabilities {
             skills: true,
@@ -430,7 +430,7 @@ mod tests {
     fn send_dismisses_keyboard_and_reply_does_not_refocus_input() -> Result<(), String> {
         #[component]
         fn ReplyFixture() -> impl IntoElement {
-            let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+            let chat = Chat::new(signal(vec![Route::Home]));
             chat.phase.set(Phase::Online);
             chat.current.set(Some(Session {
                 id: 7,

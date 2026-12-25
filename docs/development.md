@@ -124,27 +124,25 @@ The desktop spawns `daemon/target/debug/peno-daemon` on startup (or uses `NSH_DA
 daemon owns the agent processes, session state and persistence, persistent Link v2 host identity,
 pairing registry and reconnect loop, while the desktop window connects to it over local loopback
 IPC. Desktop and phone apps default to the official relay
-(`wss://agent-relay.isaced.com/v2/ws`); override it in the Relay address field or with
-`NSH_RELAY_URL`. For optional local development, run `go run ./cmd/relayd` from `relay/` and
-select `ws://127.0.0.1:8080/v2/ws` on both the Mac and simulator. A physical phone needs a
-reachable `wss://host/v2/ws` address with a valid certificate.
+(`wss://agent-relay.isaced.com/v2/ws`); override it on the desktop in the Relay address field or with
+`NSH_RELAY_URL`. The desktop embeds that relay in the invitation link / QR code, and the phone reads it
+from the invitation internally (the phone UI does not display or edit the relay address). For optional
+local development, run `go run ./cmd/relayd` from `relay/` and set `ws://127.0.0.1:8080/v2/ws` as the
+Relay address on the Mac before creating the invitation. A physical phone needs a reachable
+`wss://host/v2/ws` address with a valid certificate.
 
 LAN direct is off by default. Turn on **LAN access** in desktop Settings → Mobile test to start
 the daemon listener on TCP 6769 (set `NSH_PENO_DIRECT_PORT` to override it; `0` selects an
 ephemeral port for tests) and advertise `_peno._tcp` over mDNS while enabled. Invitations include
-the host's private direct endpoints while LAN access is on; clear the Relay address to create a
+the host's private direct endpoints while LAN access is on; clear the desktop Relay address to create a
 direct-only invitation. The phone tries direct endpoints before the relay. Direct-only pairings
 have no relay fallback or background push until paired again through a relay. The packaged apps
 declare the local-network usage description and `_peno._tcp` Bonjour service, so iOS and macOS ask
 for local-network permission when LAN direct or discovery is first used; Android targets API 36,
 where `INTERNET` already grants local-network access.
 
-**Diagnostics only:** on the phone, **Test connection only** opens the disposable relay self-test.
-Expand **Connection diagnostics only** on the desktop and use **Start test** for the same
-self-test. Both create ephemeral Link v2 devices, run a pairing and encrypted round trip through
-the relay, then revoke the test devices. They exchange only random packets, never sessions, and
-cannot grant access. Session pairing uses the full `peno://pair?v=2` invitation and the
-[Link v2 protocol](../protocol/frames.md).
+Session pairing uses the full `peno://pair?v=2` invitation and the
+[Link v2 protocol](../protocol/frames.md); the phone never displays the relay address.
 
 The direct LAN end-to-end test does not need a local relay:
 
@@ -158,16 +156,14 @@ With the local relay running, exercise both headless UIs with fake providers:
 scripts/desktop cargo test --test e2e mobile_sessions_share -- --ignored
 ```
 
-Run the self-test, mobile and pairing suites with a local relay on `127.0.0.1:8080`:
+Run the mobile pairing suite with a local relay on `127.0.0.1:8080`:
 
 ```sh
-scripts/desktop cargo test --test e2e relay_self_test_round_trip -- --ignored
 cargo test --manifest-path apps/mobile/Cargo.toml --test relay -- --include-ignored --test-threads=1
 ```
 
 Mobile tests cover saved Link v2 pairing reconnect, two-computer switching, draft isolation,
-local notifications, file picker cancellation, upload through an injected fake picker and the
-disposable relay self-test. The cross-client e2e test also stages and sends a multi-chunk fake
+local notifications, file picker cancellation and upload through an injected fake picker. The cross-client e2e test also stages and sends a multi-chunk fake
 file. The suites do not validate physical-device Keychain, local-network permission or mDNS
 discovery, background permissions or remote push delivery.
 
@@ -184,11 +180,10 @@ daemon/src/agent/          Provider adapters, reducer, process runtime and detec
 daemon/src/state/          Authoritative workspaces, sessions, timeline, approvals, persistence,
                            mobile views
 daemon/src/api/            Command dispatch and the single-threaded session engine
-apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions,
-                           attachments and relay diagnostics
+apps/mobile/               NSH Rust client for multiple saved desktops, shared sessions
+                           and attachments
 apps/peno-chat-presentation/  Shared process grouping, action summaries and en/zh chat labels
-apps/peno-link/            Link v2 shared identity, pairing, session primitives, transport codecs
-                           and disposable relay self-test
+apps/peno-link/            Link v2 shared identity, pairing, session primitives and transport codecs
 relay/                     Go WebSocket relay for integration (see relay/README.md)
 protocol/                  Protocol spec, Link v2 Rust/TS types and fixtures
 tests/                     Cross-process tests, including the relay binary smoke test

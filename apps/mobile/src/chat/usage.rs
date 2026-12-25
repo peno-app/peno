@@ -663,7 +663,7 @@ mod tests {
     #[component]
     fn ChipFixture() -> impl IntoElement {
         let routes = signal(vec![Route::Home]);
-        let chat = Chat::new(signal(String::new()), routes);
+        let chat = Chat::new(routes);
         chat.phase.set(Phase::Online);
         chat.capabilities.set(usage_caps());
         chat.quotas.set(sample_quotas());
@@ -760,7 +760,7 @@ mod tests {
     #[component]
     fn LoadingFixture() -> impl IntoElement {
         let routes = signal(vec![Route::Home]);
-        let chat = Chat::new(signal(String::new()), routes);
+        let chat = Chat::new(routes);
         chat.phase.set(Phase::Online);
         chat.capabilities.set(usage_caps());
         let mut loading = sample_quotas();

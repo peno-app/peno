@@ -212,7 +212,7 @@ mod tests {
 
     #[component]
     fn ComposerFixture() -> impl IntoElement {
-        let chat = Chat::new(signal(String::new()), signal(vec![Route::Home]));
+        let chat = Chat::new(signal(vec![Route::Home]));
         chat.phase.set(Phase::Online);
         chat.capabilities.set(Capabilities {
             attachments: true,

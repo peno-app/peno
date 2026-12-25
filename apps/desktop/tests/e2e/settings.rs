@@ -41,41 +41,24 @@ fn about_settings_show_logo_and_updates_card_in_development_builds() {
 }
 
 #[test]
-fn mobile_test_is_opt_in_and_reports_an_invalid_address() {
+fn mobile_test_has_no_self_test_and_reports_an_invalid_address() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _, _) = start_app("mobile-test");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
-    app.wait_for_gone("id:desktop-probe-start", std::time::Duration::from_secs(2))
-        .unwrap();
-    app.press("id:desktop-diagnostics").unwrap();
+    app.wait_for("id:desktop-relay-url").unwrap();
+    assert!(!app.screen().matches("id:desktop-probe-start").unwrap());
+    assert!(!app.screen().matches("id:desktop-diagnostics").unwrap());
     app.clear("id:desktop-relay-url").unwrap();
     app.type_text("id:desktop-relay-url", "http://localhost")
         .unwrap();
-    app.press("id:desktop-probe-start").unwrap();
-    app.wait_for("Use wss://host/v2/ws, or ws:// for local testing only.")
+    app.press("id:share-start").unwrap();
+    app.wait_for("Enter a wss://host/v2/ws relay address, or turn on LAN access and leave it blank for LAN-only pairing.")
         .unwrap();
-    app.wait_for("id:desktop-probe-start").unwrap();
-}
-
-#[test]
-#[ignore = "requires relayd on localhost:8080"]
-fn relay_self_test_round_trip() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app("relay-probe");
-    app.press("id:settings-open").unwrap();
-    app.press("id:settings-nav-mobile").unwrap();
-    app.press("id:desktop-diagnostics").unwrap();
-    app.clear("id:desktop-relay-url").unwrap();
-    app.type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v2/ws")
-        .unwrap();
-    app.press("id:desktop-probe-start").unwrap();
-    app.wait_for_within(
-        "Relay round trip passed",
-        std::time::Duration::from_secs(17),
-    )
-    .unwrap();
-    app.wait_for("id:desktop-probe-start").unwrap();
+    app.wait_for("id:share-start").unwrap();
 }
 
 fn with_mobile_session(
@@ -162,12 +145,7 @@ fn with_mobile_session(
     config.picker = Some(std::sync::Arc::new(Picker));
     let mut phone = Headless::start(config).unwrap();
     phone.wait_for("id:chat-invite").unwrap();
-    phone.clear("id:chat-relay").unwrap();
-    if !direct {
-        phone
-            .type_text("id:chat-relay", "ws://127.0.0.1:8080/v2/ws")
-            .unwrap();
-    }
+    phone.wait_for_gone("id:chat-relay", std::time::Duration::from_secs(1)).unwrap();
     phone.set_clipboard(Some(ticket));
     phone.press("id:chat-paste").unwrap();
     phone.press("id:chat-connect").unwrap();

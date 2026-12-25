@@ -25,12 +25,10 @@ Build the relay once, then run each command from the repository root with a Rust
 ```sh
 cargo test --manifest-path apps/mobile/Cargo.toml --test relay -- --include-ignored --test-threads=1
 scripts/desktop cargo test --test e2e mobile_sessions_share -- --ignored
-scripts/desktop cargo test --test e2e relay_self_test_round_trip -- --ignored
 ```
 
 The mobile tests cover saved Link v2 pairing reconnect, direct-only LAN route labels, desktop
-switching, draft isolation, picker cancellation, background wake completion and the disposable
-relay self-test. The cross-client tests use headless UIs, a fake agent and a simulated file
+switching, draft isolation, picker cancellation and background wake completion. The cross-client tests use headless UIs, a fake agent and a simulated file
 picker. `mobile_sessions_connect_directly_on_lan` runs in the default desktop suite and exercises
 LAN-only pairing, direct route labels, push suppression text and a conversation round trip with no
 relay; the ignored relay test additionally exercises reconnect, foreground refresh, approvals,

@@ -1,11 +1,11 @@
 use super::*;
 
 impl Chat {
-    pub(super) fn pairing(self, routes: Signal<Vec<Route>>) -> impl IntoElement {
-        self.pairing_form(false, routes)
+    pub(super) fn pairing(self) -> impl IntoElement {
+        self.pairing_form(false)
     }
 
-    fn pairing_form(self, in_sheet: bool, routes: Signal<Vec<Route>>) -> impl IntoElement {
+    fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
         let idle = move || {
             if in_sheet {
                 self.add_phase.get() == Phase::Offline
@@ -65,31 +65,6 @@ impl Chat {
                                     .border_color(MUTED.opacity(0.14))
                                     .p(px(16.))
                                     .gap(px(12.))
-                                    .child(
-                                        view()
-                                            .gap(px(6.))
-                                            .child(label(|| tr("Relay address", "中继地址")))
-                                            .child(
-                                                input()
-                                                    .test_id(if in_sheet { "add-relay" } else { "chat-relay" })
-                                                    .label(move || tr("Relay address", "中继地址"))
-                                                    .value(move || self.address.get())
-                                                    .on_change(move |s: &str| self.address.set(s.into()))
-                                                    .keyboard_type(KeyboardType::Url)
-                                                    .auto_capitalize(AutoCapitalize::None)
-                                                    .auto_correct(false)
-                                                    .h(px(48.))
-                                                    .px(px(12.))
-                                                    .rounded(px(14.))
-                                                    .bg(PAPER)
-                                                    .border_1()
-                                                    .border_color(MUTED.opacity(0.16))
-                                                    .focus(|s| s.border_color(BLUE))
-                                                    .text_size(px(14.))
-                                                    .font_family("monospace")
-                                                    .text_color(INK),
-                                            ),
-                                    )
                                     .child(
                                         view()
                                             .gap(px(6.))
@@ -249,23 +224,6 @@ impl Chat {
                                     .text_color(RED)
                                     .py(px(8.))
                             }))
-                            .child(
-                                view().w_full().items_center().child(link(
-                                    if in_sheet { "add-test-connection" } else { "show-diagnostics" },
-                                    || tr("Test connection only", "仅测试连接"),
-                                    move || {
-                                        self.invitation.set(String::new());
-                                        if in_sheet {
-                                            let model = self.diag_model.with(|m| *m);
-                                            model.address.set(self.address.get_untracked());
-                                            model.report.set(Report::default());
-                                            self.add_diag_open.set(true);
-                                        } else {
-                                            open_diagnostics(routes);
-                                        }
-                                    },
-                                )),
-                            )
                     }))
                     .child(when(move || !idle() && resuming(), move || {
                         let state = computed(move || {
@@ -327,59 +285,28 @@ impl Chat {
                                 .text_color(MUTED),
                             )
                             .child(
-                                text(move || self.address.get())
-                                    .font_family("monospace")
-                                    .selectable(true)
-                                    .text_size(px(11.5))
-                                    .text_color(MUTED),
-                            )
-                            .child(
-                                view()
+                                button()
+                                    .test_id("chat-retry-now")
                                     .w_full()
-                                    .flex_row()
-                                    .gap(px(8.))
+                                    .h(px(44.))
+                                    .rounded(px(12.))
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(BLUE.opacity(0.10))
+                                    .disabled(move || state.get().retry_ms == 0)
+                                    .active(|s| s.opacity(0.65))
+                                    .on_press(move || self.retry_now())
                                     .child(
-                                        button()
-                                            .test_id("chat-retry-now")
-                                            .flex_1()
-                                            .h(px(44.))
-                                            .rounded(px(12.))
-                                            .items_center()
-                                            .justify_center()
-                                            .bg(BLUE.opacity(0.10))
-                                            .disabled(move || state.get().retry_ms == 0)
-                                            .active(|s| s.opacity(0.65))
-                                            .on_press(move || self.retry_now())
-                                            .child(
-                                                text(|| tr("Retry now", "立即重试"))
-                                                    .text_size(px(14.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(move || {
-                                                        if state.get().retry_ms == 0 {
-                                                            MUTED
-                                                        } else {
-                                                            BLUE
-                                                        }
-                                                    }),
-                                            ),
-                                    )
-                                    .child(
-                                        button()
-                                            .test_id("chat-reconnect-diagnostics")
-                                            .flex_1()
-                                            .h(px(44.))
-                                            .rounded(px(12.))
-                                            .items_center()
-                                            .justify_center()
-                                            .bg(MUTED.opacity(0.10))
-                                            .active(|s| s.opacity(0.65))
-                                            .on_press(move || open_diagnostics(routes))
-                                            .child(
-                                                text(|| tr("Connection diagnostics", "连接诊断"))
-                                                    .text_size(px(14.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(INK),
-                                            ),
+                                        text(|| tr("Retry now", "立即重试"))
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || {
+                                                if state.get().retry_ms == 0 {
+                                                    MUTED
+                                                } else {
+                                                    BLUE
+                                                }
+                                            }),
                                     ),
                             )
                             .child(label(|| tr(
@@ -586,10 +513,6 @@ impl Chat {
         self.add_invitation.set(String::new());
         self.add_error.set(String::new());
         self.add_phase.set(Phase::Offline);
-        self.add_diag_open.set(false);
-        // Link v2 invitations carry their own relay/direct endpoints; keep the field
-        // editable for diagnostics and display the default relay as a hint.
-        self.address.set(probe::default_relay_url());
         self.add_open.set(true);
     }
 
@@ -597,15 +520,8 @@ impl Chat {
         if !self.add_open.get_untracked() {
             return;
         }
-        if self.add_diag_open.get_untracked() {
-            let model = self.diag_model.with(|m| *m);
-            if let Some(cancel) = model.cancel.replace(None) {
-                let _ = cancel.send(());
-            }
-        }
         self.stop_add_attempt();
         self.add_open.set(false);
-        self.add_diag_open.set(false);
         self.add_error.set(String::new());
         self.add_invitation.set(String::new());
         self.add_phase.set(Phase::Offline);
@@ -671,7 +587,6 @@ impl Chat {
                         self.add_cancel.replace(None);
                         self.add_approval.replace(None);
                         self.add_open.set(false);
-                        self.add_diag_open.set(false);
                         self.add_phase.set(Phase::Offline);
 
                         self.begin_fresh_switch(credentials.clone());
@@ -695,7 +610,6 @@ impl Chat {
 
     async fn run_fresh_link(self, link: probe::Phone, credentials: Credentials) {
         self.restore_drafts_only();
-        self.address.set(endpoint_display(&credentials));
         self.error.set(String::new());
         self.reconnect.set(None);
         self.clear_diag();
@@ -718,7 +632,6 @@ impl Chat {
     }
 
     pub(super) fn add_desktop_sheet(self) -> impl IntoElement {
-        let model = self.diag_model.with(|m| *m);
         let presentation = if nsh_core::element::os() == Os::Ios {
             ModalPresentation::PageSheet
         } else {
@@ -735,24 +648,7 @@ impl Chat {
                     .flex_1()
                     .w_full()
                     .bg(PAPER)
-                    .child(nav_stack().flex_1().w_full().child(each(
-                        move || {
-                            if self.add_diag_open.get() {
-                                vec![0_u8, 1_u8]
-                            } else {
-                                vec![0_u8]
-                            }
-                        },
-                        |step: &u8| *step,
-                        move |step, _| match step.get_untracked() {
-                            0 => self.add_desktop_page(),
-                            _ => diagnostics::diagnostic_page(
-                                model,
-                                self.routes,
-                                Some(self.add_diag_open),
-                            ),
-                        },
-                    )))
+                    .child(nav_stack().flex_1().w_full().child(self.add_desktop_page()))
             },
         )
     }
@@ -785,7 +681,7 @@ impl Chat {
                         .w_full()
                         .bg(PAPER)
                         .pb_keyboard()
-                        .child(self.pairing_form(true, self.routes)),
+                        .child(self.pairing_form(true)),
                 ),
         )
     }

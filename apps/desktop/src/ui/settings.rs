@@ -31,7 +31,7 @@ use crate::i18n::{LanguagePreference, tr};
 use crate::state::{AgentStatus, SettingsTab, Store, ThemePreference};
 
 pub(super) use super::controls::{
-    Button, ButtonTone, ControlSize, IconButton, OptionRow, RowButton, SegmentedOption, SelectSize,
+    Button, ButtonTone, ControlSize, IconButton, OptionRow, SegmentedOption, SelectSize,
     SelectTriggerTone, agent_icon_tile, app_select, segmented_control, select_trigger,
     switch_control,
 };
