@@ -19,6 +19,7 @@ mod sidebar;
 mod titles;
 mod usage;
 mod workspace;
+mod workspace_drop;
 
 mod support;
 

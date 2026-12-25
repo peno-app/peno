@@ -13,6 +13,7 @@ mod git;
 mod helpers;
 pub mod skills;
 mod types;
+pub(crate) mod workspace_drop;
 
 pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use automations::{

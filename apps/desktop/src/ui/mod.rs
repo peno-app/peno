@@ -23,22 +23,63 @@ use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
+use crate::state::workspace_drop::{FolderDropKind, classify_folder_drop, handle_folder_drop};
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
+
+const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
+const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
     menu::install(store);
     let share = settings::Share::new();
     share.auto_resume(store);
-    current_window().on_focus_change(move |focused| store.on_window_focus(focused));
+    current_window().on_focus_change(move |focused| {
+        if !focused {
+            store.clear_folder_drop_preview();
+        }
+        store.on_window_focus(focused);
+    });
+    effect(move || {
+        let blocked = store.image_preview_signal().get().is_some()
+            || store.workspace_settings_signal().get().is_some()
+            || store.bot_settings_signal().get().is_some();
+        if blocked {
+            store.clear_folder_drop_preview();
+        }
+    });
 
     view()
+        .test_id("workspace-drop-root")
         .flex_1()
         .w_full()
         .h_full()
         .flex_col()
         .bg(AdaptiveColor::TRANSPARENT)
         .text_color(move || theme().foreground)
+        .on_file_drag_enter(move |event: &FileDragEvent| {
+            if store.folder_drop_blocked() {
+                store.clear_folder_drop_preview();
+                return;
+            }
+            let kind = classify_folder_drop(&event.uris, &event.links, false);
+            if matches!(
+                kind,
+                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
+            ) {
+                store.set_folder_drop_preview(Some(kind));
+            } else {
+                store.clear_folder_drop_preview();
+            }
+        })
+        .on_file_drag_leave(move || {
+            store.schedule_folder_drop_leave();
+        })
+        .on_file_drop(move |event: &FileDropEvent| {
+            store.clear_folder_drop_preview();
+            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
+            handle_folder_drop(store, kind);
+        })
         .child(
             view()
                 .flex_1()
@@ -57,6 +98,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                 0.01
             })
         }))
+        .child(folder_drop_preview_layer(store))
         .child(
             nsh_core::element::desktop::window()
                 .id("settings")
@@ -112,6 +154,136 @@ pub fn shell(store: Store) -> impl IntoElement {
         }))
         .child(share.indicator())
         .child(image_viewer(store))
+        .child(folder_drop_notice(store))
+}
+
+fn folder_drop_preview_layer(store: Store) -> impl IntoElement {
+    view()
+        .test_id("workspace-drop-preview")
+        .absolute()
+        .inset_0()
+        .p(px(12.0))
+        .pointer_events(PointerEvents::None)
+        .accessible(false)
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .rounded(px(16.0))
+                .border_1()
+                .border_color(move || match store.folder_drop_preview_signal().get() {
+                    Some(FolderDropKind::Workspace(_)) => theme().primary,
+                    _ => theme().muted_foreground.opacity(0.6),
+                })
+                .bg(move || theme().card)
+                .opacity(move || {
+                    if store.folder_drop_preview_signal().get().is_some() {
+                        1.0_f32
+                    } else {
+                        0.0_f32
+                    }
+                })
+                .transition_opacity()
+                .transition_colors()
+                .duration(move || if reduce_motion() { 0.0_f32 } else { 140.0_f32 })
+                .child(
+                    view()
+                        .text_color(move || match store.folder_drop_preview_signal().get() {
+                            Some(FolderDropKind::Workspace(_)) => theme().primary,
+                            _ => theme().muted_foreground,
+                        })
+                        .child(controls::control_icon(FOLDER_PLUS_ICON, 36.0)),
+                )
+                .child(
+                    text(move || match store.folder_drop_preview_signal().get() {
+                        Some(FolderDropKind::Workspace(_)) => {
+                            tr("Drop folder to add workspace", "松开以添加工作区")
+                        }
+                        Some(FolderDropKind::MultipleDirs) => {
+                            tr("Drop one folder at a time", "每次请只拖入一个文件夹")
+                        }
+                        Some(FolderDropKind::Mixed) => tr(
+                            "Drop folders and files separately",
+                            "请分开拖入文件夹和文件",
+                        ),
+                        _ => String::new(),
+                    })
+                    .text_size(px(18.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(move || match store.folder_drop_preview_signal().get() {
+                        Some(FolderDropKind::Workspace(path)) => path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+                        _ => String::new(),
+                    })
+                    .text_size(px(13.0))
+                    .text_color(move || theme().muted_foreground),
+                ),
+        )
+}
+
+fn folder_drop_notice(store: Store) -> impl IntoElement {
+    view()
+        .absolute()
+        .bottom(px(20.0))
+        .w_full()
+        .h(px(48.0))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(px(24.0))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(dynamic(move || {
+            if store.workspace_drop_notice_signal().get().is_none() {
+                return view().into_element();
+            }
+            view()
+                .test_id("workspace-drop-notice")
+                .h(px(40.0))
+                .role(AccessibilityRole::Status)
+                .accessibility_live_region(|| LiveRegion::Polite)
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(10.0))
+                .bg(move || theme().card)
+                .border_1()
+                .border_color(move || theme().border)
+                .pointer_events(PointerEvents::Auto)
+                .child(
+                    text(move || {
+                        store
+                            .workspace_drop_notice_signal()
+                            .get()
+                            .unwrap_or_default()
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || theme().foreground),
+                )
+                .child(
+                    IconButton::new(
+                        "workspace-drop-notice-dismiss",
+                        || tr("Dismiss", "关闭"),
+                        view()
+                            .text_color(move || theme().muted_foreground)
+                            .child(controls::control_icon(DROP_CLOSE_ICON, 12.0)),
+                    )
+                    .size(ControlSize::Sm)
+                    .on_press(move || store.dismiss_workspace_drop_notice())
+                    .into_element(),
+                )
+                .into_element()
+        }))
 }
 
 /// Full-window image viewer: click an image in a message, tool card or

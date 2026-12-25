@@ -31,6 +31,7 @@ use super::bots::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
 use super::composer::{self, ComposerDraft};
 use super::git::GitCheckout;
 use super::types::*;
+use super::workspace_drop::FolderDropKind;
 use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId};
 
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
@@ -269,6 +270,9 @@ pub(crate) struct StoreInner {
     pub update_target: Option<UpdateTarget>,
     pub update_can_install: bool,
     pub current_version: Option<String>,
+    pub folder_drop_preview: Signal<Option<FolderDropKind>>,
+    pub folder_drop_leave_gen: std::cell::Cell<u64>,
+    pub workspace_drop_notice: Signal<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -358,6 +362,9 @@ impl Store {
                 update_target,
                 update_can_install,
                 current_version,
+                folder_drop_preview: signal(None),
+                folder_drop_leave_gen: std::cell::Cell::new(0),
+                workspace_drop_notice: signal(None),
             }),
         };
         if let Err(error) = store.connect_initial() {
@@ -994,6 +1001,75 @@ impl Store {
         self.close_automations();
         self.close_usage();
         self.call_or_log("add_workspace", json!({ "path": path.to_string_lossy() }));
+    }
+
+    pub(crate) fn folder_drop_preview_signal(&self) -> Signal<Option<FolderDropKind>> {
+        self.inner.with(|inner| inner.folder_drop_preview)
+    }
+
+    pub(crate) fn folder_drop_blocked(&self) -> bool {
+        self.image_preview_signal().get_untracked().is_some()
+            || self.workspace_settings_signal().get_untracked().is_some()
+            || self.bot_settings_signal().get_untracked().is_some()
+    }
+
+    pub(crate) fn set_folder_drop_preview(&self, kind: Option<FolderDropKind>) {
+        self.bump_folder_drop_leave_gen();
+        let next = if kind.is_some() && self.folder_drop_blocked() {
+            None
+        } else {
+            kind
+        };
+        set_if_changed(self.folder_drop_preview_signal(), next);
+    }
+
+    pub(crate) fn clear_folder_drop_preview(&self) {
+        self.bump_folder_drop_leave_gen();
+        let signal = self.folder_drop_preview_signal();
+        if signal.get_untracked().is_some() {
+            signal.set(None);
+        }
+    }
+
+    pub(crate) fn schedule_folder_drop_leave(&self) {
+        let generation = self.bump_folder_drop_leave_gen();
+        let store = *self;
+        drop(set_timeout(Duration::from_millis(60), move || {
+            if store.folder_drop_leave_gen() == generation {
+                store.clear_folder_drop_preview();
+            }
+        }));
+    }
+
+    fn folder_drop_leave_gen(&self) -> u64 {
+        self.inner.with(|inner| inner.folder_drop_leave_gen.get())
+    }
+
+    fn bump_folder_drop_leave_gen(&self) -> u64 {
+        self.inner.with(|inner| {
+            let next = inner.folder_drop_leave_gen.get().wrapping_add(1);
+            inner.folder_drop_leave_gen.set(next);
+            next
+        })
+    }
+
+    pub(crate) fn workspace_drop_notice_signal(&self) -> Signal<Option<String>> {
+        self.inner.with(|inner| inner.workspace_drop_notice)
+    }
+
+    pub(crate) fn show_workspace_drop_notice(&self, message: String) {
+        self.workspace_drop_notice_signal().set(Some(message));
+    }
+
+    pub(crate) fn dismiss_workspace_drop_notice(&self) {
+        self.workspace_drop_notice_signal().set(None);
+    }
+
+    pub(crate) fn open_dropped_workspace(&self, path: PathBuf) -> Result<(), String> {
+        self.close_automations();
+        self.close_usage();
+        self.call_method("add_workspace", json!({ "path": path.to_string_lossy() }))
+            .map(|_| ())
     }
 
     pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {

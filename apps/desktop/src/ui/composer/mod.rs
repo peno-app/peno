@@ -35,6 +35,7 @@ use crate::state::composer::{
     self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::skills;
+use crate::state::workspace_drop::{FolderDropKind, classify_folder_drop, handle_folder_drop};
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
     GitOperation, PendingPermission, PermissionDecision, SessionMeta, SessionModel, SessionStats,
@@ -648,14 +649,42 @@ fn input_card(
         })
         .bg(move || theme().card)
         .flex_col()
-        .on_file_drag_enter(move |_event: &FileDragEvent| {
-            drag_active.set(true);
+        .on_file_drag_enter(move |event: &FileDragEvent| {
+            let kind = classify_folder_drop(&event.uris, &event.links, false);
+            if store.folder_drop_blocked() {
+                drag_active.set(false);
+                store.clear_folder_drop_preview();
+            } else if matches!(
+                kind,
+                FolderDropKind::Workspace(_)
+                    | FolderDropKind::MultipleDirs
+                    | FolderDropKind::Mixed
+            ) {
+                drag_active.set(false);
+                store.set_folder_drop_preview(Some(kind));
+            } else {
+                store.clear_folder_drop_preview();
+                drag_active.set(true);
+            }
         })
         .on_file_drag_leave(move || {
             drag_active.set(false);
+            store.schedule_folder_drop_leave();
         })
         .on_file_drop(move |event: &FileDropEvent| {
             drag_active.set(false);
+            store.clear_folder_drop_preview();
+            if store.folder_drop_blocked() {
+                return;
+            }
+            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
+            if matches!(
+                kind,
+                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
+            ) {
+                handle_folder_drop(store, kind);
+                return;
+            }
             let workspace = active_workspace_path(store);
             let mut errors = Vec::new();
             draft_sig.update(|draft| {
