@@ -484,15 +484,34 @@ async fn authenticate(
 }
 
 /// Ensure this host identity has a relay bearer token without starting pairing.
+/// A stale token retries registration on a fresh socket; a `device_conflict` on
+/// registration (for example after local state loss on the hosted relay) rotates
+/// the host identity so `identity` and persisted state stay consistent. Existing
+/// pairings on a rotated identity must be re-paired.
 pub async fn ensure_relay_token(
     relay: &str,
-    identity: &Identity,
+    identity: &mut Identity,
     token: Option<&str>,
 ) -> Result<String, Failure> {
     identity.validate().map_err(|_| Failure::Invitation)?;
     let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
-    let auth = authenticate(&relay_url, identity, Role::Host, token, "Peno host").await?;
-    Ok(auth.token)
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        match authenticate(&relay_url, identity, Role::Host, Some(token), "Peno host").await {
+            Ok(auth) => return Ok(auth.token),
+            Err(Failure::Invitation | Failure::Rejected) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    match authenticate(&relay_url, identity, Role::Host, None, "Peno host").await {
+        Ok(auth) => Ok(auth.token),
+        Err(Failure::Rejected) => {
+            let rotated = Identity::generate().map_err(|_| Failure::Transport)?;
+            let auth = authenticate(&relay_url, &rotated, Role::Host, None, "Peno host").await?;
+            *identity = rotated;
+            Ok(auth.token)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn noise_state(
@@ -1611,5 +1630,87 @@ mod tests {
         ));
         partial_relay.token = "token".into();
         assert!(credential_identity(&partial_relay).is_ok());
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn ensure_relay_token_recovers_from_stale_token_and_conflict() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let relay_url = url.clone();
+        // Simulate a relay DB that knows device_id "taken" with an unknown token.
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        let kind = v["type"].as_str().unwrap_or("");
+                        if kind != "hello" {
+                            let _ = ws.send(Message::Text(
+                                serde_json::json!({"v": 2, "type": "error", "error": "bad_frame"})
+                                    .to_string().into(),
+                            )).await;
+                            break;
+                        }
+                        let id = v["device_id"].as_str().unwrap_or("");
+                        let token = v["token"].as_str().unwrap_or("");
+                        if !token.is_empty() {
+                            if id == "good-host" && token == "valid-token" {
+                                let _ = ws.send(Message::Text(
+                                    serde_json::json!({"v": 2, "type": "welcome", "device_id": id, "role": "host", "push": false})
+                                        .to_string().into(),
+                                )).await;
+                                continue;
+                            }
+                            let _ = ws.send(Message::Text(
+                                serde_json::json!({"v": 2, "type": "error", "error": "unauthorized"})
+                                    .to_string().into(),
+                            )).await;
+                            break;
+                        }
+                        if id == "taken" {
+                            let _ = ws.send(Message::Text(
+                                serde_json::json!({"v": 2, "type": "error", "error": "device_conflict"})
+                                    .to_string().into(),
+                            )).await;
+                            break;
+                        }
+                        let _ = ws
+                            .send(Message::Text(
+                                serde_json::json!({
+                                    "v": 2, "type": "welcome", "device_id": id, "role": "host",
+                                    "push": false, "token": format!("issued-{id}")
+                                })
+                                .to_string()
+                                .into(),
+                            ))
+                            .await;
+                    }
+                });
+            }
+            let _ = relay_url;
+        });
+
+        // 1. Reused id without a saved token gets device_conflict, so identity rotates.
+        let mut identity = Identity::generate().unwrap();
+        identity.device_id = "taken".into();
+        let token = ensure_relay_token(&url, &mut identity, None).await.unwrap();
+        assert_ne!(identity.device_id, "taken");
+        assert_eq!(token, format!("issued-{}", identity.device_id));
+
+        // 2. Stale saved token is rejected on reconnect and falls back to fresh registration.
+        let before = identity.device_id.clone();
+        let token = ensure_relay_token(&url, &mut identity, Some("stale-token"))
+            .await
+            .unwrap();
+        assert_eq!(identity.device_id, before);
+        assert_eq!(token, format!("issued-{before}"));
+        server.abort();
     }
 }

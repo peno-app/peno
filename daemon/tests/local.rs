@@ -591,6 +591,160 @@ async fn lan_direct_pair_resume_and_revoke() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
+    use futures_util::{SinkExt, StreamExt};
+    use peno_daemon::local::HostStatus;
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    use tokio_tungstenite::tungstenite::Message;
+
+    // Minimal stateful relay mock: remembers registered device ids and rejects
+    // duplicate registration and unknown tokens, like the production relay.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+    let known: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let tokens: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let acceptor = tokio::spawn({
+        let known = Arc::clone(&known);
+        let tokens = Arc::clone(&tokens);
+        async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let known = Arc::clone(&known);
+                let tokens = Arc::clone(&tokens);
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if v["type"] == "offer_register" {
+                            let reply = serde_json::json!({
+                                "v": 2, "type": "offer_registered",
+                                "pairing_id": v["pairing_id"], "expires_at": v["expires_at"]
+                            });
+                            if ws
+                                .send(Message::Text(reply.to_string().into()))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        if v["type"] != "hello" {
+                            continue;
+                        }
+                        let id = v["device_id"].as_str().unwrap_or("").to_owned();
+                        let token = v["token"].as_str().unwrap_or("");
+                        let reply = if !token.is_empty() {
+                            if tokens.lock().unwrap().contains(token) {
+                                serde_json::json!({"v": 2, "type": "welcome", "device_id": id, "role": "host", "push": false})
+                            } else {
+                                serde_json::json!({"v": 2, "type": "error", "error": "unauthorized"})
+                            }
+                        } else if known.lock().unwrap().contains(&id) {
+                            serde_json::json!({"v": 2, "type": "error", "error": "device_conflict"})
+                        } else {
+                            known.lock().unwrap().insert(id.clone());
+                            let fresh = peno_link::Offer::new().unwrap().code;
+                            tokens.lock().unwrap().insert(fresh.clone());
+                            serde_json::json!({"v": 2, "type": "welcome", "device_id": id, "role": "host", "push": false, "token": fresh})
+                        };
+                        if ws
+                            .send(Message::Text(reply.to_string().into()))
+                            .await
+                            .is_err()
+                            || reply["type"] == "error"
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+    });
+
+    let dir = temp_dir("relay-token-persist");
+    // Simulate pre-existing relay registration after a local state wipe.
+    let stale_identity = Identity::generate().unwrap();
+    known
+        .lock()
+        .unwrap()
+        .insert(stale_identity.device_id.clone());
+    peno_daemon::state::save_identity(
+        &dir,
+        &peno_daemon::state::HostIdentityState {
+            identity: stale_identity.clone(),
+            relay_tokens: Default::default(),
+        },
+    )
+    .unwrap();
+
+    let (shutdown, server) = start_server(dir.clone()).await;
+    for _ in 0..100 {
+        if peno_daemon::local::read_endpoint(&dir).is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+
+    // Two cancelled invitations in a row: each must publish a QR ticket and
+    // persist its relay token before pairing completes.
+    for round in 0..2 {
+        let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+        send_line(
+            &mut desktop,
+            &DesktopMessage::Begin {
+                address: relay.clone(),
+                workspace: "/example/project".into(),
+                workspace_name: "project".into(),
+            },
+        )
+        .await
+        .unwrap();
+        loop {
+            match read_desktop(&mut lines).await {
+                ServerMessage::Invitation { ticket } => {
+                    assert!(ticket.starts_with("peno://pair?v=2"));
+                    break;
+                }
+                ServerMessage::Status { status } => {
+                    assert!(
+                        !matches!(status, HostStatus::Failed { .. }),
+                        "round {round} failed unexpectedly: {status:?}"
+                    );
+                }
+                other => panic!("unexpected daemon message: {other:?}"),
+            }
+        }
+        let saved = load_identity(&dir).unwrap();
+        let saved_token = saved.relay_tokens.get(&relay).cloned();
+        assert!(
+            saved_token.is_some(),
+            "relay token not persisted in round {round}"
+        );
+        assert_ne!(saved.identity.device_id, stale_identity.device_id);
+        send_line(&mut desktop, &DesktopMessage::Forget)
+            .await
+            .unwrap();
+        loop {
+            if matches!(
+                read_desktop(&mut lines).await,
+                ServerMessage::Status {
+                    status: HostStatus::Off
+                }
+            ) {
+                break;
+            }
+        }
+        let _ = desktop.shutdown().await;
+    }
+
+    acceptor.abort();
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn begin_lan_with_relay(
     desktop: &mut OwnedWriteHalf,
     lines: &mut DesktopLines,

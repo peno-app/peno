@@ -1104,6 +1104,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "croner",
+ "futures-util",
  "getrandom 0.4.4",
  "iana-time-zone",
  "image",
@@ -1117,6 +1118,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "ureq",
  "zstd",
 ]

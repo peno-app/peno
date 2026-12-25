@@ -486,7 +486,10 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
   validation or a native host bridge.)
 - The daemon stores its persistent Link v2 host identity and per-relay bearer tokens in
   `identity.json` and the pairing registry in `links.json` (mode 0600) in its private state
-  directory. The phone stores its persistent identity, relay tokens and paired-host profiles in
+  directory. A relay bearer token is saved to `identity.json` immediately after relay
+  registration, before pairing completes; a stale token retries registration on a fresh
+  socket, and a `device_conflict` during registration rotates the local host identity so a
+  previously registered `device_id` without its token cannot permanently block invitations. The phone stores its persistent identity, relay tokens and paired-host profiles in
   the device-only Keychain on iOS and app-private storage elsewhere. The relay only ever sees
   public keys and hashed bearer tokens; secret material is redacted from debug output and logs.
 

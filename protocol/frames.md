@@ -174,6 +174,14 @@ The first frame, within 10 s, must be one of:
   `device_conflict`.
 - Reconnect: `hello` with `device_id` and secret `token` only.
 
+Hosts persist the bearer token as soon as registration succeeds (not only after
+pairing completes). If reconnect fails with `unauthorized`, a host retries fresh
+registration on a new socket. If fresh registration for an already-stored host
+`device_id` fails with `device_conflict` (for example after losing the local token),
+the host generates a new `device_id`/keypair and registers that instead; existing
+pairings bound to the old host id must be paired again. Relays do not recover lost
+bearer tokens.
+
 `welcome` returns `device_id`, `role`, `push` (boolean capability) and `token` (registration
 only). Save the token in app-private storage; never log it. The token authenticates this device
 to the relay, not the peer's identity. A new authenticated connection replaces the previous

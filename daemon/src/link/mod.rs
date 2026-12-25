@@ -390,7 +390,7 @@ async fn begin(
 ) -> Flow {
     let out = channels.out.clone();
     send_status(&out, HostStatus::Connecting);
-    let identity = host.identity.clone();
+    let mut identity = host.identity.clone();
     let lan_desired = channels
         .engine
         .latest()
@@ -444,11 +444,18 @@ async fn begin(
         let existing = host.relay_tokens.get(relay_url).cloned();
         match timeout(
             Duration::from_secs(10),
-            session::ensure_relay_token(relay_url, &identity, existing.as_deref()),
+            session::ensure_relay_token(relay_url, &mut identity, existing.as_deref()),
         )
         .await
         {
-            Ok(Ok(token)) => Some(token),
+            Ok(Ok(token)) => {
+                host.identity = identity.clone();
+                host.relay_tokens
+                    .insert(relay_url.to_owned(), token.clone());
+                channels.direct.set_identity(identity.clone());
+                let _ = state::save_identity(dir, host);
+                Some(token)
+            }
             Ok(Err(error)) => {
                 send_status(
                     &out,

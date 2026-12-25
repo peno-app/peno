@@ -344,6 +344,10 @@ impl Share {
                 "The phone is offline. Open the app on your phone and retry.",
                 "手机端不在线，请打开手机 App 后重试。",
             ),
+            Phase::Failed(Failure::Rejected) => tr(
+                "Relay refused this device registration or pairing. Retry to register a fresh host identity, or check your paired devices.",
+                "中继拒绝了本次设备注册或配对。请重试以注册新的主机身份，或检查已配对设备。",
+            ),
             Phase::Failed(_) => tr(
                 "Connection failed. Check the relay and local daemon, then retry.",
                 "连接失败，请检查中继和本地 daemon 后重试。",

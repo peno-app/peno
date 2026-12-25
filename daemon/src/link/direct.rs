@@ -79,7 +79,7 @@ struct HubState {
 
 #[derive(Clone)]
 pub struct DirectHub {
-    identity: Identity,
+    identity: Arc<Mutex<Identity>>,
     state: Arc<Mutex<HubState>>,
     events: mpsc::UnboundedSender<DirectEvent>,
     urls_changed: Arc<Notify>,
@@ -104,7 +104,7 @@ impl DirectHub {
             );
         }
         Self {
-            identity,
+            identity: Arc::new(Mutex::new(identity)),
             state: Arc::new(Mutex::new(HubState {
                 pending: HashMap::new(),
                 pairings,
@@ -118,7 +118,17 @@ impl DirectHub {
     }
 
     pub fn identity(&self) -> Identity {
-        self.identity.clone()
+        self.identity
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn set_identity(&self, identity: Identity) {
+        *self
+            .identity
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = identity;
     }
 
     pub fn add_pending(&self, offer: Offer, direct: Vec<String>) {
@@ -287,14 +297,14 @@ impl BoundLan {
     async fn start(hub: DirectHub, port: u16, host_name: &str) -> std::io::Result<Self> {
         let (listener, secondary, actual_port) = bind_listeners(port).await?;
         let urls = endpoint::local_direct_urls(actual_port);
-        let advertisement =
-            match Advertisement::start(&hub.identity.device_id, actual_port, host_name) {
-                Ok(ad) => Some(ad),
-                Err(error) => {
-                    log::warn!("peno-daemon: mDNS advertisement unavailable: {error:?}");
-                    None
-                }
-            };
+        let device_id = hub.identity().device_id;
+        let advertisement = match Advertisement::start(&device_id, actual_port, host_name) {
+            Ok(ad) => Some(ad),
+            Err(error) => {
+                log::warn!("peno-daemon: mDNS advertisement unavailable: {error:?}");
+                None
+            }
+        };
         let (stop_tx, mut stop_rx) = oneshot::channel();
         let shared = Arc::new(hub);
         let accept_hub = Arc::clone(&shared);
@@ -376,7 +386,7 @@ pub fn spawn_lan_manager(
                 Err(_) => break,
             };
             if desired && lan.is_none() {
-                let host = host_name(&hub.identity.device_id);
+                let host = host_name(&hub.identity().device_id);
                 match BoundLan::start(hub.clone(), port, &host).await {
                     Ok(bound) => {
                         hub.set_urls(bound.urls.clone());
@@ -455,7 +465,7 @@ async fn handle_connection(hub: Arc<DirectHub>, stream: TcpStream, _address: Soc
         Ok(Err(_)) | Err(_) => return,
     };
     let (host_id, pairing_id, mode) = hello;
-    if host_id != hub.identity.device_id || !valid_id(&pairing_id) {
+    if host_id != hub.identity().device_id || !valid_id(&pairing_id) {
         send_error(&mut conn, ErrorCode::InvalidPairing).await;
         return;
     }
@@ -470,8 +480,9 @@ async fn handle_pair(hub: Arc<DirectHub>, mut conn: Connection, pairing_id: Stri
         send_error(&mut conn, ErrorCode::InvalidPairing).await;
         return;
     }
+    let host_identity = hub.identity();
     let hello = DirectHostFrame::Hello {
-        host_id: hub.identity.device_id.clone(),
+        host_id: host_identity.device_id.clone(),
         pairing_id: pairing_id.clone(),
         mode: DirectMode::Pair,
     };
@@ -521,7 +532,7 @@ async fn handle_pair(hub: Arc<DirectHub>, mut conn: Connection, pairing_id: Stri
         HANDSHAKE_TIMEOUT,
         session::direct_server_handshake(
             conn,
-            &hub.identity,
+            &host_identity,
             &pairing_id,
             &phone_id,
             &public_key,
@@ -581,10 +592,10 @@ async fn handle_pair(hub: Arc<DirectHub>, mut conn: Connection, pairing_id: Stri
     hub.add_pairing(&pairing_id, &phone_id, &public_key, &claim.secret);
     let credentials = Credentials {
         url: String::new(),
-        device_id: hub.identity.device_id.clone(),
+        device_id: host_identity.device_id.clone(),
         token: String::new(),
-        private_key: hub.identity.private_key.clone(),
-        public_key: hub.identity.public_key.clone(),
+        private_key: host_identity.private_key.clone(),
+        public_key: host_identity.public_key.clone(),
         pairing_id: pairing_id.clone(),
         peer_id: phone_id,
         peer_key: public_key,
@@ -604,8 +615,9 @@ async fn handle_resume(hub: Arc<DirectHub>, mut conn: Connection, pairing_id: St
         send_error(&mut conn, ErrorCode::InvalidPairing).await;
         return;
     };
+    let host_identity = hub.identity();
     let hello = DirectHostFrame::Hello {
-        host_id: hub.identity.device_id.clone(),
+        host_id: host_identity.device_id.clone(),
         pairing_id: pairing_id.clone(),
         mode: DirectMode::Resume,
     };
@@ -616,7 +628,7 @@ async fn handle_resume(hub: Arc<DirectHub>, mut conn: Connection, pairing_id: St
         HANDSHAKE_TIMEOUT,
         session::direct_server_handshake(
             conn,
-            &hub.identity,
+            &host_identity,
             &pairing_id,
             &pairing.phone_id,
             &pairing.phone_key,
