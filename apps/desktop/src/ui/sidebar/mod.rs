@@ -101,11 +101,10 @@ fn usage_entry(store: Store) -> impl IntoElement {
                 )
                 .text_size(px(11.0))
                 .text_color(move || {
-                    match super::usage::headline_percent(&store.quotas_signal().get()) {
-                        Some(pct) if pct >= 90 => theme().destructive,
-                        Some(pct) if pct >= 70 => theme().chart_2,
-                        _ => theme().muted_foreground,
-                    }
+                    super::usage::usage_tone(
+                        super::usage::headline_percent(&store.quotas_signal().get()),
+                        theme().muted_foreground,
+                    )
                 }),
             ),
     )

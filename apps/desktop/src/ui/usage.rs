@@ -18,6 +18,9 @@ use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::Store;
 
+const USAGE_WARNING_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xb7791f, 0xe0a84f);
+const USAGE_CRITICAL_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xc05a52, 0xe39b93);
+
 const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>"#;
 
 /// Highest used percentage across all visible windows, for the sidebar badge.
@@ -28,6 +31,14 @@ pub(crate) fn headline_percent(quotas: &[ProviderQuota]) -> Option<u8> {
         .filter_map(|window| window.used_percent)
         .map(percent_int)
         .max()
+}
+
+pub(crate) fn usage_tone(pct: Option<u8>, normal: AdaptiveColor) -> AdaptiveColor {
+    match pct {
+        Some(pct) if pct >= 90 => USAGE_CRITICAL_COLOR,
+        Some(pct) if pct >= 70 => USAGE_WARNING_COLOR,
+        _ => normal,
+    }
 }
 
 pub(crate) fn usage_window(store: Store) -> impl IntoElement {
@@ -295,11 +306,7 @@ fn window_row(store: Store, provider: ProviderKind, window: QuotaWindow) -> impl
         && window.limit.is_none()
         && window.remaining.is_some();
     let used_fraction = (window.used_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32;
-    let tone = move || match pct {
-        Some(pct) if pct >= 90 => theme().destructive,
-        Some(pct) if pct >= 70 => theme().chart_2,
-        _ => theme().primary,
-    };
+    let tone = move || usage_tone(pct, theme().primary);
     let clock = store.clock_signal();
     let row_test_id = format!("usage-window-{}-{id}", provider.as_str());
     let mut row = view()
