@@ -121,10 +121,12 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
     app.press("id:chat-disconnect").unwrap();
     app.wait_for("id:desktop-1").unwrap();
     app.press("id:desktop-add").unwrap();
-    app.wait_for("id:chat-invite").unwrap();
-    app.press("id:chat-devices").unwrap();
+    app.wait_for("id:add-invite").unwrap();
+    app.back().unwrap();
+    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2)).unwrap();
+    app.wait_for("id:desktop-1").unwrap();
     app.press("id:desktop-1").unwrap();
-    app.wait_for("Reconnecting to your desktop…").unwrap();
+    app.wait_for("id:chat-forget").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
     app.press("id:chat-forget").unwrap();
     app.wait_for("id:chat-invite").unwrap();
@@ -280,4 +282,62 @@ fn direct_only_pairing_shows_lan_route_and_endpoint() {
         "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
     )
     .unwrap();
+}
+
+#[test]
+fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
+    use nsh_core::geometry::px;
+    use nsh_core::platform::Os;
+
+    let stored = devices(
+        (1..=12)
+            .map(|id| {
+                serde_json::json!({
+                    "id": id,
+                    "workspace": format!("Desktop {id}"),
+                    "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+                })
+            })
+            .collect(),
+    );
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.storage = Some(storage);
+    config.environment.os = Os::Ios;
+    config.viewport = nsh_core::geometry::Size::new(px(390.0), px(844.0));
+    config.environment.safe_area.top = px(59.0);
+    config.environment.safe_area.bottom = px(34.0);
+    let mut app = Headless::start(config).unwrap();
+
+    app.wait_for("id:chat-devices").unwrap();
+    app.press("id:chat-devices").unwrap();
+    app.wait_for("id:desktop-add").unwrap();
+
+    app.press("id:desktop-add").unwrap();
+    app.wait_for("id:add-desktop-sheet").unwrap();
+    app.wait_for("id:add-invite").unwrap();
+    // Underlying My desktops route stays on the stack.
+    assert!(app.screen().layout("id:devices-scroll").unwrap().is_some());
+
+    app.set_clipboard(Some("not an invitation".into()));
+    app.press("id:add-paste").unwrap();
+    app.wait_for("id:add-error").unwrap();
+    app.press("id:add-desktop-cancel").unwrap();
+    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2)).unwrap();
+    app.wait_for("id:desktop-add").unwrap();
+
+    // Pinned footer stays inside the viewport even after scrolling the long list.
+    app.scroll("id:devices-scroll", px(2000.0)).unwrap();
+    app.scroll("id:devices-scroll", px(-2000.0)).unwrap();
+    let unpair = app.screen().layout("id:chat-disconnect").unwrap().unwrap();
+    assert!(!unpair.clipped, "unpair footer must not be clipped: {unpair:?}");
+    assert!(unpair.bounds.origin.y + unpair.bounds.size.height <= px(844.0 - 20.0));
+
+    // Relay diagnostics push inside the modal's own stack.
+    app.press("id:desktop-add").unwrap();
+    app.wait_for("id:add-invite").unwrap();
+    app.press("id:add-test-connection").unwrap();
+    app.wait_for("id:run-probe").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:add-invite").unwrap();
 }

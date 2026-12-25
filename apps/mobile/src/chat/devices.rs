@@ -50,7 +50,6 @@ impl Device {
 
 pub(super) enum Target {
     Desktop(u64),
-    Add(Option<String>),
 }
 
 impl Devices {
@@ -371,6 +370,7 @@ impl Chat {
     }
 
     pub(super) fn forget_active(self) {
+        self.close_add();
         self.close_approval_notice();
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
             self.previews.forget(&key);
@@ -405,10 +405,7 @@ impl Chat {
         let Some(target) = self.switching.replace(None) else {
             return false;
         };
-        if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
-            let files = self.file_drafts.replace(HashMap::new());
-            self.parked_files.with(|all| all.insert(key, files));
-        }
+        self.park_active_drafts();
         self.reset_view();
         self.routes.set(vec![Route::Home]);
         self.commands.replace(None);
@@ -421,10 +418,9 @@ impl Chat {
         self.error.set(String::new());
         self.phase.set(Phase::Offline);
         self.devices.update(|d| {
-            d.active = match target {
-                Target::Desktop(id) => Some(id),
-                Target::Add(_) => None,
-            }
+            d.active = Some(match target {
+                Target::Desktop(id) => id,
+            });
         });
         self.persist_devices();
         let saved = self.devices.with_untracked(Devices::current);
@@ -432,9 +428,38 @@ impl Chat {
             saved
                 .as_ref()
                 .map(endpoint_display)
-                .unwrap_or_else(probe::default_url),
+                .unwrap_or_else(probe::default_relay_url),
         );
         self.saved.replace(saved);
+        self.resume_saved_drafts();
+        true
+    }
+
+    pub(super) fn begin_fresh_switch(self, credentials: Credentials) {
+        self.park_active_drafts();
+        self.saved.replace(Some(credentials.clone()));
+        let mut active_id = 0;
+        self.devices.update(|devices| {
+            devices.add(credentials);
+            active_id = devices.active.unwrap_or(0);
+        });
+        self.persist_devices();
+        self.switching.replace(Some(Target::Desktop(active_id)));
+        if self.cancel.with(|tx| tx.is_some()) {
+            self.disconnect();
+        } else {
+            self.complete_switch();
+        }
+    }
+
+    fn park_active_drafts(self) {
+        if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
+            let files = self.file_drafts.replace(HashMap::new());
+            self.parked_files.with(|all| all.insert(key, files));
+        }
+    }
+
+    pub(super) fn resume_saved_drafts(self) -> bool {
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
             self.previews.restore(Some(key.clone()));
             self.drafts.replace(load_drafts(&key));
@@ -443,10 +468,10 @@ impl Chat {
                     .with(|all| all.remove(&key).unwrap_or_default()),
             );
             self.resume();
-        } else if let Target::Add(Some(invitation)) = target {
-            self.accept_invitation(invitation);
+            true
+        } else {
+            false
         }
-        true
     }
 
     pub(super) fn offer_pairing(self, invitation: String) {
@@ -471,7 +496,9 @@ impl Chat {
                     .show()
                     .await;
                 if answer.is_ok_and(|v| v.action.as_deref() == Some("add")) {
-                    self.switch(Target::Add(Some(invitation)));
+                    self.open_add();
+                    self.add_invitation.set(invitation);
+                    self.connect_add();
                 }
             })
         });
@@ -731,11 +758,11 @@ impl Chat {
             .child(when(
                 move || !active(),
                 move || {
-                    text(i18n::switch_desktop_action)
-                        .flex_none()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(BLUE)
+                    view().accessibility_elements_hidden(true).child(icon(
+                        ICON_CHEVRON_RIGHT,
+                        18.,
+                        MUTED,
+                    ))
                 },
             ));
 
@@ -757,6 +784,66 @@ impl Chat {
             ))
     }
 
+    fn unpair_footer(self) -> impl IntoElement {
+        when(
+            move || self.devices.with(|d| d.active.is_some()),
+            move || {
+                let card = button()
+                    .test_id("chat-disconnect")
+                    .w_full()
+                    .min_h(px(52.))
+                    .px_4()
+                    .rounded_2xl()
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(RED.opacity(0.18))
+                    .items_center()
+                    .justify_center()
+                    .disabled(move || self.pending.get())
+                    .disabled_style(|s| s.opacity(0.45))
+                    .hover(|s| s.bg(RED.opacity(0.04)))
+                    .active(|s| s.bg(RED.opacity(0.1)))
+                    .focus_visible(|s| s.outline(px(2.)).outline_color(RED))
+                    .on_press(move || self.confirm_forget())
+                    .child(
+                        text(|| tr("Unpair current desktop", "解除当前电脑配对"))
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(RED),
+                    );
+                let hint = text(|| {
+                    tr(
+                        "Removes pairing and local drafts from this phone only.",
+                        "仅移除本机上的配对与草稿，不影响电脑端会话。",
+                    )
+                })
+                .px_2()
+                .text_center()
+                .text_xs()
+                .text_color(MUTED);
+                view()
+                    .w_full()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(MUTED.opacity(0.14))
+                    .bg(PAPER)
+                    .pl_safe_area_plus(px(16.))
+                    .pr_safe_area_plus(px(16.))
+                    .pt_3()
+                    .pb_safe_area_plus(px(12.))
+                    .items_center()
+                    .child(
+                        view()
+                            .w_full()
+                            .max_w(px(588.))
+                            .gap_2()
+                            .child(card)
+                            .child(hint),
+                    )
+            },
+        )
+    }
+
     pub(crate) fn devices_page(self) -> NavPage {
         header_style(
             nav_page()
@@ -764,25 +851,36 @@ impl Chat {
                 .on_dismiss(move || self.routes.update(|r| r.retain(|v| *v != Route::Devices))),
         )
         .child(
-            scroll()
-                .test_id("devices-scroll")
+            view()
                 .flex_1()
                 .w_full()
-                .keyboard_taps(KeyboardTaps::Handled)
-                .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                .items_center()
+                .bg(PAPER)
                 .child(
-                    view()
-                        .w_full()
-                        .items_center()
-                        .child(
-                            view()
-                                .w_full()
-                                .max_w(px(620.))
-                                .pl_safe_area_plus(px(16.))
-                                .pr_safe_area_plus(px(16.))
-                                .pt_3()
-                                .pb_safe_area_plus(px(32.))
-                                .gap_5()
+                    view().flex_1().w_full().max_w(px(620.)).child(
+                        scroll()
+                            .test_id("devices-scroll")
+                            .flex_1()
+                            .w_full()
+                            .keyboard_taps(KeyboardTaps::Handled)
+                            .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                            .child(devices_list_content(self)),
+                    ),
+                )
+                .child(self.unpair_footer()),
+        )
+        .child(self.add_desktop_sheet())
+    }
+}
+
+fn devices_list_content(chat: Chat) -> impl IntoElement {
+    view()
+        .w_full()
+        .gap_5()
+        .pl_safe_area_plus(px(16.))
+        .pr_safe_area_plus(px(16.))
+        .pt_3()
+        .pb_safe_area_plus(px(24.))
                                 // Group 1: Paired computers
                                 .child(
                                     view()
@@ -804,10 +902,10 @@ impl Chat {
                                                 .border_1()
                                                 .border_color(MUTED.opacity(0.1))
                                                 .child(each(
-                                                    move || self.devices.with(|d| d.entries.clone()),
+                                                    move || chat.devices.with(|d| d.entries.clone()),
                                                     |e: &Device| e.id,
                                                     move |entry, row_index| {
-                                                        self.desktop_card(entry, row_index)
+                                                        chat.desktop_card(entry, row_index)
                                                     },
                                                 ))
                                                 .child(
@@ -828,7 +926,7 @@ impl Chat {
                                                         .gap_2()
                                                         .active(|s| s.bg(BLUE.opacity(0.08)))
                                                         .focus_visible(|s| s.bg(BLUE.opacity(0.12)))
-                                                        .on_press(move || self.switch(Target::Add(None)))
+                                                        .on_press(move || chat.open_add())
                                                         .child(
                                                             text(|| tr("Add desktop", "添加电脑"))
                                                                 .text_base()
@@ -896,7 +994,7 @@ impl Chat {
                                                                 .child(
                                                                     text(move || {
                                                                         crate::i18n::notifications(
-                                                                            self.permission.get(),
+                                                                            chat.permission.get(),
                                                                         )
                                                                     })
                                                                     .text_base()
@@ -906,9 +1004,9 @@ impl Chat {
                                                                 .child(
                                                                     text(move || {
                                                                         crate::i18n::push_status(
-                                                                            self.relay_push.get(),
-                                                                            self.registered.get(),
-                                                                            self.saved.with(|saved| {
+                                                                            chat.relay_push.get(),
+                                                                            chat.registered.get(),
+                                                                            chat.saved.with(|saved| {
                                                                                 saved.as_ref().is_some_and(|c| c.url.is_empty())
                                                                             }),
                                                                         )
@@ -921,7 +1019,7 @@ impl Chat {
                                                 )
                                                 .child(when(
                                                     move || {
-                                                        self.permission.get()
+                                                        chat.permission.get()
                                                             == NotificationPermission::Default
                                                     },
                                                     move || {
@@ -936,12 +1034,12 @@ impl Chat {
                                                                         "开启通知",
                                                                     )
                                                                 },
-                                                                move || self.check_permission(true),
+                                                                move || chat.check_permission(true),
                                                             ))
                                                     },
                                                 ))
                                                 .child(when(
-                                                    move || self.settings_available.get(),
+                                                    move || chat.settings_available.get(),
                                                     move || {
                                                         view()
                                                             .w_full()
@@ -984,61 +1082,7 @@ impl Chat {
                                                 )),
                                         ),
                                 )
-                                // Group 3: Unpair destructive action
-                                .child(when(
-                                    move || self.devices.with(|d| d.active.is_some()),
-                                    move || {
-                                        view()
-                                            .w_full()
-                                            .gap_2()
-                                            .child(
-                                                button()
-                                                    .test_id("chat-disconnect")
-                                                    .w_full()
-                                                    .min_h(px(52.))
-                                                    .px_4()
-                                                    .rounded_2xl()
-                                                    .bg(PANEL)
-                                                    .border_1()
-                                                    .border_color(MUTED.opacity(0.1))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .disabled(move || self.pending.get())
-                                                    .disabled_style(|s| s.opacity(0.45))
-                                                    .active(|s| s.bg(RED.opacity(0.08)))
-                                                    .focus_visible(|s| s.bg(RED.opacity(0.1)))
-                                                    .on_press(move || self.confirm_forget())
-                                                    .child(
-                                                        text(|| {
-                                                            tr(
-                                                                "Unpair current desktop",
-                                                                "解除当前电脑配对",
-                                                            )
-                                                        })
-                                                        .text_base()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(RED),
-                                                    ),
-                                            )
-                                            .child(
-                                                text(|| {
-                                                    tr(
-                                                        "Removes pairing and local drafts from this phone only.",
-                                                        "仅移除本机上的配对与草稿，不影响电脑端会话。",
-                                                    )
-                                                })
-                                                .px_4()
-                                                .text_center()
-                                                .text_xs()
-                                                .text_color(MUTED),
-                                            )
-                                    },
-                                ))
-                                .child(self.error_view()),
-                        ),
-                ),
-        )
-    }
+    .child(chat.error_view())
 }
 
 #[cfg(test)]

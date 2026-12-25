@@ -335,10 +335,6 @@ pub fn default_desktop_name(id: u64) -> String {
     format!("{} {id}", tr("Desktop", "电脑"))
 }
 
-pub fn switch_desktop_action() -> &'static str {
-    tr("Switch", "切换")
-}
-
 pub fn session_count(count: usize, truncated: bool) -> String {
     match (chinese(), truncated, count) {
         (true, true, _) => format!("已显示 {count} 个会话"),

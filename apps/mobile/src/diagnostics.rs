@@ -213,7 +213,11 @@ fn controls(model: Model) -> impl IntoElement {
         ))
 }
 
-pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPage {
+pub(super) fn diagnostic_page(
+    model: Model,
+    routes: Signal<Vec<Route>>,
+    sheet_open: Option<Signal<bool>>,
+) -> NavPage {
     let report = model.report;
     let content = view()
         .w_full()
@@ -292,7 +296,10 @@ pub(super) fn diagnostic_page(model: Model, routes: Signal<Vec<Route>>) -> NavPa
             .pop_on_back(move || !model.running())
             .on_dismiss(move || {
                 model.report.set(Report::default());
-                close_diagnostics(routes);
+                match sheet_open {
+                    Some(open) => open.set(false),
+                    None => close_diagnostics(routes),
+                }
             }),
     )
     .child(

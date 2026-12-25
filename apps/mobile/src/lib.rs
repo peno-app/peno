@@ -97,7 +97,7 @@ impl Report {
 }
 
 #[derive(Clone, Copy)]
-struct Model {
+pub(crate) struct Model {
     owner: Owner,
     address: Signal<String>,
     report: Signal<Report>,
@@ -122,6 +122,7 @@ impl Model {
                         continue;
                     }
                     close_diagnostics(routes);
+                    chat.close_add();
                     chat.accept_invitation(url);
                 }
             });
@@ -177,6 +178,7 @@ pub fn App() -> impl IntoElement {
     };
     let routes = signal(vec![Route::Home]);
     let chat = chat::Chat::new(signal(probe::default_relay_url()), routes);
+    chat.set_diag_model(model);
     chat.start();
     model.listen(chat, routes);
     // The opt-in integration test launches the simulator app with a one-use invitation.
@@ -198,7 +200,7 @@ pub fn App() -> impl IntoElement {
                 Route::Home => chat.home_page(routes),
                 Route::Conversation(_) => chat.conversation_page(),
                 Route::Devices => chat.devices_page(),
-                Route::Diagnostics => diagnostics::diagnostic_page(model, routes),
+                Route::Diagnostics => diagnostics::diagnostic_page(model, routes, None),
             },
         )))
 }

@@ -432,7 +432,7 @@ impl Chat {
         self.error.set(resume_error(err).to_owned());
     }
 
-    async fn drive(
+    pub(super) async fn drive(
         self,
         initial: Option<probe::Phone>,
         mut credentials: Credentials,

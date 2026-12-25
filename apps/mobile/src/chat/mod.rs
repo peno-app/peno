@@ -8,11 +8,13 @@ use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
-    collapsible, menu, menu_item, menu_separator, select, sheet,
+    collapsible, dialog, menu, menu_item, menu_separator, select, sheet,
 };
+use nsh_core::HeaderSystemItem;
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
+use nsh_core::platform::Os;
 use nsh_core::storage::Storage;
 use probe::{
     Credentials,
@@ -244,6 +246,14 @@ pub(super) struct Chat {
     saved: Stored<Option<Credentials>>,
     devices: Signal<Devices>,
     switching: Stored<Option<Target>>,
+    diag_model: Stored<Model>,
+    add_open: Signal<bool>,
+    add_error: Signal<String>,
+    add_phase: Signal<Phase>,
+    add_invitation: Signal<String>,
+    add_approval: Stored<Option<oneshot::Sender<()>>>,
+    add_cancel: Stored<Option<oneshot::Sender<()>>>,
+    add_diag_open: Signal<bool>,
     permission: Signal<NotificationPermission>,
     settings_available: Signal<bool>,
     relay_push: Signal<Option<bool>>,
@@ -336,6 +346,20 @@ impl Chat {
             drafts: stored(drafts),
             devices: signal(devices),
             switching: stored(None),
+            diag_model: stored(Model {
+                owner: Owner::current(),
+                address: signal(probe::default_relay_url()),
+                report: signal(Report::default()),
+                cancel: stored(None),
+                links: stored(true),
+            }),
+            add_open: signal(false),
+            add_error: signal(String::new()),
+            add_phase: signal(Phase::Offline),
+            add_invitation: signal(String::new()),
+            add_approval: stored(None),
+            add_cancel: stored(None),
+            add_diag_open: signal(false),
             permission: signal(NotificationPermission::Default),
             settings_available: signal(false),
             relay_push: signal(None),
@@ -384,6 +408,10 @@ impl Chat {
         }
     }
 
+    pub(crate) fn set_diag_model(self, model: Model) {
+        self.diag_model.replace(model);
+    }
+
     pub(super) fn accept_invitation(self, invitation: String) {
         if self.phase.get_untracked() != Phase::Offline {
             if self.saved.with(|v| v.is_some()) {
@@ -391,6 +419,7 @@ impl Chat {
             }
             return;
         }
+        self.close_add();
         self.routes.set(vec![Route::Home]);
         if let Ok(invite) = probe::Invite::parse(&invitation)
             && let Some(relay) = invite.relay
