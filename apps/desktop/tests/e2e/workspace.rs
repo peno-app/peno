@@ -540,3 +540,61 @@ fn workspace_settings_is_a_modal_dialog_that_closes_on_escape() {
     )
     .unwrap();
 }
+
+#[test]
+fn workspace_settings_renames_workspace_and_resets_when_empty() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _log) = start_app("workspace-settings-rename");
+    app.on_open_dialog(vec![project.clone()]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Workspace settings").unwrap();
+    app.wait_for("id:workspace-settings-name").unwrap();
+    app.clear("id:workspace-settings-name").unwrap();
+    app.type_text("id:workspace-settings-name", "Renamed Project")
+        .unwrap();
+    app.press("id:workspace-settings-close").unwrap();
+    app.wait_for_gone(
+        "id:workspace-settings-dialog",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.wait_for("Renamed Project").unwrap();
+
+    // Enter inside the name field commits without closing the dialog.
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Workspace settings").unwrap();
+    app.wait_for("id:workspace-settings-name").unwrap();
+    app.clear("id:workspace-settings-name").unwrap();
+    app.type_text("id:workspace-settings-name", "Enter Project")
+        .unwrap();
+    app.submit("id:workspace-settings-name").unwrap();
+    app.wait_for("Enter Project").unwrap();
+    app.wait_for("id:workspace-settings-dialog").unwrap();
+    app.press("id:workspace-settings-close").unwrap();
+    app.wait_for_gone(
+        "id:workspace-settings-dialog",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+
+    // Clearing the field resets the sidebar label to the folder name.
+    app.press("id:workspace-more-0").unwrap();
+    app.wait_for("Workspace settings").unwrap();
+    app.press("Workspace settings").unwrap();
+    app.wait_for("id:workspace-settings-name").unwrap();
+    app.clear("id:workspace-settings-name").unwrap();
+    app.press("id:workspace-settings-close").unwrap();
+    app.wait_for_gone(
+        "id:workspace-settings-dialog",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    let folder = project.file_name().unwrap().to_string_lossy().into_owned();
+    app.wait_for(&folder).unwrap();
+}

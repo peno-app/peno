@@ -4,21 +4,24 @@ use nsh_base::button;
 use nsh_base::theme;
 use nsh_base::{radio, radio_group};
 use nsh_core::LiveRegion;
-use nsh_core::element::{ImageSrc, svg};
+use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use super::controls::{
-    CompactButtonTone, PillButtonSize, PillButtonTone, compact_button, modal_dialog, modal_header,
-    pill_button,
+    CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, PillButtonSize,
+    PillButtonTone, compact_button, modal_dialog, modal_header, pill_button,
 };
-use super::sidebar::{builtin_icon_info, icon_sized, workspace_display_name};
+use super::sidebar::{
+    builtin_icon_info, icon_sized, workspace_display_name, workspace_folder_name,
+};
 use crate::i18n::tr;
 use crate::state::{BUILTIN_WORKSPACE_ICONS, Store, WorkspaceIcon, WorkspaceModel};
 
 pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoElement {
     let notice = signal(Option::<String>::None);
     let busy = signal(false);
+    let name_draft = signal(workspace_display_name(&workspace));
     let has_icon = move || {
         workspace
             .icon
@@ -29,7 +32,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
     let card = view()
         .w(px(600.0))
         .max_w(relative(0.92))
-        .h(px(460.0))
+        .h(px(520.0))
         .max_h(relative(0.86))
         .rounded(px(16.0))
         .border_curve(BorderCurve::Continuous)
@@ -112,6 +115,82 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                             .text_size(px(12.0))
                                             .text_color(move || theme().muted_foreground)
                                             .truncate(),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .w_full()
+                            .flex_col()
+                            .gap(px(16.0))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .flex_col()
+                                    .gap(px(5.0))
+                                    .child(
+                                        text(move || tr("Workspace name", "工作区名称"))
+                                            .role(AccessibilityRole::Header)
+                                            .accessibility_level(2)
+                                            .text_size(px(15.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            tr(
+                                                "Shown in the sidebar. Leave blank to use the folder name.",
+                                                "显示在侧边栏中。留空则使用文件夹名称。",
+                                            )
+                                        })
+                                            .text_size(px(12.5))
+                                            .text_color(move || theme().muted_foreground),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .w_full()
+                                    .rounded(px(18.0))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .border_1()
+                                    .border_color(move || theme().border.opacity(0.45))
+                                    .bg(move || theme().card.opacity(0.82))
+                                    .p(px(18.0))
+                                    .child(
+                                        input()
+                                            .test_id("workspace-settings-name")
+                                            .accessible(true)
+                                            .role(AccessibilityRole::Textbox)
+                                            .label(move || tr("Workspace name", "工作区名称"))
+                                            .value(move || name_draft.get())
+                                            .placeholder(move || workspace_folder_name(&workspace))
+                                            .placeholder_color(move || {
+                                                nsh_core::element::color(
+                                                    theme().muted_foreground,
+                                                )
+                                            })
+                                            .auto_capitalize(AutoCapitalize::None)
+                                            .auto_correct(false)
+                                            .max_length(80u32)
+                                            .text_size(px(13.0))
+                                            .text_color(move || theme().foreground)
+                                            .bg(move || theme().background.opacity(0.75))
+                                            .w_full()
+                                            .h(px(FIELD_HEIGHT))
+                                            .px(px(12.0))
+                                            .rounded(px(FIELD_RADIUS))
+                                            .border_1()
+                                            .border_color(move || {
+                                                theme().border.opacity(FIELD_BORDER_OPACITY)
+                                            })
+                                            .on_change(move |text: &str| {
+                                                name_draft.set(text.to_owned());
+                                            })
+                                            .on_submit(move |text: &str| {
+                                                apply_workspace_name(
+                                                    store, workspace, text, name_draft,
+                                                );
+                                            }),
                                     ),
                             ),
                     )
@@ -344,7 +423,15 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                     move || tr("Done", "完成"),
                     PillButtonTone::Primary,
                     PillButtonSize::Regular,
-                    move || store.close_workspace_settings(),
+                    move || {
+                        apply_workspace_name(
+                            store,
+                            workspace,
+                            &name_draft.get_untracked(),
+                            name_draft,
+                        );
+                        store.close_workspace_settings();
+                    },
                 )),
         );
 
@@ -354,6 +441,27 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
         move || store.close_workspace_settings(),
         card,
     )
+}
+
+fn apply_workspace_name(store: Store, workspace: WorkspaceModel, raw: &str, draft: Signal<String>) {
+    let trimmed = raw.trim();
+    let folder = workspace_folder_name(&workspace);
+    let current = workspace
+        .name
+        .with(|name| name.as_ref().map(|name| name.to_string()));
+    if trimmed.is_empty() {
+        draft.set(String::new());
+        if current.is_some() {
+            store.rename_workspace(workspace.id, Some(String::new()));
+        }
+        return;
+    }
+    if current.as_deref() == Some(trimmed) || (current.is_none() && trimmed == folder) {
+        draft.set(trimmed.to_owned());
+        return;
+    }
+    store.rename_workspace(workspace.id, Some(trimmed.to_owned()));
+    draft.set(trimmed.to_owned());
 }
 
 fn builtin_icon_option(

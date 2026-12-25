@@ -533,7 +533,7 @@ pub(super) fn section_action_button(
         )
 }
 
-fn workspace_folder_name(workspace: &WorkspaceModel) -> String {
+pub(crate) fn workspace_folder_name(workspace: &WorkspaceModel) -> String {
     let path = workspace.path.get();
     std::path::Path::new(path.as_ref())
         .file_name()
