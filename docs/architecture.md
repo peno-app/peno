@@ -676,7 +676,7 @@ device socket. Direct-only pairings have no relay rows.
   mobile UI states whether the current relay supports push.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
-  suggested default). The official URL (`wss://agent-relay.isaced.com/v2/ws`) is built in as the
+  suggested default). The official URL (`wss://relay.peno.app/v2/ws`) is built in as the
   default address for desktop and mobile, including the iOS simulator, overridable in settings
   or with `NSH_RELAY_URL`.
 - **Version skew:** there is one Link v2 control protocol. Relay, daemon and clients must speak

@@ -65,7 +65,7 @@ mod tests {
             pairing: "pair_01".into(),
             code: "cde0123456789abcdef0123456789ab".into(),
             secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
-            relay: Some("wss://agent-relay.isaced.com/v2/ws".into()),
+            relay: Some("wss://relay.peno.app/v2/ws".into()),
             direct: Vec::new(),
         }
         .to_url()

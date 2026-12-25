@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use peno_protocol::link::{self, InviteError};
 
 /// Hosted official relay, built in as the default for desktop and phone clients.
-pub const OFFICIAL_URL: &str = "wss://agent-relay.isaced.com/v2/ws";
+pub const OFFICIAL_URL: &str = "wss://relay.peno.app/v2/ws";
 /// Loopback relay for simulators and local development scripts.
 pub const LOCAL_URL: &str = if cfg!(target_os = "android") {
     "ws://10.0.2.2:8080/v2/ws"

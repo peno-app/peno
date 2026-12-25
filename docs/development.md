@@ -100,7 +100,7 @@ scripts/mobile-test
 
 The script builds `peno-daemon`, then starts and verifies the desktop app before building and
 starting the iPhone simulator app. It prints the pairing steps only after both app runners report
-ready. It uses `wss://agent-relay.isaced.com/v2/ws` by default and does not start a local relay.
+ready. It uses `wss://relay.peno.app/v2/ws` by default and does not start a local relay.
 It selects an installed Rust 2024 toolchain and, if needed, downloads and verifies the NSH release
 pinned in `.nsh_version` for Apple silicon. At least 8 GiB of free disk space is required for the
 native builds; the script checks this before starting.
@@ -124,7 +124,7 @@ The desktop spawns `daemon/target/debug/peno-daemon` on startup (or uses `NSH_DA
 daemon owns the agent processes, session state and persistence, persistent Link v2 host identity,
 pairing registry and reconnect loop, while the desktop window connects to it over local loopback
 IPC. Desktop and phone apps default to the official relay
-(`wss://agent-relay.isaced.com/v2/ws`); override it on the desktop in the Relay address field or with
+(`wss://relay.peno.app/v2/ws`); override it on the desktop in the Relay address field or with
 `NSH_RELAY_URL`. The desktop embeds that relay in the invitation link / QR code, and the phone reads it
 from the invitation internally (the phone UI does not display or edit the relay address). For optional
 local development, run `go run ./cmd/relayd` from `relay/` and set `ws://127.0.0.1:8080/v2/ws` as the

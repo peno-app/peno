@@ -46,7 +46,7 @@ mod tests {
             pairing: "Oia5t3vc5Gfjr6IucvXMnA".into(),
             code: "cde0123456789abcdef0123456789ab".into(),
             secret: "zCw_tdsDJGysYixiRVv16xs3R5qvgxAO5kVCe6QPVWs".into(),
-            relay: Some("wss://agent-relay.isaced.com/v2/ws".into()),
+            relay: Some("wss://relay.peno.app/v2/ws".into()),
             direct: (1..=4)
                 .map(|i| format!("ws://192.168.0.{i}:6769/v2/link"))
                 .collect(),
