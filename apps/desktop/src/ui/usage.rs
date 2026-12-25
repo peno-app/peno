@@ -45,7 +45,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
             scroll().flex_1().w_full().child(
                 view()
                     .w_full()
-                    .max_w(px(980.0))
+                    .max_w(px(1360.0))
                     .px(px(24.0))
                     .py(px(18.0))
                     .flex_col()
@@ -68,7 +68,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
                         view()
                             .w_full()
                             .grid()
-                            .grid_template_columns("repeat(auto-fill, minmax(340px, 1fr))")
+                            .grid_template_columns("repeat(auto-fill, minmax(330px, 1fr))")
                             .gap(px(14.0))
                             .items_stretch()
                             .child(each(

@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use nsh_core::prelude::*;
+use nsh_testing::Headless;
 use serde_json::{Value, json};
 
 use super::support::*;
@@ -70,6 +72,8 @@ impl MockServer {
                                 }
                             } else if path.ends_with("/user/balance") {
                                 (200, dsh_balance_fixture())
+                            } else if path.ends_with("/backend-api/wham/usage") {
+                                (200, codex_usage_fixture())
                             } else {
                                 (404, json!({"error": "not found"}))
                             };
@@ -139,6 +143,24 @@ fn dsh_balance_fixture() -> Value {
     })
 }
 
+fn codex_usage_fixture() -> Value {
+    json!({
+        "plan_type": "pro",
+        "rate_limit": {
+            "primary_window": {
+                "used_percent": 12,
+                "limit_window_seconds": 18000,
+                "reset_at": 1_800_000_000u64
+            },
+            "secondary_window": {
+                "used_percent": 45,
+                "limit_window_seconds": 604800,
+                "reset_at": 1_800_604_800u64
+            }
+        }
+    })
+}
+
 fn subscription_fixture() -> Value {
     json!({
         "success": true,
@@ -170,6 +192,20 @@ fn write_dsh_credentials(dir: &Path) -> PathBuf {
     path
 }
 
+fn write_codex_auth(dir: &Path) -> PathBuf {
+    let path = dir.join("codex-auth.json");
+    std::fs::write(
+        &path,
+        json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"access_token": "test-codex-token"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    path
+}
+
 struct EnvCleanup;
 
 impl Drop for EnvCleanup {
@@ -180,6 +216,8 @@ impl Drop for EnvCleanup {
             std::env::remove_var("NSH_PENO_COMMANDCODE_AUTH");
             std::env::remove_var("NSH_PENO_DEEPSEEK_API");
             std::env::remove_var("NSH_PENO_DSH_CREDENTIALS");
+            std::env::remove_var("NSH_PENO_CODEX_API");
+            std::env::remove_var("NSH_PENO_CODEX_AUTH");
         }
     }
 }
@@ -270,6 +308,7 @@ fn usage_page_shows_multiple_provider_cards() {
     std::fs::create_dir_all(&dir).unwrap();
     let auth = write_auth(&dir);
     let dsh_credentials = write_dsh_credentials(&dir);
+    let codex_auth = write_codex_auth(&dir);
     let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
     let _env = EnvCleanup;
     // SAFETY: tests hold ENV_LOCK.
@@ -278,16 +317,22 @@ fn usage_page_shows_multiple_provider_cards() {
         std::env::set_var("NSH_PENO_COMMANDCODE_AUTH", &auth);
         std::env::set_var("NSH_PENO_DEEPSEEK_API", &server.base);
         std::env::set_var("NSH_PENO_DSH_CREDENTIALS", &dsh_credentials);
+        std::env::set_var("NSH_PENO_CODEX_API", &server.base);
+        std::env::set_var("NSH_PENO_CODEX_AUTH", &codex_auth);
     }
 
     app.press("id:usage-open").unwrap();
     app.wait_for("id:usage-window").unwrap();
+    app.wait_for("id:usage-card-codex").unwrap();
     app.wait_for("id:usage-card-commandcode").unwrap();
     app.wait_for("id:usage-card-dsh").unwrap();
     app.wait_for("id:usage-window-commandcode-credits").unwrap();
     app.wait_for("id:usage-window-dsh-balance_cny").unwrap();
 
     let texts = app.screen().texts();
+    assert!(texts.contains(&"Codex"), "{texts:?}");
+    assert!(texts.contains(&"12% used · 88% remaining"), "{texts:?}");
+    assert!(texts.contains(&"45% used · 55% remaining"), "{texts:?}");
     assert!(texts.contains(&"DeepSeek Harness"), "{texts:?}");
     assert!(texts.contains(&"Balance (CNY)"), "{texts:?}");
     assert!(texts.contains(&"¥3.35"), "{texts:?}");
@@ -299,26 +344,55 @@ fn usage_page_shows_multiple_provider_cards() {
         "sidebar headline max percent: {texts:?}"
     );
 
-    let bounds = |selector: &str| {
+    let bounds = |app: &Headless, selector: &str| {
         app.screen()
             .layout(selector)
             .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
             .unwrap_or_else(|| panic!("{selector} is laid out"))
             .bounds
     };
-    let command_code = bounds("id:usage-card-commandcode");
-    let dsh = bounds("id:usage-card-dsh");
+    let codex = bounds(&app, "id:usage-card-codex");
+    let command_code = bounds(&app, "id:usage-card-commandcode");
+    let dsh = bounds(&app, "id:usage-card-dsh");
     assert!(
-        (command_code.origin.y.0 - dsh.origin.y.0).abs() <= 1.0,
-        "cards should share the first grid row: {command_code:?} {dsh:?}"
+        (codex.origin.y.0 - command_code.origin.y.0).abs() <= 1.0,
+        "default viewport should put two cards on the first row: {codex:?} {command_code:?}"
     );
     assert!(
-        dsh.origin.x.0 >= command_code.origin.x.0 + command_code.size.width.0 - 1.0,
-        "cards should sit side by side: {command_code:?} {dsh:?}"
+        command_code.origin.x.0 >= codex.origin.x.0 + codex.size.width.0 - 1.0,
+        "default cards should sit side by side: {codex:?} {command_code:?}"
     );
     assert!(
-        command_code.size.width.0 < 500.0 && dsh.size.width.0 < 500.0,
-        "cards should stay near half width: {command_code:?} {dsh:?}"
+        dsh.origin.y.0 >= codex.origin.y.0 + codex.size.height.0 - 1.0,
+        "the third card should wrap to the next row: {codex:?} {dsh:?}"
+    );
+    assert!(
+        codex.size.width.0 < 500.0 && command_code.size.width.0 < 500.0,
+        "cards should stay near half width: {codex:?} {command_code:?}"
+    );
+
+    app.set_viewport(Size {
+        width: px(1600.0),
+        height: px(900.0),
+    })
+    .unwrap();
+    app.wait_for("id:usage-card-dsh").unwrap();
+    let codex_wide = bounds(&app, "id:usage-card-codex");
+    let command_wide = bounds(&app, "id:usage-card-commandcode");
+    let dsh_wide = bounds(&app, "id:usage-card-dsh");
+    assert!(
+        (codex_wide.origin.y.0 - command_wide.origin.y.0).abs() <= 1.0
+            && (command_wide.origin.y.0 - dsh_wide.origin.y.0).abs() <= 1.0,
+        "wide viewport should put three cards on one row: {codex_wide:?} {command_wide:?} {dsh_wide:?}"
+    );
+    assert!(
+        command_wide.origin.x.0 >= codex_wide.origin.x.0 + codex_wide.size.width.0 - 1.0
+            && dsh_wide.origin.x.0 >= command_wide.origin.x.0 + command_wide.size.width.0 - 1.0,
+        "wide cards should flow left to right: {codex_wide:?} {command_wide:?} {dsh_wide:?}"
+    );
+    assert!(
+        codex_wide.size.width.0 > 300.0 && codex_wide.size.width.0 < 470.0,
+        "wide cards should be roughly a third of the content: {codex_wide:?}"
     );
 
     let _ = std::fs::remove_dir_all(dir);
