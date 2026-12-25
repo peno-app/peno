@@ -7,15 +7,33 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
 
 #[test]
-fn general_settings_show_updates_card_in_development_builds() {
+fn about_settings_show_logo_and_updates_card_in_development_builds() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("updates-dev");
     app.wait_for("Open Folder").unwrap();
     app.press("id:settings-open").unwrap();
     app.wait_for("id:settings-nav-general").unwrap();
-    app.wait_for("Updates").unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().all(|text| !text.contains("Check for Updates")
+            && !text.contains("检查更新")
+            && !text.contains("Update checks are available")),
+        "software updates belong on the About tab: {texts:?}"
+    );
+    app.press("id:settings-nav-about").unwrap();
+    app.wait_for("id:about-logo").unwrap();
+    app.wait_for("id:about-version").unwrap();
+    app.wait_for("Peno").unwrap();
+    app.wait_for("Check for Updates").unwrap();
     app.wait_for("Update checks are available in packaged builds.")
         .unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("Version ") || text.starts_with("版本 ")),
+        "About should show the app version: {texts:?}"
+    );
     assert!(
         !app.screen().enabled("id:update-action").unwrap(),
         "development builds cannot check for packaged updates"

@@ -16,6 +16,7 @@ use nsh_core::prelude::*;
 #[native_module("peno/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
+    registry.assets(assets!());
 }
 
 /// The application's root component.

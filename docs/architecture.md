@@ -747,7 +747,7 @@ See the [integration tests](../tests/README.md) for local verification and the
   lives in `scripts/apk-release-cert.sha256`.
 - `apps/desktop/src/update.rs` discovers the packaged config, checks the latest GitHub Release
   manifest, verifies its Ed25519 signature against the public key and compares versions. Packaged
-  builds check quietly on launch and on demand from Settings → General → Updates. Installing
+  builds check quietly on launch and on demand from Settings → About. Installing
   downloads the archive, verifies its SHA-256 and size, replaces the app installation through
   `nsh_updater`, stops the local daemon and restarts the desktop process.
 - Dev builds and tests have no packaged updater config, so the Updates card reports that checks are
