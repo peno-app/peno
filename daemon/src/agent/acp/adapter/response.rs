@@ -89,11 +89,10 @@ impl AcpAdapter {
                 ];
             }
             if id.starts_with(protocol::PROMPT_ID_PREFIX) {
-                self.started_text.clear();
-                self.started_thinking.clear();
+                let mut events = self.finish_open_blocks();
                 self.block_epoch = self.block_epoch.wrapping_add(1);
                 let _ = self.take_turn_usage();
-                return vec![AgentEvent::TurnFinished(TurnFinished {
+                events.push(AgentEvent::TurnFinished(TurnFinished {
                     subtype: "error".to_owned(),
                     is_error: true,
                     result_text: formatted,
@@ -104,7 +103,8 @@ impl AcpAdapter {
                     usage: Usage::default(),
                     context_window: None,
                     context_tokens: None,
-                })];
+                }));
+                return events;
             }
             if id == protocol::AUTH_ID {
                 return vec![
@@ -207,8 +207,7 @@ impl AcpAdapter {
             return events;
         }
         if id.starts_with(protocol::PROMPT_ID_PREFIX) {
-            self.started_text.clear();
-            self.started_thinking.clear();
+            let mut events = self.finish_open_blocks();
             self.block_epoch = self.block_epoch.wrapping_add(1);
             let stop_reason = result
                 .get("stopReason")
@@ -217,7 +216,7 @@ impl AcpAdapter {
             let cancelled = stop_reason == "cancelled";
             let usage = parse_usage(result.get("usage"));
             let turn_usage = self.take_turn_usage();
-            return vec![AgentEvent::TurnFinished(TurnFinished {
+            events.push(AgentEvent::TurnFinished(TurnFinished {
                 subtype: if cancelled {
                     "error_during_execution".to_owned()
                 } else {
@@ -238,7 +237,8 @@ impl AcpAdapter {
                     .and_then(|usage| usage.window)
                     .or(self.context_window),
                 context_tokens: turn_usage.and_then(|usage| usage.used),
-            })];
+            }));
+            return events;
         }
         Vec::new()
     }

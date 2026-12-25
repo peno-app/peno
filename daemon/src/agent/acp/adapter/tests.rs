@@ -34,6 +34,169 @@ fn tool_call_content_extracts_inline_images() {
 }
 
 #[test]
+fn thought_and_text_blocks_finalize_at_a_tool_boundary() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let thought = |message_id: &str, text: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_thought_chunk","messageId":"{message_id}","content":{{"type":"text","text":"{text}"}}}}}}}}"#
+        )
+    };
+    let message = |message_id: &str, text: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"{message_id}","content":{{"type":"text","text":"{text}"}}}}}}}}"#
+        )
+    };
+    let lines = [
+        thought("m1", "step "),
+        thought("m1", "one"),
+        message("m1", "checking"),
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"Read: a.txt","kind":"read","rawInput":{"file_path":"a.txt"}}}}"#.to_owned(),
+        thought("m2", "step two"),
+        message("m2", "done"),
+    ];
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let events = parse_all(&mut adapter, &refs);
+    let index = |predicate: &dyn Fn(&AgentEvent) -> bool| {
+        events
+            .iter()
+            .position(predicate)
+            .unwrap_or_else(|| panic!("missing event: {events:#?}"))
+    };
+    let thinking_complete = index(&|event| {
+        matches!(
+            event,
+            AgentEvent::ThinkingComplete { key: Some(key), text }
+                if key == "acp-thought:m1:0" && text == "step one"
+        )
+    });
+    let text_start =
+        index(&|event| matches!(event, AgentEvent::TextStart { key } if key == "acp-text:m1:0"));
+    let text_complete = index(&|event| {
+        matches!(
+            event,
+            AgentEvent::TextComplete { key: Some(key), text }
+                if key == "acp-text:m1:0" && text == "checking"
+        )
+    });
+    let tool_call =
+        index(&|event| matches!(event, AgentEvent::ToolCall { name, .. } if name == "Read"));
+    let next_thinking_complete = index(&|event| {
+        matches!(
+            event,
+            AgentEvent::ThinkingComplete { key: Some(key), text }
+                if key == "acp-thought:m2:1" && text == "step two"
+        )
+    });
+    assert!(thinking_complete < text_start, "{events:#?}");
+    assert!(text_complete < tool_call, "{events:#?}");
+    assert!(tool_call < next_thinking_complete, "{events:#?}");
+}
+
+#[test]
+fn new_thought_message_finalizes_previous_block() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"first"}}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","messageId":"m2","content":{"type":"text","text":"second"}}}}"#,
+        ],
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ThinkingComplete { key: Some(key), text }
+                if key == "acp-thought:m1:0" && text == "first"
+        )),
+        "{events:#?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ThinkingStart { key } if key == "acp-thought:m2:0"
+        )),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn prompt_end_finalizes_open_thought_before_turn_finished() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"final thought"}}}}"#,
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn"}}"#,
+        ],
+    );
+    let complete = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                AgentEvent::ThinkingComplete { key: Some(key), text }
+                    if key == "acp-thought:default:0" && text == "final thought"
+            )
+        })
+        .unwrap_or_else(|| panic!("missing completion: {events:#?}"));
+    let finished = events
+        .iter()
+        .position(|event| matches!(event, AgentEvent::TurnFinished(_)))
+        .expect("turn finished");
+    assert!(complete < finished, "{events:#?}");
+}
+
+#[test]
+fn acp_thought_stops_streaming_before_turn_finishes() {
+    use crate::agent::reducer::{Item, Reducer, Timeline};
+
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let mut reducer = Reducer::new();
+    let mut timeline = Timeline::default();
+    for line in [
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"thinking"}}}}"#,
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"reply"}}}}"#,
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","status":"pending","title":"Read: a.txt","kind":"read","rawInput":{"file_path":"a.txt"}}}}"#,
+    ] {
+        for event in adapter.parse_line(line) {
+            timeline.apply(&reducer.apply(event));
+        }
+    }
+    let thinking: Vec<_> = timeline
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Thinking {
+                streaming, text, ..
+            } => Some((*streaming, text.clone())),
+            _ => None,
+        })
+        .collect();
+    let assistant: Vec<_> = timeline
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Assistant {
+                streaming, text, ..
+            } => Some((*streaming, text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        thinking,
+        vec![(false, "thinking".to_owned())],
+        "{:#?}",
+        timeline.items
+    );
+    assert_eq!(
+        assistant,
+        vec![(false, "reply".to_owned())],
+        "{:#?}",
+        timeline.items
+    );
+}
+
+#[test]
 fn decodes_session_new_models_and_streams_text_and_tool() {
     let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
     let events = parse_all(

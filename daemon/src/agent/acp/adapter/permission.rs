@@ -79,7 +79,8 @@ impl AcpAdapter {
             self.tool_fields(&tool_call)
         };
         self.block_epoch = self.block_epoch.wrapping_add(1);
-        vec![AgentEvent::PermissionRequest {
+        let mut events = self.finish_open_blocks();
+        events.push(AgentEvent::PermissionRequest {
             request_id,
             raw_id: Some(raw_id),
             tool_name,
@@ -87,6 +88,7 @@ impl AcpAdapter {
             description,
             tool_use_id,
             options,
-        }]
+        });
+        events
     }
 }

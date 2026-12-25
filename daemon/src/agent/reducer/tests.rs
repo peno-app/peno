@@ -328,6 +328,35 @@ fn replay_closes_unfinished_streams_and_tools() {
 }
 
 #[test]
+fn stale_block_completion_after_stop_is_ignored() {
+    let mut reducer = Reducer::new();
+    let mut timeline = Timeline::default();
+    timeline.apply(&reducer.apply(AgentEvent::ThinkingStart {
+        key: "k1".to_owned(),
+    }));
+    timeline.apply(&reducer.apply(AgentEvent::ThinkingDelta {
+        key: "k1".to_owned(),
+        text: "partial".to_owned(),
+    }));
+    timeline.apply(&reducer.stop());
+    let changes = reducer.apply(AgentEvent::ThinkingComplete {
+        key: Some("k1".to_owned()),
+        text: "partial".to_owned(),
+    });
+    assert!(changes.is_empty(), "{changes:#?}");
+    timeline.apply(&changes);
+    assert_eq!(timeline.items.len(), 1, "{:#?}", timeline.items);
+    assert!(matches!(
+        &timeline.items[0],
+        Item::Thinking {
+            text,
+            streaming: false,
+            ..
+        } if text == "partial"
+    ));
+}
+
+#[test]
 fn permission_denied_becomes_notice() {
     let ev = parse_line(
         r#"{"type":"system","subtype":"permission_denied","tool_name":"Write","message":"blocked"}"#,

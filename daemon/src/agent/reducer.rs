@@ -514,11 +514,14 @@ impl Reducer {
         text: String,
         assistant: bool,
     ) -> Vec<Change> {
-        if let Some(key) = key
-            && let Some(id) = self.blocks.remove(&key)
-        {
-            self.streaming.retain(|s| *s != id);
-            return vec![Change::FinalizeText { id, text }];
+        if let Some(key) = key {
+            if let Some(id) = self.blocks.remove(&key) {
+                self.streaming.retain(|s| *s != id);
+                return vec![Change::FinalizeText { id, text }];
+            }
+            // The block was already closed (e.g. stopped by the user) before
+            // its trailing complete frame arrived; never append a duplicate row.
+            return Vec::new();
         }
         let id = self.alloc();
         if assistant {

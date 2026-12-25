@@ -1,6 +1,6 @@
 //! ACP stdout frames -> provider-neutral [`AgentEvent`]s.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -94,6 +94,15 @@ impl AcpFlavor {
     }
 }
 
+/// ACP has no explicit block-end frame; a text or thought block ends when the
+/// next block type, key or tool call arrives. Remember the open block so the
+/// finalize event carries its full text.
+#[derive(Debug)]
+pub(super) struct OpenBlock {
+    key: String,
+    text: String,
+}
+
 /// Stateful decoder for one ACP session process.
 #[derive(Debug)]
 pub struct AcpAdapter {
@@ -105,8 +114,8 @@ pub struct AcpAdapter {
     /// Session id requested through `session/load`; Qoder omits `sessionId`
     /// from the load response, so remember it to finish the handshake.
     resumed_session_id: Option<String>,
-    started_text: HashSet<String>,
-    started_thinking: HashSet<String>,
+    open_text: Option<OpenBlock>,
+    open_thinking: Option<OpenBlock>,
     /// Incremented whenever a tool call or a new turn separates assistant text
     /// blocks, so a provider reusing (or omitting) `messageId` cannot merge a
     /// final reply into the preamble that appeared before the tools.
@@ -135,8 +144,8 @@ impl AcpAdapter {
             flavor,
             loading_history: resume,
             resumed_session_id: None,
-            started_text: HashSet::new(),
-            started_thinking: HashSet::new(),
+            open_text: None,
+            open_thinking: None,
             block_epoch: 0,
             auth_method: None,
             from_agent_mode: None,

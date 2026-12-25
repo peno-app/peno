@@ -52,11 +52,12 @@ impl AcpAdapter {
                 let (name, input) = self.tool_fields(update);
                 let normalized = self.normalized_update(update);
                 self.block_epoch = self.block_epoch.wrapping_add(1);
-                let mut events = vec![AgentEvent::ToolCall {
+                let mut events = self.finish_open_blocks();
+                events.push(AgentEvent::ToolCall {
                     tool_use_id: tool_use_id.to_owned(),
                     name,
                     input,
-                }];
+                });
                 if status == "completed" || status == "failed" {
                     events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
@@ -82,12 +83,14 @@ impl AcpAdapter {
                 if status == "completed" || status == "failed" {
                     let normalized = self.normalized_update(update);
                     self.block_epoch = self.block_epoch.wrapping_add(1);
-                    vec![AgentEvent::ToolResult {
+                    let mut events = self.finish_open_blocks();
+                    events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
                         content: content_text(&normalized),
                         images: content_images(&normalized),
                         is_error: status == "failed",
-                    }]
+                    });
+                    events
                 } else {
                     Vec::new()
                 }
@@ -193,29 +196,74 @@ impl AcpAdapter {
             .unwrap_or("default");
         let prefix = if assistant { "acp-text" } else { "acp-thought" };
         let key = format!("{prefix}:{message_id}:{}", self.block_epoch);
-        let (started, start, delta) = if assistant {
-            (
-                &mut self.started_text,
-                AgentEvent::TextStart { key: key.clone() },
-                AgentEvent::TextDelta {
+        if assistant {
+            let mut events = self.finish_open_thinking();
+            if self
+                .open_text
+                .as_ref()
+                .is_some_and(|block| block.key != key)
+            {
+                events.extend(self.finish_open_text());
+            }
+            if let Some(block) = self.open_text.as_mut() {
+                block.text.push_str(&text);
+                events.push(AgentEvent::TextDelta { key, text });
+            } else {
+                self.open_text = Some(OpenBlock {
                     key: key.clone(),
-                    text,
-                },
-            )
+                    text: text.clone(),
+                });
+                events.push(AgentEvent::TextStart { key: key.clone() });
+                events.push(AgentEvent::TextDelta { key, text });
+            }
+            events
         } else {
-            (
-                &mut self.started_thinking,
-                AgentEvent::ThinkingStart { key: key.clone() },
-                AgentEvent::ThinkingDelta {
+            let mut events = self.finish_open_text();
+            if self
+                .open_thinking
+                .as_ref()
+                .is_some_and(|block| block.key != key)
+            {
+                events.extend(self.finish_open_thinking());
+            }
+            if let Some(block) = self.open_thinking.as_mut() {
+                block.text.push_str(&text);
+                events.push(AgentEvent::ThinkingDelta { key, text });
+            } else {
+                self.open_thinking = Some(OpenBlock {
                     key: key.clone(),
-                    text,
-                },
-            )
-        };
-        if started.insert(key) {
-            vec![start, delta]
-        } else {
-            vec![delta]
+                    text: text.clone(),
+                });
+                events.push(AgentEvent::ThinkingStart { key: key.clone() });
+                events.push(AgentEvent::ThinkingDelta { key, text });
+            }
+            events
         }
+    }
+
+    pub(super) fn finish_open_blocks(&mut self) -> Vec<AgentEvent> {
+        let mut events = self.finish_open_thinking();
+        events.extend(self.finish_open_text());
+        events
+    }
+
+    fn finish_open_text(&mut self) -> Vec<AgentEvent> {
+        let Some(block) = self.open_text.take() else {
+            return Vec::new();
+        };
+        vec![AgentEvent::TextComplete {
+            key: Some(block.key),
+            text: block.text,
+        }]
+    }
+
+    fn finish_open_thinking(&mut self) -> Vec<AgentEvent> {
+        let Some(block) = self.open_thinking.take() else {
+            return Vec::new();
+        };
+        vec![AgentEvent::ThinkingComplete {
+            key: Some(block.key),
+            text: block.text,
+        }]
     }
 }

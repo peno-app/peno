@@ -71,16 +71,18 @@ impl AcpAdapter {
         })
     }
 
-    fn emit_opencode_tool_call(&mut self, value: &Value, tool_use_id: &str) -> AgentEvent {
+    fn emit_opencode_tool_call(&mut self, value: &Value, tool_use_id: &str) -> Vec<AgentEvent> {
         let (name, input) = self.tool_fields(value);
         self.tool_inputs
             .insert(tool_use_id.to_owned(), input.clone());
         self.block_epoch = self.block_epoch.wrapping_add(1);
-        AgentEvent::ToolCall {
+        let mut events = self.finish_open_blocks();
+        events.push(AgentEvent::ToolCall {
             tool_use_id: tool_use_id.to_owned(),
             name,
             input,
-        }
+        });
+        events
     }
 
     fn opencode_tool_result(&self, update: &Value, tool_use_id: &str) -> AgentEvent {
@@ -107,7 +109,7 @@ impl AcpAdapter {
                 .insert(tool_use_id.to_owned(), update.clone());
             return Vec::new();
         }
-        let mut events = vec![self.emit_opencode_tool_call(update, tool_use_id)];
+        let mut events = self.emit_opencode_tool_call(update, tool_use_id);
         events.push(self.opencode_tool_result(update, tool_use_id));
         events
     }
@@ -132,14 +134,14 @@ impl AcpAdapter {
                 self.pending_tools.insert(tool_use_id.to_owned(), merged);
                 return Vec::new();
             }
-            let mut events = vec![self.emit_opencode_tool_call(&merged, tool_use_id)];
+            let mut events = self.emit_opencode_tool_call(&merged, tool_use_id);
             if terminal(status) {
                 events.push(self.opencode_tool_result(update, tool_use_id));
             }
             return events;
         }
         if !emitted && (has_input || terminal(status)) {
-            let mut events = vec![self.emit_opencode_tool_call(update, tool_use_id)];
+            let mut events = self.emit_opencode_tool_call(update, tool_use_id);
             if terminal(status) {
                 events.push(self.opencode_tool_result(update, tool_use_id));
             }
