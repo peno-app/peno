@@ -687,11 +687,13 @@ device socket. Direct-only pairings have no relay rows.
 
 ## Mobile app
 
-The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to one explicitly
-shared workspace at a time using [Link v2 application frames](../protocol/frames.md#application-frames).
-The session index lists open workspaces as independent inline disclosures and opens the selected
-workspace by default. At startup or pairing it also opens workspaces with `collapsed: false` in the
-first desktop directory. Later refreshes and transient reconnects preserve the phone's local choices.
+The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to the desktop's
+open workspaces using [Link v2 application frames](../protocol/frames.md#application-frames).
+Pairing is not bound to a workspace: the session index lists every open non-bot workspace as
+independent inline disclosures. The host selects the first open workspace as active until the phone
+selects another, retaining that selection across transient reconnects. On first load the phone
+expands the active workspace and any workspaces with `collapsed: false` in the first desktop
+directory. Later refreshes preserve the phone's local disclosure choices.
 A single `workspaces` request subscribes to summaries for all visible workspaces, including
 collapsed and empty groups. The daemon sends changed directory snapshots while browsing. Large
 snapshots span ordered, bounded frames; the phone replaces the index only after the last frame.
@@ -738,7 +740,7 @@ the desktop daemon uses its private state directory and enables its LAN listener
 `NSH_PENO_DIRECT_PORT` configures another port) only when **LAN access** is on. mDNS advertises
 only host id, port, version and display name while enabled. They reconnect automatically with
 backoff when the link drops; the daemon resumes its active saved pairing on startup, and the
-desktop also resumes a saved pairing when its app restarts and the workspace is still open.
+desktop restores its saved link status when its app restarts.
 Explicit unpairing removes the selected pairing locally and attempts remote revocation over the
 relay; daemon revocation closes matching direct sessions and rejects later direct connections.
 Switching computers closes the active connection without revoking the pairing.

@@ -3,7 +3,7 @@
 //! status updates.
 
 use super::{Button, ButtonTone, ControlSize, qr, settings_card};
-use crate::{i18n::tr, state::Store, ui::sidebar::workspace_display_name};
+use crate::{i18n::tr, state::Store};
 use nsh_base::theme;
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
@@ -31,11 +31,7 @@ enum Phase {
 }
 
 enum BridgeCommand {
-    Begin {
-        address: String,
-        workspace: String,
-        workspace_name: String,
-    },
+    Begin { address: String },
     Confirm,
     Forget,
 }
@@ -48,7 +44,6 @@ async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> s
 pub(crate) struct Share {
     owner: Owner,
     phase: Signal<Phase>,
-    workspace: Signal<String>,
     pub(super) address: Signal<String>,
     ticket: Stored<String>,
     bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
@@ -60,7 +55,6 @@ impl Share {
         Self {
             owner: Owner::current(),
             phase: signal(Phase::Off),
-            workspace: signal(String::new()),
             address: signal(peno_link::default_relay_url()),
             ticket: stored(String::new()),
             bridge: stored(None),
@@ -96,25 +90,13 @@ impl Share {
         if self.busy() {
             return;
         }
-        let Some(workspace) = store.active_workspace() else {
-            return;
-        };
-        let workspace_path = workspace.path.get_untracked().to_string();
-        let workspace_name = workspace_display_name(&workspace).to_string();
-        self.workspace.set(workspace_name.clone());
         self.ticket.replace(String::new());
         self.ensure_bridge(store);
         let address = self.address.get_untracked();
         let sent = self.bridge.with(|sender| {
-            sender.as_ref().is_some_and(|sender| {
-                sender
-                    .send(BridgeCommand::Begin {
-                        address,
-                        workspace: workspace_path,
-                        workspace_name,
-                    })
-                    .is_ok()
-            })
+            sender
+                .as_ref()
+                .is_some_and(|sender| sender.send(BridgeCommand::Begin { address }).is_ok())
         });
         self.phase.set(if sent {
             Phase::Connecting
@@ -145,7 +127,6 @@ impl Share {
         });
         if !sent {
             self.ticket.replace(String::new());
-            self.workspace.set(String::new());
             self.phase.set(Phase::Off);
         }
     }
@@ -154,7 +135,6 @@ impl Share {
         match status {
             HostStatus::Off => {
                 self.ticket.replace(String::new());
-                self.workspace.set(String::new());
                 self.phase.set(Phase::Off);
             }
             HostStatus::Connecting => self.phase.set(Phase::Connecting),
@@ -190,59 +170,24 @@ impl Share {
             Ok(Ok(Some(line))) => serde_json::from_str::<ServerMessage>(&line).ok(),
             _ => None,
         };
-        let Some(ServerMessage::Welcome {
-            saved_workspace,
-            saved_workspace_name,
-            saved_address,
-        }) = welcome
-        else {
+        let Some(ServerMessage::Welcome { saved_address }) = welcome else {
             self.bridge_failed();
             return;
         };
-        if let Some(name) = saved_workspace_name
-            .as_ref()
-            .filter(|name| !name.is_empty())
-        {
-            self.workspace.set(name.clone());
-        }
         if let Some(address) = saved_address {
             self.address.set(address);
-        }
-        if let Some(path) = saved_workspace
-            && let Some(workspace) = store.workspace_by_path(&path)
-        {
-            let name = saved_workspace_name
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| workspace_display_name(&workspace).to_string());
-            self.workspace.set(name.clone());
             self.phase.set(Phase::Reconnecting);
-            let _ = send_desktop(
-                &mut writer,
-                DesktopMessage::Attach {
-                    workspace: path,
-                    workspace_name: name,
-                },
-            )
-            .await;
         }
         loop {
             tokio::select! {
                 biased;
                 command = commands.recv() => match command {
-                    Some(BridgeCommand::Begin {
-                        address,
-                        workspace,
-                        workspace_name,
-                    }) => {
+                    Some(BridgeCommand::Begin { address }) => {
                         self.ticket.replace(String::new());
                         self.phase.set(Phase::Connecting);
                         if send_desktop(
                             &mut writer,
-                            DesktopMessage::Begin {
-                                address,
-                                workspace,
-                                workspace_name,
-                            },
+                            DesktopMessage::Begin { address },
                         )
                         .await
                         .is_err()
@@ -407,14 +352,6 @@ impl Share {
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || theme().foreground),
-                            )
-                            .child(
-                                text(move || self.workspace.get())
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .text_color(move || theme().muted_foreground),
                             ),
                     )
                     .child(
@@ -431,34 +368,14 @@ impl Share {
     }
 
     pub(super) fn card(self, store: Store) -> impl IntoElement {
-        let available = move || {
-            store
-                .workspaces_signal()
-                .with(|list| list.iter().any(|workspace| workspace.bot_owner.is_none()));
-            store
-                .active_workspace()
-                .is_some_and(|workspace| workspace.bot_owner.is_none())
-        };
         settings_card(
             view()
                 .p(px(18.))
                 .gap(px(12.))
                 .child(
-                    text(move || {
-                        let name = if self.busy() {
-                            self.workspace.get()
-                        } else if let Some(w) = store.active_workspace() {
-                            workspace_display_name(&w)
-                        } else {
-                            return tr(
-                                "Open a folder on the desktop to share sessions.",
-                                "请先在桌面端打开一个项目文件夹，再共享会话。",
-                            );
-                        };
-                        format!("{} · {name}", tr("Share sessions", "共享会话"))
-                    })
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate(),
+                    text(move || tr("Share sessions", "共享会话"))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
                 )
                 .child(
                     text(move || self.status())
@@ -496,7 +413,7 @@ impl Share {
                         .flex_row()
                         .gap(px(10.))
                         .child(when(
-                            move || !self.busy() && available(),
+                            move || !self.busy(),
                             move || {
                                 Button::tr("Create invitation", "生成会话邀请")
                                     .size(ControlSize::Md)

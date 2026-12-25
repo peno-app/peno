@@ -274,11 +274,12 @@ from the previous session contract; see the [golden frames](fixtures/app-v2.json
 
 Phone sends `{id, command}` with positive increasing IDs per link and one outstanding request.
 [Attachment uploads](#attachment-uploads) use additional reliable frames. Repeated/out-of-order
-IDs close the link without dispatch. `workspaces` returns every workspace currently open on the
-desktop and the workspace selected for the current mobile link. On startup or pairing the phone
-expands the selected workspace and any others with `collapsed: false`. Later snapshots preserve
-local disclosure choices. The `workspaces` request subscribes to the full directory, including
-empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
+IDs close the link without dispatch. `workspaces` returns every non-bot workspace currently open on
+the desktop and the workspace currently selected on the link. Pairing does not bind a workspace:
+`active` is the first open workspace until the phone selects another, or 0 when none is open. On
+first load the phone expands the active workspace and any others with `collapsed: false`. Later
+snapshots preserve local disclosure choices. The `workspaces` request subscribes to the full
+directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
 per-group row cap. The first frame carries `agent`, `agents` and a shared `agent_icons` map. If
 necessary, split a snapshot across consecutive reliable frames of at most 60 KiB each, with the
@@ -289,12 +290,13 @@ replaces the visible index. Discard incomplete snapshots on disconnect. Return `
 rather than a partial index if more than 512 frames would be required.
 
 `select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply when
-opening a row in another group. It does not narrow the directory subscription. Changing selection
-updates the saved pairing selection used on desktop daemon reconnect. `list` returns to the
-selected workspace, `open` takes a numeric `session`, `new` creates one with an optional `agent`
-id from the advertised agents (default when omitted), and `send` takes the open `session` and
-nonblank `text` (up to 16 KiB). When the session is not idle, text-only `send` queues the prompt
-for dispatch after the active turn finishes (up to 8 queued prompts). `stop` takes the open
+opening a row in another group. It does not narrow the directory subscription. Selection is kept in
+host memory across reconnects on the same daemon and resets to the first open workspace after a
+daemon restart. `list` returns to the selected workspace, `open` takes a numeric `session`, `new`
+creates one with an optional `agent` id from the advertised agents (default when omitted), and
+`send` takes the open `session` and nonblank `text` (up to 16 KiB). When the session is not idle,
+text-only `send` queues the prompt for dispatch after the active turn finishes (up to 8 queued
+prompts). `stop` takes the open
 `session` and interrupts its active turn, denying any pending approval first. `respond` takes the
 open `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
 or `deny`); an unknown or already resolved request returns `error` with `stale` without changing

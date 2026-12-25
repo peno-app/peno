@@ -50,17 +50,6 @@ const CAPABILITIES: Capabilities = Capabilities {
 };
 
 impl SharedWorkspace {
-    pub(crate) fn bind_workspace(&mut self, id: WorkspaceId) {
-        self.id = id;
-        self.open = None;
-        self.listed_workspaces = None;
-        self.incoming.borrow_mut().clear();
-    }
-
-    pub(crate) fn workspace_id(&self) -> WorkspaceId {
-        self.id
-    }
-
     pub(crate) fn new(id: WorkspaceId) -> Self {
         Self {
             id,

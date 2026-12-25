@@ -26,19 +26,7 @@ const DIRECT_URL_WAIT: Duration = Duration::from_secs(1);
 const RELAY_CANCEL_WAIT: Duration = Duration::from_secs(2);
 
 pub enum Control {
-    Begin {
-        address: String,
-        workspace: String,
-        workspace_name: String,
-    },
-    Attach {
-        workspace: String,
-        workspace_name: String,
-    },
-    Switch {
-        workspace: String,
-        workspace_name: String,
-    },
+    Begin { address: String },
     Confirm,
     Forget,
 }
@@ -134,27 +122,6 @@ fn send_status(out: &broadcast::Sender<ServerMessage>, status: HostStatus) {
 
 fn send_message(out: &broadcast::Sender<ServerMessage>, message: ServerMessage) {
     let _ = out.send(message);
-}
-
-fn switch_saved_workspace(
-    dir: &Path,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
-    workspace: String,
-    workspace_name: String,
-) -> bool {
-    let Some(info) = active.as_mut() else {
-        return false;
-    };
-    info.workspace = workspace;
-    info.workspace_name = workspace_name;
-    let record = info.clone();
-    if let Some(existing) = links.iter_mut().find(|link| link.link_id == record.link_id) {
-        *existing = record;
-    } else {
-        links.push(record);
-    }
-    state::save_links(dir, links).is_ok()
 }
 
 fn remove_link(
@@ -277,58 +244,11 @@ async fn drive_host(
     }
     loop {
         match next_idle(channels).await {
-            IdleEvent::Control(Some(Control::Begin {
-                address,
-                workspace,
-                workspace_name,
-            })) => match begin(
-                dir,
-                &mut host,
-                &mut active,
-                &mut links,
-                &address,
-                &workspace,
-                &workspace_name,
-                channels,
-            )
-            .await
-            {
-                Flow::Failed(error) => return Some(error),
-                Flow::Detached => return None,
-                Flow::Idle => {}
-            },
-            IdleEvent::Control(Some(Control::Attach {
-                workspace,
-                workspace_name: _,
-            })) => {
-                let Some(info) = links
-                    .iter()
-                    .find(|link| link.workspace == workspace)
-                    .cloned()
-                else {
-                    send_status(&channels.out, HostStatus::Off);
-                    continue;
-                };
-                active = Some(info.clone());
-                if let Flow::Failed(error) =
-                    connect_and_serve(dir, &mut active, &mut links, None, &info, channels).await
-                {
-                    return Some(error);
-                }
-            }
-            IdleEvent::Control(Some(Control::Switch {
-                workspace,
-                workspace_name,
-            })) => {
-                let _ =
-                    switch_saved_workspace(dir, &mut active, &mut links, workspace, workspace_name);
-                let Some(info) = active.clone() else {
-                    continue;
-                };
-                if let Flow::Failed(error) =
-                    connect_and_serve(dir, &mut active, &mut links, None, &info, channels).await
-                {
-                    return Some(error);
+            IdleEvent::Control(Some(Control::Begin { address })) => {
+                match begin(dir, &mut host, &mut active, &mut links, &address, channels).await {
+                    Flow::Failed(error) => return Some(error),
+                    Flow::Detached => return None,
+                    Flow::Idle => {}
                 }
             }
             IdleEvent::Control(Some(Control::Confirm)) => {}
@@ -384,8 +304,6 @@ async fn begin(
     active: &mut Option<LinkRecord>,
     links: &mut Vec<LinkRecord>,
     address: &str,
-    workspace: &str,
-    workspace_name: &str,
     channels: &mut Channels,
 ) -> Flow {
     let out = channels.out.clone();
@@ -655,7 +573,7 @@ async fn begin(
                     }
                     return Flow::Idle;
                 }
-                Some(Control::Begin { .. }) | Some(Control::Attach { .. }) | Some(Control::Switch { .. }) => {}
+                Some(Control::Begin { .. }) => {}
                 None => {
                     channels.direct.remove_pending(&offer.pairing_id);
                     stop_relay(&mut cancel_tx, &mut relay_handle).await;
@@ -680,8 +598,6 @@ async fn begin(
             let link_id = links.iter().map(|link| link.link_id).max().unwrap_or(0) + 1;
             let info = LinkRecord {
                 link_id,
-                workspace: workspace.to_owned(),
-                workspace_name: workspace_name.to_owned(),
                 credentials,
             };
             links.push(info.clone());
@@ -703,9 +619,9 @@ async fn begin(
 }
 
 // Write consecutive parts without interleaving another reply or a live snapshot.
-async fn bind_directory(engine: &EngineHandle, workspace: String) -> Result<View, Failure> {
+async fn bind_directory(engine: &EngineHandle) -> Result<View, Failure> {
     engine
-        .mobile_subscribe(MOBILE_LINK_ID, workspace)
+        .mobile_subscribe(MOBILE_LINK_ID)
         .await
         .map_err(|_| Failure::Transport)?
         .ok_or(Failure::Protocol)
@@ -748,7 +664,6 @@ async fn connect_and_serve(
     let direct_events = &mut channels.direct_events;
     let has_relay = !credentials.url.is_empty() && !credentials.token.is_empty();
     let mut initial = initial;
-    let mut initial_workspace = info.workspace.clone();
     let mut retry = RetryState {
         delay: Duration::from_millis(500),
         last_pushed: None,
@@ -778,14 +693,6 @@ async fn connect_and_serve(
                     Attempt::Control(Some(Control::Forget)) => {
                         forget(dir, active, links, &credentials, &out, engine, direct).await;
                         return Flow::Idle;
-                    }
-                    Attempt::Control(Some(Control::Switch {
-                        workspace,
-                        workspace_name,
-                    })) => {
-                        let _ =
-                            switch_saved_workspace(dir, active, links, workspace, workspace_name);
-                        continue;
                     }
                     Attempt::Control(Some(_)) => continue,
                     Attempt::Control(None) => return Flow::Detached,
@@ -846,12 +753,7 @@ async fn connect_and_serve(
         send_status(&out, HostStatus::Online);
         retry.delay = Duration::from_millis(500);
         // Reattach the index subscription from one coherent logical snapshot.
-        let workspace = active
-            .as_ref()
-            .map(|info| info.workspace.clone())
-            .unwrap_or_else(|| initial_workspace.clone());
-        initial_workspace = workspace.clone();
-        let subscription = match bind_directory(engine, workspace).await {
+        let subscription = match bind_directory(engine).await {
             Ok(view) => view,
             Err(err) => return Flow::Failed(err),
         };
@@ -877,19 +779,6 @@ async fn connect_and_serve(
                         engine.clear_mobile(MOBILE_LINK_ID);
                         send_status(&out, HostStatus::Off);
                         return Flow::Idle;
-                    }
-                    Some(Control::Switch { workspace, workspace_name }) => {
-                        let _ = switch_saved_workspace(dir, active, links, workspace.clone(), workspace_name);
-                        match bind_directory(engine, workspace).await {
-                            Ok(view) => {
-                                let update = Update { reply: 0, view };
-                                if let Err(err) = send_update(&mut link, &update).await {
-                                    break LinkEnd::Failed(err);
-                                }
-                                last_view = Some(update.view);
-                            }
-                            Err(err) => break LinkEnd::Failed(err),
-                        }
                     }
                     Some(_) => continue,
                     None => return Flow::Detached,
@@ -941,11 +830,6 @@ async fn connect_and_serve(
                             let update = Update { reply: query.id, view: reply.view };
                             if let Err(err) = send_update(&mut link, &update).await {
                                 break LinkEnd::Failed(err);
-                            }
-                            if let Some((path, name)) = reply.workspace
-                                && active.as_ref().is_some_and(|active| active.workspace != path)
-                            {
-                                let _ = switch_saved_workspace(dir, active, links, path, name);
                             }
                             if matches!(update.view, View::Workspaces { .. } | View::Sessions { .. } | View::Conversation { .. }) {
                                 last_view = Some(update.view);
@@ -1055,12 +939,6 @@ async fn wait_disconnected(
                 Some(Control::Forget) => {
                     forget(dir, active, links, credentials, out, engine, direct).await;
                     return WaitEnd::Forget;
-                }
-                Some(Control::Switch { workspace, workspace_name }) => {
-                    if switch_saved_workspace(dir, active, links, workspace, workspace_name) {
-                        retry.delay = Duration::from_millis(500);
-                        return WaitEnd::Retry;
-                    }
                 }
                 Some(_) => {}
                 None => return WaitEnd::Detached,

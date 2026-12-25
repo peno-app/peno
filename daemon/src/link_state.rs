@@ -22,8 +22,6 @@ pub struct HostIdentityState {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct LinkRecord {
     pub link_id: u64,
-    pub workspace: String,
-    pub workspace_name: String,
     pub credentials: Credentials,
 }
 

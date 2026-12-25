@@ -232,7 +232,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
 }
 
 #[tokio::test]
-async fn workspace_directory_contains_all_session_pages_before_any_workspace_is_selected() {
+async fn workspace_directory_contains_all_session_pages_across_reconnects() {
     let dir = temp_dir("workspace-index");
     let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
     let engine = EngineHandle::spawn(dir.clone()).unwrap();
@@ -249,12 +249,7 @@ async fn workspace_directory_contains_all_session_pages_before_any_workspace_is_
     let desktop = engine.latest().await.unwrap();
     let first = &desktop.workspaces[0];
     let second = &desktop.workspaces[1];
-    engine.bind_mobile(1, first.path.clone());
-    let resumed_directory = engine
-        .mobile_subscribe(1, first.path.clone())
-        .await
-        .unwrap()
-        .unwrap();
+    let resumed_directory = engine.mobile_subscribe(1).await.unwrap().unwrap();
     assert!(matches!(resumed_directory, View::Workspaces { active, .. } if active == first.id));
     let available = engine
         .mobile_command(
@@ -276,18 +271,14 @@ async fn workspace_directory_contains_all_session_pages_before_any_workspace_is_
         .result
         .unwrap();
 
-    let subscription = engine
-        .mobile_subscribe(1, first.path.clone())
-        .await
-        .unwrap()
-        .unwrap();
+    let subscription = engine.mobile_subscribe(1).await.unwrap().unwrap();
     let View::Workspaces {
         active, workspaces, ..
     } = subscription
     else {
         panic!("expected workspace directory");
     };
-    assert_eq!(active, first.id);
+    assert_eq!(active, second.id);
     assert_eq!(workspaces.len(), 2);
     // Leaving the first workspace discards its empty draft; retain the empty group.
     assert_eq!(workspaces[0].id, first.id);
@@ -295,6 +286,16 @@ async fn workspace_directory_contains_all_session_pages_before_any_workspace_is_
     assert!(workspaces[1].collapsed);
     let session = workspaces[1].sessions[0].id;
     assert_eq!(session, second.sessions[0]);
+    let empty = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SelectWorkspace {
+                workspace: first.id,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(empty.view, View::Sessions { sessions, .. } if sessions.is_empty()));
     assert!(matches!(
         engine
             .mobile_command(1, PhoneCommand::Open { session })
@@ -335,7 +336,7 @@ async fn workspace_directory_contains_all_session_pages_before_any_workspace_is_
         )
         .await
         .unwrap();
-    assert_eq!(selected.workspace.unwrap().0, second.path);
+    assert!(matches!(selected.view, View::Sessions { workspace, .. } if workspace == "second"));
     let opened = engine
         .mobile_command(1, PhoneCommand::Open { session })
         .await
@@ -361,8 +362,6 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         .await
         .expect("engine reply");
     let workspace_id = reply.snapshot.workspaces[0].id;
-    let workspace_path = reply.snapshot.workspaces[0].path.clone();
-    engine.bind_mobile(1, workspace_path);
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let workspaces = engine
@@ -482,7 +481,15 @@ async fn mobile_previews_unopened_history_without_populating_the_desktop_timelin
     ]}]});
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
     let engine = EngineHandle::spawn(dir.clone()).unwrap();
-    engine.bind_mobile(1, project.to_string_lossy().into_owned());
+    engine.mobile_subscribe(1).await.unwrap().unwrap();
+    assert!(matches!(
+        engine
+            .mobile_command(1, PhoneCommand::List {})
+            .await
+            .unwrap()
+            .view,
+        View::Sessions { .. }
+    ));
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let Some(View::Sessions { sessions, .. }) = engine.mobile_snapshot(1).await.unwrap()

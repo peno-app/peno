@@ -156,8 +156,6 @@ async fn handle_connection(
     }
     let saved = state::load_links(&shared.dir).into_iter().last();
     let welcome = ServerMessage::Welcome {
-        saved_workspace: saved.as_ref().map(|saved| saved.workspace.clone()),
-        saved_workspace_name: saved.as_ref().map(|saved| saved.workspace_name.clone()),
         saved_address: saved.as_ref().map(|saved| saved.credentials.url.clone()),
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
@@ -219,14 +217,8 @@ async fn handle_connection(
                             break;
                         }
                     }
-                    Ok(DesktopMessage::Begin { address, workspace, workspace_name }) => {
-                        let _ = shared.link_control.send(Control::Begin { address, workspace, workspace_name });
-                    }
-                    Ok(DesktopMessage::Attach { workspace, workspace_name }) => {
-                        let _ = shared.link_control.send(Control::Attach { workspace, workspace_name });
-                    }
-                    Ok(DesktopMessage::Switch { workspace, workspace_name }) => {
-                        let _ = shared.link_control.send(Control::Switch { workspace, workspace_name });
+                    Ok(DesktopMessage::Begin { address }) => {
+                        let _ = shared.link_control.send(Control::Begin { address });
                     }
                     Ok(DesktopMessage::Confirm) => { let _ = shared.link_control.send(Control::Confirm); }
                     Ok(DesktopMessage::Forget) => { let _ = shared.link_control.send(Control::Forget); }

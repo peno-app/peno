@@ -20,8 +20,6 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
-        workspace: "/example/project".into(),
-        workspace_name: "project".into(),
         credentials: Credentials {
             url: "ws://127.0.0.1:1/v2/ws".into(),
             device_id: "host_01".into(),
@@ -52,7 +50,7 @@ fn host_identity_persists_and_links_round_trip() {
 }
 
 #[tokio::test]
-async fn local_bridge_authenticates_and_reports_saved_workspace() {
+async fn local_bridge_authenticates_and_reports_saved_address() {
     let dir = temp_dir("bridge");
     save_links(&dir, &[sample_link()]).unwrap();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -103,8 +101,6 @@ async fn local_bridge_authenticates_and_reports_saved_workspace() {
     assert_eq!(
         message,
         ServerMessage::Welcome {
-            saved_workspace: Some("/example/project".into()),
-            saved_workspace_name: Some("project".into()),
             saved_address: Some("ws://127.0.0.1:1/v2/ws".into()),
         }
     );
@@ -230,8 +226,6 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
         &mut desktop,
         &DesktopMessage::Begin {
             address: relay.into(),
-            workspace: "/example/project".into(),
-            workspace_name: "project".into(),
         },
     )
     .await
@@ -300,13 +294,7 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
     let (shutdown, server) = start_server(dir.clone()).await;
     let (mut desktop, lines, welcome) = connect_desktop(&dir).await;
     match welcome {
-        ServerMessage::Welcome {
-            saved_workspace,
-            saved_workspace_name,
-            saved_address,
-        } => {
-            assert_eq!(saved_workspace.as_deref(), Some("/example/project"));
-            assert_eq!(saved_workspace_name.as_deref(), Some("project"));
+        ServerMessage::Welcome { saved_address } => {
             assert_eq!(saved_address.as_deref(), Some(relay));
         }
         other => panic!("unexpected welcome: {other:?}"),
@@ -407,8 +395,6 @@ async fn lan_direct_pair_resume_and_revoke() {
         &mut desktop,
         &DesktopMessage::Begin {
             address: String::new(),
-            workspace: "/example/project".into(),
-            workspace_name: "project".into(),
         },
     )
     .await
@@ -565,8 +551,6 @@ async fn lan_direct_pair_resume_and_revoke() {
         &mut desktop,
         &DesktopMessage::Begin {
             address: String::new(),
-            workspace: "/example/project".into(),
-            workspace_name: "project".into(),
         },
     )
     .await
@@ -695,8 +679,6 @@ async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
             &mut desktop,
             &DesktopMessage::Begin {
                 address: relay.clone(),
-                workspace: "/example/project".into(),
-                workspace_name: "project".into(),
             },
         )
         .await
@@ -754,8 +736,6 @@ async fn begin_lan_with_relay(
         desktop,
         &DesktopMessage::Begin {
             address: relay.into(),
-            workspace: "/example/project".into(),
-            workspace_name: "project".into(),
         },
     )
     .await

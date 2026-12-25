@@ -359,6 +359,9 @@ impl SharedWorkspace {
                 .collect::<Vec<_>>()
         });
         self.listed_workspaces = Some(workspaces.iter().map(|w| w.id).collect());
+        if !workspaces.is_empty() && !workspaces.iter().any(|w| w.id == self.id) {
+            self.id = workspaces[0].id;
+        }
         View::Workspaces {
             active: self.id,
             workspaces,

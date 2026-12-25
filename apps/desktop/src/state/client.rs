@@ -2448,8 +2448,6 @@ mod tests {
             write_frame(
                 &mut stream,
                 &ServerMessage::Welcome {
-                    saved_workspace: None,
-                    saved_workspace_name: None,
                     saved_address: None,
                 },
             )

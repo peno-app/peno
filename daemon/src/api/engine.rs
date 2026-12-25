@@ -24,7 +24,6 @@ pub struct CallReply {
 
 pub struct MobileReply {
     pub view: View,
-    pub workspace: Option<(String, String)>,
 }
 
 pub enum EngineCommand {
@@ -35,11 +34,6 @@ pub enum EngineCommand {
     },
     Snapshot {
         reply: oneshot::Sender<Arc<StateSnapshot>>,
-    },
-    MobileBind {
-        link: u64,
-        workspace: String,
-        reply: oneshot::Sender<()>,
     },
     MobileCommand {
         link: u64,
@@ -53,7 +47,6 @@ pub enum EngineCommand {
     },
     MobileSubscribe {
         link: u64,
-        workspace: String,
         reply: oneshot::Sender<Option<View>>,
     },
     MobileSnapshot {
@@ -173,14 +166,6 @@ impl EngineHandle {
         rx.await.ok()
     }
 
-    pub fn bind_mobile(&self, link: u64, workspace: String) {
-        let _ = self.tx.send(EngineCommand::MobileBind {
-            link,
-            workspace,
-            reply: none(),
-        });
-    }
-
     pub fn mobile_command(
         &self,
         link: u64,
@@ -209,17 +194,11 @@ impl EngineHandle {
         rx
     }
 
-    pub fn mobile_subscribe(
-        &self,
-        link: u64,
-        workspace: String,
-    ) -> oneshot::Receiver<Option<View>> {
+    pub fn mobile_subscribe(&self, link: u64) -> oneshot::Receiver<Option<View>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(EngineCommand::MobileSubscribe {
-            link,
-            workspace,
-            reply: tx,
-        });
+        let _ = self
+            .tx
+            .send(EngineCommand::MobileSubscribe { link, reply: tx });
         rx
     }
 
@@ -242,12 +221,6 @@ impl EngineHandle {
     pub fn clear_mobile(&self, link: u64) {
         let _ = self.tx.send(EngineCommand::MobileClear { link });
     }
-}
-
-fn none<T>() -> oneshot::Sender<T> {
-    // A reply channel whose receiver is dropped: senders ignore errors.
-    let (tx, _rx) = oneshot::channel();
-    tx
 }
 
 fn publish(
@@ -418,20 +391,6 @@ fn handle_command(
         EngineCommand::Snapshot { reply } => {
             let _ = reply.send(Arc::new(store.snapshot()));
         }
-        EngineCommand::MobileBind {
-            link,
-            workspace,
-            reply,
-        } => {
-            let id = store
-                .workspace_by_path(&workspace)
-                .map_or(0, |workspace| workspace.id);
-            let entry = mobile
-                .entry(link)
-                .or_insert_with(|| SharedWorkspace::new(id));
-            entry.bind_workspace(id);
-            let _ = reply.send(());
-        }
         EngineCommand::MobileCommand {
             link,
             command,
@@ -447,28 +406,10 @@ fn handle_command(
                 .entry(link)
                 .or_insert_with(|| SharedWorkspace::new(0));
             let view = entry.dispatch(*store, command);
-            let workspace = store
-                .workspace_by_id(entry.workspace_id())
-                .map(|workspace| {
-                    let path = workspace.path.get_untracked().to_string();
-                    let name = workspace
-                        .name
-                        .get_untracked()
-                        .filter(|name| !name.is_empty())
-                        .map(|name| name.to_string())
-                        .unwrap_or_else(|| {
-                            std::path::Path::new(&path)
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("/")
-                                .to_owned()
-                        });
-                    (path, name)
-                });
             if !matches!(view, View::Error { .. }) {
                 publish(store, snap_tx);
             }
-            let _ = reply.send(MobileReply { view, workspace });
+            let _ = reply.send(MobileReply { view });
         }
         EngineCommand::MobileFrame { link, frame, reply } => {
             let entry = mobile
@@ -483,18 +424,10 @@ fn handle_command(
             };
             let _ = reply.send(result);
         }
-        EngineCommand::MobileSubscribe {
-            link,
-            workspace,
-            reply,
-        } => {
-            let id = store
-                .workspace_by_path(&workspace)
-                .map_or(0, |entry| entry.id);
+        EngineCommand::MobileSubscribe { link, reply } => {
             let entry = mobile
                 .entry(link)
-                .or_insert_with(|| SharedWorkspace::new(id));
-            entry.bind_workspace(id);
+                .or_insert_with(|| SharedWorkspace::new(0));
             let view = entry.dispatch(*store, PhoneCommand::Workspaces {});
             let _ = reply.send(matches!(view, View::Workspaces { .. }).then_some(view));
         }

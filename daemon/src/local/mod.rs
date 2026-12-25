@@ -94,18 +94,8 @@ pub enum DesktopMessage {
     Hello {
         token: String,
     },
-    Attach {
-        workspace: String,
-        workspace_name: String,
-    },
-    Switch {
-        workspace: String,
-        workspace_name: String,
-    },
     Begin {
         address: String,
-        workspace: String,
-        workspace_name: String,
     },
     Confirm,
     Forget,
@@ -132,10 +122,6 @@ pub enum DesktopMessage {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServerMessage {
     Welcome {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        saved_workspace: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        saved_workspace_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_address: Option<String>,
     },
