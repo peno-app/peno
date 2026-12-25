@@ -44,6 +44,9 @@ pub struct StateSnapshot {
     pub http_proxy_bypass: String,
     #[serde(default)]
     pub quotas: Vec<ProviderQuota>,
+    /// Providers whose usage is currently requested and shown.
+    #[serde(default)]
+    pub quota_enabled_providers: Vec<String>,
     pub sidebar_width: f32,
 }
 
@@ -251,6 +254,11 @@ impl Store {
         let http_proxy = self.http_proxy_signal().get_untracked();
         let http_proxy_bypass = self.http_proxy_bypass_signal().get_untracked();
         let quotas = self.quotas_signal().get_untracked();
+        let quota_enabled_providers = self
+            .quota_enabled_providers()
+            .into_iter()
+            .map(|provider| provider.as_str().to_owned())
+            .collect();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
         let active_workspace = self.active_workspace_index();
         StateSnapshot {
@@ -272,6 +280,7 @@ impl Store {
             http_proxy,
             http_proxy_bypass,
             quotas,
+            quota_enabled_providers,
             sidebar_width,
         }
     }

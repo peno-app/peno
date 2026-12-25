@@ -54,6 +54,10 @@ pub struct PersistedState {
     /// Comma-separated hosts that bypass `http_proxy`.
     #[serde(default)]
     pub http_proxy_bypass: Option<String>,
+    /// Providers whose usage is requested and shown. Absent follows the enabled
+    /// agents; an explicit list (including empty) overrides that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_providers: Option<Vec<String>>,
     /// Sidebar width in points; absent uses the default width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
@@ -630,6 +634,14 @@ impl Store {
             let prevent_sleep = Some(i.prevent_sleep.with_untracked(|value| *value));
             let http_proxy = Some(i.http_proxy.with_untracked(|value| value.clone()));
             let http_proxy_bypass = Some(i.http_proxy_bypass.with_untracked(|value| value.clone()));
+            let quota_providers = i.quota_providers.with_untracked(|value| {
+                value.as_ref().map(|providers| {
+                    providers
+                        .iter()
+                        .map(|provider| provider.as_str().to_owned())
+                        .collect()
+                })
+            });
             let sidebar_width = Some(i.sidebar_width.with_untracked(|value| *value));
             PersistedState {
                 workspaces,
@@ -645,6 +657,7 @@ impl Store {
                 prevent_sleep,
                 http_proxy,
                 http_proxy_bypass,
+                quota_providers,
                 sidebar_width,
             }
         });
@@ -751,6 +764,7 @@ mod tests {
             prevent_sleep: Some(true),
             http_proxy: Some("http://127.0.0.1:7890".into()),
             http_proxy_bypass: Some("*.internal".into()),
+            quota_providers: Some(vec!["claude".into(), "codex".into()]),
             sidebar_width: Some(360.0),
         };
         save_to(&dir, &state).unwrap();
@@ -768,6 +782,7 @@ mod tests {
         assert_eq!(legacy.prevent_sleep, None);
         assert_eq!(legacy.http_proxy, None);
         assert_eq!(legacy.http_proxy_bypass, None);
+        assert_eq!(legacy.quota_providers, None);
         assert_eq!(legacy.workspaces[0].sessions[0].id(), "old-id");
         assert_eq!(legacy.workspaces[0].sessions[0].provider_name(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].title(), None);

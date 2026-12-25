@@ -3,15 +3,18 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_base::theme;
+use nsh_base::{PopoverEvent, button, popover};
 use nsh_core::prelude::*;
 
 use peno_daemon::quota::{
     ADD_ON_CREDITS_WINDOW, CREDITS_WINDOW, EXTRA_CREDITS_WINDOW, FIVE_HOUR_WINDOW, MONTHLY_WINDOW,
     PREPAID_CREDITS_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
-    SHARED_CREDITS_WINDOW, TOTAL_CREDITS_WINDOW, WEEKLY_WINDOW,
+    SHARED_CREDITS_WINDOW, SUPPORTED_PROVIDERS, TOTAL_CREDITS_WINDOW, WEEKLY_WINDOW,
 };
 
-use super::controls::{Button, ControlSize, IconButton, agent_icon_tile, control_icon};
+use super::controls::{
+    Button, ControlSize, IconButton, agent_icon_tile, control_icon, switch_control,
+};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::Store;
@@ -20,6 +23,7 @@ const USAGE_WARNING_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xb7791f, 0xe0a84f
 const USAGE_CRITICAL_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xc05a52, 0xe39b93);
 
 const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>"#;
+const PROVIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>"#;
 
 pub(crate) fn usage_tone(pct: Option<u8>, normal: AdaptiveColor) -> AdaptiveColor {
     match pct {
@@ -30,6 +34,7 @@ pub(crate) fn usage_tone(pct: Option<u8>, normal: AdaptiveColor) -> AdaptiveColo
 }
 
 pub(crate) fn usage_window(store: Store) -> impl IntoElement {
+    let providers_open = signal(false);
     view()
         .test_id("usage-window")
         .flex_1()
@@ -39,7 +44,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
         .flex_col()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(header(store))
+        .child(header(store, providers_open))
         .child(
             scroll().flex_1().w_full().child(
                 view()
@@ -61,7 +66,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
                     )
                     .child(when(
                         move || store.quotas_signal().get().is_empty(),
-                        move || empty_state(store),
+                        move || empty_state(store, providers_open),
                     ))
                     .child(
                         view()
@@ -88,7 +93,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
         )
 }
 
-fn header(store: Store) -> impl IntoElement {
+fn header(store: Store, providers_open: Signal<bool>) -> impl IntoElement {
     let refreshing = move || {
         store
             .quotas_signal()
@@ -128,6 +133,7 @@ fn header(store: Store) -> impl IntoElement {
                 .truncate(),
         )
         .child(view().flex_1())
+        .child(providers_picker(store, providers_open))
         .child(
             IconButton::new(
                 "usage-refresh",
@@ -140,6 +146,175 @@ fn header(store: Store) -> impl IntoElement {
             .disabled(refreshing)
             .on_press(move || store.refresh_quotas())
             .into_element(),
+        )
+}
+
+fn providers_picker(store: Store, open: Signal<bool>) -> impl IntoElement {
+    popover()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .placement(Placement::Bottom)
+        .align(Align::End)
+        .offset(Points(8.0))
+        .margin(Points(8.0))
+        .test_id("usage-providers-popover")
+        .trigger(providers_trigger(store, open))
+        .child(providers_panel(store))
+}
+
+fn providers_trigger(store: Store, open: Signal<bool>) -> impl IntoElement {
+    let count = move || store.quota_enabled_providers_signal().get().len();
+    button()
+        .test_id("usage-providers")
+        .accessibility_label(move || {
+            Some(SharedString::from(format!(
+                "{} ({}/{})",
+                tr("Usage providers", "用量智能体"),
+                count(),
+                SUPPORTED_PROVIDERS.len()
+            )))
+        })
+        .expanded(move || Some(open.get()))
+        .w(px(28.0))
+        .h(px(28.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .bg(move || {
+            if open.get() {
+                theme().foreground.opacity(0.10)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
+        .active(|s| s.opacity(0.65))
+        .transition_colors()
+        .cursor_pointer()
+        .text_color(move || theme().muted_foreground)
+        .child(control_icon(PROVIDERS_ICON, 15.0))
+}
+
+fn providers_panel(store: Store) -> impl IntoElement {
+    let enabled = store.quota_enabled_providers_signal();
+    let count = move || enabled.get().len();
+    view()
+        .test_id("usage-providers-panel")
+        .w(px(300.0))
+        .p(px(8.0))
+        .rounded(px(14.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border.opacity(0.45))
+        .bg(move || theme().card)
+        .shadow_md()
+        .flex_col()
+        .child(
+            view()
+                .w_full()
+                .px(px(8.0))
+                .pt(px(6.0))
+                .pb(px(8.0))
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            text(move || tr("Usage providers", "用量智能体"))
+                                .flex_1()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(move || format!("{}/{}", count(), SUPPORTED_PROVIDERS.len()))
+                                .test_id("usage-providers-count")
+                                .text_size(px(11.0))
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    text(move || {
+                        tr(
+                            "Only enabled agents are fetched by default. Choose which agents include usage.",
+                            "默认只获取并展示已启用智能体的用量，可在这里单独调整。",
+                        )
+                    })
+                    .text_size(px(11.5))
+                    .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .child(each(
+                    move || SUPPORTED_PROVIDERS.to_vec(),
+                    |provider| provider.as_str(),
+                    move |provider, _| provider_row(store, provider.get(), enabled),
+                )),
+        )
+}
+
+fn provider_row(
+    store: Store,
+    provider: ProviderKind,
+    enabled: Signal<Vec<ProviderKind>>,
+) -> impl IntoElement {
+    let checked = move || enabled.get().contains(&provider);
+    let toggle_id = format!("usage-provider-toggle-{}", provider.as_str());
+    let name = provider.display_name();
+    view()
+        .w_full()
+        .h(px(34.0))
+        .flex_row()
+        .items_center()
+        .gap(px(9.0))
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.05)))
+        .child(agent_icon_tile(provider, 22.0))
+        .child(
+            text(move || name.to_owned())
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground)
+                .truncate(),
+        )
+        .child(
+            switch_control(
+                &toggle_id,
+                checked,
+                move |next: &bool| {
+                    if *next != checked() {
+                        store.set_quota_provider_enabled(provider, *next);
+                    }
+                },
+                move || {
+                    Some(SharedString::from(format!(
+                        "{} {}",
+                        name,
+                        if checked() {
+                            tr("On", "已开启")
+                        } else {
+                            tr("Off", "已关闭")
+                        }
+                    )))
+                },
+            )
+            .flex_none(),
         )
 }
 
@@ -509,7 +684,8 @@ fn no_limits_state() -> impl IntoElement {
     .text_color(move || theme().muted_foreground)
 }
 
-fn empty_state(store: Store) -> impl IntoElement {
+fn empty_state(store: Store, providers_open: Signal<bool>) -> impl IntoElement {
+    let no_providers = move || store.quota_enabled_providers_signal().get().is_empty();
     view()
         .w_full()
         .max_w(px(520.0))
@@ -522,18 +698,37 @@ fn empty_state(store: Store) -> impl IntoElement {
         .flex_col()
         .gap(px(10.0))
         .child(
-            text(move || tr("Usage data isn't available yet.", "暂未获取到用量数据。"))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
+            text(move || {
+                if no_providers() {
+                    tr(
+                        "No agents are selected for usage.",
+                        "未选择需要展示用量的智能体。",
+                    )
+                } else {
+                    tr("Usage data isn't available yet.", "暂未获取到用量数据。")
+                }
+            })
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || theme().foreground),
         )
-        .child(
-            Button::tr("Refresh", "刷新")
+        .child(when(no_providers, move || {
+            Button::tr("Choose agents", "选择智能体")
                 .size(ControlSize::Md)
-                .test_id("usage-empty-refresh")
-                .on_press(move || store.refresh_quotas())
-                .into_element(),
-        )
+                .test_id("usage-empty-choose")
+                .on_press(move || providers_open.set(true))
+                .into_element()
+        }))
+        .child(when(
+            move || !no_providers(),
+            move || {
+                Button::tr("Refresh", "刷新")
+                    .size(ControlSize::Md)
+                    .test_id("usage-empty-refresh")
+                    .on_press(move || store.refresh_quotas())
+                    .into_element()
+            },
+        ))
 }
 
 fn window_label(window: &QuotaWindow) -> String {

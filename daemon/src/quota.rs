@@ -129,8 +129,8 @@ impl ProviderQuota {
     }
 }
 
-pub fn initial_cards() -> Vec<ProviderQuota> {
-    SUPPORTED_PROVIDERS
+pub fn initial_cards(providers: &[ProviderKind]) -> Vec<ProviderQuota> {
+    providers
         .iter()
         .map(|provider| ProviderQuota::loading(*provider))
         .collect()

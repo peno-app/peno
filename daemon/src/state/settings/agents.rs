@@ -86,6 +86,7 @@ impl Store {
             self.switch_unstarted_sessions_from(kind);
         }
         self.save_state();
+        self.sync_quota_provider_with_agent(kind, enabled);
     }
 
     pub fn toggle_agent(&self, kind: ProviderKind) {

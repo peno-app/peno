@@ -274,6 +274,13 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
         .unwrap()
         .expect("sidebar usage entry");
     assert!(node.selected, "sidebar entry is highlighted on the page");
+    app.wait_until(
+        "usage refresh is ready after startup fetch",
+        Duration::from_secs(10),
+        |screen| screen.enabled("id:usage-refresh").unwrap_or(false),
+    )
+    .unwrap();
+    app.press("id:usage-refresh").unwrap();
     app.wait_for("3.9975 / 10 credits").unwrap();
     app.wait_for("id:usage-card-commandcode").unwrap();
     app.hover("id:usage-refresh").unwrap();
@@ -360,6 +367,13 @@ fn usage_page_shows_multiple_provider_cards() {
 
     app.press("id:usage-open").unwrap();
     app.wait_for("id:usage-window").unwrap();
+    app.wait_until(
+        "usage refresh is ready after startup fetch",
+        Duration::from_secs(10),
+        |screen| screen.enabled("id:usage-refresh").unwrap_or(false),
+    )
+    .unwrap();
+    app.press("id:usage-refresh").unwrap();
     app.wait_for("id:usage-card-codex").unwrap();
     app.wait_for("id:usage-card-commandcode").unwrap();
     app.wait_for("id:usage-card-dsh").unwrap();
@@ -461,6 +475,24 @@ fn usage_page_shows_multiple_provider_cards() {
         "single-card refresh must not fetch other providers: {refreshed_requests:?}"
     );
 
+    app.press("id:usage-open").unwrap();
+    app.wait_for_gone("id:usage-window", Duration::from_secs(2))
+        .unwrap();
+    let before_reopen = server.requests().len();
+    app.press("id:usage-open").unwrap();
+    app.wait_for("id:usage-window").unwrap();
+    let requests_for_wait = Arc::clone(&server.requests);
+    let reopened_fetch = app.wait_until(
+        "opening usage should not trigger a refresh",
+        Duration::from_millis(400),
+        move |_| requests_for_wait.lock().unwrap().len() > before_reopen,
+    );
+    assert!(
+        reopened_fetch.is_err(),
+        "opening the usage page must not request usage: {:?}",
+        &server.requests()[before_reopen..]
+    );
+
     app.set_viewport(Size {
         width: px(1600.0),
         height: px(900.0),
@@ -484,6 +516,123 @@ fn usage_page_shows_multiple_provider_cards() {
         codex_wide.size.width.0 > 300.0 && codex_wide.size.width.0 < 470.0,
         "wide cards should be roughly a third of the content: {codex_wide:?}"
     );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn usage_provider_selection_follows_enabled_agents_and_filters_cards() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("usage-filter");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "nsh-peno-usage-filter-fixture-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let auth = write_auth(&dir);
+    let dsh_credentials = write_dsh_credentials(&dir);
+    let codex_auth = write_codex_auth(&dir);
+    let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
+    let _env = EnvCleanup;
+    // SAFETY: tests hold ENV_LOCK.
+    unsafe {
+        std::env::set_var("NSH_PENO_COMMANDCODE_API", &server.base);
+        std::env::set_var("NSH_PENO_COMMANDCODE_AUTH", &auth);
+        std::env::set_var("NSH_PENO_DEEPSEEK_API", &server.base);
+        std::env::set_var("NSH_PENO_DSH_CREDENTIALS", &dsh_credentials);
+        std::env::set_var("NSH_PENO_CODEX_API", &server.base);
+        std::env::set_var("NSH_PENO_CODEX_AUTH", &codex_auth);
+    }
+
+    // Disabling an agent removes its usage by default, without touching the popover.
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.press("id:agent-toggle-dsh").unwrap();
+    app.wait_for("Disabled").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:usage-open").unwrap();
+    app.wait_for("id:usage-window").unwrap();
+    app.wait_until(
+        "usage refresh is ready after startup fetch",
+        Duration::from_secs(10),
+        |screen| screen.enabled("id:usage-refresh").unwrap_or(false),
+    )
+    .unwrap();
+    let baseline = server.requests().len();
+    app.press("id:usage-refresh").unwrap();
+    app.wait_for("id:usage-card-commandcode").unwrap();
+    app.wait_for("id:usage-card-codex").unwrap();
+    app.wait_for("id:usage-window-commandcode-credits").unwrap();
+    assert!(
+        app.screen()
+            .accessibility(Some("id:usage-card-dsh"))
+            .unwrap()
+            .is_none(),
+        "a disabled agent's usage card should be hidden by default"
+    );
+    let requests = server.requests();
+    let refreshed_requests = &requests[baseline..];
+    assert!(
+        refreshed_requests
+            .iter()
+            .all(|path| !path.ends_with("/user/balance")),
+        "a disabled agent's provider must not be requested: {refreshed_requests:?}"
+    );
+
+    app.press("id:usage-providers").unwrap();
+    app.wait_for("id:usage-providers-panel").unwrap();
+    app.wait_for("7/8").unwrap();
+
+    app.press("id:usage-provider-toggle-codex").unwrap();
+    app.wait_for_gone("id:usage-card-codex", Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("6/8").unwrap();
+
+    for (provider, remaining) in [
+        ("claude", "5/8"),
+        ("qoder", "4/8"),
+        ("codebuddy", "3/8"),
+        ("antigravity", "2/8"),
+        ("commandcode", "1/8"),
+        ("opencode", "0/8"),
+    ] {
+        app.press(&format!("id:usage-provider-toggle-{provider}"))
+            .unwrap();
+        app.wait_for(remaining).unwrap();
+    }
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:usage-providers-panel", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:usage-empty-choose").unwrap();
+    app.wait_for("No agents are selected for usage.").unwrap();
+
+    app.press("id:usage-empty-choose").unwrap();
+    app.wait_for("id:usage-providers-panel").unwrap();
+    let before_dsh = server.requests().len();
+    app.press("id:usage-provider-toggle-dsh").unwrap();
+    app.wait_for("id:usage-card-dsh").unwrap();
+    app.wait_for("id:usage-window-dsh-balance_cny").unwrap();
+    let requests = server.requests();
+    assert!(
+        requests[before_dsh..]
+            .iter()
+            .any(|path| path.ends_with("/user/balance")),
+        "explicitly enabling a provider should request it: {:?}",
+        &requests[before_dsh..]
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:usage-providers-panel", Duration::from_secs(2))
+        .unwrap();
 
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -4,7 +4,38 @@ use crate::agent::provider::ProviderKind;
 use crate::compat::prelude::*;
 use crate::quota::{ProviderQuota, QuotaError, QuotaStatus, SUPPORTED_PROVIDERS};
 
-use super::Store;
+use super::{AgentStatus, Store};
+
+pub(super) fn effective_quota_providers(
+    agents: &[AgentStatus],
+    explicit: Option<&[ProviderKind]>,
+) -> Vec<ProviderKind> {
+    match explicit {
+        Some(selected) => SUPPORTED_PROVIDERS
+            .iter()
+            .copied()
+            .filter(|kind| selected.contains(kind))
+            .collect(),
+        None => SUPPORTED_PROVIDERS
+            .iter()
+            .copied()
+            .filter(|kind| {
+                agents
+                    .iter()
+                    .any(|status| status.kind == *kind && status.enabled)
+            })
+            .collect(),
+    }
+}
+
+fn sort_quotas(quotas: &mut [ProviderQuota]) {
+    quotas.sort_by_key(|quota| {
+        SUPPORTED_PROVIDERS
+            .iter()
+            .position(|provider| *provider == quota.provider)
+            .unwrap_or(usize::MAX)
+    });
+}
 
 impl Store {
     pub fn quotas_signal(&self) -> Signal<Vec<ProviderQuota>> {
@@ -19,42 +50,136 @@ impl Store {
         self.inner.with(|inner| inner.quota_refresh_in_flight)
     }
 
-    /// Queue a refresh for one provider, or all supported providers when
-    /// `provider` is `None`. Requests for providers already queued or loading
-    /// are coalesced.
+    pub fn quota_providers_signal(&self) -> Signal<Option<Vec<ProviderKind>>> {
+        self.inner.with(|inner| inner.quota_providers)
+    }
+
+    /// Providers that currently fetch and display usage. An explicit selection
+    /// wins; otherwise it follows the enabled state of their agents.
+    pub fn quota_enabled_providers(&self) -> Vec<ProviderKind> {
+        let explicit = self
+            .quota_providers_signal()
+            .with_untracked(|value| value.clone());
+        let agents = self.agents_signal().with_untracked(|list| list.clone());
+        effective_quota_providers(&agents, explicit.as_deref())
+    }
+
+    /// Toggle one provider's usage. The first explicit change freezes the
+    /// current effective set as a saved selection.
+    pub fn set_quota_provider_enabled(&self, kind: ProviderKind, enabled: bool) {
+        if !SUPPORTED_PROVIDERS.contains(&kind) {
+            return;
+        }
+        let current = self.quota_enabled_providers();
+        if current.contains(&kind) == enabled {
+            return;
+        }
+        let next = SUPPORTED_PROVIDERS
+            .iter()
+            .copied()
+            .filter(|provider| {
+                if *provider == kind {
+                    enabled
+                } else {
+                    current.contains(provider)
+                }
+            })
+            .collect::<Vec<_>>();
+        self.quota_providers_signal().set(Some(next));
+        self.save_state();
+        if enabled {
+            self.request_quota_refresh(Some(kind));
+        } else {
+            self.remove_quota_provider(kind);
+        }
+    }
+
+    /// Keep the default (agent-following) quota set in sync when an agent is
+    /// enabled or disabled in Settings.
+    pub(super) fn sync_quota_provider_with_agent(&self, kind: ProviderKind, enabled: bool) {
+        if !SUPPORTED_PROVIDERS.contains(&kind) {
+            return;
+        }
+        if self
+            .quota_providers_signal()
+            .with_untracked(|value| value.is_none())
+        {
+            if enabled {
+                self.request_quota_refresh(Some(kind));
+            } else {
+                self.remove_quota_provider(kind);
+            }
+        }
+    }
+
+    fn remove_quota_provider(&self, kind: ProviderKind) {
+        let signal = self.quotas_signal();
+        let mut quotas = signal.get_untracked();
+        let before = quotas.len();
+        quotas.retain(|quota| quota.provider != kind);
+        if quotas.len() != before {
+            signal.set(quotas);
+        }
+        let pending_signal = self.quota_refresh_pending_signal();
+        let pending = pending_signal.get_untracked();
+        if pending.contains(&kind) {
+            pending_signal.set(
+                pending
+                    .into_iter()
+                    .filter(|provider| *provider != kind)
+                    .collect(),
+            );
+        }
+    }
+
+    /// Queue a refresh for one provider, or every selected provider when
+    /// `provider` is `None`. Requests for providers already queued or in flight
+    /// are coalesced; disabled providers are ignored.
     pub fn request_quota_refresh(&self, provider: Option<ProviderKind>) {
+        let enabled = self.quota_enabled_providers();
+        let targets = match provider {
+            Some(provider) if enabled.contains(&provider) => vec![provider],
+            Some(_) => Vec::new(),
+            None => enabled,
+        };
+        if targets.is_empty() {
+            return;
+        }
         let pending_signal = self.quota_refresh_pending_signal();
         let mut pending = pending_signal.get_untracked();
         let in_flight = self.quota_refresh_in_flight_signal().get_untracked();
         let quotas_signal = self.quotas_signal();
         let mut quotas = quotas_signal.get_untracked();
-        let targets = match provider {
-            Some(provider) => vec![provider],
-            None => SUPPORTED_PROVIDERS.to_vec(),
-        };
         let mut quotas_changed = false;
-        let mut queued_any = false;
+        let mut pending_changed = false;
         for target in targets {
+            let existing = quotas.iter().position(|quota| quota.provider == target);
             if pending.contains(&target) || in_flight.contains(&target) {
+                if existing.is_none() {
+                    quotas.push(ProviderQuota::loading(target));
+                    quotas_changed = true;
+                }
                 continue;
             }
-            pending.push(target);
-            queued_any = true;
-            if let Some(card) = quotas.iter_mut().find(|quota| quota.provider == target) {
+            if let Some(index) = existing {
+                let card = &mut quotas[index];
                 card.status = QuotaStatus::Loading;
                 card.error = None;
                 card.retry_after_ms = None;
-                quotas_changed = true;
+            } else {
+                quotas.push(ProviderQuota::loading(target));
             }
-        }
-        if provider.is_none() && quotas.is_empty() && queued_any {
-            quotas = crate::quota::initial_cards();
             quotas_changed = true;
+            pending.push(target);
+            pending_changed = true;
         }
         if quotas_changed {
+            sort_quotas(&mut quotas);
             quotas_signal.set(quotas);
         }
-        pending_signal.set(pending);
+        if pending_changed {
+            pending_signal.set(pending);
+        }
     }
 
     pub fn take_quota_refresh_pending(&self) -> Vec<ProviderKind> {
@@ -99,9 +224,15 @@ impl Store {
         if results.is_empty() {
             return;
         }
+        let enabled = self.quota_enabled_providers();
         let signal = self.quotas_signal();
         let mut quotas = signal.get_untracked();
+        let mut changed = false;
         for result in results {
+            if !enabled.contains(&result.provider) {
+                continue;
+            }
+            changed = true;
             if result.status == QuotaStatus::Error && result.error == Some(QuotaError::NotSignedIn)
             {
                 quotas.retain(|quota| quota.provider != result.provider);
@@ -132,12 +263,151 @@ impl Store {
                 quotas.push(merged);
             }
         }
-        quotas.sort_by_key(|quota| {
-            SUPPORTED_PROVIDERS
-                .iter()
-                .position(|provider| *provider == quota.provider)
-                .unwrap_or(usize::MAX)
-        });
-        signal.set(quotas);
+        if changed {
+            sort_quotas(&mut quotas);
+            signal.set(quotas);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_in_runtime(fut: impl std::future::Future<Output = ()> + 'static) {
+        unsafe {
+            std::env::set_var("NSH_PENO_NO_STATE", "1");
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, fut);
+    }
+
+    #[test]
+    fn quota_selection_follows_enabled_agents_and_filters_refreshes() {
+        run_in_runtime(Box::pin(async {
+            let store = Store::new();
+            assert_eq!(store.quota_enabled_providers(), SUPPORTED_PROVIDERS);
+            assert_eq!(
+                store.quotas_signal().get_untracked().len(),
+                SUPPORTED_PROVIDERS.len()
+            );
+            // Simulate the startup fetch having completed.
+            let quotas_signal = store.quotas_signal();
+            let mut quotas = quotas_signal.get_untracked();
+            for quota in &mut quotas {
+                quota.status = QuotaStatus::Ready;
+            }
+            quotas_signal.set(quotas);
+
+            store.set_agent_enabled(ProviderKind::Codex, false);
+            assert!(
+                !store
+                    .quota_enabled_providers()
+                    .contains(&ProviderKind::Codex)
+            );
+            assert!(
+                !store
+                    .quotas_signal()
+                    .get_untracked()
+                    .iter()
+                    .any(|quota| quota.provider == ProviderKind::Codex)
+            );
+            store.request_quota_refresh(None);
+            let pending = store.quota_refresh_pending_signal().get_untracked();
+            assert!(pending.contains(&ProviderKind::Claude));
+            assert!(!pending.contains(&ProviderKind::Codex));
+            store.take_quota_refresh_pending();
+
+            store.set_quota_provider_enabled(ProviderKind::Codex, true);
+            assert!(
+                store
+                    .quota_enabled_providers()
+                    .contains(&ProviderKind::Codex)
+            );
+            assert!(
+                store
+                    .quotas_signal()
+                    .get_untracked()
+                    .iter()
+                    .any(|quota| quota.provider == ProviderKind::Codex
+                        && quota.status == QuotaStatus::Loading)
+            );
+            assert!(
+                store
+                    .quota_refresh_pending_signal()
+                    .get_untracked()
+                    .contains(&ProviderKind::Codex)
+            );
+            store.take_quota_refresh_pending();
+
+            store.set_agent_enabled(ProviderKind::Claude, false);
+            assert!(
+                store
+                    .quota_enabled_providers()
+                    .contains(&ProviderKind::Claude),
+                "explicit selection ignores later agent toggles"
+            );
+
+            store.set_quota_provider_enabled(ProviderKind::Claude, false);
+            assert!(
+                !store
+                    .quota_enabled_providers()
+                    .contains(&ProviderKind::Claude)
+            );
+            assert!(
+                !store
+                    .quotas_signal()
+                    .get_untracked()
+                    .iter()
+                    .any(|quota| quota.provider == ProviderKind::Claude)
+            );
+
+            let mut codex = ProviderQuota::loading(ProviderKind::Codex);
+            codex.status = QuotaStatus::Ready;
+            store.apply_quota_results(vec![ProviderQuota::loading(ProviderKind::Claude), codex]);
+            let quotas = store.quotas_signal().get_untracked();
+            assert!(
+                !quotas
+                    .iter()
+                    .any(|quota| quota.provider == ProviderKind::Claude)
+            );
+            assert!(
+                quotas
+                    .iter()
+                    .any(|quota| quota.provider == ProviderKind::Codex
+                        && quota.status == QuotaStatus::Ready)
+            );
+
+            for kind in store.quota_enabled_providers() {
+                store.set_quota_provider_enabled(kind, false);
+            }
+            assert!(store.quota_enabled_providers().is_empty());
+            assert!(store.quotas_signal().get_untracked().is_empty());
+            store.request_quota_refresh(None);
+            assert!(
+                store
+                    .quota_refresh_pending_signal()
+                    .get_untracked()
+                    .is_empty()
+            );
+        }));
+    }
+
+    #[test]
+    fn explicit_selection_filters_unknown_and_unsupported_providers() {
+        let agents = Vec::new();
+        assert_eq!(
+            effective_quota_providers(
+                &agents,
+                Some(&[ProviderKind::Pi, ProviderKind::Claude, ProviderKind::Claude])
+            ),
+            vec![ProviderKind::Claude]
+        );
+        assert!(effective_quota_providers(&agents, Some(&[])).is_empty());
+        assert!(effective_quota_providers(&agents, None).is_empty());
     }
 }

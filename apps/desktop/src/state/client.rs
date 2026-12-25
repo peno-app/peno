@@ -244,6 +244,7 @@ pub(crate) struct StoreInner {
     pub automation_runs: Signal<Vec<AutomationRun>>,
     pub automations_open: Signal<bool>,
     pub quotas: Signal<Vec<ProviderQuota>>,
+    pub quota_enabled_providers: Signal<Vec<ProviderKind>>,
     pub usage_open: Signal<bool>,
     pub bots: Signal<Vec<Bot>>,
     pub bot_settings: Signal<Option<BotSettingsTarget>>,
@@ -327,6 +328,7 @@ impl Store {
                 automation_runs: signal(Vec::new()),
                 automations_open: signal(false),
                 quotas: signal(Vec::new()),
+                quota_enabled_providers: signal(Vec::new()),
                 usage_open: signal(false),
                 bots: signal(Vec::new()),
                 bot_settings: signal(None),
@@ -681,6 +683,15 @@ impl Store {
         let bots: Vec<Bot> = snapshot.bots.into_iter().map(convert_serde).collect();
         set_if_changed(self.inner.with(|inner| inner.bots), bots);
         set_if_changed(self.inner.with(|inner| inner.quotas), snapshot.quotas);
+        let quota_enabled_providers = snapshot
+            .quota_enabled_providers
+            .iter()
+            .filter_map(|name| ProviderKind::from_name(name))
+            .collect();
+        set_if_changed(
+            self.inner.with(|inner| inner.quota_enabled_providers),
+            quota_enabled_providers,
+        );
 
         let revision = self.inner.with(|inner| inner.revision);
         revision.update(|value| *value = value.wrapping_add(1));
@@ -1930,6 +1941,10 @@ impl Store {
         self.inner.with(|inner| inner.quotas)
     }
 
+    pub fn quota_enabled_providers_signal(&self) -> Signal<Vec<ProviderKind>> {
+        self.inner.with(|inner| inner.quota_enabled_providers)
+    }
+
     pub fn usage_open_signal(&self) -> Signal<bool> {
         self.inner.with(|inner| inner.usage_open)
     }
@@ -1937,7 +1952,6 @@ impl Store {
     pub fn open_usage(&self) {
         self.automations_open_signal().set(false);
         self.usage_open_signal().set(true);
-        self.refresh_quotas();
     }
 
     pub fn close_usage(&self) {
@@ -1959,6 +1973,13 @@ impl Store {
 
     pub fn refresh_provider_quota(&self, provider: ProviderKind) {
         self.call_or_log("refresh_quotas", json!({ "provider": provider }));
+    }
+
+    pub fn set_quota_provider_enabled(&self, provider: ProviderKind, enabled: bool) {
+        self.call_or_log(
+            "set_quota_provider_enabled",
+            json!({ "provider": provider, "enabled": enabled }),
+        );
     }
 
     pub fn open_automations(&self) {

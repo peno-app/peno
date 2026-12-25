@@ -398,6 +398,12 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.request_quota_refresh(provider);
             ok()
         }
+        "set_quota_provider_enabled" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_quota_provider_enabled(kind, enabled);
+            ok()
+        }
 
         // Automations
         "create_automation" => {

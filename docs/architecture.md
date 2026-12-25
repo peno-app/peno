@@ -402,13 +402,19 @@ fields are migrated once during Phase 1.
 The daemon owns provider usage cards (`quotas` in `StateSnapshot`). Quota adapters read existing
 local sign-ins for Claude Code, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode and
 DeepSeek Harness (Pi and fx have no usage source); credentials are read in-process and never appear
-in snapshots or logs. A background worker fetches all supported providers concurrently on startup
-and every five minutes, honoring `Retry-After` for rate limits; clients can request an immediate
-refresh through `refresh_quotas`, optionally scoped to one provider, and duplicate requests for
-providers already queued or in flight are coalesced. Each refresh batch is bounded by
-`quota::REFRESH_TIMEOUT` (20 s, above the 15 s HTTP/CLI timeouts): cards from a batch that has not
-reported back by the deadline transition from `loading` to `error` with `timeout`, the in-flight
-slot is released for new refreshes, and late worker output from the expired batch is ignored.
+in snapshots or logs. A background worker fetches the selected providers concurrently on startup
+and every five minutes, honoring `Retry-After` for rate limits; opening the desktop Usage pane does
+not trigger a refresh, while clients can still request an immediate refresh through `refresh_quotas`,
+optionally scoped to one provider, and duplicate requests for providers already queued or in flight
+are coalesced. Each refresh batch is bounded by `quota::REFRESH_TIMEOUT` (20 s, above the 15 s
+HTTP/CLI timeouts): cards from a batch that has not reported back by the deadline transition from
+`loading` to `error` with `timeout`, the in-flight slot is released for new refreshes, and late
+worker output from the expired batch is ignored. The selected set defaults to providers whose agents
+are enabled, so disabling an agent also drops its usage unless the user overrides it; the first
+change through `set_quota_provider_enabled` freezes an explicit provider list in `state.json`
+(`quota_providers`), and the effective list is exposed as `quota_enabled_providers` in snapshots.
+Disabled providers are neither fetched nor shown, and in-flight results for a provider disabled
+mid-refresh are discarded.
 Providers without a local sign-in are omitted
 from snapshots.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so

@@ -331,7 +331,9 @@ impl QuotaRuntime {
         let due = Instant::now() >= self.next_refresh;
         let pending = store.take_quota_refresh_pending();
         let providers = if due {
-            quota::SUPPORTED_PROVIDERS.to_vec()
+            let enabled = store.quota_enabled_providers();
+            self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
+            enabled
         } else {
             pending
         };
@@ -342,9 +344,6 @@ impl QuotaRuntime {
             providers: providers.clone(),
             deadline: Instant::now() + quota::REFRESH_TIMEOUT,
         });
-        if due {
-            self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
-        }
         store.begin_quota_refresh(&providers);
         let done = self.done.clone();
         let worker_providers = providers.clone();

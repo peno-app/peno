@@ -133,6 +133,8 @@ pub(crate) struct StoreInner {
     pub http_proxy: Signal<String>,
     /// Comma-separated hosts that bypass the explicit HTTP proxy.
     pub http_proxy_bypass: Signal<String>,
+    /// Explicit quota provider selection; `None` follows enabled agents.
+    pub quota_providers: Signal<Option<Vec<ProviderKind>>>,
     /// Left sidebar width in points.
     pub sidebar_width: Signal<f32>,
     /// Provider usage and quota cards refreshed in the background.
@@ -325,6 +327,16 @@ impl Store {
         let prevent_sleep = persisted.prevent_sleep.unwrap_or(false);
         let http_proxy = persisted.http_proxy.take().unwrap_or_default();
         let http_proxy_bypass = persisted.http_proxy_bypass.take().unwrap_or_default();
+        let quota_providers = persisted.quota_providers.take().map(|names| {
+            crate::quota::SUPPORTED_PROVIDERS
+                .iter()
+                .copied()
+                .filter(|kind| names.iter().any(|name| name == kind.as_str()))
+                .collect::<Vec<_>>()
+        });
+        let agents = detect_agent_statuses(&disabled);
+        let effective_quota_providers =
+            super::quotas::effective_quota_providers(&agents, quota_providers.as_deref());
         let sidebar_width = persisted
             .sidebar_width
             .map(clamp_sidebar_width)
@@ -338,7 +350,7 @@ impl Store {
                 active_workspace: signal(None),
                 file_index: RefCell::new(HashMap::new()),
                 skill_index: RefCell::new(HashMap::new()),
-                agents: signal(detect_agent_statuses(&disabled)),
+                agents: signal(agents),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
                 session_rename_request: signal(None),
@@ -360,8 +372,9 @@ impl Store {
                 prevent_sleep: signal(prevent_sleep),
                 http_proxy: signal(http_proxy),
                 http_proxy_bypass: signal(http_proxy_bypass),
+                quota_providers: signal(quota_providers),
                 sidebar_width: signal(sidebar_width),
-                quotas: signal(crate::quota::initial_cards()),
+                quotas: signal(crate::quota::initial_cards(&effective_quota_providers)),
                 quota_refresh_pending: signal(Vec::new()),
                 quota_refresh_in_flight: signal(Vec::new()),
                 clock,
