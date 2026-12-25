@@ -1,82 +1,70 @@
 use super::*;
+use crate::ui::{ICON_CHECK, ICON_SHIELD_CHECK};
+use std::rc::Rc;
+
+const ICON_MODEL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>"#;
+const ICON_BRAIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M12 5v13"/></svg>"#;
 
 impl Chat {
     pub(super) fn controls_panel(self) -> impl IntoElement {
-        view().w_full().px(px(16.)).pt(px(10.)).child(
+        view().w_full().px(px(16.)).pt(px(8.)).child(
             view()
                 .w_full()
                 .rounded(px(18.))
                 .bg(PANEL)
                 .border_1()
                 .border_color(MUTED.opacity(0.12))
-                .p(px(14.))
-                .gap(px(12.))
+                .p(px(10.))
+                .gap(px(10.))
                 .child(when(
                     move || self.controls.with(|c| !c.models.is_empty()),
                     move || {
-                        view()
-                            .gap(px(6.))
-                            .child(label(|| tr("Model", "模型")))
-                            .child(
-                                select()
-                                    .items(move || {
-                                        self.controls.with(|c| {
-                                            c.models
-                                                .iter()
-                                                .map(|model| {
-                                                    SelectItem::new(
-                                                        model_value(model),
-                                                        model.name.clone(),
-                                                    )
-                                                })
-                                                .collect::<Vec<_>>()
-                                        })
-                                    })
-                                    .value(move || {
-                                        self.controls.with(|c| {
-                                            c.model
-                                                .as_ref()
-                                                .map(|model| SharedString::from(model_value(model)))
-                                        })
-                                    })
-                                    .on_change(move |value: &Option<SharedString>| {
-                                        let Some(value) = value else {
-                                            return;
-                                        };
-                                        if let Some(model) = self.controls.with(|c| {
-                                            c.models
-                                                .iter()
-                                                .find(|model| model_value(model) == value.as_str())
-                                                .cloned()
-                                        }) {
-                                            self.set_model(model);
-                                        }
-                                    })
-                                    .disabled(move || self.pending.get())
-                                    .accessibility_label(tr("Model", "模型"))
-                                    .item_class("rounded-[10px] focus:bg-accent")
-                                    .popup_style(picker_popup_style)
-                                    .render_item(|entry: &SelectEntry| {
-                                        let id = entry
-                                            .value
-                                            .split(':')
-                                            .next()
+                        let menu_open = signal(false);
+                        choice_menu(
+                            "chat-model-menu",
+                            tr("Model", "模型"),
+                            move || {
+                                self.controls.with(|c| {
+                                    c.model
+                                        .as_ref()
+                                        .map(|model| model.name.clone())
+                                        .unwrap_or_default()
+                                })
+                            },
+                            self.picker_trigger(
+                                "chat-model-trigger",
+                                tr("Model", "模型").to_owned(),
+                                ICON_MODEL,
+                                move || {
+                                    self.controls.with(|c| {
+                                        c.model
+                                            .as_ref()
+                                            .map(|model| model.name.clone())
                                             .unwrap_or_default()
-                                            .to_owned();
-                                        picker_item(
-                                            format!("chat-model-{id}"),
-                                            entry.title.to_string(),
-                                        )
                                     })
-                                    .trigger(picker_trigger("chat-model-trigger", move || {
-                                        self.controls.with(|c| {
-                                            c.model
-                                                .as_ref()
-                                                .map(|model| model.name.clone())
-                                                .unwrap_or_default()
-                                        })
-                                    })),
-                            )
+                                },
+                            ),
+                            None,
+                            menu_open,
+                            view().w_full().flex_col().child(each(
+                                move || self.controls.with(|c| c.models.clone()),
+                                |model: &ModelOption| model_value(model),
+                                move |model: ReadSignal<ModelOption>, _| {
+                                    let initial = model.get_untracked();
+                                    choice_item(
+                                        format!("chat-model-{}", initial.id),
+                                        move || Some(model.get().id) == selected_model_id(self),
+                                        move || model.get().name,
+                                        None,
+                                        None,
+                                        move || {
+                                            let chosen = model.get_untracked();
+                                            self.set_model(chosen);
+                                        },
+                                    )
+                                },
+                            )),
+                        )
                     },
                 ))
                 .child(when(
@@ -85,126 +73,211 @@ impl Chat {
                             .with(|c| c.allow_default_effort || !c.effort_options.is_empty())
                     },
                     move || {
-                        view()
-                            .gap(px(6.))
-                            .child(label(|| tr("Reasoning effort", "思考强度")))
-                            .child(
-                                select()
-                                    .items(move || {
-                                        self.controls.with(|c| {
-                                            let mut items = Vec::new();
-                                            if c.allow_default_effort {
-                                                items.push(SelectItem::new(
-                                                    DEFAULT_EFFORT,
-                                                    tr("Default", "默认"),
-                                                ));
-                                            }
-                                            items.extend(c.effort_options.iter().map(|option| {
-                                                SelectItem::new(
-                                                    option.id.clone(),
-                                                    option.name.clone(),
+                        let menu_open = signal(false);
+                        let effort_label_now = move || {
+                            self.controls.with(|c| match &c.effort {
+                                Some(id) => c
+                                    .effort_options
+                                    .iter()
+                                    .find(|option| option.id == *id)
+                                    .map(|option| effort_display_name(&option.id, &option.name))
+                                    .unwrap_or_else(|| effort_display_name(id, id)),
+                                None => tr("Default", "默认").to_owned(),
+                            })
+                        };
+                        choice_menu(
+                            "chat-effort-menu",
+                            tr("Reasoning effort", "思考强度"),
+                            effort_label_now,
+                            self.picker_trigger(
+                                "chat-effort-trigger",
+                                tr("Reasoning effort", "思考强度").to_owned(),
+                                ICON_BRAIN,
+                                effort_label_now,
+                            ),
+                            None,
+                            menu_open,
+                            view()
+                                .w_full()
+                                .flex_col()
+                                .child(when(
+                                    move || self.controls.with(|c| c.allow_default_effort),
+                                    move || {
+                                        choice_item(
+                                            "chat-effort-default".to_owned(),
+                                            move || self.controls.with(|c| c.effort.is_none()),
+                                            || tr("Default", "默认").to_owned(),
+                                            Some(Box::new(|| {
+                                                tr(
+                                                    "Uses the model's built-in reasoning level",
+                                                    "使用模型默认的思考深度",
                                                 )
-                                            }));
-                                            items
-                                        })
-                                    })
-                                    .value(move || {
-                                        self.controls.with(|c| match &c.effort {
-                                            Some(id) => Some(SharedString::from(id.clone())),
-                                            None if c.allow_default_effort => {
-                                                Some(SharedString::from(DEFAULT_EFFORT))
-                                            }
-                                            None => None,
-                                        })
-                                    })
-                                    .on_change(move |value: &Option<SharedString>| {
-                                        let next = match value.as_deref() {
-                                            Some(DEFAULT_EFFORT) | None => None,
-                                            Some(id) => Some(id.to_owned()),
-                                        };
-                                        self.set_effort(next);
-                                    })
-                                    .disabled(move || self.pending.get())
-                                    .accessibility_label(tr("Reasoning effort", "思考强度"))
-                                    .item_class("rounded-[10px] focus:bg-accent")
-                                    .popup_style(picker_popup_style)
-                                    .render_item(|entry: &SelectEntry| {
-                                        let test_id = if entry.value.as_ref() == DEFAULT_EFFORT {
-                                            "chat-effort-default".to_owned()
-                                        } else {
-                                            format!("chat-effort-{}", entry.value)
-                                        };
-                                        picker_item(test_id, entry.title.to_string())
-                                    })
-                                    .trigger(picker_trigger("chat-effort-trigger", move || {
-                                        self.controls.with(|c| match &c.effort {
-                                            Some(id) => c
-                                                .effort_options
-                                                .iter()
-                                                .find(|option| option.id == *id)
-                                                .map(|option| option.name.clone())
-                                                .unwrap_or_else(|| id.clone()),
-                                            None => tr("Default", "默认").to_owned(),
-                                        })
-                                    })),
-                            )
+                                                .to_owned()
+                                            })
+                                                as Box<dyn Fn() -> String>),
+                                            None,
+                                            move || self.set_effort(None),
+                                        )
+                                    },
+                                ))
+                                .child(each(
+                                    move || self.controls.with(|c| c.effort_options.clone()),
+                                    |option: &probe::app::EffortOption| option.id.clone(),
+                                    move |option, _| {
+                                        let id = option.get_untracked().id;
+                                        choice_item(
+                                            format!("chat-effort-{id}"),
+                                            move || {
+                                                let key = option.get().id;
+                                                self.controls.with(|c| {
+                                                    c.effort.as_deref() == Some(key.as_str())
+                                                })
+                                            },
+                                            move || {
+                                                let option = option.get();
+                                                effort_display_name(&option.id, &option.name)
+                                            },
+                                            effort_hint_for(&id).map(|hint| {
+                                                Box::new(hint) as Box<dyn Fn() -> String>
+                                            }),
+                                            None,
+                                            move || {
+                                                let next = option.get_untracked().id;
+                                                self.set_effort(Some(next));
+                                            },
+                                        )
+                                    },
+                                )),
+                        )
                     },
                 ))
                 .child(when(
                     move || self.controls.with(|c| !c.permission_modes.is_empty()),
                     move || {
-                        view()
-                            .gap(px(6.))
-                            .child(label(|| tr("Permissions", "权限模式")))
-                            .child(
-                                select()
-                                    .items(move || {
-                                        self.controls.with(|c| {
-                                            c.permission_modes
-                                                .iter()
-                                                .map(|mode| {
-                                                    SelectItem::new(
-                                                        mode.clone(),
-                                                        permission_label(mode),
-                                                    )
-                                                })
-                                                .collect::<Vec<_>>()
-                                        })
-                                    })
-                                    .value(move || {
-                                        self.controls.with(|c| {
-                                            (!c.permission_mode.is_empty()).then(|| {
-                                                SharedString::from(c.permission_mode.clone())
-                                            })
-                                        })
-                                    })
-                                    .on_change(move |value: &Option<SharedString>| {
-                                        if let Some(mode) = value {
-                                            self.set_permission_mode(mode.to_string());
-                                        }
-                                    })
-                                    .disabled(move || self.pending.get())
-                                    .accessibility_label(tr("Permissions", "权限模式"))
-                                    .item_class("rounded-[10px] focus:bg-accent")
-                                    .popup_style(picker_popup_style)
-                                    .render_item(|entry: &SelectEntry| {
-                                        picker_item(
-                                            format!("chat-permission-{}", entry.value),
-                                            entry.title.to_string(),
-                                        )
-                                    })
-                                    .trigger(picker_trigger(
-                                        "chat-permission-trigger",
+                        let menu_open = signal(false);
+                        choice_menu(
+                            "chat-permission-menu",
+                            tr("Permissions", "权限模式"),
+                            move || {
+                                permission_label(&self.controls.with(|c| c.permission_mode.clone()))
+                            },
+                            self.picker_trigger(
+                                "chat-permission-trigger",
+                                tr("Permissions", "权限模式").to_owned(),
+                                ICON_SHIELD_CHECK,
+                                move || {
+                                    permission_label(
+                                        &self.controls.with(|c| c.permission_mode.clone()),
+                                    )
+                                },
+                            ),
+                            Some(tr(
+                                "Controls how the agent asks before taking actions",
+                                "控制智能体执行操作前的审批方式",
+                            )),
+                            menu_open,
+                            view().w_full().flex_col().child(each(
+                                move || self.controls.with(|c| c.permission_modes.clone()),
+                                |mode| mode.clone(),
+                                move |mode, _| {
+                                    let value = mode.get_untracked();
+                                    let value_desc = value.clone();
+                                    choice_item(
+                                        format!("chat-permission-{value}"),
                                         move || {
-                                            permission_label(
-                                                &self.controls.with(|c| c.permission_mode.clone()),
-                                            )
+                                            self.controls.with(|c| c.permission_mode == mode.get())
                                         },
-                                    )),
-                            )
+                                        move || permission_label(&mode.get()),
+                                        {
+                                            let fallback = permission_description(&value_desc);
+                                            (!fallback.is_empty()).then(|| {
+                                                Box::new(move || {
+                                                    permission_description(&value_desc)
+                                                })
+                                                    as Box<dyn Fn() -> String>
+                                            })
+                                        },
+                                        None,
+                                        move || self.set_permission_mode(mode.get_untracked()),
+                                    )
+                                },
+                            )),
+                        )
                     },
                 )),
         )
+    }
+
+    fn picker_trigger(
+        self,
+        id: &'static str,
+        label: String,
+        glyph: &'static str,
+        value: impl Fn() -> String + 'static,
+    ) -> impl IntoElement {
+        let value_for_a11y = Rc::new(value);
+        let value_for_text = value_for_a11y.clone();
+        button()
+            .test_id(id)
+            .accessibility_label(label.clone())
+            .w_full()
+            .min_h(px(56.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(14.))
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .bg(PAPER.opacity(0.72))
+            .border_1()
+            .border_color(MUTED.opacity(0.14))
+            .transition_colors()
+            .duration(120.)
+            .ease_out()
+            .hover(|s| s.bg(PAPER).border_color(MUTED.opacity(0.24)))
+            .active(|s| s.bg(ACCENT_TINT.opacity(0.6)))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+            .disabled(move || self.pending.get())
+            .disabled_style(|s| s.opacity(0.5))
+            .child(
+                view()
+                    .w(px(36.))
+                    .h(px(36.))
+                    .flex_none()
+                    .rounded(px(11.))
+                    .bg(ACCENT_TINT)
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, 19.0, BLUE)),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex_col()
+                    .gap(px(2.))
+                    .items_start()
+                    .child(text(move || label.clone()).text_xs().text_color(MUTED))
+                    .child(
+                        text(move || (value_for_text)())
+                            .w_full()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(INK)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                view()
+                    .w(px(28.))
+                    .h(px(28.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(MUTED.opacity(0.09))
+                    .items_center()
+                    .justify_center()
+                    .child(icon(ICON_CHEVRON_DOWN, 15.0, MUTED)),
+            )
     }
 
     pub(super) fn more_menu(self) -> impl IntoElement {
@@ -231,7 +304,7 @@ impl Chat {
                     .justify_center()
                     .active(|s| s.opacity(0.6))
                     .accessibility_label(move || Some(SharedString::from(tr("More", "更多"))))
-                    .child(icon(ICON_MORE, 22.0, BLUE)),
+                    .child(icon(ICON_MORE, 22.0, MUTED)),
             )
             .child(
                 view()
@@ -321,7 +394,13 @@ impl Chat {
                     .items_center()
                     .pt(px(10.))
                     .accessibility_elements_hidden(true)
-                    .child(view().w(px(36.)).h(px(5.)).rounded_full().bg(MUTED.opacity(0.28))),
+                    .child(
+                        view()
+                            .w(px(36.))
+                            .h(px(5.))
+                            .rounded_full()
+                            .bg(MUTED.opacity(0.28)),
+                    ),
             )
             .child(
                 view()
@@ -329,7 +408,7 @@ impl Chat {
                     .items_center()
                     .justify_between()
                     .px(px(20.))
-                    .pt(px(10.))
+                    .pt(px(8.))
                     .pb(px(4.))
                     .child(
                         text(|| tr("Session controls", "会话控制"))
@@ -369,7 +448,10 @@ impl Chat {
     }
 }
 
-const DEFAULT_EFFORT: &str = "__default__";
+fn selected_model_id(chat: Chat) -> Option<String> {
+    chat.controls
+        .with(|c| c.model.as_ref().map(|m| m.id.clone()))
+}
 
 fn model_value(model: &ModelOption) -> String {
     format!(
@@ -379,47 +461,58 @@ fn model_value(model: &ModelOption) -> String {
     )
 }
 
-pub(super) fn picker_trigger(
-    id: &'static str,
-    value: impl Fn() -> String + 'static,
-) -> impl IntoElement {
-    view()
-        .test_id(id)
-        .h(px(44.))
-        .px(px(12.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(MUTED.opacity(0.20))
-        .bg(PANEL)
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .child(text(value).truncate().text_size(px(14.)).text_color(INK))
-        .child(icon(ICON_CHEVRON_DOWN, 16.0, MUTED))
+fn effort_display_name(id: &str, fallback: &str) -> String {
+    match id {
+        "off" | "none" | "disabled" => tr("Off", "关闭").to_owned(),
+        "enabled" => tr("Default", "默认").to_owned(),
+        "minimal" => tr("Minimal", "极简").to_owned(),
+        "low" => tr("Low", "低").to_owned(),
+        "medium" => tr("Medium", "中").to_owned(),
+        "high" => tr("High", "高").to_owned(),
+        "xhigh" => tr("Extra high", "超高").to_owned(),
+        "max" => tr("Max", "最高").to_owned(),
+        "ultra" => "Ultra".to_owned(),
+        _ if !fallback.is_empty() => fallback.to_owned(),
+        _ => id.to_owned(),
+    }
 }
 
-pub(super) fn picker_popup_style(
-    s: nsh_core::element::StyleRefinement,
-) -> nsh_core::element::StyleRefinement {
-    s.pt(px(4.))
-        .pl_safe_area_plus(px(4.))
-        .pr_safe_area_plus(px(4.))
-        .pb_safe_area_plus(px(4.))
-        .rounded(px(14.))
-        .border_1()
-        .border_color(MUTED.opacity(0.18))
-        .bg(PANEL)
-}
-
-pub(super) fn picker_item(test_id: String, label: String) -> AnyElement {
-    view()
-        .test_id(&test_id)
-        .w_full()
-        .px(px(10.))
-        .py(px(9.))
-        .child(text(label).text_size(px(14.)).text_color(INK))
-        .into_element()
+fn effort_hint_for(id: &str) -> Option<fn() -> String> {
+    match id {
+        "off" | "none" | "disabled" => Some(|| {
+            tr(
+                "Fastest response without extra reasoning",
+                "不开启额外推理，响应最快",
+            )
+            .to_owned()
+        }),
+        "minimal" => {
+            Some(|| tr("Light reasoning for simple tasks", "轻度推理，适合简单任务").to_owned())
+        }
+        "low" => Some(|| {
+            tr(
+                "Balanced speed for straightforward work",
+                "轻度思考，兼顾响应速度",
+            )
+            .to_owned()
+        }),
+        "medium" => Some(|| tr("Balanced depth and latency", "均衡思考深度与响应速度").to_owned()),
+        "high" => Some(|| {
+            tr(
+                "Deeper reasoning for complex tasks",
+                "更深入推理，适合复杂任务",
+            )
+            .to_owned()
+        }),
+        "xhigh" | "max" | "ultra" => Some(|| {
+            tr(
+                "Maximum reasoning depth, slower responses",
+                "最深思考强度，响应时间更长",
+            )
+            .to_owned()
+        }),
+        _ => None,
+    }
 }
 
 fn permission_label(mode: &str) -> String {
@@ -429,5 +522,376 @@ fn permission_label(mode: &str) -> String {
         "auto" => tr("Auto-review", "自动审批").to_owned(),
         "full-access" => tr("Full access", "完全访问").to_owned(),
         other => other.to_owned(),
+    }
+}
+
+fn permission_description(mode: &str) -> String {
+    match mode {
+        "ask" => tr("You approve actions when needed", "操作按需由你审批").to_owned(),
+        "accept-edits" => tr(
+            "File edits are allowed directly; other actions need approval",
+            "文件编辑直接允许，其他操作按需审批",
+        )
+        .to_owned(),
+        "auto" => tr(
+            "The agent reviews actions automatically; you confirm when needed",
+            "由智能体自动审批操作，必要时由你确认",
+        )
+        .to_owned(),
+        "full-access" => tr(
+            "Allows files outside workspace and network commands without asking",
+            "直接允许工作区外文件访问和联网命令",
+        )
+        .to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn choice_item(
+    test_id: String,
+    selected: impl Fn() -> bool + 'static,
+    title: impl Fn() -> String + 'static,
+    description: Option<Box<dyn Fn() -> String>>,
+    badge: Option<String>,
+    on_choose: impl Fn() + 'static,
+) -> AnyElement {
+    let selected = Rc::new(selected);
+    let title = Rc::new(title);
+    let selected_for_bg = selected.clone();
+    let selected_for_badge_bg = selected.clone();
+    let selected_for_icon = selected.clone();
+    let selected_for_a11y = selected.clone();
+    let title_for_text = title.clone();
+    let title_for_a11y = title.clone();
+    let dangerous = test_id == "chat-permission-full-access";
+    let description_text: Option<Rc<dyn Fn() -> String>> =
+        description.map(|d| Rc::new(d) as Rc<dyn Fn() -> String>);
+
+    let mut content = view().flex_1().min_w(px(0.)).flex_col().gap(px(3.)).child(
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                text(move || (title_for_text)())
+                    .min_w(px(0.))
+                    .flex_shrink(1.0)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || if dangerous { RED } else { INK })
+                    .truncate(),
+            )
+            .child(when(
+                {
+                    let has_badge = badge.is_some();
+                    move || has_badge
+                },
+                {
+                    let badge = badge.clone().unwrap_or_default();
+                    move || {
+                        view()
+                            .flex_none()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(5.))
+                            .bg(MUTED.opacity(0.12))
+                            .child(text(badge.clone()).text_size(px(11.)).text_color(MUTED))
+                    }
+                },
+            )),
+    );
+    if let Some(desc) = description_text {
+        content = content.child(text(move || desc()).text_size(px(12.)).text_color(MUTED));
+    }
+
+    menu_item()
+        .test_id(&test_id)
+        .role(AccessibilityRole::MenuItemRadio)
+        .checked(move || selected_for_a11y())
+        .accessibility_label(move || Some(SharedString::from(title_for_a11y())))
+        .on_select(on_choose)
+        .w_full()
+        .min_h(px(58.))
+        .px(px(12.))
+        .py(px(11.))
+        .rounded(px(14.))
+        .flex_row()
+        .items_center()
+        .gap(px(12.))
+        .transition_colors()
+        .duration(120.)
+        .ease_out()
+        .bg(move || {
+            if selected_for_bg() {
+                if dangerous {
+                    RED.opacity(0.09)
+                } else {
+                    ACCENT_TINT.opacity(0.72)
+                }
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(MUTED.opacity(0.07)))
+        .active(|s| s.bg(MUTED.opacity(0.12)))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .child(content)
+        .child(
+            view()
+                .w(px(22.))
+                .h(px(22.))
+                .flex_none()
+                .rounded_full()
+                .border_1()
+                .border_color(move || {
+                    if selected_for_badge_bg() {
+                        if dangerous { RED } else { BLUE }
+                    } else {
+                        MUTED.opacity(0.35)
+                    }
+                })
+                .bg(move || {
+                    if selected_for_icon() {
+                        if dangerous { RED } else { BLUE }
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .items_center()
+                .justify_center()
+                .child(when(
+                    {
+                        let selected_mark = selected.clone();
+                        move || selected_mark()
+                    },
+                    move || icon(ICON_CHECK, 13.0, PAPER),
+                )),
+        )
+        .into_element()
+}
+
+fn choice_menu(
+    id: &'static str,
+    title: &'static str,
+    current: impl Fn() -> String + 'static,
+    trigger: impl IntoElement,
+    subtitle: Option<&'static str>,
+    open: Signal<bool>,
+    items: impl IntoElement,
+) -> impl IntoElement {
+    let current = Rc::new(current);
+    menu()
+        .test_id(id)
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .presentation(MenuPresentation::Sheet)
+        .backdrop_style(|s| s.bg(INK.opacity(0.38)))
+        .popup_style(|s| {
+            s.pt(px(0.))
+                .pb_safe_area_plus(px(10.))
+                .rounded_t(px(28.))
+                .bg(PANEL)
+        })
+        .grabber(true)
+        .grabber_style(|s| s.w_full().items_center().pt(px(10.)).pb(px(4.)))
+        .grabber_content(
+            view()
+                .w(px(36.))
+                .h(px(5.))
+                .rounded_full()
+                .bg(MUTED.opacity(0.26)),
+        )
+        .trigger(trigger)
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .child(
+                    view()
+                        .w_full()
+                        .px(px(20.))
+                        .pt(px(6.))
+                        .pb(px(12.))
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    text(title)
+                                        .role(AccessibilityRole::Header)
+                                        .text_size(px(18.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(INK),
+                                )
+                                .child(
+                                    button()
+                                        .test_id(&format!("{id}-close"))
+                                        .accessibility_label(tr("Close", "关闭"))
+                                        .w(px(32.))
+                                        .h(px(32.))
+                                        .rounded_full()
+                                        .bg(MUTED.opacity(0.10))
+                                        .active(|s| s.opacity(0.65))
+                                        .items_center()
+                                        .justify_center()
+                                        .on_press(move || open.set(false))
+                                        .child(icon(ICON_CLOSE, 15.0, MUTED)),
+                                ),
+                        )
+                        .child(when(
+                            {
+                                let current_outer = current.clone();
+                                move || subtitle.is_some() || !current_outer().is_empty()
+                            },
+                            {
+                                let current_block = current.clone();
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .flex_col()
+                                        .gap(px(3.))
+                                        .child(when(
+                                            move || subtitle.is_some(),
+                                            move || {
+                                                text(subtitle.unwrap_or(""))
+                                                    .text_size(px(12.5))
+                                                    .text_color(MUTED)
+                                            },
+                                        ))
+                                        .child(when(
+                                            {
+                                                let current_inner = current_block.clone();
+                                                move || !current_inner().is_empty()
+                                            },
+                                            {
+                                                let current_text = current_block.clone();
+                                                move || {
+                                                    text(format!(
+                                                        "{}: {}",
+                                                        tr("Current", "当前"),
+                                                        current_text()
+                                                    ))
+                                                    .text_size(px(12.5))
+                                                    .text_color(BLUE)
+                                                }
+                                            },
+                                        ))
+                                }
+                            },
+                        )),
+                )
+                .child(view().w_full().px(px(8.)).pb(px(6.)).child(items)),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+
+    thread_local! {
+        static TEST_CHAT: std::cell::RefCell<Option<Chat>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn ControlsFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        TEST_CHAT.with(|slot| *slot.borrow_mut() = Some(chat));
+        chat.phase.set(Phase::Online);
+        chat.capabilities.update(|c| c.controls = true);
+        chat.current.set(Some(Session {
+            id: 7,
+            title: "Demo".into(),
+            agent: "Claude".into(),
+            agent_id: Some("claude".into()),
+            last_message: None,
+            status: Status::Idle,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+        }));
+        chat.controls.set(SessionControls {
+            model: Some(ModelOption {
+                id: "sonnet".into(),
+                name: "Claude Sonnet".into(),
+                provider: None,
+            }),
+            models: vec![
+                ModelOption {
+                    id: "sonnet".into(),
+                    name: "Claude Sonnet".into(),
+                    provider: None,
+                },
+                ModelOption {
+                    id: "opus".into(),
+                    name: "Claude Opus".into(),
+                    provider: None,
+                },
+            ],
+            effort: Some("high".into()),
+            effort_options: vec![
+                probe::app::EffortOption {
+                    id: "low".into(),
+                    name: "Low".into(),
+                },
+                probe::app::EffortOption {
+                    id: "high".into(),
+                    name: "High".into(),
+                },
+            ],
+            allow_default_effort: true,
+            permission_mode: "ask".into(),
+            permission_modes: vec!["ask".into(), "accept-edits".into(), "full-access".into()],
+        });
+        // No command sender attached: choosing an option is a local no-op on
+        // transport, so the sheet must still open and dismiss cleanly.
+        chat.sheet_open.set(true);
+        view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn session_control_secondary_sheets_open_and_dismiss_cleanly() {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<ControlsFixture>());
+        config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        config.environment.locale_settings.languages =
+            nsh_core::platform::Languages::one(config.environment.locale);
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-model-trigger").unwrap();
+
+        app.press("id:chat-model-trigger").unwrap();
+        app.wait_for("id:chat-model-opus").unwrap();
+        assert_eq!(app.screen().count("id:chat-model-opus").unwrap(), 1);
+        app.press("id:chat-model-opus").unwrap();
+        app.wait(Duration::from_millis(350)).unwrap();
+        assert_eq!(app.screen().count("id:chat-model-opus").unwrap(), 0);
+
+        app.press("id:chat-effort-trigger").unwrap();
+        app.wait_for("id:chat-effort-low").unwrap();
+        assert!(app.shows("低"));
+        app.press("id:chat-effort-default").unwrap();
+        app.wait(Duration::from_millis(350)).unwrap();
+        assert_eq!(app.screen().count("id:chat-effort-low").unwrap(), 0);
+
+        app.press("id:chat-permission-trigger").unwrap();
+        app.wait_for("id:chat-permission-full-access").unwrap();
+        assert!(app.shows("文件编辑直接允许，其他操作按需审批"));
+        app.press("id:chat-permission-menu-close").unwrap();
+        app.wait(Duration::from_millis(350)).unwrap();
+        assert_eq!(
+            app.screen()
+                .count("id:chat-permission-full-access")
+                .unwrap(),
+            0
+        );
     }
 }
