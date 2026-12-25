@@ -28,7 +28,7 @@ use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::{chinese, tr};
 use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
 use crate::ui::controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton};
-use crate::ui::format_speed;
+use crate::ui::format::format_speed;
 
 // Stroke icons (lucide-style, `currentColor` follows the theme).
 const CIRCLE_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;

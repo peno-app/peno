@@ -6,6 +6,7 @@ mod bots;
 mod chat;
 mod composer;
 mod controls;
+mod format;
 mod labels;
 mod menu;
 mod settings;
@@ -685,26 +686,6 @@ fn status_color(meta: &SessionMeta) -> AdaptiveColor {
         SessionStatus::Idle => theme().muted_foreground,
         SessionStatus::Running => theme().primary,
         SessionStatus::WaitingPermission => theme().destructive,
-    }
-}
-
-/// Compact token count for status text and tooltips (`1.2K`, `3.4M`).
-pub(crate) fn format_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}K", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
-    }
-}
-
-/// Generation speed in output tokens per second.
-pub(crate) fn format_speed(tps: f64) -> String {
-    if tps >= 100.0 {
-        format!("{tps:.0} tok/s")
-    } else {
-        format!("{tps:.1} tok/s")
     }
 }
 
