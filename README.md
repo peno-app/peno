@@ -69,11 +69,16 @@ so closing the desktop window does not stop running turns.
 
 Pair once from desktop **Settings → Mobile test**:
 
-1. Select the workspace to share, click **Create invitation**, then **Copy session invitation**.
-   Keep the invitation private.
-2. On the phone, open **Connect desktop**, scan the QR code with the system camera (or paste the
-   invitation) and tap **Connect** within five minutes.
+1. Select the workspace to share, click **Create invitation** (or keep sharing active to show its
+   QR code). Keep the invitation private.
+2. On the phone, open **Connect desktop** and tap **Scan session invitation QR code** to scan with the in-app camera
+   (or import a QR screenshot from Photos). You can also scan the QR with the system Camera or any
+   other QR scanner — the `peno://` link opens Peno automatically — or paste the invitation and
+   tap **Connect**. Finish within five minutes.
 3. Verify that the codes shown on both devices match, then confirm on both.
+
+To add a second computer later, open **My desktops → Add desktop → Scan session invitation QR code**. The simulator
+has no camera, so use **Choose from Photos** with a screenshot of the desktop QR code on it.
 
 The desktop can then be closed; `peno-daemon` keeps the sessions and link alive as long as the
 daemon and computer stay awake. Enable **Keep computer awake** in Settings → Mobile test to

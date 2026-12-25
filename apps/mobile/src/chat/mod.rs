@@ -251,6 +251,7 @@ pub(super) struct Chat {
     add_error: Signal<String>,
     add_phase: Signal<Phase>,
     add_invitation: Signal<String>,
+    scan: crate::scan::ScanSheet,
     add_approval: Stored<Option<oneshot::Sender<()>>>,
     add_cancel: Stored<Option<oneshot::Sender<()>>>,
     add_diag_open: Signal<bool>,
@@ -279,6 +280,7 @@ pub(super) struct Chat {
 
 impl Chat {
     pub(super) fn new(address: Signal<String>, routes: Signal<Vec<Route>>) -> Self {
+        let self_slot = stored(None::<Chat>);
         let devices = Devices::load();
         let saved = devices.current();
         let drafts = devices
@@ -303,7 +305,7 @@ impl Chat {
         let messages = signal(Vec::<Message>::new());
         let previews = Previews::new(current);
         previews.restore(devices.draft_key());
-        Self {
+        let chat = Self {
             owner: Owner::current(),
             address,
             routes,
@@ -357,6 +359,14 @@ impl Chat {
             add_error: signal(String::new()),
             add_phase: signal(Phase::Offline),
             add_invitation: signal(String::new()),
+            scan: crate::scan::ScanSheet::new(move |invitation, target| {
+                if let Some(chat) = self_slot.with(|slot| *slot) {
+                    match target {
+                        crate::scan::ScanTarget::Main => chat.accept_invitation(invitation),
+                        crate::scan::ScanTarget::AddDesktop => chat.connect_scanned_add(invitation),
+                    }
+                }
+            }),
             add_approval: stored(None),
             add_cancel: stored(None),
             add_diag_open: signal(false),
@@ -395,7 +405,9 @@ impl Chat {
             pending_open: stored(None),
             opening_new: stored(false),
             started: stored(false),
-        }
+        };
+        self_slot.replace(Some(chat));
+        chat
     }
 
     pub(super) fn start(self) {
@@ -410,6 +422,25 @@ impl Chat {
 
     pub(crate) fn set_diag_model(self, model: Model) {
         self.diag_model.replace(model);
+    }
+
+    pub(crate) fn close_scan(self) {
+        self.scan.close();
+    }
+
+    pub(super) fn scan_overlay(self) -> impl IntoElement {
+        self.scan.sheet()
+    }
+
+    pub(super) fn connect_scanned_add(self, invitation: String) {
+        if self.add_phase.get_untracked() != Phase::Offline {
+            return;
+        }
+        self.add_open.set(true);
+        self.add_error.set(String::new());
+        self.add_diag_open.set(false);
+        self.add_invitation.set(invitation);
+        self.connect_add();
     }
 
     pub(super) fn accept_invitation(self, invitation: String) {
@@ -636,8 +667,6 @@ impl Chat {
         )
     }
 }
-
-const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
 
 fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(name).text_size(px(14.)).text_color(MUTED)

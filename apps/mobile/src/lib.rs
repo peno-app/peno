@@ -3,6 +3,7 @@ mod chat;
 mod diagnostics;
 mod i18n;
 mod push;
+mod scan;
 mod ui;
 use peno_link as probe;
 use peno_link::probe as relay_probe;
@@ -31,6 +32,8 @@ const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x087765, 0x5de0bf);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xb02f47, 0xff91a2);
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
+pub(crate) const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
+pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x080a10, 0x080a10);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Route {
@@ -122,6 +125,7 @@ impl Model {
                         continue;
                     }
                     close_diagnostics(routes);
+                    chat.close_scan();
                     chat.close_add();
                     chat.accept_invitation(url);
                 }
@@ -203,4 +207,5 @@ pub fn App() -> impl IntoElement {
                 Route::Diagnostics => diagnostics::diagnostic_page(model, routes, None),
             },
         )))
+        .child(chat.scan_overlay())
 }

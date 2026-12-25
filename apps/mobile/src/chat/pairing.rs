@@ -97,16 +97,17 @@ impl Chat {
                                             .child(
                                                 view()
                                                     .w_full()
-                                                    .h(px(48.))
+                                                    .h(px(52.))
                                                     .flex_row()
                                                     .items_center()
-                                                    .gap(px(4.))
-                                                    .pl(px(12.))
-                                                    .pr(px(2.))
-                                                    .rounded(px(14.))
+                                                    .gap(px(2.))
+                                                    .pl(px(14.))
+                                                    .pr(px(4.))
+                                                    .rounded_2xl()
                                                     .bg(PAPER)
                                                     .border_1()
-                                                    .border_color(MUTED.opacity(0.16))
+                                                    .border_color(MUTED.opacity(0.18))
+                                                    .focus_within(|s| s.border_color(BLUE))
                                                     .child(
                                                         input()
                                                             .test_id(if in_sheet { "add-invite" } else { "chat-invite" })
@@ -144,57 +145,56 @@ impl Chat {
                                                             .flex_1()
                                                             .min_w(px(0.))
                                                             .h(px(44.))
+                                                            .pr(px(6.))
                                                             .text_color(INK)
                                                             .text_size(px(15.)),
                                                     )
-                                                    .child(
-                                                        button()
-                                                            .test_id(if in_sheet { "add-paste" } else { "chat-paste" })
-                                                            .h(px(44.))
-                                                            .min_w(px(44.))
-                                                            .px(px(10.))
-                                                            .rounded(px(11.))
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .bg(BLUE.opacity(0.10))
-                                                            .active(|s| s.opacity(0.65))
-                                                            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
-                                                            .on_press(move || {
-                                                                let answer = clipboard_text();
-                                                                self.owner.run(|| { spawn(async move {
-                                                                    let pasted = answer.await;
-                                                                    if !idle() { return; }
-                                                                    if probe::Invite::parse(&pasted).is_ok() {
-                                                                        if in_sheet {
-                                                                            self.add_invitation.set(pasted.trim().to_owned());
-                                                                        } else {
-                                                                            self.invitation.set(pasted.trim().to_owned());
-                                                                        }
-                                                                        self.add_error.set(String::new());
-                                                                        if !in_sheet {
-                                                                            self.error.set(String::new());
-                                                                        }
+                                                    .child(crate::ui::field_icon_button(
+                                                        crate::ui::FieldAction::Paste,
+                                                        if in_sheet { "add-paste" } else { "chat-paste" },
+                                                        tr("Paste invitation", "粘贴会话邀请"),
+                                                        move || {
+                                                            let answer = clipboard_text();
+                                                            self.owner.run(|| { spawn(async move {
+                                                                let pasted = answer.await;
+                                                                if !idle() { return; }
+                                                                if probe::Invite::parse(&pasted).is_ok() {
+                                                                    if in_sheet {
+                                                                        self.add_invitation.set(pasted.trim().to_owned());
                                                                     } else {
-                                                                        if in_sheet {
-                                                                            self.add_invitation.set(String::new());
-                                                                        } else {
-                                                                            self.invitation.set(String::new());
-                                                                        }
-                                                                        let message = crate::i18n::invitation_error(&pasted);
-                                                                        if !in_sheet {
-                                                                            self.error.set(message.into());
-                                                                        }
-                                                                        self.add_error.set(message.into());
+                                                                        self.invitation.set(pasted.trim().to_owned());
                                                                     }
-                                                                }); });
-                                                            })
-                                                            .child(
-                                                                text(|| tr("Paste", "粘贴"))
-                                                                    .text_size(px(13.))
-                                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                                    .text_color(BLUE),
-                                                            ),
-                                                    ),
+                                                                    self.add_error.set(String::new());
+                                                                    if !in_sheet {
+                                                                        self.error.set(String::new());
+                                                                    }
+                                                                } else {
+                                                                    if in_sheet {
+                                                                        self.add_invitation.set(String::new());
+                                                                    } else {
+                                                                        self.invitation.set(String::new());
+                                                                    }
+                                                                    let message = crate::i18n::invitation_error(&pasted);
+                                                                    if !in_sheet {
+                                                                        self.error.set(message.into());
+                                                                    }
+                                                                    self.add_error.set(message.into());
+                                                                }
+                                                            }); });
+                                                        },
+                                                    ))
+                                                    .child(crate::ui::field_icon_button(
+                                                        crate::ui::FieldAction::Scan,
+                                                        if in_sheet { "add-scan-qr" } else { "chat-scan-qr" },
+                                                        tr("Scan invitation QR code", "扫描二维码"),
+                                                        move || {
+                                                            self.scan.launch(if in_sheet {
+                                                                crate::scan::ScanTarget::AddDesktop
+                                                            } else {
+                                                                crate::scan::ScanTarget::Main
+                                                            });
+                                                        },
+                                                    )),
                                             ),
                                     ),
                             )

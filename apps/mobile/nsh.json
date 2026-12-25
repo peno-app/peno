@@ -10,13 +10,18 @@
   "locales": ["zh-CN"],
   "ios": {
     "infoPlist": {
+      "NSCameraUsageDescription": "Peno scans desktop QR codes to pair your phone with your computer.",
       "NSLocalNetworkUsageDescription": "Peno connects to your paired computer on the local network to control desktop sessions without a relay.",
       "NSBonjourServices": ["_peno._tcp"]
     },
     "infoPlistStrings": {
       "zh-Hans": {
+        "NSCameraUsageDescription": "Peno 使用相机扫描桌面端二维码，安全配对您的电脑。",
         "NSLocalNetworkUsageDescription": "Peno 在本地网络中连接已配对的电脑，无需中继即可控制桌面会话。"
       }
     }
+  },
+  "dependencies": {
+    "nsh-scanner": "0.3.0"
   }
 }

@@ -65,9 +65,12 @@ peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>
 - At least one of `relay` or `direct` must be present. `direct` is present only when LAN
   connections are enabled on the daemon.
 - Only this invitation form is accepted; earlier ticket formats and invitation versions are
-  rejected. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`) so the system
-  camera can open the link directly. The whole link is secret because it carries the invitation
-  code and PSK.
+  rejected. The mobile app claims the `peno` URL scheme (`nsh.json` `schemes`, written to iOS
+  `CFBundleURLTypes` and the Android `ACTION_VIEW` intent filter) so the system camera or any
+  other QR scanner app can open the link directly and launch Peno. The in-app scanner also
+  reads the same `peno://pair?v=2…` URL from a live camera preview or a photo from the library,
+  parses it with the same strict `Invite::parse` validation, and ignores non-Peno QR codes.
+  The whole link is secret because it carries the invitation code and PSK.
 
 ## Link session and Noise handshake
 

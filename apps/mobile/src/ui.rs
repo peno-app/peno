@@ -7,6 +7,8 @@ use super::*;
 use nsh_base::{CommandEntry, CommandGroup, CommandItem, command};
 
 pub(crate) const ICON_CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
+pub(crate) const ICON_QR_CODE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM21 14v.01M14 21v.01M18 18h3v3h-3z"/></svg>"#;
+pub(crate) const ICON_CLIPBOARD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></svg>"#;
 pub(crate) const ICON_CLOSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>"#;
 const ICON_SKILL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12m-8.7-5 8.7 5 8.7-5M7.5 4.27l9 5.15"/></svg>"#;
 const ICON_COMMAND: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></svg>"#;
@@ -21,6 +23,70 @@ pub(crate) fn icon(
         .w(px(size))
         .h(px(size))
         .text_color(color)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldAction {
+    Scan,
+    Paste,
+}
+
+/// Square 44×44pt icon button embedded on the trailing edge of a 52pt input field.
+/// Uses the shared icon family (Lucide-style 24px stroke-2 SVGs) and app tokens.
+pub(crate) fn field_icon_button(
+    variant: FieldAction,
+    id: &'static str,
+    label_text: &'static str,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let markup = match variant {
+        FieldAction::Scan => ICON_QR_CODE,
+        FieldAction::Paste => ICON_CLIPBOARD,
+    };
+    button()
+        .test_id(id)
+        .accessibility_label(label_text)
+        .w(px(44.))
+        .h(px(44.))
+        .flex_none()
+        .rounded_xl()
+        .items_center()
+        .justify_center()
+        .transition_colors()
+        .duration(120.)
+        .ease_out()
+        .bg(BLUE.opacity(0.08))
+        .hover(|s| s.bg(BLUE.opacity(0.14)))
+        .active(|s| s.scale(0.95).bg(BLUE.opacity(0.20)))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .on_press(press)
+        .child(icon(markup, 18., BLUE))
+}
+
+/// Borderless 44×44pt close icon target for modal headers: paired with
+/// `header_left_system_item(HeaderSystemItem::Close)` so iOS renders UIKit's own
+/// bar button (`×`) and forwards presses here.
+pub(crate) fn close_icon_button(
+    id: &'static str,
+    label_text: &'static str,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .accessibility_label(label_text)
+        .w(px(44.))
+        .h(px(44.))
+        .rounded_full()
+        .items_center()
+        .justify_center()
+        .transition_colors()
+        .duration(120.)
+        .ease_out()
+        .hover(|s| s.bg(MUTED.opacity(0.10)))
+        .active(|s| s.bg(MUTED.opacity(0.18)))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .on_press(press)
+        .child(icon(ICON_CLOSE, 20., MUTED))
 }
 
 const CHEVRON_MS: f32 = 140.;

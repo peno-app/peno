@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "nsh-scanner",
+      "version": "0.3.0",
+      "source": "crates.io",
+      "checksum": "sha256-1f954eb451ad25665a11f2a862a1368564807cb1da3fef95896822c83074d52d",
+      "dir": "nsh-scanner/0.3.0",
+      "module": "nsh-scanner"
+    }
+  ]
+}

@@ -212,7 +212,8 @@ the Link v2 contract.
 
 ### Phase 3 — Mobile app
 
-- **Implemented:** system-camera pairing links, saved desktop switching, session management,
+- **Implemented:** system-camera and in-app QR pairing links (plus photo-library QR import),
+  saved desktop switching, session management,
   live conversations, approvals, queued text, photo and document uploads, foreground resync,
   local notifications, iOS Keychain storage and APNs wake handling.
 - **Remaining:** Android Keystore and FCM integration, physical-device verification of
@@ -708,9 +709,23 @@ The phone UI uses NSH's native navigation stack (`nav_stack`/`nav_page`, a `UINa
 on iOS with the system header, back button and swipe back): the root page shows pairing or the
 session list, and opening a session or connection diagnostics pushes a page (popping it leaves
 the session or resets the probe). Invitations are shown as QR codes encoding
-`peno://pair?v=2&host=…&key=…&pairing=…&code=…&secret=…[&relay=…][&direct=…]` links; the mobile
-app claims that URL scheme and listens for links at launch and while running, so scanning with
-the system camera opens the app and fills the pairing.
+`peno://pair?v=2&host=…&key=…&pairing=…&code=…&secret=…[&relay=…][&direct=…]` links. Both scan
+paths converge on the same validated invitation flow:
+- **External scanners (system Camera, third-party QR apps):** the mobile app claims the `peno`
+  URL scheme via `nsh.json` `schemes` (NSH writes `CFBundleURLTypes` on iOS and an `ACTION_VIEW`
+  intent filter on Android). Scanning the QR anywhere opens Peno and delivers the URL through
+  `next_url_scheme_open()`. Links are checked with `Invite::parse`; invalid links are ignored.
+  If no desktop is connected, pairing starts on Home (dismissing any open scan/Add sheet). If a
+  desktop is already connected, the phone asks for confirmation (`offer_pairing`) before adding
+  and switching to the new computer, never dropping the current pairing silently.
+- **In-app QR scanner:** an inline **QR icon button** on the right edge of the Session invitation input
+  (alongside the **Paste icon button**, both on Home and inside the Add-desktop sheet) presents a full-screen scanner (`src/scan.rs`, `nsh-scanner` for the live
+  Camera2 / AVFoundation viewfinder). It decodes QR codes and accepts only `peno://pair?v=2` links,
+  ignoring or explaining non-Peno QR codes inline without interrupting the preview. It also
+  offers **Choose from Photos** to decode a QR screenshot offline (and keeps that path working
+  on the iOS simulator, which has no camera, plus an Open system settings shortcut when camera
+  permission is denied). A successful scan runs the same pairing flow as an external link (or
+  `connect_add` when scanning from the Add-desktop modal).
 `apps/peno-link` handles both transports with one Noise session: persistent `phone_id` and static keypair, per-host profile
 (pinned host key, pairing id, PSK, relay and direct endpoints) and the invitation-derived PSK.
 The phone tries the last successful direct endpoint, other saved or invitation direct endpoints
