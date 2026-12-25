@@ -527,6 +527,19 @@ fn workspace_settings_is_a_modal_dialog_that_closes_on_escape() {
         "workspace settings body is visible: {:?}",
         body.bounds
     );
+    let upload = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("workspace-icon-upload"))
+        .expect("workspace icon upload button laid out");
+    assert!(
+        upload.bounds.origin.y.0 + upload.bounds.size.height.0
+            <= body.bounds.origin.y.0 + body.bounds.size.height.0,
+        "workspace settings content fits at the default window size: upload={:?}, body={:?}",
+        upload.bounds,
+        body.bounds
+    );
 
     app.press_key("escape").unwrap();
     app.wait_for_gone(
