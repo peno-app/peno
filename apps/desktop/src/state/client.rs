@@ -1877,6 +1877,10 @@ impl Store {
         self.call_or_log("refresh_quotas", json!({}));
     }
 
+    pub fn refresh_provider_quota(&self, provider: ProviderKind) {
+        self.call_or_log("refresh_quotas", json!({ "provider": provider }));
+    }
+
     pub fn open_automations(&self) {
         self.usage_open_signal().set(false);
         self.automations_open_signal().set(true);

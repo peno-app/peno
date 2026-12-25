@@ -21,6 +21,8 @@ enum Reply {
 struct MockServer {
     base: String,
     credits: Arc<Mutex<Reply>>,
+    credits_delay: Arc<Mutex<Duration>>,
+    requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -31,8 +33,12 @@ impl MockServer {
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let credits = Arc::new(Mutex::new(credits));
+        let credits_delay = Arc::new(Mutex::new(Duration::ZERO));
+        let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let server_credits = Arc::clone(&credits);
+        let server_credits_delay = Arc::clone(&credits_delay);
+        let server_requests = Arc::clone(&requests);
         let server_stop = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             let mut workers = Vec::new();
@@ -40,6 +46,8 @@ impl MockServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let credits = Arc::clone(&server_credits);
+                        let credits_delay = Arc::clone(&server_credits_delay);
+                        let requests = Arc::clone(&server_requests);
                         workers.push(std::thread::spawn(move || {
                             use std::io::{Read, Write};
                             let _ = stream.set_nonblocking(false);
@@ -62,10 +70,16 @@ impl MockServer {
                                 .lines()
                                 .next()
                                 .and_then(|line| line.split_whitespace().nth(1))
-                                .unwrap_or("");
+                                .unwrap_or("")
+                                .to_owned();
+                            requests.lock().unwrap().push(path.clone());
                             let (status, body) = if path.ends_with("/alpha/billing/subscriptions") {
                                 (200, subscription_fixture())
                             } else if path.ends_with("/alpha/billing/credits") {
+                                let delay = *credits_delay.lock().unwrap();
+                                if !delay.is_zero() {
+                                    std::thread::sleep(delay);
+                                }
                                 match credits.lock().unwrap().clone() {
                                     Reply::Ok(body) => (200, body),
                                     Reply::Status(status, body) => (status, body),
@@ -99,6 +113,8 @@ impl MockServer {
         Self {
             base,
             credits,
+            credits_delay,
+            requests,
             stop,
             thread: Some(thread),
         }
@@ -106,6 +122,14 @@ impl MockServer {
 
     fn set_credits(&self, reply: Reply) {
         *self.credits.lock().unwrap() = reply;
+    }
+
+    fn set_credits_delay(&self, delay: Duration) {
+        *self.credits_delay.lock().unwrap() = delay;
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
@@ -369,6 +393,47 @@ fn usage_page_shows_multiple_provider_cards() {
     assert!(
         codex.size.width.0 < 500.0 && command_code.size.width.0 < 500.0,
         "cards should stay near half width: {codex:?} {command_code:?}"
+    );
+
+    server.set_credits(Reply::Ok(credits_fixture(2.5)));
+    server.set_credits_delay(Duration::from_millis(300));
+    let baseline_requests = server.requests().len();
+    app.press("id:usage-card-refresh-commandcode").unwrap();
+    app.wait_for("Refreshing…").unwrap();
+    assert!(
+        !app.screen()
+            .enabled("id:usage-card-refresh-commandcode")
+            .unwrap(),
+        "refreshing card disables its own button"
+    );
+    assert!(app.screen().enabled("id:usage-card-refresh-codex").unwrap());
+    assert!(app.screen().enabled("id:usage-card-refresh-dsh").unwrap());
+    assert!(
+        !app.screen().enabled("id:usage-refresh").unwrap(),
+        "global refresh is disabled while any card refreshes"
+    );
+
+    app.wait_for("2.5 / 10 credits").unwrap();
+    assert!(
+        app.screen()
+            .enabled("id:usage-card-refresh-commandcode")
+            .unwrap()
+    );
+    assert!(app.screen().enabled("id:usage-refresh").unwrap());
+    let requests = server.requests();
+    let refreshed_requests = &requests[baseline_requests..];
+    assert!(
+        refreshed_requests
+            .iter()
+            .any(|path| path.ends_with("/alpha/billing/credits")),
+        "{refreshed_requests:?}"
+    );
+    assert!(
+        refreshed_requests.iter().all(|path| {
+            path.ends_with("/alpha/billing/credits")
+                || path.ends_with("/alpha/billing/subscriptions")
+        }),
+        "single-card refresh must not fetch other providers: {refreshed_requests:?}"
     );
 
     app.set_viewport(Size {

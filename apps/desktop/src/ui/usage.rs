@@ -12,7 +12,7 @@ use peno_daemon::quota::{
 };
 
 use super::controls::{
-    CompactButtonTone, agent_icon_tile, compact_button, control_icon, icon_button,
+    CompactButtonTone, agent_icon_tile, compact_button, control_icon, icon_button_with_disabled,
 };
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
@@ -126,10 +126,11 @@ fn header(store: Store) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground)
         }))
         .child(view().flex_1())
-        .child(icon_button(
+        .child(icon_button_with_disabled(
             "usage-refresh",
-            move || tr("Refresh usage", "刷新用量").to_owned(),
+            move || tr("Refresh all usage", "刷新全部用量").to_owned(),
             30.0,
+            refreshing,
             move || store.refresh_quotas(),
             control_icon(REFRESH_ICON, 15.0),
         ))
@@ -177,7 +178,8 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
     let account = quota.account.clone();
     let updated = quota.updated_at_ms;
     let has_meta = account.is_some() || updated.is_some();
-    let refreshing = quota.status == QuotaStatus::Loading && !quota.windows.is_empty();
+    let loading = quota.status == QuotaStatus::Loading;
+    let refreshing = loading && !quota.windows.is_empty();
     view()
         .w_full()
         .flex_row()
@@ -220,7 +222,7 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
                     move || meta_line(store, account.clone(), updated),
                 )),
         )
-        .child(icon_button(
+        .child(icon_button_with_disabled(
             &format!("usage-card-refresh-{}", provider.as_str()),
             move || {
                 format!(
@@ -231,7 +233,8 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
                 )
             },
             28.0,
-            move || store.refresh_quotas(),
+            move || loading,
+            move || store.refresh_provider_quota(provider),
             control_icon(REFRESH_ICON, 14.0),
         ))
 }
@@ -466,7 +469,7 @@ fn error_banner(
             "usage-retry",
             tr("Retry", "重试"),
             CompactButtonTone::Outline,
-            move || store.refresh_quotas(),
+            move || store.refresh_provider_quota(provider),
         ))
 }
 

@@ -133,8 +133,10 @@ pub(crate) struct StoreInner {
     pub sidebar_width: Signal<f32>,
     /// Provider usage and quota cards refreshed in the background.
     pub quotas: Signal<Vec<ProviderQuota>>,
-    /// Monotonic counter bumped when a client requests a quota refresh.
-    pub quota_refresh_request: Signal<u64>,
+    /// Providers queued for a quota refresh.
+    pub quota_refresh_pending: Signal<Vec<ProviderKind>>,
+    /// Providers currently being refreshed in the background.
+    pub quota_refresh_in_flight: Signal<Vec<ProviderKind>>,
     /// One-second wall clock for live elapsed labels.
     pub clock: Signal<Instant>,
     pub data_dir: Option<PathBuf>,
@@ -352,7 +354,8 @@ impl Store {
                 prevent_sleep: signal(prevent_sleep),
                 sidebar_width: signal(sidebar_width),
                 quotas: signal(crate::quota::initial_cards()),
-                quota_refresh_request: signal(0),
+                quota_refresh_pending: signal(Vec::new()),
+                quota_refresh_in_flight: signal(Vec::new()),
                 clock,
                 data_dir: dir,
                 runtime: HashMap::new(),

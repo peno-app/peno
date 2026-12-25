@@ -726,19 +726,51 @@ where
     P: Fn() + 'static,
     C: IntoElement,
 {
+    icon_button_with_disabled(
+        test_id,
+        accessibility_label,
+        size,
+        || false,
+        on_press,
+        content,
+    )
+}
+
+pub(crate) fn icon_button_with_disabled<L, D, P, C>(
+    test_id: &str,
+    accessibility_label: L,
+    size: f32,
+    disabled: D,
+    on_press: P,
+    content: C,
+) -> impl IntoElement + use<L, D, P, C>
+where
+    L: Fn() -> String + 'static,
+    D: Fn() -> bool + Copy + 'static,
+    P: Fn() + 'static,
+    C: IntoElement,
+{
     button()
         .test_id(test_id)
         .accessibility_label(move || Some(SharedString::from(accessibility_label())))
+        .disabled(disabled)
         .w(px(size))
         .h(px(size))
         .rounded(px(size * 0.3))
         .border_curve(BorderCurve::Continuous)
         .items_center()
         .justify_center()
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
+        .hover(move |s| {
+            if disabled() {
+                s
+            } else {
+                s.bg(move || theme().foreground.opacity(0.08))
+            }
+        })
         .transition_colors()
-        .active(|s| s.opacity(0.6))
+        .active(move |s| if disabled() { s } else { s.opacity(0.6) })
         .cursor_pointer()
+        .opacity(move || if disabled() { 0.38_f32 } else { 1.0_f32 })
         .on_press(on_press)
         .text_color(move || theme().muted_foreground)
         .child(content)

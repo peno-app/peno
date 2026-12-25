@@ -379,7 +379,8 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
 
         // Usage and quotas
         "refresh_quotas" => {
-            store.request_quota_refresh();
+            let provider: Option<ProviderKind> = opt_arg(&args, "provider")?;
+            store.request_quota_refresh(provider);
             ok()
         }
 

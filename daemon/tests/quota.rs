@@ -29,6 +29,7 @@ const ISOLATED_ENV: &[&str] = &[
     "NSH_ANTIGRAVITY_BIN",
     "NSH_PENO_OPENCODE_AUTH",
     "NSH_PENO_DSH_CREDENTIALS",
+    "NSH_PENO_DEEPSEEK_API",
 ];
 
 impl Drop for QuotaEnv {
@@ -64,6 +65,23 @@ fn credits_fixture(monthly_credits: f64) -> Value {
     })
 }
 
+fn dsh_balance_fixture() -> Value {
+    json!({
+        "is_available": true,
+        "balance_infos": [
+            {"currency": "CNY", "total_balance": "12.00"}
+        ]
+    })
+}
+
+fn write_dsh_credentials(path: &Path) {
+    std::fs::write(
+        path,
+        "version: 1\nrefs:\n  DEEPSEEK_API_KEY: test-dsh-key\n",
+    )
+    .unwrap();
+}
+
 fn subscription_fixture() -> Value {
     json!({
         "success": true,
@@ -92,11 +110,13 @@ enum Reply {
 #[derive(Clone)]
 struct Behavior {
     credits: Reply,
+    credits_delay: Duration,
 }
 
 struct MockServer {
     base: String,
     behavior: Arc<Mutex<Behavior>>,
+    requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -106,9 +126,14 @@ impl MockServer {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let behavior = Arc::new(Mutex::new(Behavior { credits }));
+        let behavior = Arc::new(Mutex::new(Behavior {
+            credits,
+            credits_delay: Duration::ZERO,
+        }));
+        let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let server_behavior = Arc::clone(&behavior);
+        let server_requests = Arc::clone(&requests);
         let server_stop = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             let mut workers = Vec::new();
@@ -116,6 +141,7 @@ impl MockServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let behavior = Arc::clone(&server_behavior);
+                        let requests = Arc::clone(&server_requests);
                         workers.push(std::thread::spawn(move || {
                             use std::io::{Read, Write};
                             let _ = stream.set_nonblocking(false);
@@ -138,14 +164,25 @@ impl MockServer {
                                 .lines()
                                 .next()
                                 .and_then(|line| line.split_whitespace().nth(1))
-                                .unwrap_or("");
+                                .unwrap_or("")
+                                .to_owned();
+                            requests.lock().unwrap().push(path.clone());
                             let (status, body) = if path.ends_with("/alpha/billing/subscriptions") {
                                 (200, subscription_fixture())
                             } else if path.ends_with("/alpha/billing/credits") {
-                                match behavior.lock().unwrap().credits.clone() {
+                                let (reply, delay) = {
+                                    let behavior = behavior.lock().unwrap();
+                                    (behavior.credits.clone(), behavior.credits_delay)
+                                };
+                                if !delay.is_zero() {
+                                    std::thread::sleep(delay);
+                                }
+                                match reply {
                                     Reply::Ok(body) => (200, body),
                                     Reply::Status(status, body) => (status, body),
                                 }
+                            } else if path.ends_with("/user/balance") {
+                                (200, dsh_balance_fixture())
                             } else {
                                 (404, json!({"error": "not found"}))
                             };
@@ -171,6 +208,7 @@ impl MockServer {
         Self {
             base,
             behavior,
+            requests,
             stop,
             thread: Some(thread),
         }
@@ -178,6 +216,14 @@ impl MockServer {
 
     fn set_credits(&self, reply: Reply) {
         self.behavior.lock().unwrap().credits = reply;
+    }
+
+    fn set_credits_delay(&self, delay: Duration) {
+        self.behavior.lock().unwrap().credits_delay = delay;
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
@@ -211,24 +257,32 @@ async fn configure_quota_env(auth_path: &Path, api_base: &str) -> QuotaEnv {
     QuotaEnv { _guard: guard }
 }
 
-fn command_code_quota(snapshot: &peno_daemon::state::snapshot::StateSnapshot) -> ProviderQuota {
+fn provider_quota(
+    snapshot: &peno_daemon::state::snapshot::StateSnapshot,
+    provider: ProviderKind,
+) -> Option<ProviderQuota> {
     snapshot
         .quotas
         .iter()
-        .find(|quota| quota.provider == ProviderKind::CommandCode)
+        .find(|quota| quota.provider == provider)
         .cloned()
-        .expect("Command Code quota card")
 }
 
-async fn wait_for_quota(
+fn command_code_quota(snapshot: &peno_daemon::state::snapshot::StateSnapshot) -> ProviderQuota {
+    provider_quota(snapshot, ProviderKind::CommandCode).expect("Command Code quota card")
+}
+
+async fn wait_for_provider(
     engine: &EngineHandle,
+    provider: ProviderKind,
     predicate: impl Fn(&ProviderQuota) -> bool,
 ) -> ProviderQuota {
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut last = None;
     loop {
-        if let Some(snapshot) = engine.latest().await {
-            let quota = command_code_quota(&snapshot);
+        if let Some(snapshot) = engine.latest().await
+            && let Some(quota) = provider_quota(&snapshot, provider)
+        {
             if predicate(&quota) {
                 return quota;
             }
@@ -240,6 +294,13 @@ async fn wait_for_quota(
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+async fn wait_for_quota(
+    engine: &EngineHandle,
+    predicate: impl Fn(&ProviderQuota) -> bool,
+) -> ProviderQuota {
+    wait_for_provider(engine, ProviderKind::CommandCode, predicate).await
 }
 
 #[tokio::test]
@@ -336,6 +397,171 @@ async fn engine_omits_command_code_signed_out_card() {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+
+    drop(engine);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn provider_refresh_only_fetches_target_and_coalesces_repeats() {
+    let dir = temp_dir("provider-refresh");
+    let auth = dir.join("auth.json");
+    write_auth(&auth);
+    let dsh = dir.join("dsh-credentials.yaml");
+    write_dsh_credentials(&dsh);
+    let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
+    let _env = configure_quota_env(&auth, &server.base).await;
+    // SAFETY: tests holding ENV are serialized.
+    unsafe {
+        std::env::set_var("NSH_PENO_DSH_CREDENTIALS", &dsh);
+        std::env::set_var("NSH_PENO_DEEPSEEK_API", &server.base);
+    }
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+
+    wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Ready).await;
+    let dsh_ready = wait_for_provider(&engine, ProviderKind::Dsh, |quota| {
+        quota.status == QuotaStatus::Ready
+    })
+    .await;
+    let dsh_updated = dsh_ready.updated_at_ms;
+    let baseline = server.requests().len();
+
+    server.set_credits(Reply::Ok(credits_fixture(2.5)));
+    server.set_credits_delay(Duration::from_millis(300));
+    let reply = engine
+        .call("refresh_quotas".into(), json!({"provider": "commandcode"}))
+        .await
+        .expect("refresh reply");
+    reply.result.expect("refresh_quotas");
+    let loading = provider_quota(&reply.snapshot, ProviderKind::CommandCode).expect("card");
+    assert_eq!(loading.status, QuotaStatus::Loading);
+    assert_eq!(
+        loading.windows.len(),
+        3,
+        "old windows stay while refreshing"
+    );
+    let dsh_during = provider_quota(&reply.snapshot, ProviderKind::Dsh).expect("dsh card");
+    assert_eq!(dsh_during.status, QuotaStatus::Ready);
+    assert_eq!(dsh_during.updated_at_ms, dsh_updated);
+
+    for _ in 0..4 {
+        let reply = engine
+            .call("refresh_quotas".into(), json!({"provider": "commandcode"}))
+            .await
+            .expect("repeat reply");
+        reply.result.expect("repeat refresh_quotas");
+        let card = provider_quota(&reply.snapshot, ProviderKind::CommandCode).expect("card");
+        assert_eq!(card.status, QuotaStatus::Loading);
+    }
+
+    let refreshed = wait_for_quota(&engine, |quota| {
+        quota.status == QuotaStatus::Ready
+            && quota
+                .windows
+                .iter()
+                .any(|window| window.id == CREDITS_WINDOW && window.remaining == Some(2.5))
+    })
+    .await;
+    assert!(refreshed.error.is_none());
+    let dsh_after = wait_for_provider(&engine, ProviderKind::Dsh, |quota| {
+        quota.status == QuotaStatus::Ready
+    })
+    .await;
+    assert_eq!(dsh_after.updated_at_ms, dsh_updated);
+
+    let requests = server.requests();
+    let refreshed_requests = &requests[baseline..];
+    assert_eq!(
+        refreshed_requests
+            .iter()
+            .filter(|path| path.ends_with("/alpha/billing/credits"))
+            .count(),
+        1,
+        "{refreshed_requests:?}"
+    );
+    assert_eq!(
+        refreshed_requests
+            .iter()
+            .filter(|path| path.ends_with("/alpha/billing/subscriptions"))
+            .count(),
+        1,
+        "{refreshed_requests:?}"
+    );
+    assert!(
+        refreshed_requests
+            .iter()
+            .all(|path| path.starts_with("/alpha/billing/")),
+        "only Command Code should be fetched: {refreshed_requests:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        server.requests().len(),
+        requests.len(),
+        "repeated clicks while loading must not queue another refresh"
+    );
+
+    server.set_credits(Reply::Ok(credits_fixture(1.5)));
+    let full_baseline = server.requests().len();
+    let reply = engine
+        .call("refresh_quotas".into(), json!({}))
+        .await
+        .expect("full refresh reply");
+    reply.result.expect("full refresh_quotas");
+    for _ in 0..3 {
+        let reply = engine
+            .call("refresh_quotas".into(), json!({}))
+            .await
+            .expect("repeat full refresh reply");
+        reply.result.expect("repeat full refresh_quotas");
+        assert_eq!(
+            provider_quota(&reply.snapshot, ProviderKind::CommandCode)
+                .expect("card")
+                .status,
+            QuotaStatus::Loading
+        );
+        assert_eq!(
+            provider_quota(&reply.snapshot, ProviderKind::Dsh)
+                .expect("dsh card")
+                .status,
+            QuotaStatus::Loading
+        );
+    }
+    wait_for_quota(&engine, |quota| {
+        quota.status == QuotaStatus::Ready
+            && quota
+                .windows
+                .iter()
+                .any(|window| window.id == CREDITS_WINDOW && window.remaining == Some(1.5))
+    })
+    .await;
+    wait_for_provider(&engine, ProviderKind::Dsh, |quota| {
+        quota.status == QuotaStatus::Ready
+    })
+    .await;
+    let requests = server.requests();
+    let full_requests = &requests[full_baseline..];
+    assert_eq!(
+        full_requests
+            .iter()
+            .filter(|path| path.ends_with("/alpha/billing/credits"))
+            .count(),
+        1,
+        "{full_requests:?}"
+    );
+    assert_eq!(
+        full_requests
+            .iter()
+            .filter(|path| path.ends_with("/user/balance"))
+            .count(),
+        1,
+        "{full_requests:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        server.requests().len(),
+        requests.len(),
+        "repeated full refreshes while loading must not queue another batch"
+    );
 
     drop(engine);
     let _ = std::fs::remove_dir_all(dir);

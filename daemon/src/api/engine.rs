@@ -114,6 +114,7 @@ impl EngineHandle {
                             results = quota_rx.recv() => {
                                 if let Some(results) = results {
                                     quota.finish(&store, results);
+                                    quota.tick(&store);
                                     let _ = publish(&store, &snap_tx);
                                 }
                             }
@@ -233,7 +234,6 @@ struct QuotaRuntime {
     done: mpsc::UnboundedSender<Vec<ProviderQuota>>,
     in_flight: bool,
     next_refresh: Instant,
-    handled_request: u64,
 }
 
 impl QuotaRuntime {
@@ -242,7 +242,6 @@ impl QuotaRuntime {
             done,
             in_flight: false,
             next_refresh: Instant::now(),
-            handled_request: 0,
         }
     }
 
@@ -259,28 +258,35 @@ impl QuotaRuntime {
     }
 
     fn try_start(&mut self, store: &Store) -> bool {
-        let requested = store.quota_refresh_request_signal().get_untracked();
         if self.in_flight {
-            self.handled_request = requested;
             return false;
         }
         let due = Instant::now() >= self.next_refresh;
-        if requested <= self.handled_request && !due {
+        let pending = store.take_quota_refresh_pending();
+        let providers = if due {
+            quota::SUPPORTED_PROVIDERS.to_vec()
+        } else {
+            pending
+        };
+        if providers.is_empty() {
             return false;
         }
-        self.handled_request = requested;
         self.in_flight = true;
-        self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
-        store.begin_quota_refresh();
+        if due {
+            self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
+        }
+        store.begin_quota_refresh(&providers);
         let done = self.done.clone();
+        let worker_providers = providers.clone();
         let spawned = std::thread::Builder::new()
             .name("peno-quota".to_owned())
             .spawn(move || {
-                let _ = done.send(quota::fetch_all());
+                let _ = done.send(quota::fetch_providers(&worker_providers));
             });
         if spawned.is_err() {
             self.in_flight = false;
-            let cards = quota::SUPPORTED_PROVIDERS
+            store.finish_quota_refresh();
+            let cards = providers
                 .iter()
                 .map(|provider| ProviderQuota::error(*provider, QuotaError::Network))
                 .collect();
@@ -292,6 +298,7 @@ impl QuotaRuntime {
 
     fn finish(&mut self, store: &Store, results: Vec<ProviderQuota>) {
         self.in_flight = false;
+        store.finish_quota_refresh();
         let retry_after_ms = results.iter().filter_map(|card| card.retry_after_ms).max();
         let retry_after = retry_after_ms.map(Duration::from_millis).or_else(|| {
             results

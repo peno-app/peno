@@ -404,7 +404,9 @@ local sign-ins for Claude Code, Codex, Qoder, CodeBuddy, Antigravity, Command Co
 DeepSeek Harness (Pi and fx have no usage source); credentials are read in-process and never appear
 in snapshots or logs. A background worker fetches all supported providers concurrently on startup
 and every five minutes, honoring `Retry-After` for rate limits; clients can request an immediate
-refresh through `refresh_quotas`. Providers without a local sign-in are omitted from snapshots.
+refresh through `refresh_quotas`, optionally scoped to one provider, and duplicate requests for
+providers already queued or loading are coalesced. Providers without a local sign-in are omitted
+from snapshots.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
 inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane

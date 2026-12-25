@@ -130,8 +130,12 @@ pub fn initial_cards() -> Vec<ProviderQuota> {
 }
 
 pub fn fetch_all() -> Vec<ProviderQuota> {
+    fetch_providers(SUPPORTED_PROVIDERS)
+}
+
+pub fn fetch_providers(providers: &[ProviderKind]) -> Vec<ProviderQuota> {
     std::thread::scope(|scope| {
-        let handles: Vec<_> = SUPPORTED_PROVIDERS
+        let handles: Vec<_> = providers
             .iter()
             .copied()
             .map(|provider| (provider, scope.spawn(move || fetch_provider(provider))))
