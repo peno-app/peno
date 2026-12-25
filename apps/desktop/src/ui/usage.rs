@@ -45,7 +45,7 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
             scroll().flex_1().w_full().child(
                 view()
                     .w_full()
-                    .max_w(px(780.0))
+                    .max_w(px(980.0))
                     .px(px(24.0))
                     .py(px(18.0))
                     .flex_col()
@@ -64,13 +64,21 @@ pub(crate) fn usage_window(store: Store) -> impl IntoElement {
                         move || store.quotas_signal().get().is_empty(),
                         move || empty_state(store),
                     ))
-                    .child(each(
-                        move || store.quotas_signal().get(),
-                        |quota| quota.provider.as_str(),
-                        move |quota, _| {
-                            dynamic(move || quota_card(store, quota.get()).into_element())
-                        },
-                    )),
+                    .child(
+                        view()
+                            .w_full()
+                            .grid()
+                            .grid_template_columns("repeat(auto-fill, minmax(340px, 1fr))")
+                            .gap(px(14.0))
+                            .items_stretch()
+                            .child(each(
+                                move || store.quotas_signal().get(),
+                                |quota| quota.provider.as_str(),
+                                move |quota, _| {
+                                    dynamic(move || quota_card(store, quota.get()).into_element())
+                                },
+                            )),
+                    ),
             ),
         )
 }
@@ -134,9 +142,9 @@ fn quota_card(store: Store, quota: ProviderQuota) -> impl IntoElement {
         .child(
             view()
                 .w_full()
-                .p(px(20.0))
+                .p(px(18.0))
                 .flex_col()
-                .gap(px(16.0))
+                .gap(px(14.0))
                 .child(card_header(store, &quota))
                 .child(if has_windows {
                     windows_block(store, &quota).into_element()
@@ -156,15 +164,14 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
     let has_plan = plan.is_some();
     let plan_for_badge = plan.clone();
     let account = quota.account.clone();
-    let has_account = account.is_some();
-    let account_for_label = account.clone();
     let updated = quota.updated_at_ms;
+    let has_meta = account.is_some() || updated.is_some();
     let refreshing = quota.status == QuotaStatus::Loading && !quota.windows.is_empty();
     view()
         .w_full()
         .flex_row()
         .items_start()
-        .gap(px(12.0))
+        .gap(px(10.0))
         .child(agent_icon_tile(provider, 36.0))
         .child(
             view()
@@ -198,18 +205,8 @@ fn card_header(store: Store, quota: &ProviderQuota) -> impl IntoElement {
                         )),
                 )
                 .child(when(
-                    move || has_account,
-                    move || {
-                        let value = account_for_label.clone();
-                        text(move || value.clone().unwrap_or_default())
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground)
-                            .truncate()
-                    },
-                ))
-                .child(when(
-                    move || updated.is_some(),
-                    move || updated_label(store, updated.unwrap_or(0)),
+                    move || has_meta,
+                    move || meta_line(store, account.clone(), updated),
                 )),
         )
         .child(icon_button(
@@ -247,26 +244,38 @@ fn plan_badge(plan: String) -> impl IntoElement {
         )
 }
 
-fn updated_label(store: Store, updated_at_ms: u64) -> impl IntoElement {
+fn meta_line(
+    store: Store,
+    account: Option<String>,
+    updated_at_ms: Option<u64>,
+) -> impl IntoElement {
     let clock = store.clock_signal();
     text(move || {
-        let _ = clock.get();
-        format!(
-            "{} {}",
-            tr("Updated", "更新于"),
-            ago_label(now_unix_ms().saturating_sub(updated_at_ms) / 1000)
-        )
+        let mut parts = Vec::new();
+        if let Some(account) = account.clone().filter(|account| !account.is_empty()) {
+            parts.push(account);
+        }
+        if let Some(updated_at_ms) = updated_at_ms {
+            let _ = clock.get();
+            parts.push(format!(
+                "{} {}",
+                tr("Updated", "更新于"),
+                ago_label(now_unix_ms().saturating_sub(updated_at_ms) / 1000)
+            ));
+        }
+        parts.join(" · ")
     })
-    .text_size(px(11.0))
+    .text_size(px(11.5))
     .text_color(move || theme().muted_foreground)
+    .truncate()
 }
 
 fn windows_block(store: Store, quota: &ProviderQuota) -> impl IntoElement {
-    let mut block = view().w_full().flex_col().gap(px(16.0));
+    let mut block = view().w_full().flex_col().gap(px(14.0));
     if quota.status == QuotaStatus::Error {
         block = block.child(error_banner(store, quota.provider, quota.error.as_ref()));
     }
-    let mut rows = view().w_full().flex_col().gap(px(14.0));
+    let mut rows = view().w_full().flex_col().gap(px(12.0));
     for window in quota.windows.clone() {
         rows = rows.child(window_row(store, quota.provider, window));
     }
@@ -468,6 +477,7 @@ fn no_limits_state() -> impl IntoElement {
 fn empty_state(store: Store) -> impl IntoElement {
     view()
         .w_full()
+        .max_w(px(520.0))
         .rounded(px(18.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()

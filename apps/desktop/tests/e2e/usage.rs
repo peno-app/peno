@@ -217,7 +217,12 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
     let texts = app.screen().texts();
     assert!(texts.contains(&"Usage"), "{texts:?}");
     assert!(texts.contains(&"Go"), "{texts:?}");
-    assert!(texts.contains(&"Test User"), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("Test User · Updated ")),
+        "{texts:?}"
+    );
     assert!(texts.contains(&"60% used · 40% remaining"), "{texts:?}");
     assert!(texts.contains(&"12% used · 88% remaining"), "{texts:?}");
     assert!(
@@ -292,6 +297,28 @@ fn usage_page_shows_multiple_provider_cards() {
     assert!(
         texts.contains(&"60%"),
         "sidebar headline max percent: {texts:?}"
+    );
+
+    let bounds = |selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+    let command_code = bounds("id:usage-card-commandcode");
+    let dsh = bounds("id:usage-card-dsh");
+    assert!(
+        (command_code.origin.y.0 - dsh.origin.y.0).abs() <= 1.0,
+        "cards should share the first grid row: {command_code:?} {dsh:?}"
+    );
+    assert!(
+        dsh.origin.x.0 >= command_code.origin.x.0 + command_code.size.width.0 - 1.0,
+        "cards should sit side by side: {command_code:?} {dsh:?}"
+    );
+    assert!(
+        command_code.size.width.0 < 500.0 && dsh.size.width.0 < 500.0,
+        "cards should stay near half width: {command_code:?} {dsh:?}"
     );
 
     let _ = std::fs::remove_dir_all(dir);
