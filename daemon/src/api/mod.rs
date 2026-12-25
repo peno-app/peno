@@ -66,8 +66,7 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
         // Workspaces
         "add_workspace" => {
             let path: String = arg(&args, "path")?;
-            store.add_workspace(std::path::PathBuf::from(path));
-            ok()
+            to_value(store.add_workspace(std::path::PathBuf::from(path)))
         }
         "rename_workspace" => {
             let workspace = workspace(store, &args)?;

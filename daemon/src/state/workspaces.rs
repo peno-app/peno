@@ -63,9 +63,9 @@ impl Store {
     pub fn open_folder_dialog(&self) {}
 
     /// Add a workspace folder (or select it if it already exists).
-    pub fn add_workspace(&self, path: PathBuf) {
+    pub fn add_workspace(&self, path: PathBuf) -> bool {
         if !path.is_dir() {
-            return;
+            return false;
         }
         self.close_automations();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
@@ -113,6 +113,7 @@ impl Store {
         {
             self.schedule_icon_discovery(workspace);
         }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -604,14 +605,14 @@ mod tests {
         let local = tokio::task::LocalSet::new();
         local.block_on(&runtime, async {
             let store = Store::new();
-            store.add_workspace(file);
-            store.add_workspace(missing);
+            assert!(!store.add_workspace(file));
+            assert!(!store.add_workspace(missing));
             assert!(
                 store.workspaces_signal().get_untracked().is_empty(),
                 "file or missing paths must not become workspaces"
             );
 
-            store.add_workspace(dir.clone());
+            assert!(store.add_workspace(dir.clone()));
             assert_eq!(
                 store.workspaces_signal().with_untracked(Vec::len),
                 1,
