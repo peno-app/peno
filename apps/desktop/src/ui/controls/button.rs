@@ -453,11 +453,10 @@ impl IconButton {
         if let Some(on_press) = self.on_press {
             element = element.on_press(move || on_press());
         }
-        let element = if let Some(expanded) = self.expanded {
+        if let Some(expanded) = self.expanded {
             element.expanded(move || Some(expanded()))
         } else {
             element
-        };
-        element
+        }
     }
 }

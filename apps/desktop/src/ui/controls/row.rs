@@ -21,6 +21,7 @@ pub(crate) enum RowTone {
 type LabelFn = Rc<dyn Fn() -> String>;
 type BoolFn = Rc<dyn Fn() -> bool>;
 type ActionFn = Rc<dyn Fn()>;
+type MouseMoveFn = Rc<dyn Fn(&MouseEvent)>;
 
 pub(crate) struct RowButton {
     test_id: Option<String>,
@@ -32,7 +33,7 @@ pub(crate) struct RowButton {
     expanded: Option<BoolFn>,
     dimmed: Option<BoolFn>,
     on_press: Option<ActionFn>,
-    on_mouse_move: Option<Rc<dyn Fn(&MouseEvent)>>,
+    on_mouse_move: Option<MouseMoveFn>,
     role: Option<AccessibilityRole>,
     centered: bool,
     children: Vec<AnyElement>,

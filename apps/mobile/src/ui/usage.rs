@@ -96,20 +96,17 @@ pub(crate) fn refresh_icon_button(
         .disabled_style(|s| s.opacity(0.45))
         .on_press(press)
         .child(
-            when(
-                move || loading(),
-                move || {
-                    view()
-                        .size(px(14.))
-                        .rounded_full()
-                        .border(px(1.5))
-                        .border_color(BLUE.opacity(0.28))
-                        .border_t_color(BLUE)
-                        .when(!reduce_motion(), |v| {
-                            v.animation(KeyframeAnimation::new(Keyframes::Spin).frame_rate(30.0))
-                        })
-                },
-            )
+            when(loading, move || {
+                view()
+                    .size(px(14.))
+                    .rounded_full()
+                    .border(px(1.5))
+                    .border_color(BLUE.opacity(0.28))
+                    .border_t_color(BLUE)
+                    .when(!reduce_motion(), |v| {
+                        v.animation(KeyframeAnimation::new(Keyframes::Spin).frame_rate(30.0))
+                    })
+            })
             .otherwise(move || view().size(px(14.)).child(icon(ICON_REFRESH, 14., MUTED))),
         )
 }
