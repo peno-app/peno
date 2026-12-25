@@ -311,6 +311,7 @@ pub(crate) fn request_json(
 }
 
 pub(crate) struct ProcessOutput {
+    #[cfg(target_os = "macos")]
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
@@ -333,6 +334,7 @@ pub(crate) fn run_process(program: &str, args: &[&str], timeout: Duration) -> Pr
         Ok(child) => child,
         Err(error) => {
             return ProcessOutput {
+                #[cfg(target_os = "macos")]
                 code: None,
                 stdout: String::new(),
                 stderr: String::new(),
@@ -387,6 +389,7 @@ pub(crate) fn run_process(program: &str, args: &[&str], timeout: Duration) -> Pr
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     ProcessOutput {
+        #[cfg(target_os = "macos")]
         code: status.and_then(|exit| exit.code()),
         stdout,
         stderr,
