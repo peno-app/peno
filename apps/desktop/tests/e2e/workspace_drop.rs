@@ -11,6 +11,14 @@ use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, PathBuf) {
+    start_drop_app_with_clock(tag, persist, false)
+}
+
+fn start_drop_app_with_clock(
+    tag: &str,
+    persist: bool,
+    manual_clock: bool,
+) -> (Headless, PathBuf, PathBuf) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -65,6 +73,9 @@ fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, PathBuf) {
     };
     config.data_dir = Some(data_dir.clone());
     config.environment.os = Os::MacOs;
+    if manual_clock {
+        config.clock = nsh_engine::Clock::manual(SystemTime::UNIX_EPOCH);
+    }
     let app = Headless::start(config).expect("start headless app");
     (app, data_dir, root)
 }
@@ -203,13 +214,6 @@ fn workspace_drop_folder_on_right_pane_with_session_adds_directory_mention() {
         1,
         "right-pane drop during open session must not create workspace"
     );
-
-    app.press("id:usage-open").unwrap();
-    let usage_folder = root.join("usage-page-folder");
-    std::fs::create_dir_all(&usage_folder).unwrap();
-    app.drop_files("id:main-pane", vec![uri_of(&usage_folder)])
-        .unwrap();
-    wait_for_persisted_workspaces(&data_dir, 2);
 
     stop_drop_app(app, &data_dir, &root);
 }
@@ -370,6 +374,186 @@ fn workspace_drop_multiple_and_mixed_payloads_add_no_workspaces() {
         app.screen().texts()
     );
     assert_eq!(wait_for_persisted_workspaces(&data_dir, 1).len(), 1);
+
+    stop_drop_app(app, &data_dir, &root);
+}
+
+#[test]
+fn workspace_drop_notice_auto_dismisses_and_ignores_stale_timers() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, root) = start_drop_app_with_clock("notice-timeout", true, true);
+    let folder = root.join("notice-folder");
+    let other = root.join("notice-other");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+
+    app.wait_for("Open Folder").unwrap();
+    app.drop_files("id:workspace-drop-root", vec![uri_of(&folder)])
+        .unwrap();
+    app.wait_for("New Session").unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
+
+    app.pause_clock().unwrap();
+    app.drop_files("id:sidebar", vec![uri_of(&folder)]).unwrap();
+    app.wait_for("Workspace already open. Switched to it.")
+        .unwrap();
+
+    app.run_for(Duration::from_secs(2)).unwrap();
+    app.drop_files("id:sidebar", vec![uri_of(&folder), uri_of(&other)])
+        .unwrap();
+    assert!(
+        app.shows("Drop one folder at a time."),
+        "second notice must replace the first immediately"
+    );
+
+    app.run_for(Duration::from_millis(2500)).unwrap();
+    assert!(
+        app.shows("Drop one folder at a time."),
+        "stale timer from the first notice must not dismiss the second notice"
+    );
+
+    app.run_for(Duration::from_millis(1600)).unwrap();
+    assert!(
+        !app.shows("Drop one folder at a time."),
+        "notice must auto-dismiss after its own timeout"
+    );
+
+    app.drop_files("id:sidebar", vec![uri_of(&folder)]).unwrap();
+    app.wait_for("Workspace already open. Switched to it.")
+        .unwrap();
+    app.run_for(Duration::from_millis(1000)).unwrap();
+    app.press("id:workspace-drop-notice-dismiss").unwrap();
+    app.run_for(Duration::from_millis(3500)).unwrap();
+    assert!(!app.shows("Workspace already open. Switched to it."));
+    app.wait_for_gone("id:workspace-drop-notice", Duration::from_secs(2))
+        .unwrap();
+
+    app.resume_clock().unwrap();
+    stop_drop_app(app, &data_dir, &root);
+}
+
+#[test]
+fn workspace_drop_right_pane_mention_focuses_composer_and_places_caret() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, root) = start_drop_app("right-focus", true);
+    let folder = root.join("focus dir");
+    let initial = root.join("initial-focus");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&initial).unwrap();
+
+    app.on_open_dialog(vec![initial]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for(input_selector()).unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
+
+    app.type_text("id:sidebar-search", "filter").unwrap();
+    app.clear_commands();
+    app.drop_files("id:main-pane", vec![uri_of(&folder)])
+        .unwrap();
+
+    let composer_id = app.screen().id(input_selector()).unwrap();
+    let before_type = app
+        .screen()
+        .input_field_text(input_selector())
+        .unwrap()
+        .unwrap_or("")
+        .to_owned();
+    let expected_caret = before_type.encode_utf16().count() as u32;
+    assert!(
+        before_type.starts_with('@') && before_type.contains("focus dir"),
+        "mention must be inserted into composer, got {before_type:?}"
+    );
+    assert!(
+        app.screen().commands().iter().any(|(id, command)| {
+            *id == composer_id
+                && matches!(
+                    command,
+                    nsh_core::Command::SetSelection { start, end }
+                        if *start == expected_caret && *end == expected_caret
+                )
+        }),
+        "expected SetSelection({expected_caret}) on composer input, got {:?}",
+        app.screen().commands()
+    );
+
+    app.press_char("Z").unwrap();
+    let composer_text = app
+        .screen()
+        .input_field_text(input_selector())
+        .unwrap()
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        composer_text == format!("{before_type}Z"),
+        "typed character must land right after the mention caret, got {composer_text:?}"
+    );
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:sidebar-search")
+            .unwrap()
+            .unwrap_or(""),
+        "filter",
+        "keyboard focus must leave sidebar search and return to composer"
+    );
+
+    stop_drop_app(app, &data_dir, &root);
+}
+
+#[test]
+fn workspace_drop_right_pane_ignored_on_usage_and_automations_pages() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, root) = start_drop_app("right-pages-guard", true);
+    let initial = root.join("initial-pages");
+    let usage_folder = root.join("usage-page-folder");
+    let auto_folder = root.join("auto-page-folder");
+    let sidebar_folder = root.join("sidebar-still-works");
+    for dir in [&initial, &usage_folder, &auto_folder, &sidebar_folder] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    app.on_open_dialog(vec![initial]).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for(input_selector()).unwrap();
+    wait_for_persisted_workspaces(&data_dir, 1);
+
+    app.press("id:usage-open").unwrap();
+    app.wait_for("id:usage-window").unwrap();
+    app.drop_files("id:main-pane", vec![uri_of(&usage_folder)])
+        .unwrap();
+    app.drop_files(
+        "id:main-pane",
+        vec![uri_of(&usage_folder), uri_of(&auto_folder)],
+    )
+    .unwrap();
+    app.wait(Duration::from_millis(600)).unwrap();
+    assert_eq!(
+        persisted_workspace_paths(&data_dir).len(),
+        1,
+        "right-pane drop on usage page must not create a workspace: {:?}",
+        persisted_workspace_paths(&data_dir)
+    );
+    assert!(
+        !app.shows("Drop one folder at a time."),
+        "right-pane folder drop feedback must be disabled on usage page"
+    );
+
+    app.press("id:automations-open").unwrap();
+    app.wait_for("id:automations-window").unwrap();
+    app.drop_files("id:main-pane", vec![uri_of(&auto_folder)])
+        .unwrap();
+    app.wait(Duration::from_millis(600)).unwrap();
+    assert_eq!(
+        persisted_workspace_paths(&data_dir).len(),
+        1,
+        "right-pane drop on automations page must not create a workspace"
+    );
+    assert!(!app.shows("Drop one folder at a time."));
+
+    app.drop_files("id:sidebar", vec![uri_of(&sidebar_folder)])
+        .unwrap();
+    wait_for_persisted_workspaces(&data_dir, 2);
 
     stop_drop_app(app, &data_dir, &root);
 }

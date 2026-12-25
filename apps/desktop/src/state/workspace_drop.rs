@@ -122,13 +122,19 @@ pub(crate) fn message_box_drop_label(kind: &FolderDropKind) -> String {
     }
 }
 
+pub(crate) fn right_side_drop_enabled(store: Store) -> bool {
+    !store.usage_open_signal().get_untracked() && !store.automations_open_signal().get_untracked()
+}
+
 pub(crate) fn drop_targets_message_box(store: Store) -> bool {
-    !store.usage_open_signal().get_untracked()
-        && !store.automations_open_signal().get_untracked()
-        && untracked(|| store.active_session().is_some())
+    right_side_drop_enabled(store) && untracked(|| store.active_session().is_some())
 }
 
 pub(crate) fn handle_main_pane_drop(store: Store, kind: FolderDropKind) {
+    if !right_side_drop_enabled(store) {
+        store.clear_folder_drop_preview();
+        return;
+    }
     if drop_targets_message_box(store) {
         handle_message_box_drop(store, kind);
     } else {
@@ -152,6 +158,8 @@ pub(crate) fn handle_message_box_drop(store: Store, kind: FolderDropKind) {
         session
             .draft
             .update(|draft| add_directory_mention(draft, &workspace, path));
+        let caret = session.draft.get_untracked().caret;
+        store.request_composer_focus(caret);
         store.dismiss_workspace_drop_notice();
         return;
     }
@@ -179,8 +187,8 @@ pub(crate) fn handle_folder_drop(store: Store, kind: FolderDropKind) {
                         })
                     })
             });
-            match store.open_dropped_workspace(target) {
-                Ok(()) => {
+            store.open_dropped_workspace(target, move |result| match result {
+                Ok(true) => {
                     if already_open {
                         store.show_workspace_drop_notice(tr(
                             "Workspace already open. Switched to it.",
@@ -190,13 +198,13 @@ pub(crate) fn handle_folder_drop(store: Store, kind: FolderDropKind) {
                         store.dismiss_workspace_drop_notice();
                     }
                 }
-                Err(error) => {
-                    store.show_workspace_drop_notice(format!(
-                        "{} {error}",
-                        tr("Could not open folder.", "无法打开文件夹。")
-                    ));
-                }
-            }
+                Ok(false) => store
+                    .show_workspace_drop_notice(tr("Could not open folder.", "无法打开文件夹。")),
+                Err(error) => store.show_workspace_drop_notice(format!(
+                    "{} {error}",
+                    tr("Could not open folder.", "无法打开文件夹。")
+                )),
+            });
         }
         FolderDropKind::MultipleDirs => store.show_workspace_drop_notice(tr(
             "Drop one folder at a time.",

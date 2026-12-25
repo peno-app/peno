@@ -25,8 +25,8 @@ use nsh_core::prelude::*;
 use crate::i18n::tr;
 use crate::state::workspace_drop::{
     FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, classify_folder_drop,
-    folder_drop_preview_for, handle_main_pane_drop, right_side_preview_style,
-    workspace_drop_card_label,
+    folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
+    right_side_preview_style, workspace_drop_card_label,
 };
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
 
@@ -47,9 +47,13 @@ pub fn shell(store: Store) -> impl IntoElement {
     effect(move || {
         let blocked = store.image_preview_signal().get().is_some()
             || store.workspace_settings_signal().get().is_some()
-            || store.bot_settings_signal().get().is_some();
+            || store.bot_settings_signal().get().is_some()
+            || store.usage_open_signal().get()
+            || store.automations_open_signal().get();
         if blocked {
-            store.clear_folder_drop_preview();
+            drop(set_timeout(std::time::Duration::ZERO, move || {
+                store.clear_folder_drop_preview();
+            }));
         }
     });
 
@@ -62,7 +66,7 @@ pub fn shell(store: Store) -> impl IntoElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .text_color(move || theme().foreground)
         .on_file_drag_enter(move |event: &FileDragEvent| {
-            if store.folder_drop_blocked() {
+            if store.folder_drop_blocked() || !right_side_drop_enabled(store) {
                 store.clear_folder_drop_preview();
                 return;
             }

@@ -76,6 +76,62 @@ fn read_frame(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Serve
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
+fn call_method_io(
+    dir: &Path,
+    method: &str,
+    args: Value,
+) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
+    let (mut stream, token) = connect_daemon(dir)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(|error| error.to_string())?;
+    write_frame(&mut stream, &DesktopMessage::Hello { token })
+        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(stream);
+    loop {
+        match read_frame(&mut reader).map_err(|error| error.to_string())? {
+            Some(ServerMessage::Welcome { .. }) => break,
+            Some(_) => continue,
+            None => return Err("daemon closed before welcome".to_owned()),
+        }
+    }
+    let vars: HashMap<String, String> = std::env::vars().collect();
+    write_frame(reader.get_mut(), &DesktopMessage::Environment { vars })
+        .map_err(|error| error.to_string())?;
+    write_frame(
+        reader.get_mut(),
+        &DesktopMessage::Call {
+            id: 1,
+            method: method.to_owned(),
+            args,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    loop {
+        match read_frame(&mut reader).map_err(|error| error.to_string())? {
+            Some(ServerMessage::CallResult {
+                id: 1,
+                result,
+                snapshot,
+            }) => {
+                return Ok((result, snapshot));
+            }
+            Some(_) => continue,
+            None => return Err("daemon closed before reply".to_owned()),
+        }
+    }
+}
+
+async fn call_method_async(
+    daemon_dir: PathBuf,
+    method: String,
+    args: Value,
+) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
+    tokio::task::spawn_blocking(move || call_method_io(&daemon_dir, &method, args))
+        .await
+        .map_err(|error| format!("daemon IPC task failed: {error}"))?
+}
+
 fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
@@ -273,6 +329,9 @@ pub(crate) struct StoreInner {
     pub folder_drop_preview: Signal<Option<FolderDropPreview>>,
     pub folder_drop_leave_gen: std::cell::Cell<u64>,
     pub workspace_drop_notice: Signal<Option<String>>,
+    pub workspace_drop_notice_gen: std::cell::Cell<u64>,
+    pub folder_drop_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub composer_focus_request: Signal<Option<(u64, u32)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -365,6 +424,9 @@ impl Store {
                 folder_drop_preview: signal(None),
                 folder_drop_leave_gen: std::cell::Cell::new(0),
                 workspace_drop_notice: signal(None),
+                workspace_drop_notice_gen: std::cell::Cell::new(0),
+                folder_drop_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                composer_focus_request: signal(None),
             }),
         };
         if let Err(error) = store.connect_initial() {
@@ -439,46 +501,9 @@ impl Store {
 
     fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
         let dir = self.inner.with(|inner| inner.daemon_dir.clone());
-        let (mut stream, token) = connect_daemon(&dir)?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .map_err(|error| error.to_string())?;
-        write_frame(&mut stream, &DesktopMessage::Hello { token })
-            .map_err(|error| error.to_string())?;
-        let mut reader = BufReader::new(stream);
-        loop {
-            match read_frame(&mut reader).map_err(|error| error.to_string())? {
-                Some(ServerMessage::Welcome { .. }) => break,
-                Some(_) => continue,
-                None => return Err("daemon closed before welcome".to_owned()),
-            }
-        }
-        let vars: HashMap<String, String> = std::env::vars().collect();
-        write_frame(reader.get_mut(), &DesktopMessage::Environment { vars })
-            .map_err(|error| error.to_string())?;
-        write_frame(
-            reader.get_mut(),
-            &DesktopMessage::Call {
-                id: 1,
-                method: method.to_owned(),
-                args,
-            },
-        )
-        .map_err(|error| error.to_string())?;
-        loop {
-            match read_frame(&mut reader).map_err(|error| error.to_string())? {
-                Some(ServerMessage::CallResult {
-                    id: 1,
-                    result,
-                    snapshot,
-                }) => {
-                    self.apply_daemon_snapshot(snapshot);
-                    return result;
-                }
-                Some(_) => continue,
-                None => return Err("daemon closed before reply".to_owned()),
-            }
-        }
+        let (result, snapshot) = call_method_io(&dir, method, args)?;
+        self.apply_daemon_snapshot(snapshot);
+        result
     }
 
     fn call_or_log(&self, method: &str, args: Value) {
@@ -998,9 +1023,11 @@ impl Store {
     }
 
     pub fn add_workspace(&self, path: PathBuf) {
-        self.close_automations();
-        self.close_usage();
-        self.call_or_log("add_workspace", json!({ "path": path.to_string_lossy() }));
+        self.spawn_add_workspace(path, |_, result| {
+            if let Err(error) = result {
+                eprintln!("peno-daemon call add_workspace failed: {error}");
+            }
+        });
     }
 
     pub(crate) fn folder_drop_preview_signal(&self) -> Signal<Option<FolderDropPreview>> {
@@ -1058,18 +1085,98 @@ impl Store {
     }
 
     pub(crate) fn show_workspace_drop_notice(&self, message: String) {
+        let generation = self.bump_workspace_drop_notice_gen();
         self.workspace_drop_notice_signal().set(Some(message));
+        let store = *self;
+        drop(set_timeout(Duration::from_secs(4), move || {
+            if store.workspace_drop_notice_gen() == generation {
+                store.dismiss_workspace_drop_notice();
+            }
+        }));
     }
 
     pub(crate) fn dismiss_workspace_drop_notice(&self) {
-        self.workspace_drop_notice_signal().set(None);
+        self.bump_workspace_drop_notice_gen();
+        let signal = self.workspace_drop_notice_signal();
+        if signal.get_untracked().is_some() {
+            signal.set(None);
+        }
     }
 
-    pub(crate) fn open_dropped_workspace(&self, path: PathBuf) -> Result<(), String> {
-        self.close_automations();
-        self.close_usage();
-        self.call_method("add_workspace", json!({ "path": path.to_string_lossy() }))
-            .map(|_| ())
+    fn workspace_drop_notice_gen(&self) -> u64 {
+        self.inner
+            .with(|inner| inner.workspace_drop_notice_gen.get())
+    }
+
+    fn bump_workspace_drop_notice_gen(&self) -> u64 {
+        self.inner.with(|inner| {
+            let next = inner.workspace_drop_notice_gen.get().wrapping_add(1);
+            inner.workspace_drop_notice_gen.set(next);
+            next
+        })
+    }
+
+    pub(crate) fn composer_focus_request_signal(&self) -> Signal<Option<(u64, u32)>> {
+        self.inner.with(|inner| inner.composer_focus_request)
+    }
+
+    pub(crate) fn request_composer_focus(&self, caret: u32) {
+        self.composer_focus_request_signal().update(|request| {
+            let next_gen = request
+                .map(|(generation, _)| generation)
+                .unwrap_or(0)
+                .wrapping_add(1);
+            *request = Some((next_gen, caret));
+        });
+    }
+
+    pub(crate) fn open_dropped_workspace(
+        &self,
+        path: PathBuf,
+        completion: impl FnOnce(Result<bool, String>) + 'static,
+    ) {
+        self.spawn_add_workspace(path, move |_, result| completion(result));
+    }
+
+    fn spawn_add_workspace(
+        &self,
+        path: PathBuf,
+        completion: impl FnOnce(Store, Result<bool, String>) + 'static,
+    ) {
+        let store = *self;
+        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
+        let queue = self
+            .inner
+            .with(|inner| inner.folder_drop_open_queue.clone());
+        let owner = self.owner;
+        owner.run(move || {
+            spawn(async move {
+                let _guard = queue.lock().await;
+                let outcome = call_method_async(
+                    dir,
+                    "add_workspace".to_owned(),
+                    json!({ "path": path.to_string_lossy() }),
+                )
+                .await;
+                let result = match outcome {
+                    Ok((Ok(value), snapshot)) => {
+                        store.apply_daemon_snapshot(snapshot);
+                        let opened = value.as_bool().unwrap_or(true);
+                        if opened {
+                            store.close_automations();
+                            store.close_usage();
+                        }
+                        Ok(opened)
+                    }
+                    Ok((Err(error), snapshot)) => {
+                        store.apply_daemon_snapshot(snapshot);
+                        Err(error)
+                    }
+                    Err(error) => Err(error),
+                };
+                completion(store, result);
+            });
+        });
     }
 
     pub fn rename_workspace(&self, id: WorkspaceId, name: Option<String>) {
@@ -2272,4 +2379,121 @@ fn reconcile_items(
         slots.push(slot);
     }
     set_if_changed(model.items, slots);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peno_daemon::state::snapshot::StateSnapshot;
+
+    fn empty_snapshot() -> StateSnapshot {
+        StateSnapshot {
+            workspaces: Vec::new(),
+            active_workspace: None,
+            sessions: Vec::new(),
+            agents: Vec::new(),
+            default_agent: None,
+            default_models: Vec::new(),
+            agent_launch: Vec::new(),
+            agent_models: Vec::new(),
+            automations: Vec::new(),
+            automation_runs: Vec::new(),
+            bots: Vec::new(),
+            theme: "system".to_owned(),
+            language: "auto".to_owned(),
+            auto_title_summary: false,
+            prevent_sleep: false,
+            lan_access: false,
+            http_proxy: String::new(),
+            http_proxy_bypass: String::new(),
+            quotas: Vec::new(),
+            quota_enabled_providers: Vec::new(),
+            sidebar_width: 240.0,
+        }
+    }
+
+    fn read_client_line(reader: &mut BufReader<TcpStream>) -> DesktopMessage {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read client frame");
+        assert!(!line.is_empty(), "client closed connection early");
+        serde_json::from_str(&line).expect("valid desktop message")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn call_method_async_does_not_block_executor_thread() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake daemon");
+        let port = listener.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!(
+            "peno-async-call-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(peno_daemon::state::ENDPOINT_FILE),
+            serde_json::to_string(&serde_json::json!({
+                "port": port,
+                "token": "test-token",
+                "pid": std::process::id()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept connection");
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let hello = read_client_line(&mut reader);
+            assert!(matches!(hello, DesktopMessage::Hello { token } if token == "test-token"));
+            write_frame(
+                &mut stream,
+                &ServerMessage::Welcome {
+                    saved_workspace: None,
+                    saved_workspace_name: None,
+                    saved_address: None,
+                },
+            )
+            .unwrap();
+            let _env = read_client_line(&mut reader);
+            let call = read_client_line(&mut reader);
+            assert!(
+                matches!(call, DesktopMessage::Call { method, .. } if method == "add_workspace")
+            );
+            std::thread::sleep(Duration::from_millis(600));
+            write_frame(
+                &mut stream,
+                &ServerMessage::CallResult {
+                    id: 1,
+                    result: Ok(json!(true)),
+                    snapshot: empty_snapshot(),
+                },
+            )
+            .unwrap();
+        });
+
+        let call_dir = dir.clone();
+        let mut future = std::pin::pin!(call_method_async(
+            call_dir,
+            "add_workspace".to_owned(),
+            json!({ "path": "/tmp/example" })
+        ));
+        let timer = tokio::time::sleep(Duration::from_millis(200));
+        tokio::pin!(timer);
+        let timer_fired_first = tokio::select! {
+            biased;
+            _ = &mut timer => true,
+            _ = &mut future => false,
+        };
+        assert!(
+            timer_fired_first,
+            "executor thread blocked on slow daemon IPC instead of running concurrently"
+        );
+        let completed = tokio::time::timeout(Duration::from_secs(2), future)
+            .await
+            .expect("IPC completes after daemon replies")
+            .expect("transport succeeds");
+        assert_eq!(completed.0, Ok(json!(true)));
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

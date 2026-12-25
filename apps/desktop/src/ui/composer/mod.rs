@@ -646,6 +646,16 @@ fn input_card(
     let notice = signal(Option::<String>::None);
     let drag_active = signal(false);
     let input_ref = element_ref();
+    let last_focus_request = std::rc::Rc::new(std::cell::Cell::new(0_u64));
+    effect(move || {
+        if let Some((generation, caret)) = store.composer_focus_request_signal().get()
+            && last_focus_request.get() != generation
+        {
+            last_focus_request.set(generation);
+            input_ref.set_selection(caret, caret);
+            input_ref.focus();
+        }
+    });
     let card_ref = element_ref();
     let status = move || session.meta.get().status;
     view()
