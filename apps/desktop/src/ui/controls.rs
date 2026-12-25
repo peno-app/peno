@@ -761,14 +761,16 @@ where
         .items_center()
         .justify_center()
         .hover(move |s| {
-            if disabled() {
-                s
-            } else {
-                s.bg(move || theme().foreground.opacity(0.08))
-            }
+            s.bg(move || {
+                if disabled() {
+                    AdaptiveColor::TRANSPARENT
+                } else {
+                    theme().foreground.opacity(0.08)
+                }
+            })
         })
         .transition_colors()
-        .active(move |s| if disabled() { s } else { s.opacity(0.6) })
+        .active(|s| s.opacity(0.6))
         .cursor_pointer()
         .opacity(move || if disabled() { 0.38_f32 } else { 1.0_f32 })
         .on_press(on_press)

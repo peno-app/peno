@@ -249,7 +249,8 @@ impl Drop for EnvCleanup {
 #[test]
 fn usage_page_loads_command_code_quota_and_refreshes() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, _log) = start_app("usage");
+    let (mut app, _project, _log) =
+        start_app_with_os("usage", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
@@ -276,6 +277,19 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
     assert!(node.selected, "sidebar entry is highlighted on the page");
     app.wait_for("3.9975 / 10 credits").unwrap();
     app.wait_for("id:usage-card-commandcode").unwrap();
+    app.hover("id:usage-refresh").unwrap();
+    app.wait_until(
+        "global refresh shows hover background",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:usage-refresh")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.background_color.is_some())
+        },
+    )
+    .unwrap();
     let texts = app.screen().texts();
     assert!(texts.contains(&"Usage"), "{texts:?}");
     assert!(texts.contains(&"Go"), "{texts:?}");
