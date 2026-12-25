@@ -11,6 +11,7 @@ use nsh_base::{MenuEvent, MenuItemElement, menu, menu_item, menu_separator};
 use nsh_core::prelude::*;
 
 use crate::i18n::reveal_label_en_zh;
+use crate::ui::controls::{ControlSize, IconButton, IconButtonTone};
 
 pub(super) fn workspace_more_menu(
     store: Store,
@@ -48,39 +49,16 @@ pub(super) fn workspace_more_menu(
         })
         .flex_none()
         .trigger(
-            button()
-                .test_id(&format!("workspace-more-{index}"))
-                .accessibility_label(move || {
-                    Some(SharedString::from(format!(
-                        "{} {}",
-                        tr("More actions for", "更多操作："),
-                        name()
-                    )))
-                })
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(8.0))
-                .items_center()
-                .justify_center()
-                .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .transition_opacity()
-                .bg(move || {
-                    if menu_open.get() {
-                        theme().sidebar_foreground.opacity(0.08)
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
-                .cursor_pointer()
-                .active(|s| s.opacity(0.6))
-                .child(
-                    view()
-                        .text_color(move || theme().muted_foreground)
-                        .child(icon_sized(MORE_ICON, 15.0)),
-                ),
+            IconButton::new(
+                format!("workspace-more-{index}"),
+                move || format!("{} {}", tr("More actions for", "更多操作："), name()),
+                icon_sized(MORE_ICON, 15.0),
+            )
+            .size(ControlSize::Md)
+            .tone(IconButtonTone::Sidebar)
+            .selected(move || menu_open.get())
+            .group_reveal()
+            .into_element(),
         )
         .child(workspace_menu_items(
             store,
@@ -277,39 +255,22 @@ pub(super) fn session_actions_menu(
         })
         .flex_none()
         .trigger(
-            button()
-                .test_id(&format!("session-more-{}", entry.id))
-                .accessibility_label(move || {
-                    Some(SharedString::from(format!(
+            IconButton::new(
+                format!("session-more-{}", entry.id),
+                move || {
+                    format!(
                         "{} {}",
                         tr("Session actions for", "会话操作："),
                         model.meta.with(|meta| meta.title.clone())
-                    )))
-                })
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .transition_opacity()
-                .bg(move || {
-                    if menu_open.get() {
-                        theme().muted
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .active(|s| s.opacity(0.5))
-                .hover(|s| s.bg(move || theme().muted))
-                .cursor_pointer()
-                .child(
-                    view()
-                        .text_color(move || theme().muted_foreground)
-                        .child(icon_sized(MORE_ICON, 13.0)),
-                ),
+                    )
+                },
+                icon_sized(MORE_ICON, 13.0),
+            )
+            .size(ControlSize::Sm)
+            .tone(IconButtonTone::Sidebar)
+            .selected(move || menu_open.get())
+            .group_reveal()
+            .into_element(),
         )
         .child(session_menu_items(
             store,

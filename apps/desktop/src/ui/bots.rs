@@ -8,10 +8,9 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::bot_avatars::avatar_view;
 use super::controls::{
-    CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
-    SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, compact_button,
-    control_icon, icon_button, modal_dialog, modal_header, panel_button, provider_icon_view,
-    select_trigger, switch_control,
+    Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON,
+    IconButton, OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select,
+    control_icon, modal_dialog, modal_header, provider_icon_view, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -464,12 +463,11 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
         .border_t_color(move || theme().border.opacity(0.35))
         .child(when(editing_id.is_some(), move || {
             let id = editing_id.unwrap_or_default();
-            compact_button(
-                "bot-delete",
-                tr("Delete", "删除"),
-                CompactButtonTone::Outline,
-                move || confirm_delete_bot(store, id),
-            )
+            Button::tr("Delete", "删除")
+                .size(ControlSize::Md)
+                .test_id("bot-delete")
+                .on_press(move || confirm_delete_bot(store, id))
+                .into_element()
         }))
         .child(view().flex_1())
         .child(
@@ -497,20 +495,21 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                 .text_color(move || theme().foreground),
         )
         .child(view().w(px(8.0)))
-        .child(panel_button(
-            "Cancel",
-            "取消",
-            "bot-cancel",
-            false,
-            move || store.close_bot_settings(),
-        ))
-        .child(panel_button(
-            "Save",
-            "保存",
-            "bot-save",
-            true,
-            move || on_save(store, form, notice),
-        ));
+        .child(
+            Button::tr("Cancel", "取消")
+                .size(ControlSize::Md)
+                .test_id("bot-cancel")
+                .on_press(move || store.close_bot_settings())
+                .into_element(),
+        )
+        .child(
+            Button::tr("Save", "保存")
+                .size(ControlSize::Md)
+                .tone(ButtonTone::Primary)
+                .test_id("bot-save")
+                .on_press(move || on_save(store, form, notice))
+                .into_element(),
+        );
 
     let card = view()
         .test_id("bot-settings")
@@ -580,13 +579,16 @@ fn notice_banner(notice: Signal<Option<String>>) -> impl IntoElement {
                     .text_size(px(12.5))
                     .text_color(move || theme().destructive),
             )
-            .child(icon_button(
-                "bot-settings-notice-dismiss",
-                move || tr("Dismiss", "关闭").to_owned(),
-                24.0,
-                move || notice.set(None),
-                text("×").text_size(px(14.0)),
-            ))
+            .child(
+                IconButton::new(
+                    "bot-settings-notice-dismiss",
+                    move || tr("Dismiss", "关闭").to_owned(),
+                    text("×").text_size(px(14.0)),
+                )
+                .size(ControlSize::Sm)
+                .on_press(move || notice.set(None))
+                .into_element(),
+            )
             .into_element()
     })
 }
@@ -610,7 +612,7 @@ fn avatar_option(
         .selected(selected)
         .w(px(46.0))
         .h(px(46.0))
-        .rounded(px(14.0))
+        .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {

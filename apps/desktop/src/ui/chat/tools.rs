@@ -187,91 +187,80 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
             .reveal(true)
             .content(dynamic(move || tool_expanded_content(slot, store)))
             .child(
-                button()
-                    .expanded(move || Some(open.get()))
-                    .accessibility_label(move || {
-                        Some(SharedString::from(data.with(|item| match item {
-                            ItemData::Tool(tool) => format!(
-                                "{} {} — {} ({})",
-                                tr("Tool", "工具"),
-                                tool.name,
-                                tool_row_label(&tool.name, &tool.input, tool.status),
-                                tool_status_label(tool.status)
-                            ),
-                            _ => String::new(),
-                        })))
+                RowButton::new(move || {
+                    data.with(|item| match item {
+                        ItemData::Tool(tool) => format!(
+                            "{} {} — {} ({})",
+                            tr("Tool", "工具"),
+                            tool.name,
+                            tool_row_label(&tool.name, &tool.input, tool.status),
+                            tool_status_label(tool.status)
+                        ),
+                        _ => String::new(),
                     })
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(4.0))
-                    .py(px(2.0))
-                    .rounded(px(7.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-                    .active(|s| s.opacity(0.65))
-                    .on_press(move || open.update(|v| *v = !*v))
-                    .child(
-                        view()
-                            .flex_none()
-                            .w(px(18.0))
-                            .h(px(18.0))
-                            .items_center()
-                            .justify_center()
-                            .bind_motion(&spin)
-                            .child(dynamic(move || {
-                                let status = data.with(|item| match item {
-                                    ItemData::Tool(tool) => tool.status,
-                                    _ => ToolStatus::Done,
-                                });
-                                let (markup, color) = match status {
-                                    ToolStatus::Running => (LOADER_ICON, theme().primary),
-                                    ToolStatus::AwaitingPermission => {
-                                        (CIRCLE_ALERT_ICON, theme().destructive)
+                })
+                .size(ControlSize::Xs)
+                .expanded(move || open.get())
+                .on_press(move || open.update(|v| *v = !*v))
+                .child(
+                    view()
+                        .flex_none()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .bind_motion(&spin)
+                        .child(dynamic(move || {
+                            let status = data.with(|item| match item {
+                                ItemData::Tool(tool) => tool.status,
+                                _ => ToolStatus::Done,
+                            });
+                            let (markup, color) = match status {
+                                ToolStatus::Running => (LOADER_ICON, theme().primary),
+                                ToolStatus::AwaitingPermission => {
+                                    (CIRCLE_ALERT_ICON, theme().destructive)
+                                }
+                                ToolStatus::Denied | ToolStatus::Interrupted => {
+                                    (CIRCLE_SLASH_ICON, theme().muted_foreground)
+                                }
+                                ToolStatus::Done => (CIRCLE_CHECK_ICON, theme().muted_foreground),
+                                ToolStatus::Failed => (CIRCLE_X_ICON, theme().destructive),
+                            };
+                            view()
+                                .text_color(move || color)
+                                .child(stroke_icon(markup, 15.0))
+                                .into_element()
+                        })),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(
+                            text(move || {
+                                data.with(|item| match item {
+                                    ItemData::Tool(tool) => {
+                                        tool_row_label(&tool.name, &tool.input, tool.status)
                                     }
-                                    ToolStatus::Denied | ToolStatus::Interrupted => {
-                                        (CIRCLE_SLASH_ICON, theme().muted_foreground)
-                                    }
-                                    ToolStatus::Done => {
-                                        (CIRCLE_CHECK_ICON, theme().muted_foreground)
-                                    }
-                                    ToolStatus::Failed => (CIRCLE_X_ICON, theme().destructive),
-                                };
-                                view()
-                                    .text_color(move || color)
-                                    .child(stroke_icon(markup, 15.0))
-                                    .into_element()
-                            })),
-                    )
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(
-                                text(move || {
-                                    data.with(|item| match item {
-                                        ItemData::Tool(tool) => {
-                                            tool_row_label(&tool.name, &tool.input, tool.status)
-                                        }
-                                        _ => String::new(),
-                                    })
+                                    _ => String::new(),
                                 })
-                                .flex_shrink(1.0)
-                                .truncate()
-                                .text_size(px(13.0))
-                                .text_color(move || {
-                                    data.with(|item| match item {
-                                        ItemData::Tool(tool) => tool_row_color(tool.status),
-                                        _ => theme().muted_foreground,
-                                    })
-                                }),
-                            )
-                            .child(disclosure_chevron(open)),
-                    ),
+                            })
+                            .flex_shrink(1.0)
+                            .truncate()
+                            .text_size(px(13.0))
+                            .text_color(move || {
+                                data.with(|item| match item {
+                                    ItemData::Tool(tool) => tool_row_color(tool.status),
+                                    _ => theme().muted_foreground,
+                                })
+                            }),
+                        )
+                        .child(disclosure_chevron(open)),
+                )
+                .into_element(),
             ),
     )
 }

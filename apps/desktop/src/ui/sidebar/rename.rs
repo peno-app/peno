@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::ui::controls::{ControlSize, IconButton, IconButtonTone};
+
 pub(super) fn workspace_inline_rename_editor(
     store: Store,
     workspace: WorkspaceModel,
@@ -145,31 +147,17 @@ fn session_rename_button(
     primary: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button()
-        .test_id(&test_id)
-        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
-        .w(px(20.0))
-        .h(px(20.0))
-        .rounded(px(5.0))
-        .items_center()
-        .justify_center()
-        .bg(move || {
-            if primary {
-                theme().primary
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.opacity(0.85))
-        .transition_colors()
-        .active(|s| s.opacity(0.6))
-        .cursor_pointer()
-        .on_press(on_press)
-        .child(text(glyph).text_size(px(12.0)).text_color(move || {
-            if primary {
-                theme().primary_foreground
-            } else {
-                theme().muted_foreground
-            }
-        }))
+    IconButton::new(
+        test_id,
+        move || tr(label_en, label_zh).to_owned(),
+        text(glyph).text_size(px(12.0)),
+    )
+    .size(ControlSize::Xs)
+    .tone(if primary {
+        IconButtonTone::Primary
+    } else {
+        IconButtonTone::Sidebar
+    })
+    .on_press(on_press)
+    .into_element()
 }

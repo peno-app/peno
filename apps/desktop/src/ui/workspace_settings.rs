@@ -1,6 +1,5 @@
 //! Workspace settings modal dialog: workspace identity and icon.
 
-use nsh_base::button;
 use nsh_base::theme;
 use nsh_base::{radio, radio_group};
 use nsh_core::LiveRegion;
@@ -9,8 +8,8 @@ use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use super::controls::{
-    CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, PillButtonSize,
-    PillButtonTone, compact_button, modal_dialog, modal_header, pill_button,
+    Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS,
+    modal_dialog, modal_header,
 };
 use super::sidebar::{
     builtin_icon_info, icon_sized, workspace_display_name, workspace_folder_name,
@@ -189,133 +188,104 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                         .flex_wrap()
                                         .items_center()
                                         .gap(px(8.0))
-                                        .child(compact_button(
-                                            "workspace-icon-upload",
-                                            tr("Upload", "上传"),
-                                            CompactButtonTone::Outline,
-                                            move || {
-                                                spawn(async move {
-                                                    let picked = file_dialog()
-                                                        .filter(FileFilter::new(
-                                                            "Images",
-                                                            ["png", "jpg", "jpeg", "webp", "gif"],
-                                                        ))
-                                                        .title(tr(
-                                                            "Choose Workspace Icon",
-                                                            "选择工作区图标",
-                                                        ))
-                                                        .open_file()
-                                                        .await;
-                                                    match picked {
-                                                        Ok(Some(path)) => match store
-                                                            .set_workspace_icon_from_file(
-                                                                workspace.id,
-                                                                &path,
-                                                            ) {
-                                                            Ok(()) => notice.set(None),
-                                                            Err(error) => notice.set(Some(error)),
-                                                        },
-                                                        Ok(None) => {}
-                                                        Err(error) => notice.set(Some(
-                                                            if crate::i18n::chinese() {
-                                                                format!(
-                                                                    "无法打开图片选择器：{error}"
-                                                                )
-                                                            } else {
-                                                                format!(
-                                                                    "Couldn't open the image picker: {error}"
-                                                                )
-                                                            },
-                                                        )),
-                                                    }
-                                                });
-                                            },
-                                        ))
                                         .child(
-                                            button()
-                                                .test_id("workspace-icon-discover")
-                                                .disabled(move || busy.get())
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(if busy.get() {
-                                                        tr(
-                                                            "Fetching repository icon…",
-                                                            "正在获取仓库图标…",
-                                                        )
-                                                    } else {
-                                                        tr(
-                                                            "Use repository icon",
-                                                            "使用仓库头像",
-                                                        )
-                                                    }))
-                                                })
-                                                .h(px(32.0))
-                                                .px(px(10.0))
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(px(8.0))
-                                                .border_curve(BorderCurve::Continuous)
-                                                .border_1()
-                                                .border_color(move || {
-                                                    theme().border.opacity(0.45)
-                                                })
-                                                .bg(move || theme().background.opacity(0.55))
-                                                .opacity(move || {
-                                                    if busy.get() {
-                                                        0.55_f32
-                                                    } else {
-                                                        1.0_f32
-                                                    }
-                                                })
-                                                .hover(|s| {
-                                                    s.bg(move || theme().muted.opacity(0.55))
-                                                })
-                                                .transition_colors()
-                                                .active(|s| s.opacity(0.7))
-                                                .cursor_pointer()
+                                            Button::tr("Upload", "上传")
+                                                .size(ControlSize::Md)
+                                                .test_id("workspace-icon-upload")
                                                 .on_press(move || {
-                                                    busy.set(true);
-                                                    notice.set(None);
                                                     spawn(async move {
-                                                        let result = store
-                                                            .refresh_workspace_icon_from_github(
-                                                                workspace.id,
-                                                            )
+                                                        let picked = file_dialog()
+                                                            .filter(FileFilter::new(
+                                                                "Images",
+                                                                ["png", "jpg", "jpeg", "webp", "gif"],
+                                                            ))
+                                                            .title(tr(
+                                                                "Choose Workspace Icon",
+                                                                "选择工作区图标",
+                                                            ))
+                                                            .open_file()
                                                             .await;
-                                                        busy.set(false);
-                                                        match result {
-                                                            Ok(true) => notice.set(None),
-                                                            Ok(false) => notice.set(Some(tr(
-                                                                "No GitHub remote found for this workspace.",
-                                                                "未找到此工作区的 GitHub 远程仓库。",
-                                                            ))),
-                                                            Err(error) => notice.set(Some(error)),
+                                                        match picked {
+                                                            Ok(Some(path)) => match store
+                                                                .set_workspace_icon_from_file(
+                                                                    workspace.id,
+                                                                    &path,
+                                                                ) {
+                                                                Ok(()) => notice.set(None),
+                                                                Err(error) => {
+                                                                    notice.set(Some(error))
+                                                                }
+                                                            },
+                                                            Ok(None) => {}
+                                                            Err(error) => notice.set(Some(
+                                                                if crate::i18n::chinese() {
+                                                                    format!(
+                                                                        "无法打开图片选择器：{error}"
+                                                                    )
+                                                                } else {
+                                                                    format!(
+                                                                        "Couldn't open the image picker: {error}"
+                                                                    )
+                                                                },
+                                                            )),
                                                         }
                                                     });
                                                 })
-                                                .child(
-                                                    text(move || {
-                                                        if busy.get() {
-                                                            tr("Fetching…", "获取中…")
-                                                        } else {
-                                                            tr("From Git", "从仓库获取")
-                                                        }
-                                                    })
-                                                    .text_size(px(11.5))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                                ),
+                                                .into_element(),
+                                        )
+                                        .child(
+                                            Button::new(move || {
+                                                if busy.get() {
+                                                    tr("Fetching…", "获取中…").to_owned()
+                                                } else {
+                                                    tr("From Git", "从仓库获取").to_owned()
+                                                }
+                                            })
+                                            .size(ControlSize::Md)
+                                            .test_id("workspace-icon-discover")
+                                            .disabled(move || busy.get())
+                                            .accessibility_label(move || {
+                                                if busy.get() {
+                                                    tr(
+                                                        "Fetching repository icon…",
+                                                        "正在获取仓库图标…",
+                                                    )
+                                                } else {
+                                                    tr("Use repository icon", "使用仓库头像")
+                                                }
+                                                .to_owned()
+                                            })
+                                            .on_press(move || {
+                                                busy.set(true);
+                                                notice.set(None);
+                                                spawn(async move {
+                                                    let result = store
+                                                        .refresh_workspace_icon_from_github(
+                                                            workspace.id,
+                                                        )
+                                                        .await;
+                                                    busy.set(false);
+                                                    match result {
+                                                        Ok(true) => notice.set(None),
+                                                        Ok(false) => notice.set(Some(tr(
+                                                            "No GitHub remote found for this workspace.",
+                                                            "未找到此工作区的 GitHub 远程仓库。",
+                                                        ))),
+                                                        Err(error) => notice.set(Some(error)),
+                                                    }
+                                                });
+                                            })
+                                            .into_element(),
                                         )
                                         .child(when(has_icon, move || {
-                                            compact_button(
-                                                "workspace-icon-reset",
-                                                tr("Clear", "清除"),
-                                                CompactButtonTone::Outline,
-                                                move || {
+                                            Button::tr("Clear", "清除")
+                                                .size(ControlSize::Md)
+                                                .test_id("workspace-icon-reset")
+                                                .on_press(move || {
                                                     store.clear_workspace_icon(workspace.id);
                                                     notice.set(None);
-                                                },
-                                            )
+                                                })
+                                                .into_element()
                                         })),
                                 )
                                 .child(when(
@@ -343,22 +313,22 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                 .justify_end()
                 .border_t_1()
                 .border_t_color(move || theme().border.opacity(0.35))
-                .child(pill_button(
-                    Some("workspace-settings-close"),
-                    move || tr("Done", "完成"),
-                    move || tr("Done", "完成"),
-                    PillButtonTone::Primary,
-                    PillButtonSize::Regular,
-                    move || {
-                        apply_workspace_name(
-                            store,
-                            workspace,
-                            &name_draft.get_untracked(),
-                            name_draft,
-                        );
-                        store.close_workspace_settings();
-                    },
-                )),
+                .child(
+                    Button::tr("Done", "完成")
+                        .size(ControlSize::Lg)
+                        .tone(ButtonTone::Primary)
+                        .test_id("workspace-settings-close")
+                        .on_press(move || {
+                            apply_workspace_name(
+                                store,
+                                workspace,
+                                &name_draft.get_untracked(),
+                                name_draft,
+                            );
+                            store.close_workspace_settings();
+                        })
+                        .into_element(),
+                ),
         );
 
     modal_dialog(

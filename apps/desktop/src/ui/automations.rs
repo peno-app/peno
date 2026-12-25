@@ -7,10 +7,10 @@ use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::controls::{
-    CompactButtonTone, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON, OptionRow,
-    SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone, agent_icon_tile, app_select,
-    compact_button, control_icon, icon_button, modal_dialog, modal_header, panel_button,
-    provider_icon_view, segmented_control, select_trigger, switch_control,
+    Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON,
+    IconButton, OptionRow, SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone,
+    agent_icon_tile, app_select, control_icon, modal_dialog, modal_header, provider_icon_view,
+    segmented_control, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -250,17 +250,18 @@ pub(crate) fn automations_window(store: Store) -> impl IntoElement {
                 .child(when(
                     move || !editing.get(),
                     move || {
-                        icon_button(
+                        IconButton::new(
                             "automation-new",
                             move || tr("New Automation", "新建定时任务").to_owned(),
-                            30.0,
-                            move || {
-                                form.set(AutomationForm::new(store));
-                                notice.set(None);
-                                editing.set(true);
-                            },
                             control_icon(PLUS_ICON, 16.0),
                         )
+                        .size(ControlSize::Md)
+                        .on_press(move || {
+                            form.set(AutomationForm::new(store));
+                            notice.set(None);
+                            editing.set(true);
+                        })
+                        .into_element()
                     },
                 )),
         )
@@ -309,13 +310,16 @@ fn notice_banner(notice: Signal<Option<String>>) -> impl IntoElement {
                     .text_size(px(12.5))
                     .text_color(move || theme().destructive),
             )
-            .child(icon_button(
-                "automations-notice-dismiss",
-                move || tr("Dismiss", "关闭").to_owned(),
-                24.0,
-                move || notice.set(None),
-                text("×").text_size(px(14.0)),
-            ))
+            .child(
+                IconButton::new(
+                    "automations-notice-dismiss",
+                    move || tr("Dismiss", "关闭").to_owned(),
+                    text("×").text_size(px(14.0)),
+                )
+                .size(ControlSize::Sm)
+                .on_press(move || notice.set(None))
+                .into_element(),
+            )
             .into_element()
     })
 }
@@ -390,17 +394,20 @@ fn list_view(
                         .text_color(move || theme().muted_foreground)
                         .text_center(),
                     )
-                    .child(view().mt(px(6.0)).child(panel_button(
-                        "New Automation",
-                        "新建定时任务",
-                        "automation-empty-create",
-                        true,
-                        move || {
-                            form.set(AutomationForm::new(store));
-                            notice.set(None);
-                            editing.set(true);
-                        },
-                    )))
+                    .child(
+                        view().mt(px(6.0)).child(
+                            Button::tr("New Automation", "新建定时任务")
+                                .size(ControlSize::Md)
+                                .tone(ButtonTone::Primary)
+                                .test_id("automation-empty-create")
+                                .on_press(move || {
+                                    form.set(AutomationForm::new(store));
+                                    notice.set(None);
+                                    editing.set(true);
+                                })
+                                .into_element(),
+                        ),
+                    )
             },
         ))
         .child(each(
@@ -558,43 +565,48 @@ fn automation_card(
                             .text_color(move || theme().muted_foreground),
                     )
                     .child(view().flex_1())
-                    .child(compact_button(
-                        &format!("automation-run-{id}"),
-                        if running {
-                            tr("Running…", "运行中…")
-                        } else {
-                            tr("Run now", "立即运行")
-                        },
-                        CompactButtonTone::Outline,
-                        move || {
+                    .child(
+                        Button::new(move || {
+                            if running {
+                                tr("Running…", "运行中…").to_owned()
+                            } else {
+                                tr("Run now", "立即运行").to_owned()
+                            }
+                        })
+                        .size(ControlSize::Md)
+                        .test_id(format!("automation-run-{id}"))
+                        .on_press(move || {
                             if let Err(error) = store.run_automation_now(id) {
                                 notice.set(Some(error));
                             }
-                        },
-                    ))
-                    .child(compact_button(
-                        &format!("automation-edit-{id}"),
-                        tr("Edit", "编辑"),
-                        CompactButtonTone::Outline,
-                        move || {
-                            if let Some(current) = store
-                                .automations_signal()
-                                .get_untracked()
-                                .into_iter()
-                                .find(|automation| automation.id == id)
-                            {
-                                form.set(AutomationForm::from_automation(&current));
-                                notice.set(None);
-                                editing.set(true);
-                            }
-                        },
-                    ))
-                    .child(compact_button(
-                        &format!("automation-delete-{id}"),
-                        tr("Delete", "删除"),
-                        CompactButtonTone::Outline,
-                        move || confirm_delete_automation(store, id),
-                    )),
+                        })
+                        .into_element(),
+                    )
+                    .child(
+                        Button::tr("Edit", "编辑")
+                            .size(ControlSize::Md)
+                            .test_id(format!("automation-edit-{id}"))
+                            .on_press(move || {
+                                if let Some(current) = store
+                                    .automations_signal()
+                                    .get_untracked()
+                                    .into_iter()
+                                    .find(|automation| automation.id == id)
+                                {
+                                    form.set(AutomationForm::from_automation(&current));
+                                    notice.set(None);
+                                    editing.set(true);
+                                }
+                            })
+                            .into_element(),
+                    )
+                    .child(
+                        Button::tr("Delete", "删除")
+                            .size(ControlSize::Md)
+                            .test_id(format!("automation-delete-{id}"))
+                            .on_press(move || confirm_delete_automation(store, id))
+                            .into_element(),
+                    ),
             )
             .child(
                 view()
@@ -674,16 +686,15 @@ fn run_row(store: Store, run: AutomationRun) -> impl IntoElement {
             move || session_id.is_some(),
             move || {
                 let test_id = open_test_id.clone();
-                compact_button(
-                    &test_id,
-                    tr("Open session", "打开会话"),
-                    CompactButtonTone::Outline,
-                    move || {
+                Button::tr("Open session", "打开会话")
+                    .size(ControlSize::Md)
+                    .test_id(test_id)
+                    .on_press(move || {
                         if let Some(session_id) = session_id {
                             let _ = store.focus_session(session_id);
                         }
-                    },
-                )
+                    })
+                    .into_element()
             },
         ))
 }
@@ -924,23 +935,24 @@ fn editor_view(
                 .text_color(move || theme().foreground),
         )
         .child(view().flex_1())
-        .child(panel_button(
-            "Cancel",
-            "取消",
-            "automation-cancel",
-            false,
-            move || {
-                editing.set(false);
-                notice.set(None);
-            },
-        ))
-        .child(panel_button(
-            "Save",
-            "保存",
-            "automation-save",
-            true,
-            move || on_save(store, form, editing, notice),
-        ));
+        .child(
+            Button::tr("Cancel", "取消")
+                .size(ControlSize::Md)
+                .test_id("automation-cancel")
+                .on_press(move || {
+                    editing.set(false);
+                    notice.set(None);
+                })
+                .into_element(),
+        )
+        .child(
+            Button::tr("Save", "保存")
+                .size(ControlSize::Md)
+                .tone(ButtonTone::Primary)
+                .test_id("automation-save")
+                .on_press(move || on_save(store, form, editing, notice))
+                .into_element(),
+        );
 
     let card = view()
         .test_id("automation-editor")

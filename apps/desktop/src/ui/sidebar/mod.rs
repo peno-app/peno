@@ -14,13 +14,13 @@ pub(crate) use icons::{builtin_icon_info, icon_sized};
 use workspace::workspace_block;
 
 use nsh_base::theme;
-use nsh_base::{HandleEdge, button, resize_handle, tooltip};
+use nsh_base::{HandleEdge, resize_handle, tooltip};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::input;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
-use super::controls::USAGE_ICON;
+use super::controls::{ControlSize, IconButton, IconButtonTone, RowButton, RowTone, USAGE_ICON};
 use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_sidebar_width};
 
@@ -43,35 +43,18 @@ fn session_visible(model: SessionModel) -> bool {
 }
 
 fn usage_entry(store: Store) -> impl IntoElement {
+    let selected = move || store.usage_open_signal().get();
     view().w_full().child(
-        button()
+        RowButton::new(move || tr("Usage", "用量").to_owned())
+            .tone(RowTone::Sidebar)
+            .size(ControlSize::Lg)
             .test_id("usage-open")
-            .accessibility_label(move || Some(SharedString::from(tr("Usage", "用量"))))
-            .w_full()
-            .h(px(34.0))
-            .flex_row()
-            .items_center()
-            .gap(px(9.0))
-            .px(px(11.0))
-            .rounded(px(11.0))
-            .border_curve(BorderCurve::Continuous)
-            .selected(move || store.usage_open_signal().get())
-            .bg(move || {
-                if store.usage_open_signal().get() {
-                    theme().sidebar_foreground.opacity(0.09)
-                } else {
-                    AdaptiveColor::TRANSPARENT
-                }
-            })
-            .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-            .active(|s| s.opacity(0.65))
-            .transition_colors()
-            .cursor_pointer()
+            .selected(selected)
             .on_press(move || store.toggle_usage())
             .child(
                 view()
                     .text_color(move || {
-                        if store.usage_open_signal().get() {
+                        if selected() {
                             theme().sidebar_foreground
                         } else {
                             theme().muted_foreground
@@ -85,13 +68,14 @@ fn usage_entry(store: Store) -> impl IntoElement {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
-                        if store.usage_open_signal().get() {
+                        if selected() {
                             theme().sidebar_foreground
                         } else {
                             theme().sidebar_foreground.opacity(0.82)
                         }
                     }),
-            ),
+            )
+            .into_element(),
     )
 }
 
@@ -175,27 +159,8 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(when(
                             move || has_visible_workspaces.get(),
                             move || {
-                                button()
-                                    .test_id("collapse-all-workspaces")
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(if any_expanded.get() {
-                                            tr("Collapse all", "折叠全部")
-                                        } else {
-                                            tr("Expand all", "展开全部")
-                                        }))
-                                    })
-                                    .w(px(30.0))
-                                    .h(px(30.0))
-                                    .rounded(px(9.0))
-                                    .border_curve(BorderCurve::Continuous)
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| {
-                                        s.bg(move || theme().sidebar_foreground.opacity(0.06))
-                                    })
-                                    .transition_colors()
-                                    .active(|s| s.opacity(0.6))
-                                    .cursor_pointer()
+                                view()
+                                    .flex_none()
                                     .tooltip(tooltip().child(icon_tooltip(move || {
                                         if any_expanded.get() {
                                             tr("Collapse all workspaces", "折叠全部工作区")
@@ -203,38 +168,45 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                             tr("Expand all workspaces", "展开全部工作区")
                                         }
                                     })))
-                                    .on_press(move || {
-                                        store.set_all_workspaces_collapsed(
-                                            any_expanded.get_untracked(),
-                                        );
-                                    })
-                                    .child(collapse_all_icon(any_expanded))
+                                    .child(
+                                        IconButton::new(
+                                            "collapse-all-workspaces",
+                                            move || {
+                                                if any_expanded.get() {
+                                                    tr("Collapse all", "折叠全部").to_owned()
+                                                } else {
+                                                    tr("Expand all", "展开全部").to_owned()
+                                                }
+                                            },
+                                            collapse_all_icon(any_expanded),
+                                        )
+                                        .size(ControlSize::Md)
+                                        .tone(IconButtonTone::Sidebar)
+                                        .on_press(move || {
+                                            store.set_all_workspaces_collapsed(
+                                                any_expanded.get_untracked(),
+                                            );
+                                        })
+                                        .into_element(),
+                                    )
                             },
                         ))
                         .child(
-                            button()
-                                .test_id("settings-open")
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(tr("Settings", "设置")))
-                                })
-                                .w(px(30.0))
-                                .h(px(30.0))
-                                .rounded(px(9.0))
-                                .border_curve(BorderCurve::Continuous)
-                                .items_center()
-                                .justify_center()
-                                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                                .transition_colors()
-                                .active(|s| s.opacity(0.6))
-                                .cursor_pointer()
+                            view()
+                                .flex_none()
                                 .tooltip(
                                     tooltip().child(icon_tooltip(move || tr("Settings", "设置"))),
                                 )
-                                .on_press(move || store.toggle_settings())
                                 .child(
-                                    view()
-                                        .text_color(move || theme().muted_foreground)
-                                        .child(icon_sized(SETTINGS_ICON, 16.0)),
+                                    IconButton::new(
+                                        "settings-open",
+                                        move || tr("Settings", "设置").to_owned(),
+                                        icon_sized(SETTINGS_ICON, 16.0),
+                                    )
+                                    .size(ControlSize::Md)
+                                    .tone(IconButtonTone::Sidebar)
+                                    .on_press(move || store.toggle_settings())
+                                    .into_element(),
                                 ),
                         ),
                 ),
@@ -306,26 +278,15 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(when(
                             move || !query.get().is_empty(),
                             move || {
-                                button()
-                                    .test_id("sidebar-search-clear")
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(tr("Clear search", "清除搜索")))
-                                    })
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(px(6.0))
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| {
-                                        s.bg(move || theme().sidebar_foreground.opacity(0.06))
-                                    })
-                                    .cursor_pointer()
-                                    .on_press(move || query.set(String::new()))
-                                    .child(
-                                        text("×")
-                                            .text_size(px(13.0))
-                                            .text_color(move || theme().muted_foreground),
-                                    )
+                                IconButton::new(
+                                    "sidebar-search-clear",
+                                    move || tr("Clear search", "清除搜索").to_owned(),
+                                    text("×").text_size(px(13.0)),
+                                )
+                                .size(ControlSize::Xs)
+                                .tone(IconButtonTone::Sidebar)
+                                .on_press(move || query.set(String::new()))
+                                .into_element()
                             },
                         )),
                 ),
@@ -339,31 +300,11 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                 .gap(px(2.0))
                 .child(usage_entry(store))
                 .child(
-                    button()
+                    RowButton::new(move || tr("Automations", "定时任务").to_owned())
+                        .tone(RowTone::Sidebar)
+                        .size(ControlSize::Lg)
                         .test_id("automations-open")
-                        .accessibility_label(move || {
-                            Some(SharedString::from(tr("Automations", "定时任务")))
-                        })
-                        .w_full()
-                        .h(px(34.0))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(9.0))
-                        .px(px(11.0))
-                        .rounded(px(11.0))
-                        .border_curve(BorderCurve::Continuous)
                         .selected(move || store.automations_open_signal().get())
-                        .bg(move || {
-                            if store.automations_open_signal().get() {
-                                theme().sidebar_foreground.opacity(0.09)
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                        .active(|s| s.opacity(0.65))
-                        .transition_colors()
-                        .cursor_pointer()
                         .on_press(move || store.open_automations())
                         .child(
                             view()
@@ -405,7 +346,8 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                             })
                             .text_size(px(11.0))
                             .text_color(move || theme().muted_foreground),
-                        ),
+                        )
+                        .into_element(),
                 ),
         )
         .child(
@@ -512,24 +454,19 @@ pub(super) fn section_action_button(
     label_zh: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button()
-        .test_id(test_id)
-        .accessibility_label(move || Some(SharedString::from(tr(label_en, label_zh))))
-        .w(px(24.0))
-        .h(px(24.0))
-        .rounded(px(7.0))
-        .items_center()
-        .justify_center()
-        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-        .transition_colors()
-        .active(|s| s.opacity(0.6))
-        .cursor_pointer()
+    view()
+        .flex_none()
         .tooltip(tooltip().child(icon_tooltip(move || tr(label_en, label_zh).to_owned())))
-        .on_press(on_press)
         .child(
-            view()
-                .text_color(move || theme().muted_foreground)
-                .child(icon_sized(PLUS_ICON, 13.0)),
+            IconButton::new(
+                test_id,
+                move || tr(label_en, label_zh).to_owned(),
+                icon_sized(PLUS_ICON, 13.0),
+            )
+            .size(ControlSize::Sm)
+            .tone(IconButtonTone::Sidebar)
+            .on_press(on_press)
+            .into_element(),
         )
 }
 

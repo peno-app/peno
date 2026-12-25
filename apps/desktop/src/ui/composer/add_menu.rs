@@ -2,7 +2,10 @@
 
 use super::*;
 
-use crate::ui::controls::{QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, quiet_trigger};
+use crate::ui::controls::{
+    ControlSize, IconButton, IconButtonTone, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, RowButton,
+    quiet_trigger,
+};
 use nsh_core::keymap::When;
 
 const ADD_MENU_WIDTH: f32 = 280.0;
@@ -411,26 +414,11 @@ fn add_menu_row(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let has_detail = !detail.is_empty();
-    button()
+    RowButton::new(move || tr(label_en, label_zh).to_owned())
         .test_id(test_id)
         .role(AccessibilityRole::Menuitem)
-        .selected(selected)
-        .w_full()
-        .h(px(ADD_ROW_HEIGHT))
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if selected {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .active(|s| s.opacity(0.7))
-        .cursor_pointer()
+        .size(ControlSize::Md)
+        .selected(move || selected)
         .on_mouse_move(move |event: &MouseEvent| {
             let pos = (event.page_position.x.0, event.page_position.y.0);
             if hover_pos.get_untracked() != Some(pos) {
@@ -479,6 +467,7 @@ fn add_menu_row(
                     )
             },
         ))
+        .into_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -515,29 +504,20 @@ fn picker_page(
                 .pt(px(6.0))
                 .pb(px(4.0))
                 .child(
-                    button()
-                        .test_id("add-menu-back")
-                        .accessibility_label(move || Some(SharedString::from(tr("Back", "返回"))))
-                        .flex_none()
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(move || theme().accent))
-                        .active(|s| s.opacity(0.65))
-                        .on_press(move || {
-                            page.set(AddPage::Root);
-                            query.set(String::new());
-                            highlight.set(0);
-                            hover_pos.set(None);
-                        })
-                        .child(
-                            view()
-                                .text_color(move || theme().muted_foreground)
-                                .child(icon(ARROW_LEFT_ICON)),
-                        ),
+                    IconButton::new(
+                        "add-menu-back",
+                        move || tr("Back", "返回").to_owned(),
+                        icon(ARROW_LEFT_ICON),
+                    )
+                    .size(ControlSize::Sm)
+                    .tone(IconButtonTone::Default)
+                    .on_press(move || {
+                        page.set(AddPage::Root);
+                        query.set(String::new());
+                        highlight.set(0);
+                        hover_pos.set(None);
+                    })
+                    .into_element(),
                 )
                 .child(
                     text(move || tr(title_en, title_zh))
@@ -663,26 +643,10 @@ fn picker_page(
                 };
                 let item_for_press = item.clone();
                 list = list.child(
-                    button()
-                        .test_id(&format!("add-option-{index}"))
-                        .selected(is_selected)
-                        .accessibility_label(move || Some(SharedString::from(option_label.clone())))
-                        .w_full()
-                        .h(px(ADD_ROW_HEIGHT))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .bg(move || {
-                            if is_selected {
-                                theme().accent
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .active(|s| s.opacity(0.7))
-                        .cursor_pointer()
+                    RowButton::new(move || option_label.clone())
+                        .test_id(format!("add-option-{index}"))
+                        .size(ControlSize::Md)
+                        .selected(move || is_selected)
                         .on_mouse_move(move |event: &MouseEvent| {
                             let pos = (event.page_position.x.0, event.page_position.y.0);
                             if hover_pos.get_untracked() != Some(pos) {
@@ -729,7 +693,8 @@ fn picker_page(
                                 .text_size(px(11.0))
                                 .text_color(move || theme().muted_foreground)
                                 .truncate(),
-                        ),
+                        )
+                        .into_element(),
                 );
             }
             scroll()

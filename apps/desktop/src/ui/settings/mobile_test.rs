@@ -4,7 +4,10 @@ use nsh_core::{element::input, prelude::*};
 use peno_relay_probe::Failure;
 use tokio::sync::oneshot;
 
-use super::{panel_button, qr, section_description, settings_card, switch_control};
+use super::{
+    Button, ButtonTone, ControlSize, RowButton, qr, section_description, settings_card,
+    switch_control,
+};
 use crate::i18n::tr;
 
 #[derive(Clone, PartialEq)]
@@ -116,11 +119,19 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
         .child(keep_awake_card(store))
         .child(when(move || !share.busy(), move || nsh_base::collapsible()
             .open(diagnostics)
-            .child(nsh_base::button().test_id("desktop-diagnostics").expanded(move || Some(diagnostics.get()))
-                .h(px(34.)).justify_center().cursor_pointer()
+            .child(RowButton::new(move || if diagnostics.get() {
+                tr("Hide diagnostics", "收起连接诊断").to_owned()
+            } else {
+                tr("Connection diagnostics only · No session access", "连接诊断 · 仅测试网络，不共享会话").to_owned()
+            })
+                .test_id("desktop-diagnostics")
+                .size(ControlSize::Md)
+                .expanded(move || diagnostics.get())
+                .centered()
                 .on_press(move || { if busy() { stop(); } diagnostics.update(|open| *open = !*open); })
                 .child(text(move || if diagnostics.get() { tr("Hide diagnostics", "收起连接诊断") } else { tr("Connection diagnostics only · No session access", "连接诊断 · 仅测试网络，不共享会话") })
-                    .text_size(px(13.)).text_color(move || theme().muted_foreground)))
+                    .text_size(px(13.)).text_color(move || theme().muted_foreground))
+                .into_element())
             .content(settings_card(view().p(px(18.0)).gap(px(12.0))
             .child(text(move || tr("Connection test only · No sessions", "仅测试连接 · 不共享会话")).font_weight(FontWeight::MEDIUM))
             .child(text(move || state.with(State::message)).test_id("desktop-probe-status")
@@ -139,13 +150,14 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                     .text_size(px(12.0)).text_color(move || theme().muted_foreground)
             }))
             .child(view().flex_row().gap(px(10.0))
-                .child(when(move || !busy(), move || panel_button("Start test", "开始测试", "desktop-probe-start", true, start)))
+                .child(when(move || !busy(), move || Button::tr("Start test", "开始测试")
+                    .size(ControlSize::Md).tone(ButtonTone::Primary).test_id("desktop-probe-start").on_press(start).into_element()))
                 .child(when(move || matches!(state.get(), State::Waiting(_)), move || {
-                    panel_button("Copy invitation", "复制邀请", "desktop-probe-copy", true, move || {
+                    Button::tr("Copy invitation", "复制邀请").size(ControlSize::Md).tone(ButtonTone::Primary).test_id("desktop-probe-copy").on_press(move || {
                         if let State::Waiting(value) = state.get() { drop(set_clipboard_text(value)); }
-                    })
+                    }).into_element()
                 }))
-                .child(when(busy, move || panel_button("Cancel", "取消", "desktop-probe-stop", false, stop))))))))
+                .child(when(busy, move || Button::tr("Cancel", "取消").size(ControlSize::Md).test_id("desktop-probe-stop").on_press(stop).into_element())))))))
 }
 
 fn keep_awake_card(store: crate::state::Store) -> impl IntoElement {

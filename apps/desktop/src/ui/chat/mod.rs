@@ -27,6 +27,7 @@ use nsh_core::prelude::*;
 use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::{chinese, tr};
 use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
+use crate::ui::controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton};
 use crate::ui::format_speed;
 
 // Stroke icons (lucide-style, `currentColor` follows the theme).
@@ -167,7 +168,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                             .gap(px(5.0))
                             .px(px(12.0))
                             .py(px(6.0))
-                            .rounded(px(16.0))
+                            .rounded(px(8.0))
                             .border_1()
                             .border_color(move || theme().border)
                             .bg(move || theme().card)
@@ -714,83 +715,75 @@ fn copy_button(
 ) -> impl IntoElement {
     let copied = signal(false);
     let generation = signal(0u32);
-    let action = button()
-        .accessibility_label(move || {
-            Some(SharedString::from(if copied.get() {
-                format!("{} — {}", tr(label_en, label_zh), tr("copied", "已复制"))
-            } else {
-                tr(label_en, label_zh)
-            }))
-        })
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(move || theme().muted))
-        .active(|s| s.opacity(0.6))
-        .transition_colors()
-        .on_press(move || {
-            let value = content();
-            if value.is_empty() {
-                return;
+    let on_press: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
+        let value = content();
+        if value.is_empty() {
+            return;
+        }
+        drop(set_clipboard_text(value));
+        copied.set(true);
+        let next = generation.get_untracked().wrapping_add(1);
+        generation.set(next);
+        drop(set_timeout(Duration::from_millis(1400), move || {
+            if generation.get_untracked() == next {
+                copied.set(false);
             }
-            drop(set_clipboard_text(value));
-            copied.set(true);
-            let next = generation.get_untracked().wrapping_add(1);
-            generation.set(next);
-            drop(set_timeout(Duration::from_millis(1400), move || {
-                if generation.get_untracked() == next {
-                    copied.set(false);
-                }
-            }));
-        });
+        }));
+    });
     if icon_only {
-        action
+        let on_press_icon = on_press;
+        view()
             .flex_none()
-            .w(px(24.0))
-            .h(px(24.0))
-            .items_center()
-            .justify_center()
             .tooltip(
                 tooltip()
                     .placement(Placement::Top)
                     .offset(Points(6.0))
                     .child(copy_tooltip(label_en, label_zh, copied)),
             )
-            .child(dynamic(move || {
-                if copied.get() {
-                    view()
-                        .text_color(move || theme().primary)
-                        .child(stroke_icon(COPY_CHECK_ICON, 14.0))
-                        .into_element()
-                } else {
-                    view()
-                        .text_color(move || theme().muted_foreground)
-                        .child(stroke_icon(COPY_ICON, 14.0))
-                        .into_element()
-                }
-            }))
-            .into_element()
-    } else {
-        action
-            .px(px(7.0))
-            .py(px(3.0))
             .child(
-                text(move || {
-                    if copied.get() {
-                        tr("Copied", "已复制")
-                    } else {
-                        tr("Copy", "复制")
-                    }
-                })
-                .text_size(px(11.0))
-                .text_color(move || {
-                    if copied.get() {
-                        theme().primary
-                    } else {
-                        theme().muted_foreground
-                    }
-                }),
+                IconButton::new(
+                    "",
+                    move || {
+                        if copied.get() {
+                            format!("{} — {}", tr(label_en, label_zh), tr("copied", "已复制"))
+                        } else {
+                            tr(label_en, label_zh).to_owned()
+                        }
+                    },
+                    dynamic(move || {
+                        if copied.get() {
+                            view()
+                                .text_color(move || theme().primary)
+                                .child(stroke_icon(COPY_CHECK_ICON, 14.0))
+                                .into_element()
+                        } else {
+                            view()
+                                .text_color(move || theme().muted_foreground)
+                                .child(stroke_icon(COPY_ICON, 14.0))
+                                .into_element()
+                        }
+                    }),
+                )
+                .size(ControlSize::Sm)
+                .tone(IconButtonTone::Default)
+                .on_press(move || on_press_icon())
+                .into_element(),
             )
             .into_element()
+    } else {
+        let on_press_text = on_press;
+        Button::new(move || {
+            if copied.get() {
+                tr("Copied", "已复制").to_owned()
+            } else {
+                tr("Copy", "复制").to_owned()
+            }
+        })
+        .size(ControlSize::Xs)
+        .tone(ButtonTone::Ghost)
+        .on_press(move || on_press_text())
+        .into_element()
+        .into_element()
     }
 }
 

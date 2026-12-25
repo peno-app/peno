@@ -2,7 +2,7 @@
 //! dispatch; this window connects over local IPC for pairing controls and
 //! status updates.
 
-use super::{panel_button, panel_compact_button, qr, settings_card};
+use super::{Button, ButtonTone, ControlSize, qr, settings_card};
 use crate::{i18n::tr, state::Store, ui::sidebar::workspace_display_name};
 use nsh_base::theme;
 use nsh_core::LiveRegion;
@@ -413,13 +413,15 @@ impl Share {
                                     .text_color(move || theme().muted_foreground),
                             ),
                     )
-                    .child(view().flex_none().child(panel_compact_button(
-                        "Disconnect",
-                        "断开并移除配对",
-                        "share-disconnect",
-                        false,
-                        move || self.stop(),
-                    )))
+                    .child(
+                        view().flex_none().child(
+                            Button::tr("Disconnect", "断开并移除配对")
+                                .size(ControlSize::Sm)
+                                .test_id("share-disconnect")
+                                .on_press(move || self.stop())
+                                .into_element(),
+                        ),
+                    )
             },
         )
     }
@@ -493,13 +495,12 @@ impl Share {
                         .child(when(
                             move || !self.busy() && available(),
                             move || {
-                                panel_button(
-                                    "Create invitation",
-                                    "生成会话邀请",
-                                    "share-start",
-                                    true,
-                                    move || self.start(store),
-                                )
+                                Button::tr("Create invitation", "生成会话邀请")
+                                    .size(ControlSize::Md)
+                                    .tone(ButtonTone::Primary)
+                                    .test_id("share-start")
+                                    .on_press(move || self.start(store))
+                                    .into_element()
                             },
                         ))
                         .child(when(
@@ -510,12 +511,11 @@ impl Share {
                                 )
                             },
                             move || {
-                                panel_button(
-                                    "Copy session invitation",
-                                    "复制会话邀请",
-                                    "share-copy",
-                                    true,
-                                    move || {
+                                Button::tr("Copy session invitation", "复制会话邀请")
+                                    .size(ControlSize::Md)
+                                    .tone(ButtonTone::Primary)
+                                    .test_id("share-copy")
+                                    .on_press(move || {
                                         let ticket = self.ticket.get();
                                         if ticket.is_empty() {
                                             return;
@@ -534,32 +534,29 @@ impl Share {
                                                 );
                                             });
                                         });
-                                    },
-                                )
+                                    })
+                                    .into_element()
                             },
                         ))
                         .child(when(
                             move || matches!(self.phase.get(), Phase::Verify(_)),
                             move || {
-                                panel_button(
-                                    "Codes match · Allow",
-                                    "验证码一致，允许访问",
-                                    "share-allow",
-                                    true,
-                                    move || self.confirm(),
-                                )
+                                Button::tr("Codes match · Allow", "验证码一致，允许访问")
+                                    .size(ControlSize::Md)
+                                    .tone(ButtonTone::Primary)
+                                    .test_id("share-allow")
+                                    .on_press(move || self.confirm())
+                                    .into_element()
                             },
                         ))
                         .child(when(
                             move || self.busy(),
                             move || {
-                                panel_button(
-                                    "Stop sharing",
-                                    "停止共享",
-                                    "share-stop",
-                                    false,
-                                    move || self.stop(),
-                                )
+                                Button::tr("Stop sharing", "停止共享")
+                                    .size(ControlSize::Md)
+                                    .test_id("share-stop")
+                                    .on_press(move || self.stop())
+                                    .into_element()
                             },
                         )),
                 ),

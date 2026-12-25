@@ -185,26 +185,10 @@ pub(super) fn trigger_menu(
             } else {
                 format!("{label} — {detail}")
             };
-            let row = button()
-                .test_id(&format!("trigger-option-{index}"))
-                .selected(is_selected)
-                .accessibility_label(move || Some(SharedString::from(option_label.clone())))
-                .w_full()
-                .h(px(TRIGGER_ROW_HEIGHT))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .bg(move || {
-                    if is_selected {
-                        theme().accent
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .active(|s| s.opacity(0.7))
-                .cursor_pointer()
+            let row = RowButton::new(move || option_label.clone())
+                .test_id(format!("trigger-option-{index}"))
+                .size(ControlSize::Md)
+                .selected(move || is_selected)
                 .on_mouse_move(move |event: &MouseEvent| {
                     let pos = (event.page_position.x.0, event.page_position.y.0);
                     if hover_pos.get_untracked() != Some(pos) {
@@ -223,9 +207,8 @@ pub(super) fn trigger_menu(
                         input_ref,
                     );
                     dismissed.set(false);
-                });
-            list = list.child(
-                row.child(when(is_skill, move || {
+                })
+                .child(when(is_skill, move || {
                     view()
                         .flex_none()
                         .text_color(move || theme().muted_foreground)
@@ -252,8 +235,9 @@ pub(super) fn trigger_menu(
                         .text_size(px(11.0))
                         .text_color(move || theme().muted_foreground)
                         .truncate(),
-                ),
-            );
+                )
+                .into_element();
+            list = list.child(row);
         }
         trigger_overlay(
             &anchor_ref,
@@ -434,28 +418,19 @@ fn attachment_chip(
                 ),
         )
         .child(
-            button()
-                .test_id(&format!("attachment-remove-{id}"))
-                .accessibility_label({
+            IconButton::new(
+                format!("attachment-remove-{id}"),
+                {
                     let name = name_for_label;
-                    move || {
-                        Some(SharedString::from(format!(
-                            "{} {name}",
-                            tr("Remove attachment", "移除附件")
-                        )))
-                    }
-                })
-                .px(px(4.0))
-                .rounded(px(4.0))
-                .cursor_pointer()
-                .active(|s| s.opacity(0.6))
-                .on_press(move || {
-                    draft_sig.update(|draft| draft.remove_attachment(id));
-                })
-                .child(
-                    text("×")
-                        .text_size(px(13.0))
-                        .text_color(move || theme().muted_foreground),
-                ),
+                    move || format!("{} {name}", tr("Remove attachment", "移除附件"))
+                },
+                text("×").text_size(px(13.0)),
+            )
+            .size(ControlSize::Xs)
+            .tone(IconButtonTone::Default)
+            .on_press(move || {
+                draft_sig.update(|draft| draft.remove_attachment(id));
+            })
+            .into_element(),
         )
 }

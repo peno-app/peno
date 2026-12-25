@@ -426,53 +426,46 @@ fn current_row(state: PickerSignals) -> impl IntoElement {
 }
 
 fn copy_button(state: PickerSignals) -> impl IntoElement {
-    button()
-        .test_id("branch-copy")
-        .accessibility_label(move || {
-            Some(SharedString::from(if state.copied.get() {
-                tr("Branch copied", "分支已复制")
+    IconButton::new(
+        "branch-copy",
+        move || {
+            if state.copied.get() {
+                tr("Branch copied", "分支已复制").to_owned()
             } else {
-                tr("Copy branch name", "复制分支名")
-            }))
-        })
-        .flex_none()
-        .w(px(22.0))
-        .h(px(22.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
-        .active(|s| s.opacity(0.65))
-        .on_press(move || {
-            if let Some(name) = current_branch(state) {
-                drop(set_clipboard_text(name));
-                state.copied.set(true);
-                set_timeout(Duration::from_millis(1200), move || state.copied.set(false));
+                tr("Copy branch name", "复制分支名").to_owned()
             }
-        })
-        .child(
-            view()
-                .text_color(move || {
-                    if state.copied.get() {
-                        theme().primary
+        },
+        view()
+            .text_color(move || {
+                if state.copied.get() {
+                    theme().primary
+                } else {
+                    theme().muted_foreground
+                }
+            })
+            .child(
+                svg(move || {
+                    ImageSrc::svg_markup(if state.copied.get() {
+                        CHECK_ICON
                     } else {
-                        theme().muted_foreground
-                    }
-                })
-                .child(
-                    svg(move || {
-                        ImageSrc::svg_markup(if state.copied.get() {
-                            CHECK_ICON
-                        } else {
-                            COPY_ICON
-                        })
+                        COPY_ICON
                     })
-                    .flex_none()
-                    .w(px(13.0))
-                    .h(px(13.0)),
-                ),
-        )
+                })
+                .flex_none()
+                .w(px(13.0))
+                .h(px(13.0)),
+            ),
+    )
+    .size(ControlSize::Sm)
+    .tone(IconButtonTone::Default)
+    .on_press(move || {
+        if let Some(name) = current_branch(state) {
+            drop(set_clipboard_text(name));
+            state.copied.set(true);
+            set_timeout(Duration::from_millis(1200), move || state.copied.set(false));
+        }
+    })
+    .into_element()
 }
 
 fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -> AnyElement {
@@ -504,20 +497,11 @@ fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -
                     .text_color(move || theme().destructive),
             )
             .child(
-                button()
+                Button::tr("Retry", "重试")
+                    .size(ControlSize::Sm)
                     .test_id("branch-retry")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .bg(move || theme().foreground.opacity(0.06))
-                    .active(|s| s.opacity(0.65))
                     .on_press(move || reload(ctx, state))
-                    .child(
-                        text(move || tr("Retry", "重试"))
-                            .text_size(px(11.5))
-                            .text_color(move || theme().foreground),
-                    ),
+                    .into_element(),
             )
             .into_element();
     }
@@ -580,27 +564,11 @@ fn option_row(
         BranchRow::Local(_) => format!("branch-option-{index}"),
     };
     let row_for_press = row;
-    button()
-        .test_id(&test_id)
-        .selected(selected)
-        .accessibility_label(move || Some(SharedString::from(label_for_accessibility.clone())))
-        .w_full()
-        .h(px(BRANCH_ROW_HEIGHT))
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .bg(move || {
-            if selected {
-                theme().accent
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .opacity(move || if disabled { 0.55_f32 } else { 1.0_f32 })
-        .cursor_pointer()
-        .active(|s| s.opacity(0.7))
+    RowButton::new(move || label_for_accessibility.clone())
+        .test_id(test_id)
+        .size(ControlSize::Md)
+        .selected(move || selected)
+        .dimmed(move || disabled)
         .on_mouse_move(move |_event: &MouseEvent| {
             if state.highlight.get_untracked() != index {
                 state.highlight.set(index);
@@ -616,6 +584,7 @@ fn option_row(
                 .text_color(move || theme().foreground)
                 .truncate(),
         )
+        .into_element()
 }
 
 fn branch_name(git: Signal<Option<GitCheckout>>) -> String {

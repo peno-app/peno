@@ -2,19 +2,16 @@
 
 use super::icons::{SETTINGS_ICON, icon_sized, icon_tooltip};
 use super::session::format_relative_time;
-use super::{ITEM_CONTENT_GAP, ITEM_LEAD_COLUMN_LEFT, section_action_button, section_header};
+use super::{section_action_button, section_header};
 use crate::ui::bot_avatars::avatar_view;
 
 use nsh_base::theme;
-use nsh_base::{button, tooltip};
+use nsh_base::tooltip;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
 use crate::state::{Bot, BotId, SessionStatus, Store};
-
-/// `ITEM_LEAD_COLUMN_LEFT` measured from the row button box, which starts
-/// after the 8px block padding and 4px hover-row padding.
-const BOT_ROW_LEAD_PADDING: f32 = ITEM_LEAD_COLUMN_LEFT - 12.0;
+use crate::ui::controls::{ControlSize, IconButton, IconButtonTone, RowButton, RowTone};
 
 pub(super) fn bot_matches_query(store: Store, bot: &Bot, query: &str) -> bool {
     bot.name.to_lowercase().contains(query)
@@ -109,38 +106,13 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
 
     view().w_full().px(px(8.0)).py(px(2.0)).flex_col().child(
         view()
-            .group()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .px(px(4.0))
-            .rounded(px(12.0))
-            .border_curve(BorderCurve::Continuous)
-            .bg(move || {
-                if selected() {
-                    theme().sidebar_foreground.opacity(0.09)
-                } else {
-                    AdaptiveColor::TRANSPARENT
-                }
-            })
-            .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
-            .transition_colors()
             .opacity(move || if enabled() { 1.0_f32 } else { 0.6_f32 })
             .child(
-                button()
-                    .test_id(&format!("bot-row-{id}"))
-                    .accessibility_label(move || Some(SharedString::from(name())))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h(px(36.0))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(ITEM_CONTENT_GAP))
-                    .pl(px(BOT_ROW_LEAD_PADDING))
-                    .pr(px(8.0))
-                    .cursor_pointer()
-                    .active(|s| s.opacity(0.7))
+                RowButton::new(name)
+                    .test_id(format!("bot-row-{id}"))
+                    .tone(RowTone::Sidebar)
+                    .size(ControlSize::Lg)
+                    .selected(selected)
                     .on_press(move || {
                         if !store.open_bot(id) {
                             store.open_bot_settings(id);
@@ -198,39 +170,33 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                             .flex_none()
                             .text_size(px(10.5))
                             .text_color(move || theme().muted_foreground),
-                    ),
-            )
-            .child(
-                button()
-                    .test_id(&format!("bot-settings-{id}"))
-                    .accessibility_label(move || {
-                        Some(SharedString::from(format!(
-                            "{} {}",
-                            tr("Bot settings for", "Bot 设置："),
-                            name()
-                        )))
-                    })
-                    .w(px(26.0))
-                    .h(px(26.0))
-                    .rounded(px(8.0))
-                    .items_center()
-                    .justify_center()
-                    .opacity(0.0)
-                    .group_hover(|s| s.opacity(1.0))
-                    .group_focus_within(|s| s.opacity(1.0))
-                    .transition_opacity()
-                    .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.08)))
-                    .active(|s| s.opacity(0.6))
-                    .cursor_pointer()
-                    .tooltip(tooltip().child(icon_tooltip(move || {
-                        tr("Bot settings", "Bot 设置").to_owned()
-                    })))
-                    .on_press(move || store.open_bot_settings(id))
+                    )
                     .child(
                         view()
-                            .text_color(move || theme().muted_foreground)
-                            .child(icon_sized(SETTINGS_ICON, 14.0)),
-                    ),
+                            .flex_none()
+                            .tooltip(tooltip().child(icon_tooltip(move || {
+                                tr("Bot settings", "Bot 设置").to_owned()
+                            })))
+                            .child(
+                                IconButton::new(
+                                    format!("bot-settings-{id}"),
+                                    move || {
+                                        format!(
+                                            "{} {}",
+                                            tr("Bot settings for", "Bot 设置："),
+                                            name()
+                                        )
+                                    },
+                                    icon_sized(SETTINGS_ICON, 14.0),
+                                )
+                                .size(ControlSize::Sm)
+                                .tone(IconButtonTone::Sidebar)
+                                .group_reveal()
+                                .on_press(move || store.open_bot_settings(id))
+                                .into_element(),
+                            ),
+                    )
+                    .into_element(),
             ),
     )
 }

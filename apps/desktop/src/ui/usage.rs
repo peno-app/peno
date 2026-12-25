@@ -11,9 +11,7 @@ use peno_daemon::quota::{
     SHARED_CREDITS_WINDOW, TOTAL_CREDITS_WINDOW, WEEKLY_WINDOW,
 };
 
-use super::controls::{
-    CompactButtonTone, agent_icon_tile, compact_button, control_icon, icon_button_with_disabled,
-};
+use super::controls::{Button, ControlSize, IconButton, agent_icon_tile, control_icon};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::Store;
@@ -130,16 +128,19 @@ fn header(store: Store) -> impl IntoElement {
                 .truncate(),
         )
         .child(view().flex_1())
-        .child(icon_button_with_disabled(
-            "usage-refresh",
-            move || tr("Refresh all usage", "刷新全部用量").to_owned(),
-            30.0,
-            refreshing,
-            move || store.refresh_quotas(),
-            view()
-                .bind_motion(&spin)
-                .child(control_icon(REFRESH_ICON, 15.0)),
-        ))
+        .child(
+            IconButton::new(
+                "usage-refresh",
+                move || tr("Refresh all usage", "刷新全部用量").to_owned(),
+                view()
+                    .bind_motion(&spin)
+                    .child(control_icon(REFRESH_ICON, 15.0)),
+            )
+            .size(ControlSize::Md)
+            .disabled(refreshing)
+            .on_press(move || store.refresh_quotas())
+            .into_element(),
+        )
 }
 
 fn quota_card(store: Store, quota: ProviderQuota, spin: Motion) -> impl IntoElement {
@@ -219,23 +220,26 @@ fn card_header(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoEl
                     move || meta_line(store, account.clone(), updated),
                 )),
         )
-        .child(icon_button_with_disabled(
-            &format!("usage-card-refresh-{}", provider.as_str()),
-            move || {
-                format!(
-                    "{} {} {}",
-                    tr("Refresh", "刷新"),
-                    provider.display_name(),
-                    tr("usage", "用量")
-                )
-            },
-            28.0,
-            move || loading,
-            move || refresh_provider(store, provider, spin),
-            view()
-                .bind_motion(&spin)
-                .child(control_icon(REFRESH_ICON, 14.0)),
-        ))
+        .child(
+            IconButton::new(
+                format!("usage-card-refresh-{}", provider.as_str()),
+                move || {
+                    format!(
+                        "{} {} {}",
+                        tr("Refresh", "刷新"),
+                        provider.display_name(),
+                        tr("usage", "用量")
+                    )
+                },
+                view()
+                    .bind_motion(&spin)
+                    .child(control_icon(REFRESH_ICON, 14.0)),
+            )
+            .size(ControlSize::Md)
+            .disabled(move || loading)
+            .on_press(move || refresh_provider(store, provider, spin))
+            .into_element(),
+        )
 }
 
 fn refresh_provider(store: Store, provider: ProviderKind, spin: Motion) {
@@ -485,12 +489,13 @@ fn error_banner(
                 .text_size(px(12.5))
                 .text_color(move || theme().destructive),
         )
-        .child(compact_button(
-            "usage-retry",
-            tr("Retry", "重试"),
-            CompactButtonTone::Outline,
-            move || refresh_provider(store, provider, spin),
-        ))
+        .child(
+            Button::tr("Retry", "重试")
+                .size(ControlSize::Md)
+                .test_id("usage-retry")
+                .on_press(move || refresh_provider(store, provider, spin))
+                .into_element(),
+        )
 }
 
 fn no_limits_state() -> impl IntoElement {
@@ -522,12 +527,13 @@ fn empty_state(store: Store) -> impl IntoElement {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
-        .child(compact_button(
-            "usage-empty-refresh",
-            tr("Refresh", "刷新"),
-            CompactButtonTone::Outline,
-            move || store.refresh_quotas(),
-        ))
+        .child(
+            Button::tr("Refresh", "刷新")
+                .size(ControlSize::Md)
+                .test_id("usage-empty-refresh")
+                .on_press(move || store.refresh_quotas())
+                .into_element(),
+        )
 }
 
 fn window_label(window: &QuotaWindow) -> String {

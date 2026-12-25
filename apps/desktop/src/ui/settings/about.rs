@@ -308,64 +308,22 @@ fn updates_card(store: Store) -> impl IntoElement {
 }
 
 fn update_action_button(
-    label: impl Fn() -> String + Copy + 'static,
-    disabled: impl Fn() -> bool + Copy + 'static,
-    primary: impl Fn() -> bool + Copy + 'static,
+    label: impl Fn() -> String + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    primary: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button()
-        .test_id("update-action")
-        .accessibility_label(move || Some(SharedString::from(label())))
-        .disabled(disabled)
-        .h(px(32.0))
-        .px(px(12.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || {
-            if primary() && !disabled() {
-                theme().primary
+    Button::new(label)
+        .size(ControlSize::Md)
+        .tone_fn(move || {
+            if primary() {
+                ButtonTone::Primary
             } else {
-                theme().background.opacity(0.55)
+                ButtonTone::Secondary
             }
         })
-        .hover(move |s| {
-            s.bg(move || {
-                if primary() && !disabled() {
-                    theme().primary
-                } else {
-                    theme().muted.opacity(0.55)
-                }
-            })
-            .opacity(move || {
-                if disabled() {
-                    0.55_f32
-                } else if primary() {
-                    0.88_f32
-                } else {
-                    1.0_f32
-                }
-            })
-        })
-        .active(|s| s.opacity(0.7))
-        .transition_colors()
-        .cursor_pointer()
-        .opacity(move || if disabled() { 0.55_f32 } else { 1.0_f32 })
-        .on_press(move |_: &()| on_press())
-        .child(
-            text(label)
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if primary() && !disabled() {
-                        theme().primary_foreground
-                    } else {
-                        theme().foreground
-                    }
-                }),
-        )
+        .test_id("update-action")
+        .disabled(disabled)
+        .on_press(on_press)
+        .into_element()
 }

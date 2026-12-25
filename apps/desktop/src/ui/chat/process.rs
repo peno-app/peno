@@ -329,20 +329,10 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                     .w_full()
                     .flex_col()
                     .child(
-                        button()
-                            .test_id(&test_id)
-                            .expanded(move || Some(open.get()))
-                            .accessibility_label(move || Some(SharedString::from(accessible.get())))
-                            .w_full()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .px(px(4.0))
-                            .py(px(2.0))
-                            .rounded(px(7.0))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(move || theme().muted.opacity(0.55)))
-                            .active(|s| s.opacity(0.65))
+                        RowButton::new(move || accessible.get())
+                            .test_id(test_id)
+                            .size(ControlSize::Xs)
+                            .expanded(move || open.get())
                             .on_press(move || {
                                 if awaiting.get_untracked() {
                                     return;
@@ -421,7 +411,8 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                         }
                                     }),
                             )
-                            .child(disclosure_chevron(open)),
+                            .child(disclosure_chevron(open))
+                            .into_element(),
                     )
                     .child(preview),
             ),

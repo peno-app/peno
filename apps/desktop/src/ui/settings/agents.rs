@@ -45,13 +45,13 @@ pub(super) fn agents_tab(store: Store, agents: Signal<Vec<AgentStatus>>) -> impl
                                 .text_color(move || theme().muted_foreground),
                         ),
                 )
-                .child(panel_button(
-                    "Rescan",
-                    "重新扫描",
-                    "agents-refresh",
-                    false,
-                    move || store.refresh_agents(),
-                )),
+                .child(
+                    Button::tr("Rescan", "重新扫描")
+                        .size(ControlSize::Md)
+                        .test_id("agents-refresh")
+                        .on_press(move || store.refresh_agents())
+                        .into_element(),
+                ),
         )
         .child(
             view()
@@ -95,18 +95,18 @@ fn reset_button(
     accessibility_label: SharedString,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    compact_button_with_label(
-        &test_id,
-        tr("Reset", "重置"),
-        accessibility_label.to_string(),
-        CompactButtonTone::Ghost,
-        on_press,
-    )
+    Button::tr("Reset", "重置")
+        .size(ControlSize::Md)
+        .tone(ButtonTone::Ghost)
+        .test_id(test_id)
+        .accessibility_label(move || accessibility_label.to_string())
+        .on_press(on_press)
+        .into_element()
 }
 
 fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) -> impl IntoElement {
-    button()
-        .test_id(match kind {
+    IconButton::new(
+        match kind {
             ProviderKind::Claude => "agent-launch-claude",
             ProviderKind::Pi => "agent-launch-pi",
             ProviderKind::Codex => "agent-launch-codex",
@@ -117,33 +117,26 @@ fn launch_toggle_button(store: Store, kind: ProviderKind, open: Signal<bool>) ->
             ProviderKind::OpenCode => "agent-launch-opencode",
             ProviderKind::Dsh => "agent-launch-dsh",
             ProviderKind::Fx => "agent-launch-fx",
-        })
-        .expanded(move || Some(open.get()))
-        .accessibility_label(move || {
-            Some(SharedString::from(if open.get() {
+        },
+        move || {
+            if open.get() {
                 format!("{} {}", tr("Hide", "收起"), kind.display_name())
             } else {
                 format!("{} {}", tr("Show", "展开"), kind.display_name())
-            }))
-        })
-        .flex_none()
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(px(7.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .transition_colors()
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
-        .active(|s| s.opacity(0.7))
-        .on_press(move || {
-            if !open.with_untracked(|value| *value) {
-                store.ensure_agent_models_loaded(kind);
             }
-            open.update(|value| *value = !*value);
-        })
-        .child(launch_disclosure_chevron(open))
+        },
+        launch_disclosure_chevron(open),
+    )
+    .size(ControlSize::Md)
+    .selected(move || open.get())
+    .expanded(move || open.get())
+    .on_press(move || {
+        if !open.with_untracked(|value| *value) {
+            store.ensure_agent_models_loaded(kind);
+        }
+        open.update(|value| *value = !*value);
+    })
+    .into_element()
 }
 
 fn launch_disclosure_chevron(open: Signal<bool>) -> impl IntoElement {

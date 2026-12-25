@@ -250,12 +250,17 @@ fn image_viewer(store: Store) -> impl IntoElement {
                             .bg(AdaptiveColor::rgb(0x1c1c1e, 0x1c1c1e).opacity(0.88))
                             .border_1()
                             .border_color(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.14))
-                            .child(viewer_tool_button(
-                                "image-viewer-zoom-out",
-                                tr("Zoom out", "缩小"),
-                                "−",
-                                move || set_zoom(zoom.get_untracked() / 1.2),
-                            ))
+                            .child(
+                                IconButton::new(
+                                    "image-viewer-zoom-out",
+                                    move || tr("Zoom out", "缩小").to_owned(),
+                                    text("−").text_size(px(15.0)),
+                                )
+                                .size(ControlSize::Md)
+                                .tone(IconButtonTone::OnMedia)
+                                .on_press(move || set_zoom(zoom.get_untracked() / 1.2))
+                                .into_element(),
+                            )
                             .child(
                                 button()
                                     .test_id("image-viewer-zoom-reset")
@@ -265,14 +270,14 @@ fn image_viewer(store: Store) -> impl IntoElement {
                                     .min_w(px(52.0))
                                     .px(px(6.0))
                                     .py(px(5.0))
-                                    .rounded(px(6.0))
+                                    .rounded(px(8.0))
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(|s| {
                                         s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12))
                                     })
-                                    .active(|s| s.opacity(0.7))
+                                    .active(|s| s.opacity(0.65))
                                     .on_press(reset)
                                     .child(
                                         text(move || format!("{:.0}%", zoom.get() * 100.0))
@@ -280,12 +285,17 @@ fn image_viewer(store: Store) -> impl IntoElement {
                                             .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
                                     ),
                             )
-                            .child(viewer_tool_button(
-                                "image-viewer-zoom-in",
-                                tr("Zoom in", "放大"),
-                                "+",
-                                move || set_zoom(zoom.get_untracked() * 1.2),
-                            )),
+                            .child(
+                                IconButton::new(
+                                    "image-viewer-zoom-in",
+                                    move || tr("Zoom in", "放大").to_owned(),
+                                    text("+").text_size(px(15.0)),
+                                )
+                                .size(ControlSize::Md)
+                                .tone(IconButtonTone::OnMedia)
+                                .on_press(move || set_zoom(zoom.get_untracked() * 1.2))
+                                .into_element(),
+                            ),
                     ),
             )
             .child(
@@ -297,15 +307,15 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     .absolute()
                     .top(px(12.0))
                     .right(px(16.0))
-                    .w(px(30.0))
-                    .h(px(30.0))
-                    .rounded_full()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .rounded(px(8.0))
                     .items_center()
                     .justify_center()
                     .bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.16))
                     .hover(|s| s.bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.28)))
                     .cursor_pointer()
-                    .active(|s| s.opacity(0.7))
+                    .active(|s| s.opacity(0.65))
                     .on_press(move || store.close_image_preview())
                     .child(
                         text("✕")
@@ -315,31 +325,6 @@ fn image_viewer(store: Store) -> impl IntoElement {
             )
             .into_element()
     })
-}
-
-fn viewer_tool_button(
-    test_id: &'static str,
-    label: String,
-    glyph: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .test_id(test_id)
-        .accessibility_label(move || Some(SharedString::from(label.clone())))
-        .w(px(28.0))
-        .h(px(26.0))
-        .rounded(px(6.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12)))
-        .active(|s| s.opacity(0.7))
-        .on_press(on_press)
-        .child(
-            text(glyph)
-                .text_size(px(15.0))
-                .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
-        )
 }
 
 fn main_pane(store: Store) -> impl IntoElement {
@@ -410,15 +395,16 @@ fn empty_state(store: Store) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
         )
-        .child(primary_button_with_label(
-            "Open Folder",
-            "打开文件夹",
-            "Open Folder to Start",
-            "打开文件夹以开始",
-            move || {
-                store.open_folder_dialog();
-            },
-        ))
+        .child(
+            Button::new(move || tr("Open Folder", "打开文件夹").to_owned())
+                .accessibility_label(move || tr("Open Folder to Start", "打开文件夹以开始").to_owned())
+                .size(ControlSize::Lg)
+                .tone(ButtonTone::Primary)
+                .on_press(move || {
+                    store.open_folder_dialog();
+                })
+                .into_element(),
+        )
 }
 
 fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
@@ -539,4 +525,4 @@ pub(crate) fn format_speed(tps: f64) -> String {
     }
 }
 
-pub(crate) use controls::{ghost_button, primary_button, primary_button_with_label};
+pub(crate) use controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone};

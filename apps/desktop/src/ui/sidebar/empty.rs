@@ -2,11 +2,11 @@
 
 use super::icons::{COLLAPSE_ALL_ICON, FOLDER_ICON, SEARCH_ICON, icon, icon_sized};
 
-use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
+use crate::ui::controls::{Button, ControlSize};
 
 pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
     view()
@@ -45,26 +45,11 @@ pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
             .text_center(),
         )
         .child(
-            button()
+            Button::tr("Clear search", "清除搜索")
+                .size(ControlSize::Sm)
                 .test_id("sidebar-search-empty-clear")
-                .accessibility_label(move || {
-                    Some(SharedString::from(tr("Clear search", "清除搜索")))
-                })
-                .mt(px(2.0))
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(move || theme().sidebar_border)
-                .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.06)))
-                .transition_colors()
-                .cursor_pointer()
                 .on_press(move || query.set(String::new()))
-                .child(
-                    text(move || tr("Clear search", "清除搜索"))
-                        .text_size(px(11.5))
-                        .text_color(move || theme().sidebar_foreground),
-                ),
+                .into_element(),
         )
 }
 

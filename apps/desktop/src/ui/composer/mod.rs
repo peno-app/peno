@@ -41,8 +41,11 @@ use crate::state::{
     SessionStatus, Store, WorkspaceModel, WorktreeStatus, branch_choices, load_branch_environment,
     switch_branch,
 };
+use crate::ui::controls::{
+    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
+};
 use crate::ui::sidebar::workspace_display_name;
-use crate::ui::{format_speed, format_tokens, ghost_button, primary_button};
+use crate::ui::{format_speed, format_tokens};
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
 const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
@@ -161,17 +164,31 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(ghost_button("Deny", "拒绝", move || {
-                    store.respond_permission(session_id, PermissionDecision::Deny)
-                }))
-                .child(ghost_button(
-                    "Always Allow for Session",
-                    "本次会话始终允许",
-                    move || store.respond_permission(session_id, PermissionDecision::AllowAlways),
-                ))
-                .child(primary_button("Allow Once", "允许一次", move || {
-                    store.respond_permission(session_id, PermissionDecision::AllowOnce)
-                })),
+                .child(
+                    Button::tr("Deny", "拒绝")
+                        .size(ControlSize::Lg)
+                        .on_press(move || {
+                            store.respond_permission(session_id, PermissionDecision::Deny)
+                        })
+                        .into_element(),
+                )
+                .child(
+                    Button::tr("Always Allow for Session", "本次会话始终允许")
+                        .size(ControlSize::Lg)
+                        .on_press(move || {
+                            store.respond_permission(session_id, PermissionDecision::AllowAlways)
+                        })
+                        .into_element(),
+                )
+                .child(
+                    Button::tr("Allow Once", "允许一次")
+                        .size(ControlSize::Lg)
+                        .tone(ButtonTone::Primary)
+                        .on_press(move || {
+                            store.respond_permission(session_id, PermissionDecision::AllowOnce)
+                        })
+                        .into_element(),
+                ),
         )
 }
 
@@ -922,70 +939,22 @@ fn input_card(
 
 fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);
-    button()
-        .test_id("composer-send")
-        .accessibility_label(move || Some(SharedString::from(tr("Send", "发送"))))
-        .disabled(move || !enabled())
-        .flex_none()
-        .w(px(34.0))
-        .h(px(34.0))
-        .rounded_full()
-        .border_curve(BorderCurve::Circular)
-        .items_center()
-        .justify_center()
-        .bg(move || {
-            if enabled() {
-                theme().primary
-            } else {
-                theme().foreground.opacity(0.07)
-            }
-        })
-        .opacity(move || if enabled() { 1.0_f32 } else { 0.55_f32 })
-        .hover(|s| s.opacity(0.88))
-        .active(|s| s.opacity(0.75))
-        .cursor_pointer()
-        .on_press(move || {
-            store.send_composer();
-        })
-        .child(
-            view()
-                .text_color(move || {
-                    if enabled() {
-                        theme().primary_foreground
-                    } else {
-                        theme().muted_foreground
-                    }
-                })
-                .child(
-                    svg(ImageSrc::svg_markup(SEND_ICON))
-                        .flex_none()
-                        .w(px(16.0))
-                        .h(px(16.0)),
-                ),
-        )
+    IconButton::new(
+        "composer-send",
+        move || tr("Send", "发送").to_owned(),
+        control_icon(SEND_ICON, 16.0),
+    )
+    .size(ControlSize::Lg)
+    .tone(IconButtonTone::Primary)
+    .disabled(move || !enabled())
+    .on_press(move || store.send_composer())
+    .into_element()
 }
 
 fn stop_button(store: Store) -> impl IntoElement {
-    button()
+    Button::tr("Stop", "停止")
+        .size(ControlSize::Lg)
         .test_id("composer-stop")
-        .accessibility_label(move || Some(SharedString::from(tr("Stop", "停止"))))
-        .flex_none()
-        .px(px(18.0))
-        .h(px(34.0))
-        .rounded_full()
-        .border_curve(BorderCurve::Circular)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.30))
-        .bg(move || theme().foreground.opacity(0.04))
-        .items_center()
-        .justify_center()
-        .active(|s| s.opacity(0.7))
-        .cursor_pointer()
         .on_press(move || store.stop_active())
-        .child(
-            text(move || tr("Stop", "停止"))
-                .text_size(px(13.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
-        )
+        .into_element()
 }
