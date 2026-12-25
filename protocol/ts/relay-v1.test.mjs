@@ -90,6 +90,12 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const modelIncomplete: Wire.Query = { id: 1, command: { type: "set_model", session: 7 } };
     // @ts-expect-error Unknown decision.
     const badDecision: Wire.Query = { id: 1, command: { type: "respond", session: 7, request_id: "req_1", decision: "maybe" } };
+    // @ts-expect-error Quotas takes no provider.
+    const quotasScoped: Wire.Query = { id: 1, command: { type: "quotas", provider: "claude" } };
+    // @ts-expect-error refresh_quotas provider must be a string.
+    const refreshBadProvider: Wire.Query = { id: 1, command: { type: "refresh_quotas", provider: 5 } };
+    const refreshAll: Wire.Query = { id: 1, command: { type: "refresh_quotas" } };
+    const refreshOne: Wire.Query = { id: 1, command: { type: "refresh_quotas", provider: "claude" } };
     // @ts-expect-error Unknown command.
     const unknown: Wire.Query = { id: 1, command: { type: "frobnicate", session: 7 } };
     // @ts-expect-error Unexpected update field.
@@ -98,7 +104,7 @@ test("session v1 fixtures satisfy the wire types and round-trip", async () => {
     const extraView: Wire.Update = { reply: 1, view: { type: "error", reason: "busy", extra: true } };
     const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
     const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
-      stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true,
+      stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true, quotas: true,
     };
   `);
 });

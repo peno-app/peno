@@ -28,6 +28,7 @@ const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x606e86, 0xa9b6d0);
 const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x92abff);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x087765, 0x5de0bf);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xb02f47, 0xff91a2);
+const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

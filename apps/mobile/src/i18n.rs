@@ -533,3 +533,238 @@ mod language_tests {
         ));
     }
 }
+
+pub fn usage_title() -> &'static str {
+    tr("Usage", "用量")
+}
+
+pub fn usage_refresh_all() -> &'static str {
+    tr("Refresh all usage", "刷新全部用量")
+}
+
+pub fn usage_refresh() -> &'static str {
+    tr("Refresh", "刷新")
+}
+
+pub fn usage_window_label(id: &str, fallback: Option<&str>) -> String {
+    match id {
+        "five_hour" => tr("5-hour limit", "5 小时限额").to_owned(),
+        "weekly" => tr("Weekly limit", "每周限额").to_owned(),
+        "monthly" => tr("Monthly limit", "每月限额").to_owned(),
+        "credits" => tr("Credits", "额度").to_owned(),
+        "add_on_credits" => tr("Add-on credits", "附加额度").to_owned(),
+        "shared_credits" => tr("Shared credits", "共享额度").to_owned(),
+        "total_credits" => tr("Total credits", "总额度").to_owned(),
+        "extra_credits" => tr("Extra credits", "额外额度").to_owned(),
+        "prepaid_credits" => tr("Prepaid credits", "预付费额度").to_owned(),
+        "extra_usage" => tr("Extra usage", "额外用量").to_owned(),
+        "fable_weekly" => tr("Fable weekly", "Fable 每周限额").to_owned(),
+        _ => fallback.unwrap_or(id).to_owned(),
+    }
+}
+
+pub fn usage_percent_text(used: u8) -> String {
+    let remaining = 100u8.saturating_sub(used);
+    if chinese() {
+        format!("已用 {used}% · 剩余 {remaining}%")
+    } else {
+        format!("{used}% used · {remaining}% remaining")
+    }
+}
+
+pub fn usage_reset(now_ms: u64, resets_at_ms: Option<u64>) -> Option<String> {
+    let reset = resets_at_ms?;
+    if reset <= now_ms {
+        return Some(tr("Resets soon", "即将重置").to_owned());
+    }
+    let seconds = (reset - now_ms) / 1000;
+    let days = seconds / 86_400;
+    let hours = (seconds % 86_400) / 3_600;
+    let minutes = (seconds % 3_600) / 60;
+    let span = if days > 0 {
+        if chinese() {
+            format!("{days} 天 {hours} 小时")
+        } else {
+            format!("{days}d {hours}h")
+        }
+    } else if hours > 0 {
+        if chinese() {
+            format!("{hours} 小时 {minutes} 分钟")
+        } else {
+            format!("{hours}h {minutes}m")
+        }
+    } else if chinese() {
+        format!("{} 分钟", minutes.max(1))
+    } else {
+        format!("{}m", minutes.max(1))
+    };
+    Some(format!("{} {span}", tr("Resets in", "距离重置")))
+}
+
+pub fn usage_amount(remaining: f64, limit: Option<f64>, unit: Option<&str>) -> String {
+    let value = format_usage_amount(remaining);
+    let Some(unit) = unit else {
+        return value;
+    };
+    if let Some(limit) = limit {
+        let limit = format_usage_amount(limit);
+        return match unit {
+            "credits" => format!("{value} / {limit} credits"),
+            "usd" => format!("${value} / ${limit}"),
+            "cny" => format!("¥{value} / ¥{limit}"),
+            other => format!("{value} / {limit} {other}"),
+        };
+    }
+    match unit {
+        "credits" => format!("{value} credits"),
+        "usd" => format!("${value}"),
+        "cny" => format!("¥{value}"),
+        "eur" => format!("€{value}"),
+        other => format!("{value} {}", other.to_ascii_uppercase()),
+    }
+}
+
+fn format_usage_amount(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".to_owned();
+    }
+    let rounded = (value * 10_000.0).round() / 10_000.0;
+    if (rounded - rounded.round()).abs() < 1e-9 {
+        return format!("{}", rounded.round() as i64);
+    }
+    let mut text = format!("{rounded:.4}");
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+pub fn provider_display_name(provider: &str) -> String {
+    match provider {
+        "claude" => "Claude Code".to_owned(),
+        "codex" => "Codex".to_owned(),
+        "qoder" => "Qoder".to_owned(),
+        "codebuddy" => "CodeBuddy".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
+        "commandcode" => "Command Code".to_owned(),
+        "opencode" => "OpenCode".to_owned(),
+        "dsh" => "DeepSeek Harness".to_owned(),
+        _ => provider.to_owned(),
+    }
+}
+
+pub fn provider_short_name(provider: &str) -> &'static str {
+    match provider {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "qoder" => "Qoder",
+        "codebuddy" => "CodeBuddy",
+        "antigravity" => "Antigravity",
+        "commandcode" => "Command Code",
+        "opencode" => "OpenCode",
+        "dsh" => "DeepSeek",
+        _ => "Agent",
+    }
+}
+
+pub fn usage_loading_chip() -> &'static str {
+    tr("Loading…", "加载中…")
+}
+
+pub fn usage_updated_label() -> &'static str {
+    tr("Updated", "更新于")
+}
+
+pub fn usage_ago_label(seconds: u64) -> String {
+    if seconds < 60 {
+        return tr("just now", "刚刚").to_owned();
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return if chinese() {
+            format!("{minutes} 分钟前")
+        } else {
+            format!("{minutes}m ago")
+        };
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return if chinese() {
+            format!("{hours} 小时前")
+        } else {
+            format!("{hours}h ago")
+        };
+    }
+    let days = hours / 24;
+    if chinese() {
+        format!("{days} 天前")
+    } else {
+        format!("{days}d ago")
+    }
+}
+
+pub fn usage_error_detail(name: &str, error: Option<&peno_relay_probe::app::QuotaError>) -> String {
+    use peno_relay_probe::app::QuotaError::*;
+    match error {
+        Some(NotSignedIn) => {
+            if chinese() {
+                format!("电脑尚未登录 {name}。请在电脑使用 {name} CLI 登录后刷新。")
+            } else {
+                format!(
+                    "{name} is not signed in on this computer. Sign in with the {name} CLI, then refresh."
+                )
+            }
+        }
+        Some(Unauthorized) => {
+            if chinese() {
+                format!("{name} 登录状态已失效，请在电脑重新登录后刷新。")
+            } else {
+                format!("{name} sign-in expired. Sign in again on your computer, then refresh.")
+            }
+        }
+        Some(NoSubscription) => {
+            if chinese() {
+                format!("未找到此账号有效的 {name} 订阅。")
+            } else {
+                format!("No active {name} subscription was found for this account.")
+            }
+        }
+        Some(UnsupportedPlan { plan_id }) => {
+            if chinese() {
+                format!("暂不支持此 {name} 套餐（{plan_id}）。")
+            } else {
+                format!("This {name} plan ({plan_id}) isn't supported yet.")
+            }
+        }
+        Some(RateLimited { .. }) => {
+            if chinese() {
+                format!("{name} 暂时限制了用量查询，请稍后重试。")
+            } else {
+                format!("{name} is rate limiting usage checks. Try again shortly.")
+            }
+        }
+        Some(Http { status }) => {
+            if chinese() {
+                format!("{name} 返回错误（HTTP {status}），请稍后重试。")
+            } else {
+                format!("{name} returned an error (HTTP {status}). Try again later.")
+            }
+        }
+        Some(Timeout) => tr(
+            "Usage check timed out. Try again.",
+            "用量查询超时，请重试。",
+        )
+        .to_owned(),
+        Some(Network) => {
+            if chinese() {
+                format!("无法连接 {name}，请检查网络后重试。")
+            } else {
+                format!("Couldn't reach {name}. Check your connection and try again.")
+            }
+        }
+        _ => tr("Couldn't refresh usage.", "无法刷新用量。").to_owned(),
+    }
+}

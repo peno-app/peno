@@ -94,6 +94,13 @@ pub enum Command {
         session: u64,
         mode: String,
     },
+    /// Subscribe to the host's provider quota cards while the phone shows Usage.
+    Quotas {},
+    /// Queue an immediate usage refresh for all providers or one provider id.
+    RefreshQuotas {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +154,7 @@ pub enum HostFrame {
     Phone(PhoneFrame),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
     /// Zero for an unsolicited change to the current view.
@@ -155,7 +162,7 @@ pub struct Update {
     pub view: View,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum View {
     Workspaces {
@@ -202,9 +209,86 @@ pub enum View {
         options: Vec<SlashOption>,
         has_more: bool,
     },
+    Usage {
+        quotas: Vec<ProviderQuota>,
+        /// Monochrome inline SVGs keyed by provider ID, budget-checked last.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        provider_icons: std::collections::BTreeMap<String, String>,
+        capabilities: Capabilities,
+    },
     Error {
         reason: Problem,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaStatus {
+    #[default]
+    Loading,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuotaWindow {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)]
+pub enum QuotaError {
+    NotSignedIn,
+    Unauthorized,
+    NoSubscription,
+    UnsupportedPlan {
+        plan_id: String,
+    },
+    RateLimited {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_after_ms: Option<u64>,
+    },
+    Http {
+        status: u16,
+    },
+    Timeout,
+    Network,
+    InvalidResponse,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderQuota {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub status: QuotaStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<QuotaError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_ms: Option<u64>,
 }
 
 /// One slash candidate projected to the phone. It contains no skill path or file contents.
@@ -240,6 +324,8 @@ pub struct Capabilities {
     pub attachments: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skills: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quotas: bool,
 }
 
 /// A host-side prompt that the phone may resolve.

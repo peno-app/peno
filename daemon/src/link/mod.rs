@@ -423,6 +423,7 @@ async fn connect_and_serve(
         }
         let mut last_phone_id = 0u64;
         let mut last_view = Some(subscription.view);
+        let mut last_usage: Option<View> = None;
         let mut ticker = tokio::time::interval(Duration::from_millis(160));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let end = loop {
@@ -500,6 +501,15 @@ async fn connect_and_serve(
                             break LinkEnd::Failed(err);
                         }
                         last_view = Some(update.view);
+                    }
+                    if let Ok(usage) = engine.mobile_usage_view().await
+                        && last_usage.as_ref() != Some(&usage)
+                    {
+                        let update = Update { reply: 0, view: usage };
+                        if let Err(err) = send_update(&mut link, &update).await {
+                            break LinkEnd::Failed(err);
+                        }
+                        last_usage = Some(update.view);
                     }
                 },
             }

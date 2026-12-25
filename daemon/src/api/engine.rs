@@ -60,6 +60,9 @@ pub enum EngineCommand {
         link: u64,
         reply: oneshot::Sender<Option<View>>,
     },
+    MobileUsageSnapshot {
+        reply: oneshot::Sender<View>,
+    },
     MobileClear {
         link: u64,
     },
@@ -228,6 +231,14 @@ impl EngineHandle {
         rx
     }
 
+    pub fn mobile_usage_view(&self) -> oneshot::Receiver<View> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .tx
+            .send(EngineCommand::MobileUsageSnapshot { reply: tx });
+        rx
+    }
+
     pub fn clear_mobile(&self, link: u64) {
         let _ = self.tx.send(EngineCommand::MobileClear { link });
     }
@@ -378,6 +389,12 @@ fn handle_command(
             command,
             reply,
         } => {
+            if matches!(
+                &command,
+                PhoneCommand::Quotas {} | PhoneCommand::RefreshQuotas { .. }
+            ) {
+                quota.pump(store);
+            }
             let entry = mobile
                 .entry(link)
                 .or_insert_with(|| SharedWorkspace::new(0));
@@ -436,6 +453,9 @@ fn handle_command(
         EngineCommand::MobileSnapshot { link, reply } => {
             let view = mobile.get_mut(&link).map(|entry| entry.snapshot(*store));
             let _ = reply.send(view);
+        }
+        EngineCommand::MobileUsageSnapshot { reply } => {
+            let _ = reply.send(crate::state::mobile::SharedWorkspace::usage_view(*store));
         }
         EngineCommand::MobileClear { link } => {
             mobile.remove(&link);

@@ -96,7 +96,9 @@ export type Command =
   | { type: "archive"; session: number; archived: boolean }
   | { type: "set_model"; session: number; id: string; provider?: string | null }
   | { type: "set_effort"; session: number; effort?: string | null }
-  | { type: "set_permission_mode"; session: number; mode: string };
+  | { type: "set_permission_mode"; session: number; mode: string }
+  | { type: "quotas" }
+  | { type: "refresh_quotas"; provider?: string };
 
 // A zero reply indicates an unsolicited change to the current view.
 export type HostFrame = Query | PhoneFrame;
@@ -143,7 +145,48 @@ export type View =
       truncated: boolean;
     }
   | { type: "skills"; session: number; options: SlashOption[]; has_more: boolean }
+  | {
+      type: "usage";
+      quotas: ProviderQuota[];
+      provider_icons?: Record<string, string>;
+      capabilities: Capabilities;
+    }
   | { type: "error"; reason: Problem };
+
+export type QuotaStatus = "loading" | "ready" | "error";
+
+export type QuotaWindow = {
+  id: string;
+  label?: string;
+  used_percent?: number;
+  used?: number;
+  limit?: number;
+  remaining?: number;
+  unit?: string;
+  resets_at_ms?: number;
+};
+
+export type QuotaError =
+  | { code: "not_signed_in" }
+  | { code: "unauthorized" }
+  | { code: "no_subscription" }
+  | { code: "unsupported_plan"; plan_id: string }
+  | { code: "rate_limited"; retry_after_ms?: number }
+  | { code: "http"; status: number }
+  | { code: "timeout" }
+  | { code: "network" }
+  | { code: "invalid_response" };
+
+export type ProviderQuota = {
+  provider: string;
+  account?: string;
+  plan?: string;
+  status?: QuotaStatus;
+  windows?: QuotaWindow[];
+  error?: QuotaError;
+  updated_at_ms?: number;
+  retry_after_ms?: number;
+};
 
 export type SlashOption = {
   token: string;
@@ -161,6 +204,7 @@ export type Capabilities = {
   manage: boolean;
   attachments?: boolean;
   skills?: boolean;
+  quotas?: boolean;
 };
 
 export type Workspace = {

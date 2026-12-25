@@ -14,6 +14,21 @@ use crate::state::{
 
 impl SharedWorkspace {
     pub(crate) fn dispatch(&mut self, store: Store, command: Command) -> View {
+        if matches!(&command, Command::Quotas {} | Command::RefreshQuotas { .. }) {
+            return match &command {
+                Command::Quotas {} => super::usage::view(store),
+                Command::RefreshQuotas { provider } => {
+                    let Ok(provider) = super::usage::provider_kind(provider.as_deref()) else {
+                        return View::Error {
+                            reason: Problem::Unavailable,
+                        };
+                    };
+                    store.request_quota_refresh(provider);
+                    super::usage::view(store)
+                }
+                _ => unreachable!(),
+            };
+        }
         if matches!(&command, Command::Workspaces {}) {
             self.open = None;
             self.incoming.borrow_mut().clear();
@@ -47,7 +62,10 @@ impl SharedWorkspace {
             return MISSING;
         };
         match command {
-            Command::Workspaces {} | Command::SelectWorkspace { .. } => {
+            Command::Workspaces {}
+            | Command::SelectWorkspace { .. }
+            | Command::Quotas {}
+            | Command::RefreshQuotas { .. } => {
                 unreachable!("workspace commands are handled before session commands")
             }
             Command::List {} => {

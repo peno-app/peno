@@ -121,6 +121,7 @@ fn sample_update() -> Update {
                 manage: true,
                 attachments: true,
                 skills: true,
+                quotas: false,
             },
         },
     }

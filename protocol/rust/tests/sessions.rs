@@ -78,6 +78,30 @@ fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
 }
 
 #[test]
+fn usage_views_are_backward_compatible_with_older_capabilities() {
+    use peno_protocol::app::{Capabilities, View};
+    let caps: Capabilities = serde_json::from_str(
+        r#"{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}"#,
+    )
+    .unwrap();
+    assert!(!caps.quotas);
+    let view: View = serde_json::from_str(
+        r#"{"type":"usage","quotas":[{"provider":"claude"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}"#,
+    )
+    .unwrap();
+    let View::Usage {
+        quotas,
+        provider_icons,
+        ..
+    } = view
+    else {
+        panic!()
+    };
+    assert_eq!(quotas.len(), 1);
+    assert!(provider_icons.is_empty());
+}
+
+#[test]
 fn session_activity_is_optional_and_unsigned() {
     use peno_protocol::app::Session;
     let row = serde_json::json!({"id":7,"title":"t","agent":"claude","status":"idle","writable":true,"pinned":false});
@@ -122,6 +146,9 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
         r#"{"id":1,"command":{"type":"set_effort","session":7,"effort":5}}"#,
         r#"{"id":1,"command":{"type":"set_permission_mode","session":7}}"#,
         r#"{"id":1,"command":{"type":"unknown","session":7}}"#,
+        r#"{"id":1,"command":{"type":"quotas","provider":"claude"}}"#,
+        r#"{"id":1,"command":{"type":"refresh_quotas","provider":5}}"#,
+        r#"{"id":1,"command":{"type":"refresh_quotas","extra":true}}"#,
     ] {
         assert!(serde_json::from_str::<Query>(line).is_err(), "{line}");
     }
@@ -165,6 +192,12 @@ fn updates_reject_unexpected_fields_and_bad_views() {
         r#"{"reply":1,"view":{"type":"history","session":7,"messages":[],"has_more":false,"truncated":false,"extra":true}}"#.to_owned(),
         format!(
             r#"{{"reply":1,"view":{{"type":"sessions","workspace":"example","agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{caps},"extra":true}}}}"#
+        ),
+        format!(
+            r#"{{"reply":1,"view":{{"type":"usage","quotas":[{{"provider":"claude","status":"ready","windows":[],"extra":1}}],"capabilities":{caps}}}}}"#
+        ),
+        format!(
+            r#"{{"reply":1,"view":{{"type":"usage","quotas":[{{"provider":"claude","error":{{"code":"unknown"}}}}],"capabilities":{caps}}}}}"#
         ),
     ];
     for line in cases {

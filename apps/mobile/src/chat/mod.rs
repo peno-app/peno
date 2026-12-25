@@ -18,7 +18,7 @@ use probe::{
     app::{
         ATTACHMENT_CHUNK_BYTES, AgentOption, Capabilities, Command, Decision, Interaction,
         MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone,
-        Problem, Query, Session, SessionControls, Status, ToolStatus, Update, View,
+        Problem, ProviderQuota, Query, Session, SessionControls, Status, ToolStatus, Update, View,
     },
     sessions::{self, Credentials},
 };
@@ -38,6 +38,7 @@ use preview::{AttachmentView, Previews};
 mod rows;
 mod skills;
 mod state;
+mod usage;
 
 const LINK_KEY: &str = "session_link_v1";
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
@@ -239,6 +240,9 @@ pub(super) struct Chat {
     relay_push: Signal<Option<bool>>,
     registered: Signal<bool>,
     refresh: Stored<bool>,
+    quotas: Signal<Vec<ProviderQuota>>,
+    provider_icons: Signal<BTreeMap<String, String>>,
+    usage_sheet: Signal<Option<String>>,
     parked_files: Stored<HashMap<String, HashMap<u64, Vec<DraftAttachment>>>>,
     push_token: Signal<String>,
     push_tx: Stored<Option<mpsc::UnboundedSender<String>>>,
@@ -323,6 +327,9 @@ impl Chat {
             relay_push: signal(None),
             registered: signal(false),
             refresh: stored(false),
+            quotas: signal(Vec::new()),
+            provider_icons: signal(BTreeMap::new()),
+            usage_sheet: signal(None),
             parked_files: stored(HashMap::new()),
             previews,
             attachments: signal(Vec::new()),
@@ -551,7 +558,6 @@ impl Chat {
 }
 
 const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x3455d9, 0x435fd5);
-const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
 
 fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(name).text_size(px(14.)).text_color(MUTED)

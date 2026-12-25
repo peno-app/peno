@@ -2,6 +2,7 @@
 pub(crate) mod folders;
 pub(crate) mod process;
 pub(crate) mod sessions;
+pub(crate) mod usage;
 use super::*;
 use nsh_base::{CommandEntry, CommandGroup, CommandItem, command};
 

@@ -68,6 +68,9 @@ impl Chat {
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
         self.pending_open.replace(None);
         self.refresh.replace(false);
+        self.quotas.set(Vec::new());
+        self.provider_icons.set(BTreeMap::new());
+        self.usage_sheet.set(None);
         self.relay_push.set(None);
         self.registered.set(false);
         self.query.set(None);
@@ -412,6 +415,15 @@ impl Chat {
                     );
                 }
                 self.current.set(Some(session));
+            }
+            View::Usage {
+                quotas,
+                provider_icons,
+                capabilities,
+            } => {
+                self.capabilities.set(capabilities);
+                self.provider_icons.set(provider_icons);
+                self.quotas.set(quotas);
             }
             View::Skills {
                 session,

@@ -212,6 +212,35 @@ final prompt as usual, and the desktop executes local commands using the same ha
 composer. An absent capability means unsupported. As with `thumbnails`, update strict v1 readers
 before deploying a host that advertises this field.
 
+#### Subscription usage (quotas)
+
+When `capabilities.quotas` is true (an absent flag means unsupported), the phone may send
+`quotas` (no fields) to subscribe to the host's provider usage cards and `refresh_quotas`
+(optional `provider`, a provider ID from `quota.provider`) to request an immediate refresh
+of one or all providers. Neither command requires an open session and both leave the
+phone's session selection unchanged; unsupported provider IDs return `error` with
+`unavailable`. Usage updates are independent of the workspace/session subscription: while
+connected, the daemon also pushes `View::Usage` (`reply: 0`) whenever the quota cards change,
+so a phone showing the inline Home carousel receives background refreshes without disturbing
+its current directory or conversation view.
+
+A `usage` view is `{type: "usage", quotas: [...], provider_icons?, capabilities}` and fits a
+single frame of at most 60 KiB (`provider_icons` is added last, bounded by the remaining
+frame budget, and omitted when empty). Each card has `provider` (stable ID string such as
+`claude`), optional `account` (at most 120 characters) and `plan`, `status` (`loading`,
+`ready` or `error`), optional `windows`, optional typed `error` (`{"code":"not_signed_in"}`,
+`unauthorized`, `no_subscription`, `unsupported_plan` with `plan_id`, `rate_limited` with
+optional `retry_after_ms`, `http` with `status`, `timeout`, `network`, `invalid_response`),
+and optional `updated_at_ms` / `retry_after_ms`. Never serialize credentials, tokens,
+local paths or raw upstream error bodies. Each window has `id` (`five_hour`, `weekly`,
+`monthly`, credits IDs or provider-specific), optional `label`, optional `used_percent`
+(0–100), `used`, `limit`, `remaining`, `unit` and `resets_at_ms`. While a card refreshes
+with prior data present, `status` is `loading` with the last successful windows and
+`updated_at_ms` kept; a failed refresh keeps stale windows beside `error` rather than
+inventing zeros. Providers not signed in on the desktop are omitted from `quotas`. Desktop
+and phone localize labels and error copy in their own UI layers. Upgrade strict v1 readers
+before enabling a host that advertises this flag.
+
 #### Attachment uploads
 
 A phone may upload 1–8 files to the open, idle, writable session only when the host advertises

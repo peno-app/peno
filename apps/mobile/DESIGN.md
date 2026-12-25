@@ -64,3 +64,24 @@ The waiting row follows local send state and the session’s running state. It m
 | Loading and no matches | Keep the same surface and rows' scroll owner; show concise inline text. Do not animate status swaps. | No motion. |
 
 Touch and screen readers use NSH `Command` options with desktop-provided descriptions and `Local`, `Agent`, `Skills` group headings. The close button has an accessible name. Up and Down change the highlighted option, Return or Tab completes it, and Escape closes it. On the phone, Return adds a line break when no option matches. Selecting a command or skill never sends the draft; the existing Send button commits it.
+
+## Subscription usage (subtle inline chips on Home + detail sheet)
+
+**Primary task:** sessions come first. Usage is a low-frequency, secondary signal that should stay glanceable without competing with the workspace/session list. **Owner:** the daemon owns `ProviderQuota` snapshots, background refresh and `capabilities.quotas`. The phone owns only which provider's detail sheet is open (`usage_sheet: Signal<Option<String>>`) and which refresh was requested. Credentials never leave the desktop.
+
+### Placement and visual weight
+
+- Directly below the navigation bar and above the session list, as a **single compact horizontal strip (~48–52 pt tall total)** — roughly the height of one session row — with no large card grid.
+- Strip layout: a quiet `用量 / Usage` label (12 pt, `MUTED`) on the leading edge (or inline refresh-all icon), followed by a horizontal `Scroll` of compact pill chips (`rounded_full`, 34 pt visual height inside a 48 pt touch target, 8 pt horizontal padding). The trailing edge of the last visible chip can clip naturally to hint horizontal scrolling.
+- Each chip carries only: 16 pt provider icon (or first-letter fallback), provider short name (`Claude`, `Codex`, `Qoder`...), and one compact primary metric: the **most constrained window** (highest `used_percent`, e.g. `92%`) with a small 6 pt dot colored by tone (normal `BLUE`, >=70% `AMBER`, >=90% `RED`) or a mini bar. Showing the peak window means the chip warns you if *any* window is tight, without printing every window. Loading shows a subtle shimmer-free dot/skeleton chip; error shows a small warning dot and `!` tooltip-free text in the detail sheet.
+- Tapping a chip opens an NSH `sheet()` bottom sheet for that provider with the full card details: icon, full provider name, plan badge, updated time, per-provider refresh button, all reported windows with percentage + progress bars + reset countdowns (or balance amounts), and error/retry state. The sheet dismisses by swipe, backdrop tap, Android back or close button (`close_on_swipe(true)`). Usage never pushes a navigation page and never alters session list or conversation state.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Horizontal swipe of the chip strip | Native horizontal `Scroll` drag/deceleration physics; orthogonal to the vertical session list. | System scroll physics. |
+| Chip tap / refresh-all press | 120 ms (`instant`) ease-out press opacity/wash feedback. | Immediate press feedback. |
+| Detail sheet open / close | Native NSH `sheet` bottom-sheet presentation, swipe-to-dismiss and system reduced-motion behavior. | System sheet motion. |
+| Chip percentage / dot updates (background or refresh) | Text and dot color update in place; chips are keyed by provider id so horizontal positions never jump. | Same immediate update. |
+| Chip strip appears on first quota arrival | Strip mounts in place above the list without animating individual chips; the session list keeps its scroll position. | Immediate mount. |

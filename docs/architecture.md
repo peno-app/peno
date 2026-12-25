@@ -410,7 +410,13 @@ from snapshots.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
 inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane
-renders the cards and all user-facing copy is localized through `src/i18n.rs`.
+renders the cards and all user-facing copy is localized through `src/i18n.rs`. The mobile
+client reaches the same store through foreground sessions v1 when `capabilities.quotas`
+is set: `quotas` fetches the current `View::Usage` snapshot, and while connected the daemon
+also pushes `View::Usage` (`reply: 0`) alongside the 160 ms snapshot tick whenever quota cards
+change — independently of the session or directory subscription, so mobile can render an
+slim horizontal usage chip strip at the top of Home (tapping a chip opens a detail sheet). `refresh_quotas` queues the same
+coalesced refresh (`quota.pump` runs immediately on the engine thread).
 
 ### Persistence and resync
 

@@ -352,12 +352,26 @@ impl Chat {
                     .flex_1()
                     .w_full()
                     .child(
-                        view().w_full().pb_safe_area().child(
-                            when(searching, move || session_list(self.active_workspace.get()))
-                                .otherwise(groups),
-                        ),
+                        view()
+                            .w_full()
+                            .pb_safe_area()
+                            .child(when(
+                                move || {
+                                    self.capabilities.with(|c| c.quotas)
+                                        && self.phase.get() == Phase::Online
+                                },
+                                move || self.usage_carousel(),
+                            ))
+                            .child(
+                                when(searching, move || session_list(self.active_workspace.get()))
+                                    .otherwise(groups),
+                            ),
                     ),
             )
+            .child(when(
+                move || self.capabilities.with(|c| c.quotas),
+                move || self.usage_detail_sheet(),
+            ))
             .child(when(
                 move || !self.error.with(String::is_empty),
                 move || view().px_5().pb_safe_area().child(self.error_view()),

@@ -10,6 +10,7 @@ use super::{SessionId, WorkspaceId};
 mod attachments;
 mod command;
 mod conversation;
+mod usage;
 mod view;
 
 #[cfg(test)]
@@ -45,6 +46,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     manage: true,
     attachments: true,
     skills: true,
+    quotas: true,
 };
 
 impl SharedWorkspace {
