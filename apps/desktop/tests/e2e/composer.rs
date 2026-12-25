@@ -225,11 +225,11 @@ fn status_chips_show_rich_tooltips_on_hover() {
     for expected in [
         "Context usage",
         "6%",
-        "12.5K / 200.0K tokens",
+        "12.5K / 200K tokens",
         "Used",
         "12.5K tokens",
         "Window",
-        "200.0K tokens",
+        "200K tokens",
         "Remaining",
         "187.5K tokens (94%)",
     ] {
@@ -254,7 +254,7 @@ fn status_chips_show_rich_tooltips_on_hover() {
         "Session",
         "12.5K total tokens",
         "In",
-        "12.0K",
+        "12K",
         "Out",
         "500",
     ] {
@@ -370,6 +370,41 @@ fn token_speed_is_shown_for_completed_turns() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn large_turn_output_tokens_are_compact_in_the_reply_footer() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("large-turn-tokens");
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "1183329");
+    }
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+    app.wait_until(
+        "compact output tokens in the reply footer",
+        std::time::Duration::from_secs(5),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.contains("Output 1.2M tokens"))
+        },
+    )
+    .unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| text.contains("1183329")),
+        "raw token count should not be shown in the footer: {texts:?}"
+    );
 }
 
 #[test]

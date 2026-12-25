@@ -16,6 +16,7 @@ Environment variables:
   NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
   NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
   NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY  seconds between a tool call and its image result
+  NSH_FAKE_CLAUDE_OUTPUT_TOKENS  reported output tokens for a completed turn (default 500)
 """
 import json
 import os
@@ -412,6 +413,7 @@ def main():
             else:
                 reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
             text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
+        output_tokens = int(os.environ.get("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "500") or "500")
         send(
             {
                 "type": "result",
@@ -424,14 +426,14 @@ def main():
                 "duration_ms": 250,
                 "usage": {
                     "input_tokens": 12000,
-                    "output_tokens": 500,
+                    "output_tokens": output_tokens,
                     "cache_read_input_tokens": 0,
                     "cache_creation_input_tokens": 0,
                 },
                 "modelUsage": {
                     model: {
                         "inputTokens": 12000,
-                        "outputTokens": 500,
+                        "outputTokens": output_tokens,
                         "contextWindow": 200000,
                     }
                 },

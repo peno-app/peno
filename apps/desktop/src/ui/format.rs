@@ -1,13 +1,33 @@
 //! Compact and exact number formatting shared by status text and tooltips.
 
+const TOKEN_UNITS: [(u128, &str); 3] = [(1_000, "K"), (1_000_000, "M"), (1_000_000_000, "B")];
+
 /// Compact token count for status text and tooltips (`1.2K`, `3.4M`).
+///
+/// Picks the unit from the printed value so rounding never produces `1000K`,
+/// and trims whole fractions (`200K` rather than `200.0K`).
 pub(crate) fn format_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}K", tokens as f64 / 1_000.0)
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    let count = u128::from(tokens);
+    for (divisor, suffix) in TOKEN_UNITS {
+        let tenths = (count * 10 + divisor / 2) / divisor;
+        if tenths < 10_000 {
+            return format_scaled_tenths(tenths, suffix);
+        }
+    }
+    let (divisor, suffix) = TOKEN_UNITS[TOKEN_UNITS.len() - 1];
+    format_scaled_tenths((count * 10 + divisor / 2) / divisor, suffix)
+}
+
+fn format_scaled_tenths(tenths: u128, suffix: &str) -> String {
+    let whole = tenths / 10;
+    let fraction = tenths % 10;
+    if fraction == 0 {
+        format!("{whole}{suffix}")
     } else {
-        tokens.to_string()
+        format!("{whole}.{fraction}{suffix}")
     }
 }
 
@@ -28,11 +48,19 @@ mod tests {
     fn formats_compact_token_counts() {
         assert_eq!(format_tokens(0), "0");
         assert_eq!(format_tokens(999), "999");
-        assert_eq!(format_tokens(1_000), "1.0K");
+        assert_eq!(format_tokens(1_000), "1K");
+        assert_eq!(format_tokens(12_000), "12K");
         assert_eq!(format_tokens(12_500), "12.5K");
-        assert_eq!(format_tokens(200_000), "200.0K");
-        assert_eq!(format_tokens(1_000_000), "1.0M");
+        assert_eq!(format_tokens(200_000), "200K");
+        assert_eq!(format_tokens(999_940), "999.9K");
+        assert_eq!(format_tokens(999_950), "1M");
+        assert_eq!(format_tokens(999_999), "1M");
+        assert_eq!(format_tokens(1_000_000), "1M");
         assert_eq!(format_tokens(1_183_329), "1.2M");
+        assert_eq!(format_tokens(999_940_000), "999.9M");
+        assert_eq!(format_tokens(999_950_000), "1B");
+        assert_eq!(format_tokens(1_000_000_000), "1B");
+        assert_eq!(format_tokens(1_500_000_000), "1.5B");
     }
 
     #[test]

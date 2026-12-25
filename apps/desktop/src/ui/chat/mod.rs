@@ -28,7 +28,7 @@ use crate::agent::reducer::{NoticeTone, ToolStatus, TurnSummary};
 use crate::i18n::{chinese, tr};
 use crate::state::{ItemData, ItemSlot, SessionModel, SessionStatus, Store};
 use crate::ui::controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton};
-use crate::ui::format::format_speed;
+use crate::ui::format::{format_speed, format_tokens};
 
 // Stroke icons (lucide-style, `currentColor` follows the theme).
 const CIRCLE_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;
@@ -895,7 +895,11 @@ fn turn_stats_line(summary: &TurnSummary) -> String {
     if let Some(tokens) = summary.output_tokens
         && tokens > 0
     {
-        parts.push(format!("{} {tokens} tokens", tr("Output", "输出")));
+        parts.push(format!(
+            "{} {} tokens",
+            tr("Output", "输出"),
+            format_tokens(tokens)
+        ));
     }
     if let Some(speed) = summary.speed_tps {
         parts.push(format_speed(speed));
@@ -1005,5 +1009,26 @@ mod tests {
         let labels = crate::i18n::process_labels();
         assert_eq!(labels.thinking(false, Some(0)), "Thought for <1s");
         assert_eq!(labels.thinking(false, Some(4_600)), "Thought for 5s");
+    }
+
+    fn turn_summary(output_tokens: Option<u64>) -> TurnSummary {
+        TurnSummary {
+            subtype: "success".into(),
+            is_error: false,
+            cost_usd: None,
+            duration_ms: None,
+            num_turns: None,
+            output_tokens,
+            speed_tps: None,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn turn_stats_compact_large_output_tokens() {
+        assert_eq!(
+            turn_stats_line(&turn_summary(Some(1_183_329))),
+            "Output 1.2M tokens"
+        );
     }
 }

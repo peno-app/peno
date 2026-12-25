@@ -81,7 +81,11 @@ fn token_speed_tooltip(meta: &SessionMeta, stats: &SessionStats) -> String {
     } else if let Some(tps) = stats.last_speed_tps {
         let mut parts = vec![format_speed(tps)];
         if let Some(tokens) = stats.last_output_tokens {
-            parts.push(format!("{} {}", tokens, tr("output tokens", "输出 tokens")));
+            parts.push(format!(
+                "{} {}",
+                format_tokens(tokens),
+                tr("output tokens", "输出 tokens")
+            ));
         }
         if let Some(ms) = stats.last_generation_ms {
             parts.push(format!("{:.1}s", ms as f64 / 1000.0));
@@ -236,7 +240,11 @@ fn token_speed_tooltip_view(
             let tps = stats.last_speed_tps.unwrap_or(0.0);
             let mut parts = Vec::new();
             if let Some(tokens) = stats.last_output_tokens {
-                parts.push(format!("{} {}", tokens, tr("output tokens", "输出 tokens")));
+                parts.push(format!(
+                    "{} {}",
+                    format_tokens(tokens),
+                    tr("output tokens", "输出 tokens")
+                ));
             }
             if let Some(ms) = stats.last_generation_ms {
                 parts.push(format!("{:.1}s", ms as f64 / 1000.0));
