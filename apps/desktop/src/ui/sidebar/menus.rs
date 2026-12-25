@@ -157,6 +157,22 @@ pub(super) fn workspace_menu_items(
                     false,
                 )),
         ))
+        .child(menu_divider())
+        .child(style_menu_item(
+            menu_item()
+                .test_id(&format!("workspace-menu-delete-{index}"))
+                .destructive(true)
+                .on_select(move || {
+                    menu_open.set(false);
+                    store.confirm_remove_workspace(workspace);
+                })
+                .child(menu_item_label(
+                    TRASH_ICON,
+                    "Delete workspace",
+                    "删除工作区",
+                    true,
+                )),
+        ))
 }
 
 fn menu_divider() -> impl IntoElement {

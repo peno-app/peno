@@ -236,6 +236,78 @@ impl Store {
             .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))
     }
 
+    /// Remove a workspace from the sidebar and persisted state. The folder on
+    /// disk and provider session histories stay untouched.
+    pub fn remove_workspace(&self, id: WorkspaceId) {
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return;
+        };
+        if workspace.bot_owner.is_some() {
+            return;
+        }
+        let Some(index) = self
+            .workspaces_signal()
+            .with_untracked(|list| list.iter().position(|candidate| candidate.id == id))
+        else {
+            return;
+        };
+        if self.workspace_settings_signal().get_untracked() == Some(id) {
+            self.close_workspace_settings();
+        }
+        let entries = workspace.sessions.with_untracked(|list| list.clone());
+        for entry in &entries {
+            self.finish_automation_run_for_session(
+                entry.id,
+                AutomationRunStatus::Failed,
+                Some(tr("The workspace was removed.", "工作区已移除。")),
+            );
+        }
+        self.inner.with(|i| {
+            for entry in &entries {
+                i.runtime.remove(&entry.id);
+            }
+        });
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        self.inner.with(|i| {
+            i.file_index.borrow_mut().remove(&path);
+            i.skill_index
+                .borrow_mut()
+                .retain(|(key, _), _| key != &path);
+        });
+        if let WorkspaceIcon::Image(icon) = workspace.icon.get_untracked()
+            && let Some(icons_dir) = self
+                .inner
+                .with(|i| i.data_dir.clone())
+                .map(|dir| dir.join("workspace-icons"))
+            && Path::new(&icon).parent() == Some(icons_dir.as_path())
+        {
+            let _ = std::fs::remove_file(&icon);
+        }
+        self.workspaces_signal()
+            .update(|list| list.retain(|candidate| candidate.id != id));
+        let active = self.active_workspace_signal();
+        match active.get_untracked() {
+            Some(current) if current == index => {
+                let next = self.workspaces_signal().with_untracked(|list| {
+                    list.iter()
+                        .enumerate()
+                        .filter(|(_, candidate)| candidate.bot_owner.is_none())
+                        .map(|(candidate_index, _)| candidate_index)
+                        .min_by_key(|&candidate_index| candidate_index.abs_diff(index))
+                });
+                active.set(None);
+                if let Some(next) = next {
+                    self.activate_workspace(next, true);
+                }
+            }
+            Some(current) if current > index => {
+                active.set(Some(current - 1));
+            }
+            _ => {}
+        }
+        self.save_state();
+    }
+
     pub fn workspace_by_path(&self, path: &str) -> Option<WorkspaceModel> {
         self.workspaces_signal().with_untracked(|list| {
             list.iter()

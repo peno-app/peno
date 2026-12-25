@@ -971,6 +971,58 @@ impl Store {
         self.call_or_log("rename_workspace", json!({ "workspace": id, "name": name }));
     }
 
+    pub fn remove_workspace(&self, id: WorkspaceId) {
+        if self.workspace_settings_signal().get_untracked() == Some(id) {
+            self.close_workspace_settings();
+        }
+        self.call_or_log("remove_workspace", json!({ "workspace": id }));
+    }
+
+    pub fn confirm_remove_workspace(&self, workspace: WorkspaceModel) {
+        let name = workspace
+            .name
+            .with_untracked(|name| name.as_ref().map(|name| name.to_string()))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                let path = workspace.path.get_untracked();
+                Path::new(path.as_ref())
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string())
+            });
+        let store = *self;
+        spawn(async move {
+            let answer = nsh_core::element::dialog(AlertDialogRequest {
+                id: 0,
+                title: Some(tr("Delete workspace?", "删除工作区？")),
+                message: Some(if crate::i18n::chinese() {
+                    format!("“{name}”将从侧边栏移除，磁盘上的文件夹不会被删除。")
+                } else {
+                    format!(
+                        "“{name}” will be removed from the sidebar. The folder on disk is not deleted."
+                    )
+                }),
+                buttons: vec![
+                    DialogButton {
+                        text: tr("Cancel", "取消"),
+                        style: DialogButtonStyle::Cancel,
+                    },
+                    DialogButton {
+                        text: tr("Delete", "删除"),
+                        style: DialogButtonStyle::Destructive,
+                    },
+                ],
+                cancelable: true,
+                sheet: false,
+                input: None,
+            })
+            .await;
+            if answer.index == 1 {
+                store.remove_workspace(workspace.id);
+            }
+        });
+    }
+
     pub fn set_workspace_collapsed(&self, id: WorkspaceId, collapsed: bool) {
         self.call_or_log(
             "set_workspace_collapsed",

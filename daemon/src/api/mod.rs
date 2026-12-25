@@ -75,6 +75,11 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.rename_workspace(workspace.id, name);
             ok()
         }
+        "remove_workspace" => {
+            let workspace = workspace(store, &args)?;
+            store.remove_workspace(workspace.id);
+            ok()
+        }
         "set_workspace_collapsed" => {
             let workspace = workspace(store, &args)?;
             let collapsed: bool = arg(&args, "collapsed")?;

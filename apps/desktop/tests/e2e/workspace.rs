@@ -4,7 +4,7 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{DialogAnswer, Headless};
 
 #[test]
 fn workspace_builtin_icon_persists_across_restarts() {
@@ -357,6 +357,144 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
 
     unsafe {
         std::env::remove_var("CODEX_HOME");
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-workspace-delete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let alpha = data_dir.join("alpha");
+    let beta = data_dir.join("beta");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::set_var("NSH_PI_BIN", fake_pi());
+        std::env::set_var("NSH_CODEX_BIN", fake_codex());
+        std::env::set_var("NSH_QODER_BIN", fake_qoder());
+        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
+        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
+        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
+        std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+    {
+        let mut app = start();
+        app.on_open_dialog(vec![alpha.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.on_open_dialog(vec![beta.clone()]).unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("id:workspace-more-1").unwrap();
+
+        // Deleting asks for confirmation first; Cancel keeps the workspace.
+        app.answer_dialogs_myself();
+        app.press("id:workspace-more-1").unwrap();
+        app.wait_for("Delete workspace").unwrap();
+        app.press("id:workspace-menu-delete-1").unwrap();
+        let dialog = app.pending_dialog().expect("delete confirmation dialog");
+        assert_eq!(dialog.title.as_deref(), Some("Delete workspace?"));
+        let message = dialog.message.as_deref().unwrap_or_default();
+        assert!(
+            message.contains("beta"),
+            "message names the workspace: {message}"
+        );
+        assert!(
+            message.contains("not deleted"),
+            "message explains the folder stays: {message}"
+        );
+        let buttons: Vec<&str> = dialog.buttons.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(buttons, ["Cancel", "Delete"]);
+        app.answer_dialog(DialogAnswer::Press("Cancel".into()))
+            .unwrap();
+        app.wait_for("id:workspace-more-1").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        assert!(
+            state.contains("beta"),
+            "cancel keeps the workspace: {state}"
+        );
+
+        // Confirm removes the workspace from the sidebar and switches to the
+        // remaining one without touching the folder on disk.
+        app.press("id:workspace-more-1").unwrap();
+        app.wait_for("Delete workspace").unwrap();
+        app.press("id:workspace-menu-delete-1").unwrap();
+        let dialog = app.pending_dialog().expect("delete confirmation dialog");
+        assert_eq!(dialog.title.as_deref(), Some("Delete workspace?"));
+        app.answer_dialog(DialogAnswer::Press("Delete".into()))
+            .unwrap();
+        app.wait_for_gone("id:workspace-more-1", std::time::Duration::from_secs(3))
+            .unwrap();
+        assert!(beta.exists(), "beta folder stays on disk");
+        app.wait_for("New Session").unwrap();
+        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
+        let saved = parsed["workspaces"].as_array().unwrap();
+        assert_eq!(saved.len(), 1, "{state}");
+        assert!(
+            state.contains("alpha") && !state.contains("beta"),
+            "{state}"
+        );
+        assert_eq!(parsed["active_workspace"], 0, "{state}");
+    }
+
+    // The removed workspace stays gone after a restart.
+    {
+        let mut app = start();
+        app.wait_for("alpha").unwrap();
+        assert!(
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|text| text.contains("beta")),
+            "removed workspace restored: {:?}",
+            app.screen().texts()
+        );
+
+        // Deleting the last workspace returns to the empty state.
+        app.answer_dialogs_myself();
+        app.press("id:workspace-more-0").unwrap();
+        app.wait_for("Delete workspace").unwrap();
+        app.press("id:workspace-menu-delete-0").unwrap();
+        let dialog = app.pending_dialog().expect("delete confirmation dialog");
+        assert!(
+            dialog
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("alpha")
+        );
+        app.answer_dialog(DialogAnswer::Press("Delete".into()))
+            .unwrap();
+        app.wait_for("Code with Claude Code, natively").unwrap();
+        assert!(alpha.exists(), "alpha folder stays on disk");
+        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
+        assert!(
+            parsed["workspaces"].as_array().unwrap().is_empty(),
+            "{state}"
+        );
+        assert!(parsed["active_workspace"].is_null(), "{state}");
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }

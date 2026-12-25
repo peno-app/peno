@@ -569,3 +569,85 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn remove_workspace_drops_it_from_state_but_keeps_the_folder() {
+    let dir = temp_dir("remove-workspace");
+    let alpha = dir.join("alpha");
+    let beta = dir.join("beta");
+    let gamma = dir.join("gamma");
+    for project in [&alpha, &beta, &gamma] {
+        std::fs::create_dir_all(project).unwrap();
+    }
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    {
+        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        for project in [&alpha, &beta, &gamma] {
+            engine
+                .call(
+                    "add_workspace".into(),
+                    json!({ "path": project.to_string_lossy() }),
+                )
+                .await
+                .unwrap()
+                .result
+                .unwrap();
+        }
+        let snapshot = engine.latest().await.unwrap();
+        assert_eq!(snapshot.workspaces.len(), 3);
+        assert_eq!(snapshot.active_workspace, Some(2));
+        let ids: Vec<u64> = snapshot.workspaces.iter().map(|w| w.id).collect();
+
+        // Removing a workspace before the active one shifts the active index down.
+        let reply = engine
+            .call("remove_workspace".into(), json!({ "workspace": ids[0] }))
+            .await
+            .unwrap();
+        reply.result.unwrap();
+        let snapshot = reply.snapshot;
+        assert_eq!(snapshot.workspaces.len(), 2);
+        assert_eq!(snapshot.workspaces[0].id, ids[1]);
+        assert_eq!(snapshot.workspaces[1].id, ids[2]);
+        assert_eq!(snapshot.active_workspace, Some(1));
+        assert!(alpha.exists(), "alpha folder stays on disk");
+
+        // Removing the active workspace activates the remaining one, with a session.
+        let reply = engine
+            .call("remove_workspace".into(), json!({ "workspace": ids[2] }))
+            .await
+            .unwrap();
+        reply.result.unwrap();
+        let snapshot = reply.snapshot;
+        assert_eq!(snapshot.workspaces.len(), 1);
+        assert_eq!(snapshot.workspaces[0].id, ids[1]);
+        assert_eq!(snapshot.active_workspace, Some(0));
+        assert!(!snapshot.workspaces[0].sessions.is_empty());
+        assert!(beta.exists(), "beta folder stays on disk");
+        assert!(gamma.exists(), "gamma folder stays on disk");
+
+        // Removing the last workspace leaves no active workspace.
+        let reply = engine
+            .call("remove_workspace".into(), json!({ "workspace": ids[1] }))
+            .await
+            .unwrap();
+        reply.result.unwrap();
+        let snapshot = reply.snapshot;
+        assert!(snapshot.workspaces.is_empty());
+        assert_eq!(snapshot.active_workspace, None);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = std::fs::read_to_string(dir.join("state.json")).expect("state.json persisted");
+    let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert!(
+        parsed["workspaces"].as_array().unwrap().is_empty(),
+        "{state}"
+    );
+    assert!(parsed["active_workspace"].is_null(), "{state}");
+    let restarted = EngineHandle::spawn(dir.clone()).unwrap();
+    let snapshot = restarted.latest().await.unwrap();
+    assert!(
+        snapshot.workspaces.is_empty(),
+        "removed workspaces stay removed after restart"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
