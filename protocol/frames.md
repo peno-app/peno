@@ -237,7 +237,9 @@ local paths or raw upstream error bodies. Each window has `id` (`five_hour`, `we
 (0–100), `used`, `limit`, `remaining`, `unit` and `resets_at_ms`. While a card refreshes
 with prior data present, `status` is `loading` with the last successful windows and
 `updated_at_ms` kept; a failed refresh keeps stale windows beside `error` rather than
-inventing zeros. Providers not signed in on the desktop are omitted from `quotas`. Desktop
+inventing zeros. Hosts bound each refresh batch to 20 s and settle cards still `loading` after that
+deadline into `timeout` (the phone also applies a 22 s local loading deadline so Home never spins
+indefinitely). Providers not signed in on the desktop are omitted from `quotas`. Desktop
 and phone localize labels and error copy in their own UI layers. Upgrade strict v1 readers
 before enabling a host that advertises this flag.
 

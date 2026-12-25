@@ -69,6 +69,7 @@ impl Chat {
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
         self.pending_open.replace(None);
         self.refresh.replace(false);
+        self.clear_usage_timeout();
         self.quotas.set(Vec::new());
         self.provider_icons.set(BTreeMap::new());
         self.usage_sheet.set(None);
@@ -516,6 +517,7 @@ impl Chat {
                 self.capabilities.set(capabilities);
                 self.provider_icons.set(provider_icons);
                 self.quotas.set(quotas);
+                self.sync_usage_timeout();
             }
             View::Skills {
                 session,

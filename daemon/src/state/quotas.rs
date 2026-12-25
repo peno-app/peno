@@ -35,10 +35,7 @@ impl Store {
         let mut quotas_changed = false;
         let mut queued_any = false;
         for target in targets {
-            let loading = quotas
-                .iter()
-                .any(|quota| quota.provider == target && quota.status == QuotaStatus::Loading);
-            if loading || pending.contains(&target) || in_flight.contains(&target) {
+            if pending.contains(&target) || in_flight.contains(&target) {
                 continue;
             }
             pending.push(target);

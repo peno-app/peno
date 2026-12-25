@@ -11,6 +11,12 @@ use crate::agent::provider::ProviderKind;
 /// How often quotas are refreshed in the background.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+/// Hard upper bound for one background refresh batch to report back before its
+/// remaining `loading` cards are marked `timeout` and the slot is released.
+/// Individual HTTP and CLI timeouts are 15s (18s worst case with keychain reads),
+/// so a batch that exceeds this is considered stuck.
+pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub const FIVE_HOUR_WINDOW: &str = "five_hour";
 pub const WEEKLY_WINDOW: &str = "weekly";
 pub const MONTHLY_WINDOW: &str = "monthly";

@@ -262,15 +262,20 @@ fn publish(
 
 struct QuotaRuntime {
     done: mpsc::UnboundedSender<Vec<ProviderQuota>>,
-    in_flight: bool,
+    in_flight: Option<InFlightQuota>,
     next_refresh: Instant,
+}
+
+struct InFlightQuota {
+    providers: Vec<crate::agent::provider::ProviderKind>,
+    deadline: Instant,
 }
 
 impl QuotaRuntime {
     fn new(done: mpsc::UnboundedSender<Vec<ProviderQuota>>) -> Self {
         Self {
             done,
-            in_flight: false,
+            in_flight: None,
             next_refresh: Instant::now(),
         }
     }
@@ -280,6 +285,10 @@ impl QuotaRuntime {
     }
 
     fn tick(&mut self, store: &Store) {
+        if let Some(expired) = self.expire_if_due(Instant::now()) {
+            store.finish_quota_refresh();
+            self.finish_expired(store, expired);
+        }
         self.try_start(store);
     }
 
@@ -287,8 +296,36 @@ impl QuotaRuntime {
         self.try_start(store);
     }
 
+    fn expire_if_due(&mut self, now: Instant) -> Option<Vec<crate::agent::provider::ProviderKind>> {
+        let expired = self
+            .in_flight
+            .as_ref()
+            .is_some_and(|batch| now >= batch.deadline);
+        if !expired {
+            return None;
+        }
+        let batch = self.in_flight.take().expect("expired batch present");
+        Some(batch.providers)
+    }
+
+    fn finish_expired(
+        &mut self,
+        store: &Store,
+        providers: Vec<crate::agent::provider::ProviderKind>,
+    ) {
+        log::warn!(
+            "peno-daemon: quota refresh timed out after {}s for {providers:?}",
+            quota::REFRESH_TIMEOUT.as_secs()
+        );
+        let cards = providers
+            .into_iter()
+            .map(|provider| ProviderQuota::error(provider, QuotaError::Timeout))
+            .collect();
+        store.apply_quota_results(cards);
+    }
+
     fn try_start(&mut self, store: &Store) -> bool {
-        if self.in_flight {
+        if self.in_flight.is_some() {
             return false;
         }
         let due = Instant::now() >= self.next_refresh;
@@ -301,7 +338,10 @@ impl QuotaRuntime {
         if providers.is_empty() {
             return false;
         }
-        self.in_flight = true;
+        self.in_flight = Some(InFlightQuota {
+            providers: providers.clone(),
+            deadline: Instant::now() + quota::REFRESH_TIMEOUT,
+        });
         if due {
             self.next_refresh = Instant::now() + quota::REFRESH_INTERVAL;
         }
@@ -314,7 +354,7 @@ impl QuotaRuntime {
                 let _ = done.send(quota::fetch_providers(&worker_providers));
             });
         if spawned.is_err() {
-            self.in_flight = false;
+            self.in_flight = None;
             store.finish_quota_refresh();
             let cards = providers
                 .iter()
@@ -327,7 +367,12 @@ impl QuotaRuntime {
     }
 
     fn finish(&mut self, store: &Store, results: Vec<ProviderQuota>) {
-        self.in_flight = false;
+        if self.in_flight.is_none() {
+            // The batch already hit REFRESH_TIMEOUT and published timeout cards;
+            // drop the late worker result rather than overwriting a newer run.
+            return;
+        }
+        self.in_flight = None;
         store.finish_quota_refresh();
         let retry_after_ms = results.iter().filter_map(|card| card.retry_after_ms).max();
         let retry_after = retry_after_ms.map(Duration::from_millis).or_else(|| {
@@ -460,5 +505,77 @@ fn handle_command(
         EngineCommand::MobileClear { link } => {
             mobile.remove(&link);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::provider::ProviderKind;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stuck_quota_batch_expires_into_timeout_and_releases_refresh_slot() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Store::new();
+                let (done, _done_rx) = mpsc::unbounded_channel();
+                let mut quota = QuotaRuntime::new(done);
+                quota.next_refresh = Instant::now() + Duration::from_secs(3600);
+                store
+                    .quota_refresh_pending_signal()
+                    .set(vec![ProviderKind::Codex]);
+                assert!(quota.try_start(&store));
+                assert_eq!(
+                    store.quota_refresh_in_flight_signal().get_untracked(),
+                    vec![ProviderKind::Codex]
+                );
+
+                // Before the deadline nothing expires.
+                assert!(quota.expire_if_due(Instant::now()).is_none());
+                assert!(quota.in_flight.is_some());
+
+                // Past REFRESH_TIMEOUT the batch is released and its card becomes timeout.
+                let expired = quota.expire_if_due(Instant::now() + quota::REFRESH_TIMEOUT);
+                let Some(expired) = expired else {
+                    panic!("stuck batch should expire");
+                };
+                store.finish_quota_refresh();
+                quota.finish_expired(&store, expired);
+                assert!(quota.in_flight.is_none());
+                assert!(
+                    store
+                        .quota_refresh_in_flight_signal()
+                        .get_untracked()
+                        .is_empty()
+                );
+                let codex = store
+                    .quotas_signal()
+                    .get_untracked()
+                    .into_iter()
+                    .find(|card| card.provider == ProviderKind::Codex)
+                    .expect("codex card");
+                assert_eq!(codex.status, quota::QuotaStatus::Error);
+                assert_eq!(codex.error, Some(QuotaError::Timeout));
+
+                // Late worker output from the abandoned batch is ignored.
+                quota.finish(&store, vec![ProviderQuota::loading(ProviderKind::Codex)]);
+                let codex_after_late = store
+                    .quotas_signal()
+                    .get_untracked()
+                    .into_iter()
+                    .find(|card| card.provider == ProviderKind::Codex)
+                    .expect("codex card");
+                assert_eq!(codex_after_late.status, quota::QuotaStatus::Error);
+
+                // A fresh refresh can be requested again immediately even when a
+                // card is still marked Loading on a stale in-flight snapshot.
+                store.request_quota_refresh(Some(ProviderKind::Codex));
+                assert_eq!(
+                    store.quota_refresh_pending_signal().get_untracked(),
+                    vec![ProviderKind::Codex]
+                );
+                assert!(quota.try_start(&store));
+            })
+            .await;
     }
 }

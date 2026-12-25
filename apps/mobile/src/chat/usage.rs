@@ -5,6 +5,11 @@ use super::*;
 use crate::ui::usage as ui;
 use probe::app::{ProviderQuota, QuotaError, QuotaStatus, QuotaWindow};
 
+/// Client-side ceiling on how long Home quota cards may stay `Loading` without a
+/// non-loading `View::Usage` update. Mirrors the daemon's 20s refresh timeout,
+/// giving the host's `timeout` push a 2s grace window to arrive first.
+const USAGE_LOADING_TIMEOUT: Duration = Duration::from_secs(22);
+
 fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
@@ -41,14 +46,53 @@ fn peak_used(quota: &ProviderQuota) -> Option<u8> {
 }
 
 impl Chat {
+    pub(super) fn clear_usage_timeout(self) {
+        if let Some(task) = self.usage_timeout_task.replace(None) {
+            task.cancel();
+        }
+    }
+
+    pub(super) fn sync_usage_timeout(self) {
+        self.clear_usage_timeout();
+        if !self
+            .quotas
+            .with_untracked(|items| items.iter().any(|q| q.status == QuotaStatus::Loading))
+        {
+            return;
+        }
+        self.usage_timeout_task
+            .replace(Some(set_timeout(USAGE_LOADING_TIMEOUT, move || {
+                self.expire_loading_quotas()
+            })));
+    }
+
+    /// Stop a stuck refresh spinner locally, keeping any prior windows and
+    /// marking unfinished cards as `Timeout` so the detail sheet offers retry.
+    fn expire_loading_quotas(self) {
+        self.usage_timeout_task.replace(None);
+        self.quotas.update(|items| {
+            for item in items.iter_mut() {
+                if item.status == QuotaStatus::Loading {
+                    item.status = QuotaStatus::Error;
+                    item.error = Some(QuotaError::Timeout);
+                }
+            }
+        });
+    }
+
     pub(super) fn refresh_all_quotas(self) {
-        self.request(Command::RefreshQuotas { provider: None });
+        self.refresh_quotas_with_timeout(Command::RefreshQuotas { provider: None });
     }
 
     pub(super) fn refresh_provider_quota(self, provider: &str) {
-        self.request(Command::RefreshQuotas {
+        self.refresh_quotas_with_timeout(Command::RefreshQuotas {
             provider: Some(provider.to_owned()),
         });
+    }
+
+    fn refresh_quotas_with_timeout(self, command: Command) {
+        self.request(command);
+        self.sync_usage_timeout();
     }
 
     pub(super) fn usage_carousel(self) -> impl IntoElement {
@@ -710,6 +754,53 @@ mod tests {
         app.back()?;
         app.wait_for_gone("id:usage-detail-claude", Duration::from_secs(2))?;
         app.wait_for("id:usage-chip-claude")?;
+        Ok(())
+    }
+
+    #[component]
+    fn LoadingFixture() -> impl IntoElement {
+        let routes = signal(vec![Route::Home]);
+        let chat = Chat::new(signal(String::new()), routes);
+        chat.phase.set(Phase::Online);
+        chat.capabilities.set(usage_caps());
+        let mut loading = sample_quotas();
+        loading[0].status = QuotaStatus::Loading;
+        loading[0].error = None;
+        loading[1].status = QuotaStatus::Loading;
+        loading[1].windows.clear();
+        loading[1].updated_at_ms = None;
+        chat.apply(
+            View::Usage {
+                quotas: loading,
+                provider_icons: BTreeMap::new(),
+                capabilities: usage_caps(),
+            },
+            false,
+        );
+        chat.usage_sheet.set(Some("codex".into()));
+        view().flex_1().child(chat.usage_detail_sheet())
+    }
+
+    #[test]
+    fn stuck_loading_quota_times_out_on_client_deadline() -> Result<(), String> {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<LoadingFixture>());
+        config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).unwrap();
+
+        app.wait_for("id:usage-detail-codex")?;
+        assert!(
+            !app.screen()
+                .matches("text:Usage check timed out. Try again.")?
+        );
+
+        app.run_for(USAGE_LOADING_TIMEOUT + Duration::from_secs(1))?;
+        app.wait_for("text:Usage check timed out. Try again.")?;
+        app.wait_for("id:usage-retry-codex")?;
+
+        // Retry button is enabled again once the card leaves Loading.
+        app.press("id:usage-refresh-codex")?;
         Ok(())
     }
 }

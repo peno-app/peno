@@ -405,7 +405,11 @@ DeepSeek Harness (Pi and fx have no usage source); credentials are read in-proce
 in snapshots or logs. A background worker fetches all supported providers concurrently on startup
 and every five minutes, honoring `Retry-After` for rate limits; clients can request an immediate
 refresh through `refresh_quotas`, optionally scoped to one provider, and duplicate requests for
-providers already queued or loading are coalesced. Providers without a local sign-in are omitted
+providers already queued or in flight are coalesced. Each refresh batch is bounded by
+`quota::REFRESH_TIMEOUT` (20 s, above the 15 s HTTP/CLI timeouts): cards from a batch that has not
+reported back by the deadline transition from `loading` to `error` with `timeout`, the in-flight
+slot is released for new refreshes, and late worker output from the expired batch is ignored.
+Providers without a local sign-in are omitted
 from snapshots.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
@@ -416,7 +420,9 @@ is set: `quotas` fetches the current `View::Usage` snapshot, and while connected
 also pushes `View::Usage` (`reply: 0`) alongside the 160 ms snapshot tick whenever quota cards
 change — independently of the session or directory subscription, so mobile can render an
 slim horizontal usage chip strip at the top of Home (tapping a chip opens a detail sheet). `refresh_quotas` queues the same
-coalesced refresh (`quota.pump` runs immediately on the engine thread).
+coalesced refresh (`quota.pump` runs immediately on the engine thread). As a client-side safety net,
+the mobile client also clears a stuck loading indicator after 22 s (`USAGE_LOADING_TIMEOUT`), marking
+any locally `loading` cards as `timeout` with a retry action while keeping prior windows.
 
 ### Persistence and resync
 
