@@ -178,22 +178,24 @@ pub(super) fn workspace_block(
                                                 .px(px(6.0))
                                                 .py(px(2.0))
                                                 .rounded(px(9.0))
-                                                .bg(move || crate::ui::theme::brand_accent().opacity(0.16))
+                                                .bg(move || {
+                                                    crate::ui::theme::brand_accent().opacity(0.16)
+                                                })
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(3.0))
                                                 .child(
-                                                    view()
-                                                        .w(px(5.0))
-                                                        .h(px(5.0))
-                                                        .rounded_full()
-                                                        .bg(move || crate::ui::theme::brand_accent()),
+                                                    view().w(px(5.0)).h(px(5.0)).rounded_full().bg(
+                                                        move || crate::ui::theme::brand_accent(),
+                                                    ),
                                                 )
                                                 .child(
                                                     text(move || attention_count.get().to_string())
                                                         .text_size(px(10.0))
                                                         .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(move || crate::ui::theme::brand_accent()),
+                                                        .text_color(move || {
+                                                            crate::ui::theme::brand_accent()
+                                                        }),
                                                 )
                                         },
                                     ))
@@ -223,13 +225,17 @@ pub(super) fn workspace_block(
                                                         .h(px(6.0))
                                                         .rounded_full()
                                                         .border_1()
-                                                        .border_color(move || crate::ui::theme::brand_accent()),
+                                                        .border_color(move || {
+                                                            crate::ui::theme::brand_accent()
+                                                        }),
                                                 )
                                                 .child(
                                                     text(move || running_count.get().to_string())
                                                         .text_size(px(10.0))
                                                         .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || crate::ui::theme::brand_accent()),
+                                                        .text_color(move || {
+                                                            crate::ui::theme::brand_accent()
+                                                        }),
                                                 )
                                         },
                                     )),

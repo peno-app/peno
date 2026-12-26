@@ -51,15 +51,13 @@ fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
 pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     // Links normally read `theme().primary` (charcoal); give them our warm
     // accent ink so links read as links on light/dark surfaces.
-    provide_context(
-        nsh_base::text_view::TextViewParts::new().part(
-            nsh_base::text_view::TextViewPart::Link,
-            |s| {
-                s.text_color(move || crate::ui::theme::accent_ink())
-                    .text_decoration_color(move || crate::ui::theme::accent_ink().opacity(0.45))
-            },
-        ),
-    );
+    provide_context(nsh_base::text_view::TextViewParts::new().part(
+        nsh_base::text_view::TextViewPart::Link,
+        |s| {
+            s.text_color(move || crate::ui::theme::accent_ink())
+                .text_decoration_color(move || crate::ui::theme::accent_ink().opacity(0.45))
+        },
+    ));
     let items = session.items;
     let status = computed(move || session.meta.with(|meta| meta.status));
     // Grouping depends only on item kinds and settle state, so it re-runs on
@@ -202,7 +200,9 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                             .active(|s| s.opacity(0.7))
                             .on_press(move || scroll_ref.scroll_to_end(true))
                             .child(
-                                view().text_color(crate::ui::theme::accent_ink()).child(stroke_icon(ARROW_DOWN_ICON, 14.0)),
+                                view()
+                                    .text_color(crate::ui::theme::accent_ink())
+                                    .child(stroke_icon(ARROW_DOWN_ICON, 14.0)),
                             )
                             .child(
                                 text(move || tr("Jump to latest", "跳到最新"))

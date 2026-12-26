@@ -381,7 +381,8 @@ impl IconButton {
                         match tone {
                             IconButtonTone::Sidebar => super::super::theme::token_color(
                                 "rail-surface",
-                                super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
+                                super::super::theme::rail_foreground()
+                                    .opacity(SIDEBAR_SELECTED_ALPHA),
                             ),
                             IconButtonTone::OnMedia => {
                                 AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.16)

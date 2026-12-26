@@ -176,7 +176,8 @@ impl RowButton {
                                 RowTone::Default => theme().accent,
                                 RowTone::Sidebar => super::super::theme::token_color(
                                     "rail-selected",
-                                    super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
+                                    super::super::theme::rail_foreground()
+                                        .opacity(SIDEBAR_SELECTED_ALPHA),
                                 ),
                             }
                         } else if highlighted {
@@ -205,7 +206,8 @@ impl RowButton {
                             } else {
                                 super::super::theme::token_color(
                                     "rail-hover",
-                                    super::super::theme::rail_foreground().opacity(SIDEBAR_HOVER_ALPHA),
+                                    super::super::theme::rail_foreground()
+                                        .opacity(SIDEBAR_HOVER_ALPHA),
                                 )
                             }
                         }

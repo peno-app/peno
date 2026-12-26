@@ -192,19 +192,49 @@ mod tests {
         // underscores would silently fall back to shadcn's near-black defaults.
         let mut theme = nsh_base::Theme::default();
         theme.set_color("sidebar", tokens.color("sidebar").unwrap());
-        theme.set_color("sidebar-foreground", tokens.color("sidebar-foreground").unwrap());
-        theme.set_color("primary-foreground", tokens.color("primary-foreground").unwrap());
+        theme.set_color(
+            "sidebar-foreground",
+            tokens.color("sidebar-foreground").unwrap(),
+        );
+        theme.set_color(
+            "primary-foreground",
+            tokens.color("primary-foreground").unwrap(),
+        );
         theme.set_color("primary", tokens.color("primary").unwrap());
-        theme.set_color("secondary-foreground", tokens.color("secondary-foreground").unwrap());
-        theme.set_color("muted-foreground", tokens.color("muted-foreground").unwrap());
+        theme.set_color(
+            "secondary-foreground",
+            tokens.color("secondary-foreground").unwrap(),
+        );
+        theme.set_color(
+            "muted-foreground",
+            tokens.color("muted-foreground").unwrap(),
+        );
         assert_eq!(theme.sidebar, AdaptiveColor::rgb(0xF3F1EC, 0x262422));
-        assert_eq!(theme.sidebar_foreground, AdaptiveColor::rgb(0x2D2A27, 0xF2EDE5));
-        assert_eq!(theme.primary_foreground, AdaptiveColor::rgb(0xFFF9EF, 0x312F2C));
+        assert_eq!(
+            theme.sidebar_foreground,
+            AdaptiveColor::rgb(0x2D2A27, 0xF2EDE5)
+        );
+        assert_eq!(
+            theme.primary_foreground,
+            AdaptiveColor::rgb(0xFFF9EF, 0x312F2C)
+        );
         assert_eq!(theme.primary, AdaptiveColor::rgb(0x312F2C, 0xFFF9EF));
-        assert_eq!(theme.secondary_foreground, AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF));
-        assert_eq!(theme.muted_foreground, AdaptiveColor::rgb(0x6B645C, 0xC4BDB4));
-        assert_eq!(tokens.color("rail-bg"), Some(AdaptiveColor::rgb(0x312F2C, 0x22211F)));
-        assert_eq!(tokens.color("rail-foreground"), Some(AdaptiveColor::rgb(0xF2EDE5, 0xF2EDE5)));
+        assert_eq!(
+            theme.secondary_foreground,
+            AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF)
+        );
+        assert_eq!(
+            theme.muted_foreground,
+            AdaptiveColor::rgb(0x6B645C, 0xC4BDB4)
+        );
+        assert_eq!(
+            tokens.color("rail-bg"),
+            Some(AdaptiveColor::rgb(0x312F2C, 0x22211F))
+        );
+        assert_eq!(
+            tokens.color("rail-foreground"),
+            Some(AdaptiveColor::rgb(0xF2EDE5, 0xF2EDE5))
+        );
         assert_ne!(theme.sidebar_foreground.light, theme.sidebar.light);
     }
 }

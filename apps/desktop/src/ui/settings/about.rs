@@ -270,7 +270,9 @@ fn updates_card(store: Store) -> impl IntoElement {
                                 .overflow_hidden()
                         })
                         .indicator_style(move |s| {
-                            s.h_full().rounded(px(3.0)).bg(move || crate::ui::theme::brand_accent())
+                            s.h_full()
+                                .rounded(px(3.0))
+                                .bg(move || crate::ui::theme::brand_accent())
                         })
                 },
             ))

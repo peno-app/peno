@@ -267,9 +267,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .rounded(px(9.0))
                         .border_curve(BorderCurve::Continuous)
                         .border_1()
-                        .border_color(move || {
-                            token_color("rail-surface-border", rail_bg())
-                        })
+                        .border_color(move || token_color("rail-surface-border", rail_bg()))
                         .focus_within(|s| s.border_color(move || crate::ui::theme::accent_line()))
                         .bg(move || token_color("rail-surface", rail_bg()))
                         .cursor(Cursor::Text)
@@ -501,8 +499,12 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .w(px(3.0))
                         .h_full()
                         .bg(move || crate::ui::theme::brand_accent().opacity(0.0))
-                        .group_hover(|s| s.bg(move || crate::ui::theme::brand_accent().opacity(0.55)))
-                        .group_active(|s| s.bg(move || crate::ui::theme::brand_accent().opacity(0.9)))
+                        .group_hover(|s| {
+                            s.bg(move || crate::ui::theme::brand_accent().opacity(0.55))
+                        })
+                        .group_active(|s| {
+                            s.bg(move || crate::ui::theme::brand_accent().opacity(0.9))
+                        })
                         .transition_colors(),
                 ),
         )

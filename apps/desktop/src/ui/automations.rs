@@ -9,8 +9,8 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 use super::controls::{
     Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON,
     IconButton, OptionRow, SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone,
-    agent_icon_tile, app_select, control_icon, modal_dialog, modal_header,
-    segmented_control, select_trigger, switch_control,
+    agent_icon_tile, app_select, control_icon, modal_dialog, modal_header, segmented_control,
+    select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
