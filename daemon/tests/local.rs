@@ -21,6 +21,9 @@ fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
         device_name: None,
+        device_model: None,
+        os_name: None,
+        os_version: None,
         alias: None,
         credentials: Credentials {
             url: "ws://127.0.0.1:1/v2/ws".into(),
@@ -453,6 +456,16 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert_eq!(credentials.direct, invite.direct);
 
     paired
+        .send_aux(&peno_protocol::app::PhoneFrame::DeviceInfo {
+            name: "Work iPhone".into(),
+            model: Some("iPhone".into()),
+            os: Some("iOS".into()),
+            os_version: Some("18.1".into()),
+        })
+        .await
+        .unwrap();
+
+    paired
         .send(&Query {
             id: 1,
             command: Command::Workspaces {},
@@ -469,6 +482,23 @@ async fn lan_direct_pair_resume_and_revoke() {
         }
     };
     assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    let identified = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .iter()
+                    .any(|device| device.model.as_deref() == Some("iPhone"))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(identified[0].name.as_deref(), Some("Work iPhone"));
+    assert_eq!(identified[0].os.as_deref(), Some("iOS"));
+    assert_eq!(identified[0].os_version.as_deref(), Some("18.1"));
 
     send_line(
         &mut desktop,
@@ -496,6 +526,9 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert_eq!(aliased[0].transport.as_deref(), Some("direct"));
     assert!(aliased[0].last_connected_at_ms.is_some());
     assert_eq!(load_links(&dir)[0].alias.as_deref(), Some("Desk iPhone"));
+    assert_eq!(load_links(&dir)[0].device_model.as_deref(), Some("iPhone"));
+    assert_eq!(load_links(&dir)[0].os_name.as_deref(), Some("iOS"));
+    assert_eq!(load_links(&dir)[0].os_version.as_deref(), Some("18.1"));
 
     send_line(
         &mut desktop,
@@ -1110,7 +1143,12 @@ async fn pair_phone(
         .unwrap()
         .unwrap()
         .unwrap();
-    link.send_aux(&peno_protocol::app::PhoneFrame::DeviceInfo { name: name.into() })
+    link.send_aux(&peno_protocol::app::PhoneFrame::DeviceInfo {
+        name: name.into(),
+        model: None,
+        os: None,
+        os_version: None,
+    })
         .await
         .unwrap();
     (link, credentials)

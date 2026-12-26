@@ -614,9 +614,13 @@ impl Chat {
         self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));
+        let identity = crate::device_identity();
         if let Err(err) = link
             .send_aux(&probe::app::PhoneFrame::DeviceInfo {
-                name: crate::device_name(),
+                name: identity.name,
+                model: identity.model,
+                os: identity.os,
+                os_version: identity.os_version,
             })
             .await
         {

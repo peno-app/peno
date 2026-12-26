@@ -58,7 +58,15 @@ fn now_millis() -> i64 {
 fn is_generic_phone_name(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),
-        "手机" | "phone" | "iphone" | "ipad" | "android" | "mobile" | "mobile device" | "unknown"
+        "手机"
+            | "phone"
+            | "iphone"
+            | "ipad"
+            | "ipod"
+            | "android"
+            | "mobile"
+            | "mobile device"
+            | "unknown"
     )
 }
 
@@ -66,9 +74,21 @@ fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
     if let Some(alias) = device.alias.as_deref().filter(|alias| !alias.trim().is_empty()) {
         return alias.trim().to_owned();
     }
-    if let Some(name) = device.name.as_deref()
-        && !is_generic_phone_name(name)
+    if let Some(name) = device
+        .name
+        .as_deref()
+        .filter(|name| !is_generic_phone_name(name))
     {
+        return name.trim().to_owned();
+    }
+    if let Some(model) = device
+        .model
+        .as_deref()
+        .filter(|model| !model.trim().is_empty())
+    {
+        return model.trim().to_owned();
+    }
+    if let Some(name) = device.name.as_deref().filter(|name| !name.trim().is_empty()) {
         return name.trim().to_owned();
     }
     if crate::i18n::chinese() {
@@ -88,7 +108,7 @@ fn relative_last_seen(last_connected_at_ms: Option<i64>, now_ms: i64) -> Option<
     } else if elapsed < 86_400_000 {
         Some(tr_ago("h", "小时", (elapsed / 3_600_000) as u64))
     } else {
-        Some(tr_ago("d", "天", (elapsed / 86_400_000) as u64            ))
+        Some(tr_ago("d", "天", (elapsed / 86_400_000) as u64))
     }
 }
 
@@ -97,11 +117,19 @@ mod tests {
     use super::*;
     use peno_daemon::local::DeviceState;
 
-    fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePhase) -> DeviceInfo {
+    fn device(
+        link_id: u64,
+        name: Option<&str>,
+        alias: Option<&str>,
+        phase: DevicePhase,
+    ) -> DeviceInfo {
         DeviceInfo {
             link_id,
             pairing_id: format!("pair-{link_id}"),
             name: name.map(str::to_owned),
+            model: None,
+            os: None,
+            os_version: None,
             alias: alias.map(str::to_owned),
             state: DeviceState::Reconnecting,
             phase,
@@ -113,26 +141,58 @@ mod tests {
     }
 
     #[test]
-    fn phone_display_name_prefers_alias_then_personal_name_then_stable_number() {
+    fn phone_display_name_prefers_alias_then_personal_name_then_model_then_stable_number() {
         assert_eq!(
-            phone_display_name(&device(1, Some("iPhone"), Some("Desk phone"), DevicePhase::Connected), 0),
+            phone_display_name(
+                &device(1, Some("iPhone"), Some("Desk phone"), DevicePhase::Connected),
+                0
+            ),
             "Desk phone"
         );
         assert_eq!(
-            phone_display_name(&device(1, Some("Alex's iPhone"), None, DevicePhase::Connected), 0),
-            "Alex's iPhone"
+            phone_display_name(
+                &device(1, Some("Work iPhone"), None, DevicePhase::Connected),
+                0
+            ),
+            "Work iPhone"
         );
+        let mut modeled = device(1, Some("iPhone"), None, DevicePhase::Connected);
+        modeled.model = Some("iPad".into());
+        assert_eq!(phone_display_name(&modeled, 0), "iPad");
         assert_eq!(
             phone_display_name(&device(1, Some("iPhone"), None, DevicePhase::Connected), 0),
-            "Phone 1"
+            "iPhone"
         );
         assert_eq!(
             phone_display_name(&device(2, None, None, DevicePhase::Connecting), 1),
             "Phone 2"
         );
         assert_eq!(
-            phone_display_name(&device(1, Some("Peno Phone"), None, DevicePhase::Connected), 0),
+            phone_display_name(
+                &device(1, Some("Peno Phone"), None, DevicePhase::Connected),
+                0
+            ),
             "Peno Phone"
+        );
+    }
+
+    #[test]
+    fn detail_line_lists_model_os_transport_and_last_seen_without_duplicates() {
+        let now = 1_700_000_000_000;
+        let mut device = device(1, Some("Work iPhone"), None, DevicePhase::Connected);
+        device.model = Some("iPhone".into());
+        device.os = Some("iOS".into());
+        device.os_version = Some("18.1".into());
+        device.transport = Some("relay".into());
+        device.last_connected_at_ms = Some(now - 120_000);
+        assert_eq!(
+            device_detail_line(&device, "Desk", now),
+            "iPhone · iOS 18.1 · Relay · Last online 2m ago"
+        );
+        // A title that already carries the model keeps the detail line compact.
+        assert_eq!(
+            device_detail_line(&device, &phone_display_name(&device, 0), now),
+            "iOS 18.1 · Relay · Last online 2m ago"
         );
     }
 
@@ -248,8 +308,35 @@ fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
     parts.join(" · ")
 }
 
-fn device_detail_line(device: &DeviceInfo, now_ms: i64) -> String {
+fn device_detail_line(device: &DeviceInfo, title: &str, now_ms: i64) -> String {
+    let title_lower = title.to_ascii_lowercase();
     let mut parts = Vec::new();
+    if let Some(model) = device
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        && !title_lower.contains(&model.to_ascii_lowercase())
+    {
+        parts.push(model.to_owned());
+    }
+    let os_label = match (
+        device.os.as_deref().map(str::trim).filter(|os| !os.is_empty()),
+        device
+            .os_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|version| !version.is_empty()),
+    ) {
+        (Some(os), Some(version)) => Some(format!("{os} {version}")),
+        (Some(os), None) => Some(os.to_owned()),
+        (None, Some(_)) | (None, None) => None,
+    };
+    if let Some(os_label) = os_label
+        && !title_lower.contains(&os_label.to_ascii_lowercase())
+    {
+        parts.push(os_label);
+    }
     if let Some(transport) = device.transport.as_deref() {
         let label = match transport {
             "relay" => tr("Relay", "中继"),
@@ -1047,11 +1134,17 @@ impl Share {
                             ),
                     )
                     .child(when(
-                        move || !device_detail_line(&device.get(), self.now_ms.get()).is_empty(),
+                        move || {
+                            let current = device.get();
+                            let title = phone_display_name(&current, index);
+                            !device_detail_line(&current, &title, self.now_ms.get()).is_empty()
+                        },
                         move || {
                             view().test_id(&detail_id).child(
                                 text(move || {
-                                    device_detail_line(&device.get(), self.now_ms.get())
+                                    let current = device.get();
+                                    let title = phone_display_name(&current, index);
+                                    device_detail_line(&current, &title, self.now_ms.get())
                                 })
                                 .text_size(px(11.5))
                                 .text_color(move || theme().muted_foreground)

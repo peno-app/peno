@@ -255,9 +255,12 @@ enum LinkEvent {
         link_id: u64,
         failure: Option<FailureKind>,
     },
-    DeviceName {
+    DeviceIdentity {
         link_id: u64,
         name: String,
+        model: Option<String>,
+        os: Option<String>,
+        os_version: Option<String>,
     },
     Removed {
         link_id: u64,
@@ -414,9 +417,50 @@ fn clear_confirm(confirm: &ConfirmSlot, direct_only: bool) {
     }
 }
 
-fn sanitize_phone_name(raw: &str) -> Option<String> {
-    let trimmed: String = raw.trim().chars().take(64).collect();
+fn sanitize_phone_text(raw: &str, max_chars: usize) -> Option<String> {
+    let trimmed: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect();
     (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn sanitize_phone_name(raw: &str) -> Option<String> {
+    sanitize_phone_text(raw, 64)
+}
+
+/// 0 = placeholder, 1 = generic device type, 2 = descriptive name.
+fn phone_name_specificity(name: &str) -> u8 {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "手机" | "phone" | "iphone" | "ipad" | "ipod" | "android" | "mobile" | "mobile device"
+            | "unknown"
+    ) {
+        return 1;
+    }
+    if lower.starts_with("mobile ") {
+        let numbers = trimmed
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .count();
+        if numbers >= 3 {
+            return 0;
+        }
+    }
+    2
+}
+
+fn upgrade_device_name(current: Option<&str>, incoming: &str) -> Option<String> {
+    let specific =
+        phone_name_specificity(incoming) > current.map_or(0, phone_name_specificity);
+    specific.then(|| incoming.to_owned())
 }
 
 async fn obtain_shared_relay(
@@ -494,6 +538,9 @@ impl Runtime {
                     link_id: link.link_id,
                     pairing_id: link.credentials.pairing_id.clone(),
                     name: link.device_name.clone(),
+                    model: link.device_model.clone(),
+                    os: link.os_name.clone(),
+                    os_version: link.os_version.clone(),
                     alias: link.alias.clone(),
                     state,
                     phase: classify_device_phase(
@@ -648,6 +695,9 @@ impl Runtime {
                             link_id,
                             credentials,
                             device_name: None,
+                            device_model: None,
+                            os_name: None,
+                            os_version: None,
                             alias: None,
                         };
                         self.links.push(info.clone());
@@ -719,14 +769,43 @@ impl Runtime {
                 runtime.last_failure = failure;
                 self.publish_devices();
             }
-            LinkEvent::DeviceName { link_id, name } => {
-                let Some(name) = sanitize_phone_name(&name) else {
+            LinkEvent::DeviceIdentity {
+                link_id,
+                name,
+                model,
+                os,
+                os_version,
+            } => {
+                let name = sanitize_phone_name(&name);
+                let model = model.as_deref().and_then(|raw| sanitize_phone_text(raw, 64));
+                let os = os.as_deref().and_then(|raw| sanitize_phone_text(raw, 32));
+                let os_version = os_version
+                    .as_deref()
+                    .and_then(|raw| sanitize_phone_text(raw, 32));
+                let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id) else {
                     return;
                 };
-                if let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id)
+                let mut changed = false;
+                if let Some(name) = name
+                    && let Some(name) = upgrade_device_name(link.device_name.as_deref(), &name)
                     && link.device_name.as_deref() != Some(name.as_str())
                 {
                     link.device_name = Some(name);
+                    changed = true;
+                }
+                if model.is_some() && link.device_model != model {
+                    link.device_model = model;
+                    changed = true;
+                }
+                if os.is_some() && link.os_name != os {
+                    link.os_name = os;
+                    changed = true;
+                }
+                if os_version.is_some() && link.os_version != os_version {
+                    link.os_version = os_version;
+                    changed = true;
+                }
+                if changed {
                     let _ = state::save_links(&self.dir, &self.links);
                     self.publish_devices();
                 }
@@ -1334,8 +1413,19 @@ async fn link_task(
                         Err(err) => break LinkEnd::Failed(err),
                     };
                     match frame {
-                        peno_protocol::app::HostFrame::Phone(PhoneFrame::DeviceInfo { name }) => {
-                            notify(LinkEvent::DeviceName { link_id, name });
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::DeviceInfo {
+                            name,
+                            model,
+                            os,
+                            os_version,
+                        }) => {
+                            notify(LinkEvent::DeviceIdentity {
+                                link_id,
+                                name,
+                                model,
+                                os,
+                                os_version,
+                            });
                         }
                         peno_protocol::app::HostFrame::Phone(PhoneFrame::AttachmentStart { meta, total }) => {
                             let frame = PhoneFrame::AttachmentStart { meta, total };
@@ -1500,5 +1590,48 @@ async fn wait_disconnected(
             },
             _ = tokio::time::sleep(step) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_name_specificity_ranks_placeholders_below_personal_names() {
+        assert_eq!(phone_name_specificity("  "), 0);
+        assert_eq!(phone_name_specificity("Mobile 12 25 2026"), 0);
+        assert_eq!(phone_name_specificity("iPhone"), 1);
+        assert_eq!(phone_name_specificity("iPad"), 1);
+        assert_eq!(phone_name_specificity("手机"), 1);
+        assert_eq!(phone_name_specificity("Work iPhone"), 2);
+        assert_eq!(phone_name_specificity("Peno Phone"), 2);
+    }
+
+    #[test]
+    fn device_name_only_upgrades_and_never_downgrades() {
+        assert_eq!(upgrade_device_name(None, "iPhone").as_deref(), Some("iPhone"));
+        assert_eq!(
+            upgrade_device_name(Some("iPhone"), "Work iPhone").as_deref(),
+            Some("Work iPhone")
+        );
+        assert_eq!(upgrade_device_name(Some("Work iPhone"), "iPhone"), None);
+        assert_eq!(
+            upgrade_device_name(Some("Work iPhone"), "Mobile 12 25 2026"),
+            None
+        );
+        assert_eq!(upgrade_device_name(Some("Work iPhone"), "iPhone"), None);
+    }
+
+    #[test]
+    fn sanitize_phone_text_trims_limits_and_drops_controls() {
+        assert_eq!(sanitize_phone_name("  Work iPhone  "), Some("Work iPhone".into()));
+        assert_eq!(sanitize_phone_name("bad\nname"), Some("badname".into()));
+        assert_eq!(sanitize_phone_name("   "), None);
+        assert_eq!(sanitize_phone_text("iOS", 32), Some("iOS".into()));
+        assert_eq!(
+            sanitize_phone_text(&"x".repeat(40), 32),
+            Some("x".repeat(32))
+        );
     }
 }

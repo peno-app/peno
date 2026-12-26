@@ -607,9 +607,11 @@ the whole URL is secret because it contains the code and PSK.
   LAN only. The daemon serves every saved pairing concurrently on one shared authenticated host
   relay socket (or independent direct connections), keeps per-pairing session state, and reports
   the paired phones in the desktop remote-connection page with their phone-provided display
-  names, optional desktop-side aliases and a derived connection phase (connected, connecting,
-  retrying, unreachable, or pairing invalid) backed by retry count, last-online time, transport
-  and last failure. Each device can be disconnected, retried, or re-paired independently.
+  names, optional phone model/OS metadata, optional desktop-side aliases and a derived
+  connection phase (connected, connecting, retrying, unreachable, or pairing invalid) backed by
+  retry count, last-online time, transport and last failure. Device names only upgrade toward
+  more descriptive values and never downgrade to generic placeholders. Each device can be
+  disconnected, retried, or re-paired independently.
 
 ### E2EE requirements (locked in `frames.md`)
 

@@ -16,23 +16,57 @@ use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
 
-pub(crate) fn device_name() -> String {
+pub(crate) struct DeviceIdentity {
+    pub name: String,
+    pub model: Option<String>,
+    pub os: Option<String>,
+    pub os_version: Option<String>,
+}
+
+#[cfg(target_os = "ios")]
+fn clean_device_text(raw: &str, max_chars: usize) -> Option<String> {
+    let trimmed: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+pub(crate) fn device_identity() -> DeviceIdentity {
     #[cfg(target_os = "ios")]
     {
         if let Some(mtm) = objc2::MainThreadMarker::new() {
-            let raw = objc2_ui_kit::UIDevice::currentDevice(mtm)
-                .name()
-                .to_string();
-            let trimmed: String = raw.trim().chars().take(64).collect();
-            if !trimmed.is_empty() {
-                return trimmed;
-            }
+            let device = objc2_ui_kit::UIDevice::currentDevice(mtm);
+            let model = clean_device_text(&device.model().to_string(), 64);
+            let os = clean_device_text(&device.systemName().to_string(), 32);
+            let os_version = clean_device_text(&device.systemVersion().to_string(), 32);
+            let name = clean_device_text(&device.name().to_string(), 64)
+                .or_else(|| model.clone())
+                .unwrap_or_else(|| "iPhone".to_owned());
+            return DeviceIdentity {
+                name,
+                model,
+                os,
+                os_version,
+            };
         }
-        "iPhone".to_owned()
+        return DeviceIdentity {
+            name: "iPhone".to_owned(),
+            model: None,
+            os: None,
+            os_version: None,
+        };
     }
     #[cfg(not(target_os = "ios"))]
     {
-        "Peno Phone".to_owned()
+        DeviceIdentity {
+            name: "Peno Phone".to_owned(),
+            model: None,
+            os: None,
+            os_version: None,
+        }
     }
 }
 

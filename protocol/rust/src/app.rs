@@ -137,7 +137,15 @@ impl AttachmentMeta {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PhoneFrame {
     #[serde(rename = "device_info")]
-    DeviceInfo { name: String },
+    DeviceInfo {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        os: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        os_version: Option<String>,
+    },
     #[serde(rename = "attachment_start")]
     AttachmentStart { meta: AttachmentMeta, total: u32 },
     #[serde(rename = "attachment_chunk")]

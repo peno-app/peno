@@ -144,6 +144,12 @@ pub struct DeviceInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
     #[serde(default)]
     pub state: DeviceState,
@@ -612,6 +618,9 @@ mod tests {
         assert_eq!(info.phase, DevicePhase::Connecting);
         assert_eq!(info.reconnect_attempts, 0);
         assert!(info.alias.is_none());
+        assert!(info.model.is_none());
+        assert!(info.os.is_none());
+        assert!(info.os_version.is_none());
         assert!(info.last_connected_at_ms.is_none());
     }
 }
