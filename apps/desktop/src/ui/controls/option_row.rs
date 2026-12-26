@@ -172,7 +172,7 @@ impl OptionRow {
                 .flex_none()
                 .w(px(14.0))
                 .text_size(px(12.5))
-                .text_color(move || crate::ui::theme::accent_ink()),
+                .text_color(crate::ui::theme::accent_ink),
         )
         .into_element()
     }

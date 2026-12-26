@@ -210,7 +210,9 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                                                 .set_workspace_icon_from_file(
                                                                     workspace.id,
                                                                     &path,
-                                                                ) {
+                                                                )
+                                                                .await
+                                                            {
                                                                 Ok(()) => notice.set(None),
                                                                 Err(error) => {
                                                                     notice.set(Some(error))

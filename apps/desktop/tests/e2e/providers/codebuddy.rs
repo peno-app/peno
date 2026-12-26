@@ -340,6 +340,7 @@ fn codebuddy_session_resumes_with_acp_session_load() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -368,7 +369,7 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         app.wait_for("Hello, I'm fake codebuddy.").unwrap();
         app.wait_for("Idle").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains(CODEBUDDY_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"codebuddy\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

@@ -84,7 +84,7 @@ pub(super) fn session_row(
                     }
                 })
                 .border_1()
-                .border_color(move || rail_bg());
+                .border_color(rail_bg);
 
             view()
                 .flex_row()
@@ -120,7 +120,7 @@ pub(super) fn session_row(
                     move || {
                         view()
                             .flex_none()
-                            .text_color(move || rail_muted())
+                            .text_color(rail_muted)
                             .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
                     },
                 ))

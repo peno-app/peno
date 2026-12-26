@@ -425,7 +425,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                                .focus(|s| s.border_color(crate::ui::theme::accent_line))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_command(kind, value.to_owned());
                                 }),
@@ -489,7 +489,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                                .focus(|s| s.border_color(crate::ui::theme::accent_line))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_arguments(kind, value.to_owned());
                                 }),
@@ -546,7 +546,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                                .focus(|s| s.border_color(crate::ui::theme::accent_line))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_env(kind, value.to_owned());
                                 }),

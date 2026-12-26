@@ -14,6 +14,7 @@ mod helpers;
 mod mobile;
 pub mod skills;
 mod types;
+pub(crate) mod ui_prefs;
 pub(crate) mod voice_prefs;
 pub(crate) mod workspace_drop;
 
@@ -21,7 +22,7 @@ pub use crate::update::{UpdateInfo, UpdatePhase};
 pub use automations::{
     Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId, AutomationRunStatus,
     AutomationRunTrigger, SchedulePreset, classify_cron, local_timezone, next_occurrence_ms,
-    normalize_timezone, validate_cron,
+    normalize_timezone, previous_occurrence_ms, validate_cron,
 };
 pub use bots::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
@@ -30,8 +31,8 @@ pub use bots::{
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
-    GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,
-    switch_branch,
+    GitCheckout, GitOperation, WorktreeStatus, branch_choices, is_valid_branch_name,
+    load_branch_environment, switch_branch,
 };
 pub use helpers::{permission_summary, tool_input_summary};
 pub use mobile::{

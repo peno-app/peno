@@ -49,6 +49,7 @@ fn start_headless(data_dir: &Path) -> Headless {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.to_path_buf());
+    prepare_desktop_engine_config(&mut config);
     Headless::start(config).expect("start headless app")
 }
 
@@ -106,7 +107,7 @@ fn last_claude_cwd(log: &Path) -> Option<String> {
 fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
     let started = std::time::Instant::now();
     loop {
-        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+        let state = read_state_pretty(data_dir);
         if state.contains(needle) {
             return;
         }
@@ -286,7 +287,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         "{third}"
     );
 
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert_eq!(
         state.matches("\"bot_id\": 1").count(),
         1,
@@ -308,7 +309,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     assert!(!data_dir.join("bots/1").exists());
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
     assert!(bots_json.contains("\"bots\": []"), "{bots_json}");
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(!state.contains("\"bot_id\": 1"), "{state}");
 
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -398,7 +399,7 @@ fn standalone_bot_runs_in_its_home_without_a_workspace() {
         bots_json.contains("\"workspace_path\": \"\""),
         "{bots_json}"
     );
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
     assert_eq!(state.matches("\"bot_home\": true").count(), 1, "{state}");
@@ -447,7 +448,7 @@ fn binding_a_workspace_retargets_the_single_home_chat() {
         bots_json.contains(&project_path.to_string_lossy().to_string()),
         "{bots_json}"
     );
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(
         state.matches("\"bot_id\": 1").count(),
@@ -743,7 +744,7 @@ fn deleting_active_bot_does_not_activate_another_hidden_bot_workspace() {
     app.wait_for_gone("id:bot-row-2", Duration::from_secs(3))
         .unwrap();
 
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(
         state.contains("\"active_workspace\": null"),
         "no hidden bot workspace becomes active: {state}"

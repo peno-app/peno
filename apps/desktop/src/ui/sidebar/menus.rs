@@ -341,9 +341,12 @@ pub(super) fn session_menu_items(
                     if model.title_pending.get_untracked() {
                         return;
                     }
-                    if !store.regenerate_session_title(workspace, entry.id) {
-                        menu_open.set(false);
-                    }
+                    let entry_id = entry.id;
+                    spawn(async move {
+                        if !store.regenerate_session_title(workspace, entry_id).await {
+                            menu_open.set(false);
+                        }
+                    });
                 })
                 .child(menu_item_content(
                     REFRESH_ICON,

@@ -47,7 +47,7 @@ use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
     GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta,
     SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
-    branch_choices, load_branch_environment, switch_branch,
+    branch_choices,
 };
 use crate::ui::controls::{
     Button, ButtonTone, ControlSize, IconButton, IconButtonTone, QUEUE_ICON, RowButton, STEER_ICON,
@@ -142,7 +142,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
         .rounded(px(15.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || crate::ui::theme::accent_line())
+        .border_color(crate::ui::theme::accent_line)
         .bg(move || theme().card)
         .shadow_sm()
         .px(px(16.0))
@@ -161,8 +161,8 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .w(px(32.0))
                         .h(px(32.0))
                         .rounded(px(9.0))
-                        .bg(move || crate::ui::theme::warning_bg())
-                        .text_color(move || crate::ui::theme::warning_color())
+                        .bg(crate::ui::theme::warning_bg)
+                        .text_color(crate::ui::theme::warning_color)
                         .items_center()
                         .justify_center()
                         .child(icon(SHIELD_ICON)),
@@ -636,7 +636,7 @@ fn question_option_row(
         .transition_colors()
         .active(|s| s.opacity(0.9))
         .cursor_pointer()
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(indicator)
         .child(content)
         .into_element()
@@ -750,11 +750,31 @@ const COMMAND_RESULT_LIMIT: usize = 12;
 const SKILL_RESULT_LIMIT: usize = 30;
 
 fn composer_catalog(store: Store, session: SessionModel) -> skills::Catalog {
-    let provider = session.meta.with(|meta| meta.provider);
-    let reported = session.slash_commands.get();
+    composer_catalog_impl(store, session, true)
+}
+
+fn composer_catalog_snapshot(store: Store, session: SessionModel) -> skills::Catalog {
+    composer_catalog_impl(store, session, false)
+}
+
+fn composer_catalog_impl(
+    store: Store,
+    session: SessionModel,
+    subscribe_skills: bool,
+) -> skills::Catalog {
+    let provider = session.meta.with_untracked(|meta| meta.provider);
+    let reported = session
+        .slash_commands
+        .with_untracked(|commands| commands.clone());
     let scanned = store
         .active_workspace()
-        .map(|workspace| store.agent_skills(workspace, provider))
+        .map(|workspace| {
+            if subscribe_skills {
+                store.agent_skills(workspace, provider)
+            } else {
+                store.agent_skills_snapshot(workspace, provider)
+            }
+        })
         .unwrap_or_default();
     skills::build_catalog(provider, &reported, &scanned)
 }
@@ -971,6 +991,7 @@ fn apply_add_suggestion(
     input_ref.focus();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_submit(
     store: Store,
     session: SessionModel,
@@ -1019,8 +1040,10 @@ fn handle_submit(
                     input_ref.focus();
                     return;
                 }
-                let outcome = store.send_composer_with(None);
-                notice.set(outcome_notice(&outcome));
+                spawn(async move {
+                    let outcome = store.send_composer_with(None).await;
+                    notice.set(outcome_notice(&outcome));
+                });
                 return;
             }
             apply_selected_suggestion(draft_sig, provider, selected, &trigger, input_ref);
@@ -1046,8 +1069,10 @@ fn handle_submit(
         input_ref.focus();
         return;
     }
-    let outcome = store.send_composer_with(None);
-    notice.set(outcome_notice(&outcome));
+    spawn(async move {
+        let outcome = store.send_composer_with(None).await;
+        notice.set(outcome_notice(&outcome));
+    });
 }
 
 fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
@@ -1130,7 +1155,7 @@ fn input_card(
                 theme().input.opacity(0.85)
             }
         })
-        .focus_within(|s| s.border_color(move || crate::ui::theme::accent_line()))
+        .focus_within(|s| s.border_color(crate::ui::theme::accent_line))
         .shadow_sm()
         .bg(move || theme().card)
         .flex_col()
@@ -1523,8 +1548,10 @@ fn send_button(
             .tone(IconButtonTone::Primary)
             .disabled(move || !enabled())
             .on_press(move || {
-                let outcome = store.send_composer_with(None);
-                notice.set(outcome_notice(&outcome));
+                spawn(async move {
+                    let outcome = store.send_composer_with(None).await;
+                    notice.set(outcome_notice(&outcome));
+                });
             })
             .into_element(),
         )

@@ -792,7 +792,7 @@ fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
                 .role(AccessibilityRole::Status)
                 .accessibility_live_region(|| LiveRegion::Polite)
                 .text_size(px(12.0))
-                .text_color(move || theme::accent_ink())
+                .text_color(theme::accent_ink)
             },
         ))
         .child(

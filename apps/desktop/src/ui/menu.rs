@@ -432,7 +432,9 @@ fn dispatch(store: Store, command: MenuCommand) {
             if let Some(workspace) = store.active_workspace()
                 && let Some(session) = store.active_session()
             {
-                store.regenerate_session_title(workspace, session.id);
+                spawn(async move {
+                    store.regenerate_session_title(workspace, session.id).await;
+                });
             }
         }
         MenuCommand::CopySessionId => {

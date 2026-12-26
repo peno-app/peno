@@ -1,9 +1,16 @@
 //! Presentation rules shared by the two chat clients, independent of UI state and transport.
 mod i18n;
+pub mod labels;
+pub mod rules;
 pub mod speech;
 
 pub use i18n::{ProcessLabels, message_preview};
+pub use labels::{
+    FullAccessConfirmation, effort_label, full_access_confirmation, permission_mode_description,
+    permission_mode_label,
+};
 use peno_protocol::app::ToolStatus;
+pub use rules::fallback_model_effort;
 
 /// Recent steps that remain visible when a live group is folded manually.
 pub const PREVIEW_STEPS: usize = 2;

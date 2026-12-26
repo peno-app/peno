@@ -176,7 +176,7 @@ fn device_card(
                                         .rounded(px(8.0))
                                         .bg(move || theme().background)
                                         .border_1()
-                                        .border_color(move || crate::ui::theme::accent_line())
+                                        .border_color(crate::ui::theme::accent_line)
                                         .on_change(move |text: &str| draft.set(text.to_owned()))
                                         .on_submit(move |text: &str| {
                                             share.set_device_name(text);
@@ -311,16 +311,13 @@ where
         })
         .items_center()
         .justify_center()
-        .child(when(
-            move || inner(),
-            move || {
-                view()
-                    .w(px(8.0))
-                    .h(px(8.0))
-                    .rounded_full()
-                    .bg(move || crate::ui::theme::accent_line())
-            },
-        ))
+        .child(when(inner, move || {
+            view()
+                .w(px(8.0))
+                .h(px(8.0))
+                .rounded_full()
+                .bg(crate::ui::theme::accent_line)
+        }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -651,7 +648,7 @@ fn route_dialog(share: super::Share, route_form: Signal<Option<RouteForm>>) -> i
                                 .bg(move || theme().card)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                                .focus(|s| s.border_color(crate::ui::theme::accent_line))
                                 .on_change(move |text: &str| {
                                     route_form.update(|form| {
                                         if let Some(form) = form {
@@ -703,7 +700,7 @@ fn route_dialog(share: super::Share, route_form: Signal<Option<RouteForm>>) -> i
                                 .bg(move || theme().card)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                                .focus(|s| s.border_color(crate::ui::theme::accent_line))
                                 .on_change(move |text: &str| {
                                     route_form.update(|form| {
                                         if let Some(form) = form {

@@ -523,15 +523,13 @@ fn fallback_model_effort(
     session: SessionModel,
     kind: ProviderKind,
 ) -> Option<String> {
-    store.agent_default_effort(kind).or_else(|| {
-        if provider::provider(kind).effort_tracks_model_config() {
-            store.agent_model_catalog(kind).effort_selected
-        } else if kind == ProviderKind::Codex {
-            None
-        } else {
-            session.effort.with(|state| state.selected.clone())
-        }
-    })
+    peno_chat_presentation::fallback_model_effort(
+        store.agent_default_effort(kind),
+        store.agent_model_catalog(kind).effort_selected,
+        provider::provider(kind).effort_tracks_model_config(),
+        kind == ProviderKind::Codex,
+        || session.effort.with(|state| state.selected.clone()),
+    )
 }
 
 fn model_effort_summary(

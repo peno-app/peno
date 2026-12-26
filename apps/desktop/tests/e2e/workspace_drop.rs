@@ -76,7 +76,11 @@ fn start_drop_app_with_clock(
     if manual_clock {
         config.clock = nsh_engine::Clock::manual(SystemTime::UNIX_EPOCH);
     }
-    let app = Headless::start(config).expect("start headless app");
+    let app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     (app, data_dir, root)
 }
 

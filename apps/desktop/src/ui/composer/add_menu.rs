@@ -307,7 +307,7 @@ fn root_page(
     hover_pos: Signal<Option<(f32, f32)>>,
     owner: Owner,
 ) -> impl IntoElement {
-    let skill_count = composer_catalog(store, session).skills.len();
+    let skill_count = composer_catalog_snapshot(store, session).skills.len();
     let skill_detail = if skill_count > 0 {
         skill_count.to_string()
     } else {

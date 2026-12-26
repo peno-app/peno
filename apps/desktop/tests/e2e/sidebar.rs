@@ -38,6 +38,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     let width = |app: &Headless| {
@@ -108,7 +109,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             width(&app)
         );
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
     let saved = parsed["sidebar_width"]
         .as_f64()
@@ -157,7 +158,11 @@ fn workspace_more_menu_renames_and_collapses() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -175,7 +180,7 @@ fn workspace_more_menu_renames_and_collapses() {
         .unwrap();
     app.press("Save").unwrap();
     app.wait_for("Demo Project").unwrap();
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(
         state.contains("\"name\": \"Demo Project\""),
         "name saved: {state}"
@@ -220,7 +225,11 @@ fn sidebar_search_collapse_all_and_session_menu() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -426,6 +435,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     {
@@ -436,7 +446,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
         app.wait_for("New Session").unwrap();
         app.type_text(input_selector(), "unsent draft").unwrap();
         app.wait_for("Unsent draft").unwrap();
-        let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+        let state = read_state_pretty(&data_dir);
         let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
         assert!(
             parsed["workspaces"][0]["sessions"]

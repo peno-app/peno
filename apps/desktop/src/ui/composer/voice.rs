@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nsh_base::{button, theme};
-use nsh_core::element::{ImageSrc, svg};
 use nsh_core::LiveRegion;
+use nsh_core::element::{ImageSrc, svg};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use nsh_extra::speech::{SpeechEvent, SpeechRecognition, SpeechRequest, recognize};
@@ -64,10 +64,11 @@ impl VoiceControl {
         let byte_caret = draft.text[..byte_at].encode_utf16().count() as u32;
         self.original.replace(draft.clone());
         self.caret.replace(byte_caret);
-        self.insert_session.with(|slot| *slot.borrow_mut() = Some(SpeechInsertSession::new(byte_at)));
+        self.insert_session
+            .with(|slot| *slot.borrow_mut() = Some(SpeechInsertSession::new(byte_at)));
 
         let generation = {
-            let next = self.generation.with(|v| v.clone()).wrapping_add(1);
+            let next = self.generation.with(|v| *v).wrapping_add(1);
             self.generation.replace(next);
             next
         };
@@ -77,7 +78,9 @@ impl VoiceControl {
 
         let draft_sig = session.draft;
         let mut request = SpeechRequest::default();
-        request.lang = Some(crate::state::voice_prefs::effective_tag(store.voice_language_signal().get_untracked()));
+        request.lang = Some(crate::state::voice_prefs::effective_tag(
+            store.voice_language_signal().get_untracked(),
+        ));
         request.interim = true;
         store.owner_handle().run(|| {
             let session_rec = recognize(request);
@@ -98,7 +101,7 @@ impl VoiceControl {
                         self.finish_session(generation);
                         return;
                     };
-                    if self.generation.with(|v| v.clone()) != generation {
+                    if self.generation.with(|v| *v) != generation {
                         return;
                     }
                     match event {
@@ -107,11 +110,14 @@ impl VoiceControl {
                         }
                         SpeechEvent::Result { text, .. } => {
                             let current = draft_sig.get_untracked().text;
-                            let (full, caret) = self.insert_session.with(|slot| {
-                                slot.borrow_mut()
-                                    .as_mut()
-                                    .map(|session| session.apply(&current, &text))
-                            }).unwrap_or((current, byte_caret));
+                            let (full, caret) = self
+                                .insert_session
+                                .with(|slot| {
+                                    slot.borrow_mut()
+                                        .as_mut()
+                                        .map(|session| session.apply(&current, &text))
+                                })
+                                .unwrap_or((current, byte_caret));
                             draft_sig.update(|draft| {
                                 draft.text = full;
                                 draft.caret = caret;
@@ -119,14 +125,13 @@ impl VoiceControl {
                             input_ref.set_selection(caret, caret);
                         }
                         SpeechEvent::End { error } => {
-                            let had_session_text =
-                                !draft_sig.get_untracked().text.is_empty();
+                            let had_session_text = !draft_sig.get_untracked().text.is_empty();
                             self.finish_session(generation);
                             if let Some(error) = error {
                                 let kind = error.as_str();
                                 if kind == "not-allowed" {
                                     let original = self.original.with(|v| v.clone());
-                                    let caret = self.caret.with(|v| v.clone());
+                                    let caret = self.caret.with(|v| *v);
                                     draft_sig.set(original);
                                     input_ref.set_selection(caret, caret);
                                 }
@@ -172,7 +177,8 @@ impl VoiceControl {
                 };
                 let opened = open_url(primary).await;
                 if !opened {
-                    let _ = open_url("x-apple.systempreferences:com.apple.preference.security").await;
+                    let _ =
+                        open_url("x-apple.systempreferences:com.apple.preference.security").await;
                 }
             });
         });
@@ -201,7 +207,7 @@ impl VoiceControl {
 
     pub fn stop_internal(&self) {
         self.generation
-            .replace(self.generation.with(|v| v.clone()).wrapping_add(1));
+            .replace(self.generation.with(|v| *v).wrapping_add(1));
         if let Some(task) = self.task.replace(None) {
             task.cancel();
         }
@@ -211,7 +217,7 @@ impl VoiceControl {
     }
 
     fn finish_session(self, generation: u64) {
-        if self.generation.with(|v| v.clone()) != generation {
+        if self.generation.with(|v| *v) != generation {
             return;
         }
         self.stop_internal();
@@ -404,7 +410,7 @@ fn wave_bar(m: Motion, height: f32) -> impl IntoElement {
         .w(px(3.0))
         .h(px(height))
         .rounded_full()
-        .bg(move || brand_theme::brand_accent())
+        .bg(brand_theme::brand_accent)
         .origin_center()
         .bind_motion(&m)
 }
@@ -457,11 +463,14 @@ pub(super) fn voice_notice_banner(voice: VoiceControl, store: Store) -> impl Int
                         .px(px(12.0))
                         .py(px(5.0))
                         .rounded(px(7.0))
-                        .bg(move || brand_theme::brand_accent())
+                        .bg(brand_theme::brand_accent)
                         .hover(|s| s.opacity(0.88))
                         .active(|s| s.opacity(0.8))
                         .accessibility_label(move || {
-                            Some(SharedString::from(tr("Open system settings", "打开系统设置")))
+                            Some(SharedString::from(tr(
+                                "Open system settings",
+                                "打开系统设置",
+                            )))
                         })
                         .on_press(move || voice.open_system_settings(store))
                         .child(
@@ -472,14 +481,16 @@ pub(super) fn voice_notice_banner(voice: VoiceControl, store: Store) -> impl Int
                         ),
                 )
             } else {
-                row.child(IconButton::new(
-                    "composer-voice-dismiss-notice",
-                    move || tr("Dismiss", "关闭提示").to_owned(),
-                    control_icon(CLOSE_ICON, 14.0),
+                row.child(
+                    IconButton::new(
+                        "composer-voice-dismiss-notice",
+                        move || tr("Dismiss", "关闭提示").to_owned(),
+                        control_icon(CLOSE_ICON, 14.0),
+                    )
+                    .size(ControlSize::Xs)
+                    .on_press(move || voice.notice.set(None))
+                    .into_element(),
                 )
-                .size(ControlSize::Xs)
-                .on_press(move || voice.notice.set(None))
-                .into_element())
             }
         },
     ))

@@ -447,7 +447,7 @@ fn plan_badge(plan: String) -> impl IntoElement {
             text(move || plan.clone())
                 .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || crate::ui::theme::accent_ink()),
+                .text_color(crate::ui::theme::accent_ink),
         )
 }
 

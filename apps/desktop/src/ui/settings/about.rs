@@ -185,7 +185,7 @@ fn updates_card(store: Store) -> impl IntoElement {
                             .rounded(px(11.0))
                             .items_center()
                             .justify_center()
-                            .bg(move || crate::ui::theme::brand_accent())
+                            .bg(crate::ui::theme::brand_accent)
                             .text_color(move || theme().primary_foreground)
                             .shadow_sm()
                             .child(
@@ -272,7 +272,7 @@ fn updates_card(store: Store) -> impl IntoElement {
                         .indicator_style(move |s| {
                             s.h_full()
                                 .rounded(px(3.0))
-                                .bg(move || crate::ui::theme::brand_accent())
+                                .bg(crate::ui::theme::brand_accent)
                         })
                 },
             ))

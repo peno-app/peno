@@ -23,14 +23,14 @@ pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
                 .bg(move || super::super::theme::rail_foreground().opacity(0.07))
                 .items_center()
                 .justify_center()
-                .text_color(move || super::super::theme::rail_muted())
+                .text_color(super::super::theme::rail_muted)
                 .child(icon(SEARCH_ICON)),
         )
         .child(
             text(move || tr("No matches", "没有匹配的结果"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || super::super::theme::rail_foreground()),
+                .text_color(super::super::theme::rail_foreground),
         )
         .child(
             text(move || {
@@ -40,7 +40,7 @@ pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
                 )
             })
             .text_size(px(12.0))
-            .text_color(move || super::super::theme::rail_muted())
+            .text_color(super::super::theme::rail_muted)
             .text_center(),
         )
         .child(
@@ -67,14 +67,14 @@ pub(super) fn sidebar_hint() -> impl IntoElement {
                 .bg(move || super::super::theme::rail_foreground().opacity(0.07))
                 .items_center()
                 .justify_center()
-                .text_color(move || super::super::theme::rail_muted())
+                .text_color(super::super::theme::rail_muted)
                 .child(icon(FOLDER_ICON)),
         )
         .child(
             text(move || tr("No workspaces yet", "暂无工作区"))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || super::super::theme::rail_foreground()),
+                .text_color(super::super::theme::rail_foreground),
         )
         .child(
             text(move || {
@@ -84,7 +84,7 @@ pub(super) fn sidebar_hint() -> impl IntoElement {
                 )
             })
             .text_size(px(12.0))
-            .text_color(move || super::super::theme::rail_muted())
+            .text_color(super::super::theme::rail_muted)
             .text_center(),
         )
 }
@@ -107,7 +107,7 @@ pub(super) fn folder_chevron(collapsed: Signal<bool>) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .text_color(move || super::super::theme::rail_muted())
+        .text_color(super::super::theme::rail_muted)
         .bind_rotate(&angle)
         .child(icon_sized(CHEVRON_DOWN, 12.0))
 }
@@ -134,7 +134,7 @@ pub(super) fn collapse_all_icon(any_expanded: Memo<bool>) -> impl IntoElement {
         .h(px(16.0))
         .items_center()
         .justify_center()
-        .text_color(move || super::super::theme::rail_muted())
+        .text_color(super::super::theme::rail_muted)
         .bind_rotate(&angle)
         .child(icon_sized(COLLAPSE_ALL_ICON, 16.0))
 }

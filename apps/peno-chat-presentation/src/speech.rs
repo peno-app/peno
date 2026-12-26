@@ -154,11 +154,7 @@ pub fn normalize_system_tag(tag: &str) -> String {
         return "yue-CN".into();
     }
     if lower.starts_with("en") {
-        return if lower.starts_with("en-us") {
-            "en-US".into()
-        } else {
-            "en-US".into()
-        };
+        return "en-US".into();
     }
     if lower.starts_with("ja") {
         return "ja-JP".into();
@@ -166,7 +162,11 @@ pub fn normalize_system_tag(tag: &str) -> String {
     if lower.starts_with("ko") {
         return "ko-KR".into();
     }
-    if tag.is_empty() { "zh-CN".into() } else { tag.to_owned() }
+    if tag.is_empty() {
+        "zh-CN".into()
+    } else {
+        tag.to_owned()
+    }
 }
 
 /// Finds a UTF-8 byte boundary for a UTF-16 offset, snapping down to a char
@@ -266,8 +266,14 @@ impl SpeechInsertSession {
         if !self.committed {
             let (out, _) = compose_transcript(&draft[..start], heard, &draft[end..]);
             let left_pad = if start > 0
-                && draft[..start].chars().last().is_some_and(|c| !c.is_whitespace() && !is_cjk(c))
-                && heard.chars().next().is_some_and(|c| !c.is_whitespace() && !is_cjk(c))
+                && draft[..start]
+                    .chars()
+                    .last()
+                    .is_some_and(|c| !c.is_whitespace() && !is_cjk(c))
+                && heard
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_whitespace() && !is_cjk(c))
             {
                 1
             } else {
@@ -354,10 +360,7 @@ mod tests {
         assert_eq!(SpeechLanguage::System.resolve("zh-Hant-TW"), "zh-TW");
         assert_eq!(SpeechLanguage::System.resolve("en-GB"), "en-US");
         assert_eq!(SpeechLanguage::System.resolve("ja"), "ja-JP");
-        assert_eq!(
-            SpeechLanguage::Cantonese.resolve("en-US"),
-            "yue-CN"
-        );
+        assert_eq!(SpeechLanguage::Cantonese.resolve("en-US"), "yue-CN");
     }
 
     #[test]

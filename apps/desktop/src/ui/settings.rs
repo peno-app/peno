@@ -144,7 +144,7 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .flex_none()
         .h_full()
         .flex_col()
-        .bg(move || super::theme::settings_nav_bg())
+        .bg(super::theme::settings_nav_bg)
         .border_r_1()
         .border_r_color(move || theme().border)
         .child(
@@ -273,7 +273,7 @@ fn nav_item(
                 .w(px(3.0))
                 .h(px(14.0))
                 .rounded(px(1.5))
-                .bg(move || super::theme::brand_accent())
+                .bg(super::theme::brand_accent)
                 .into_element()
         }))
         .child(

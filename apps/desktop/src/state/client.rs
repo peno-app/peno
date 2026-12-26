@@ -2,10 +2,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use nsh_core::prelude::*;
@@ -37,6 +39,15 @@ use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, Session
 
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
+static NEXT_CALL_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, PartialEq, Eq)]
+struct EnvStamp {
+    port: u16,
+    pid: u32,
+    token: String,
+    vars: HashMap<String, String>,
+}
 
 fn set_if_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
     if signal.with_untracked(|current| current != &value) {
@@ -44,10 +55,15 @@ fn set_if_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
     }
 }
 
+fn in_process_test_daemon_allowed() -> bool {
+    cfg!(test)
+        || std::env::var_os("NSH_PENO_ALLOW_IN_PROCESS_DAEMON").is_some_and(|value| value == "1")
+}
+
 fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
     match peno_daemon::local::connect_or_spawn_blocking(dir) {
         Ok(found) => Ok(found),
-        Err(error) if error.contains("binary not found") => {
+        Err(error) if error.contains("binary not found") && in_process_test_daemon_allowed() => {
             let background = peno_daemon::local::spawn_background(dir.to_path_buf())?;
             IN_PROCESS_DAEMONS
                 .lock()
@@ -55,7 +71,233 @@ fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
                 .push(background);
             peno_daemon::local::connect_or_spawn_blocking(dir)
         }
+        Err(error) if error.contains("binary not found") => Err(format!(
+            "{error}; the desktop app no longer runs an embedded daemon — start the peno-daemon service first"
+        )),
         Err(error) => Err(error),
+    }
+}
+
+fn resolve_and_migrate_daemon_dir(
+    env_override: Option<OsString>,
+    canonical_dir: PathBuf,
+    legacy_dir: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(dir) = env_override.filter(|value| !value.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Err(error) = std::fs::create_dir_all(&canonical_dir) {
+        eprintln!(
+            "peno desktop: cannot create daemon directory {}: {error}",
+            canonical_dir.display()
+        );
+        return canonical_dir;
+    }
+    if let Some(legacy_dir) = legacy_dir.filter(|path| path != &canonical_dir)
+        && let Err(error) = migrate_legacy_state_files(&legacy_dir, &canonical_dir)
+    {
+        eprintln!("peno desktop: legacy daemon state migration failed: {error}");
+    }
+    canonical_dir
+}
+
+fn migrate_legacy_state_files(legacy_dir: &Path, canonical_dir: &Path) -> std::io::Result<()> {
+    let state_source = legacy_dir.join("state.json");
+    let state_target = canonical_dir.join("state.json");
+    if !state_source.is_file() || state_target.exists() {
+        return Ok(());
+    }
+    for name in ["state.json", "automations.json", "mobile-settings.json"] {
+        let source = legacy_dir.join(name);
+        let target = canonical_dir.join(name);
+        if !source.is_file() || target.exists() {
+            continue;
+        }
+        let temp = canonical_dir.join(format!(".{name}.migrate-{}.tmp", std::process::id()));
+        std::fs::copy(&source, &temp)?;
+        if let Err(error) = std::fs::rename(&temp, &target) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+struct ReconnectBackoff {
+    initial: Duration,
+    current: Duration,
+    max: Duration,
+}
+
+impl Default for ReconnectBackoff {
+    fn default() -> Self {
+        let initial = Duration::from_millis(200);
+        Self {
+            initial,
+            current: initial,
+            max: Duration::from_millis(4000),
+        }
+    }
+}
+
+impl ReconnectBackoff {
+    fn next_delay(&mut self) -> Duration {
+        let delay = self.current;
+        self.current = (self.current.saturating_mul(2)).min(self.max);
+        delay
+    }
+
+    fn reset(&mut self) {
+        self.current = self.initial;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DraftSyncGate {
+    last_sent: ComposerDraft,
+}
+
+impl DraftSyncGate {
+    fn should_send(&mut self, draft: &ComposerDraft) -> bool {
+        if draft == &self.last_sent {
+            return false;
+        }
+        self.last_sent = draft.clone();
+        true
+    }
+
+    fn mark_consumed(&mut self) {
+        self.last_sent = ComposerDraft::default();
+    }
+}
+
+enum SubscriptionEvent {
+    Snapshot(Box<DaemonStateSnapshot>),
+    Disconnected(String),
+}
+
+struct SubscriptionControl {
+    stop: AtomicBool,
+    wake: std::sync::mpsc::Sender<()>,
+    active_stream: Mutex<Option<TcpStream>>,
+}
+
+impl SubscriptionControl {
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.wake.send(());
+        if let Ok(mut slot) = self.active_stream.lock()
+            && let Some(stream) = slot.take()
+        {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn open_subscribed_reader(
+    dir: &Path,
+    timeout: Duration,
+) -> Result<(BufReader<TcpStream>, DaemonStateSnapshot), String> {
+    let mut reader = connect_verified_daemon_blocking(dir, timeout, true)?;
+    write_frame(reader.get_mut(), &DesktopMessage::Subscribe).map_err(|error| error.to_string())?;
+    loop {
+        match read_frame(&mut reader).map_err(|error| error.to_string())? {
+            Some(ServerMessage::State { snapshot }) => {
+                reader
+                    .get_mut()
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .map_err(|error| error.to_string())?;
+                return Ok((reader, snapshot));
+            }
+            Some(_) => continue,
+            None => return Err("daemon closed before initial snapshot".to_owned()),
+        }
+    }
+}
+
+fn read_subscription_frames(
+    reader: &mut BufReader<TcpStream>,
+    tx: &tokio::sync::mpsc::UnboundedSender<SubscriptionEvent>,
+) -> Option<String> {
+    loop {
+        if tx.is_closed() {
+            return None;
+        }
+        match read_frame(reader) {
+            Ok(Some(ServerMessage::State { snapshot })) => {
+                if tx
+                    .send(SubscriptionEvent::Snapshot(Box::new(snapshot)))
+                    .is_err()
+                {
+                    return None;
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return Some("daemon closed the subscription connection".to_owned()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Some(format!("daemon subscription read failed: {error}")),
+        }
+    }
+}
+
+fn run_subscription_loop(
+    dir: PathBuf,
+    tx: tokio::sync::mpsc::UnboundedSender<SubscriptionEvent>,
+    control: Arc<SubscriptionControl>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+) {
+    let mut backoff = ReconnectBackoff::default();
+    while !control.stop.load(Ordering::Relaxed) {
+        match open_subscribed_reader(&dir, Duration::from_secs(10)) {
+            Ok((mut reader, initial)) => {
+                if let Ok(stream) = reader.get_ref().try_clone()
+                    && let Ok(mut slot) = control.active_stream.lock()
+                {
+                    *slot = Some(stream);
+                }
+                if tx
+                    .send(SubscriptionEvent::Snapshot(Box::new(initial)))
+                    .is_err()
+                {
+                    break;
+                }
+                backoff.reset();
+                let reason = read_subscription_frames(&mut reader, &tx);
+                if let Ok(mut slot) = control.active_stream.lock() {
+                    slot.take();
+                }
+                drop(reader);
+                let Some(reason) = reason else {
+                    break;
+                };
+                if control.stop.load(Ordering::Relaxed) || tx.is_closed() {
+                    break;
+                }
+                if tx.send(SubscriptionEvent::Disconnected(reason)).is_err() {
+                    break;
+                }
+            }
+            Err(error) => {
+                if control.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if tx.send(SubscriptionEvent::Disconnected(error)).is_err() {
+                    break;
+                }
+            }
+        }
+        let delay = backoff.next_delay();
+        match wake_rx.recv_timeout(delay) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 
@@ -152,47 +394,274 @@ fn connect_verified_daemon_blocking(
     }
 }
 
-fn call_method_io(
-    dir: &Path,
-    method: &str,
-    args: Value,
+fn environment_delta(last: &mut Option<EnvStamp>, stamp: EnvStamp) -> bool {
+    if last.as_ref() == Some(&stamp) {
+        return false;
+    }
+    *last = Some(stamp);
+    true
+}
+
+fn read_call_result(
+    reader: &mut BufReader<TcpStream>,
+    id: u64,
+    timeout: Duration,
 ) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
-    let mut reader = connect_verified_daemon_blocking(dir, Duration::from_secs(30), false)?;
-    let vars: HashMap<String, String> = std::env::vars().collect();
-    write_frame(reader.get_mut(), &DesktopMessage::Environment { vars })
+    reader
+        .get_mut()
+        .set_read_timeout(Some(timeout))
         .map_err(|error| error.to_string())?;
-    write_frame(
-        reader.get_mut(),
-        &DesktopMessage::Call {
-            id: 1,
-            method: method.to_owned(),
-            args,
-        },
-    )
-    .map_err(|error| error.to_string())?;
     loop {
-        match read_frame(&mut reader).map_err(|error| error.to_string())? {
+        match read_frame(reader).map_err(|error| error.to_string())? {
             Some(ServerMessage::CallResult {
-                id: 1,
+                id: reply_id,
                 result,
                 snapshot,
-            }) => {
+            }) if reply_id == id => {
                 return Ok((result, snapshot));
             }
+            // Skip unrelated replies and unprompted frames (Devices, State, etc.).
             Some(_) => continue,
             None => return Err("daemon closed before reply".to_owned()),
         }
     }
 }
 
-async fn call_method_async(
-    daemon_dir: PathBuf,
+const IPC_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+type IpcCallResult = Result<(Result<Value, String>, DaemonStateSnapshot), String>;
+
+enum WorkReply {
+    Async(tokio::sync::oneshot::Sender<IpcCallResult>),
+    Sync(std::sync::mpsc::Sender<IpcCallResult>),
+}
+
+impl WorkReply {
+    fn send(self, result: IpcCallResult) {
+        match self {
+            WorkReply::Async(tx) => {
+                let _ = tx.send(result);
+            }
+            WorkReply::Sync(tx) => {
+                let _ = tx.send(result);
+            }
+        }
+    }
+}
+
+struct WorkItem {
     method: String,
     args: Value,
-) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
-    tokio::task::spawn_blocking(move || call_method_io(&daemon_dir, &method, args))
-        .await
-        .map_err(|error| format!("daemon IPC task failed: {error}"))?
+    reply: WorkReply,
+}
+
+struct IpcConnection {
+    reader: BufReader<TcpStream>,
+    env_stamp: Option<EnvStamp>,
+    env_sent: bool,
+}
+
+struct IpcWorkerInner {
+    tx: std::sync::mpsc::Sender<WorkItem>,
+    stop: Arc<AtomicBool>,
+    active_stream: Arc<Mutex<Option<TcpStream>>>,
+}
+
+impl Drop for IpcWorkerInner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(mut slot) = self.active_stream.lock()
+            && let Some(stream) = slot.take()
+        {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+        // `tx` drops next, closing `rx` so a worker blocked on recv wakes up and exits.
+        // Never block Store teardown joining a worker mid-socket-call; it exits right after.
+    }
+}
+
+/// Serialized FIFO IPC worker: one background thread and one persistent
+/// non-subscribed daemon socket execute RPCs one at a time in submission order.
+#[derive(Clone)]
+pub(crate) struct IpcWorker {
+    inner: Arc<IpcWorkerInner>,
+}
+
+impl IpcWorker {
+    fn new(dir: PathBuf) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<WorkItem>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let active_stream = Arc::new(Mutex::new(None));
+        let thread_stop = stop.clone();
+        let thread_active = active_stream.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("peno-daemon-rpc".to_owned())
+            .spawn(move || run_ipc_worker(dir, rx, thread_stop, thread_active));
+        if let Err(error) = spawn_result {
+            eprintln!("peno desktop: cannot start daemon IPC worker: {error}");
+        }
+        Self {
+            inner: Arc::new(IpcWorkerInner {
+                tx,
+                stop,
+                active_stream,
+            }),
+        }
+    }
+
+    fn submit(&self, method: &str, args: Value, reply: WorkReply) {
+        let item = WorkItem {
+            method: method.to_owned(),
+            args,
+            reply,
+        };
+        if let Err(error) = self.inner.tx.send(item) {
+            error
+                .0
+                .reply
+                .send(Err("daemon IPC worker is not running".to_owned()));
+        }
+    }
+
+    fn call_receiver(
+        &self,
+        method: &str,
+        args: Value,
+    ) -> tokio::sync::oneshot::Receiver<IpcCallResult> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.submit(method, args, WorkReply::Async(tx));
+        rx
+    }
+
+    async fn call(&self, method: &str, args: Value) -> IpcCallResult {
+        self.call_receiver(method, args)
+            .await
+            .unwrap_or_else(|_| Err("daemon IPC worker stopped".to_owned()))
+    }
+
+    fn call_sync(&self, method: &str, args: Value) -> IpcCallResult {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.submit(method, args, WorkReply::Sync(tx));
+        rx.recv_timeout(IPC_CALL_TIMEOUT + Duration::from_secs(5))
+            .unwrap_or_else(|_| Err("daemon IPC worker did not respond".to_owned()))
+    }
+}
+
+fn close_ipc_connection(connection: &mut Option<IpcConnection>, active: &Mutex<Option<TcpStream>>) {
+    if let Some(conn) = connection.take() {
+        let _ = conn.reader.get_ref().shutdown(Shutdown::Both);
+    }
+    if let Ok(mut slot) = active.lock() {
+        slot.take();
+    }
+}
+
+fn run_ipc_worker(
+    dir: PathBuf,
+    rx: std::sync::mpsc::Receiver<WorkItem>,
+    stop: Arc<AtomicBool>,
+    active: Arc<Mutex<Option<TcpStream>>>,
+) {
+    let mut connection: Option<IpcConnection> = None;
+    while !stop.load(Ordering::Relaxed) {
+        let item = match rx.recv() {
+            Ok(item) => item,
+            Err(_) => break,
+        };
+        if stop.load(Ordering::Relaxed) {
+            item.reply.send(Err("daemon IPC worker stopped".to_owned()));
+            break;
+        }
+        let outcome = run_ipc_work_item(&dir, &mut connection, &active, &item, &stop);
+        item.reply.send(outcome);
+    }
+    close_ipc_connection(&mut connection, &active);
+}
+
+fn run_ipc_work_item(
+    dir: &Path,
+    connection: &mut Option<IpcConnection>,
+    active: &Mutex<Option<TcpStream>>,
+    item: &WorkItem,
+    stop: &AtomicBool,
+) -> IpcCallResult {
+    // Retry connection setup before writing the call. Once written, failures are
+    // reported without resending so non-idempotent commands are never duplicated.
+    for attempt in 0..2 {
+        if stop.load(Ordering::Relaxed) {
+            return Err("daemon IPC worker stopped".to_owned());
+        }
+        if connection.is_none() {
+            match connect_verified_daemon_blocking(dir, IPC_CALL_TIMEOUT, false) {
+                Ok(reader) => {
+                    if let Ok(stream) = reader.get_ref().try_clone()
+                        && let Ok(mut slot) = active.lock()
+                    {
+                        *slot = Some(stream);
+                    }
+                    *connection = Some(IpcConnection {
+                        reader,
+                        env_stamp: None,
+                        env_sent: false,
+                    });
+                }
+                Err(error) => {
+                    close_ipc_connection(connection, active);
+                    if attempt == 1 {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(conn) = connection.as_mut() else {
+            return Err("daemon IPC connection unavailable".to_owned());
+        };
+        let vars: HashMap<String, String> = std::env::vars().collect();
+        let stamp = peno_daemon::local::read_endpoint(dir).map(|endpoint| EnvStamp {
+            port: endpoint.port,
+            pid: endpoint.pid,
+            token: endpoint.token,
+            vars: vars.clone(),
+        });
+        let should_send_env = match stamp {
+            Some(stamp) => environment_delta(&mut conn.env_stamp, stamp),
+            None => !conn.env_sent,
+        };
+        if should_send_env
+            && let Err(error) =
+                write_frame(conn.reader.get_mut(), &DesktopMessage::Environment { vars })
+        {
+            let message = format!("failed to send daemon environment: {error}");
+            close_ipc_connection(connection, active);
+            if attempt == 1 {
+                return Err(message);
+            }
+            continue;
+        }
+        conn.env_sent = true;
+
+        let id = NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = write_frame(
+            conn.reader.get_mut(),
+            &DesktopMessage::Call {
+                id,
+                method: item.method.clone(),
+                args: item.args.clone(),
+            },
+        ) {
+            close_ipc_connection(connection, active);
+            return Err(format!("failed to write daemon call `{id}`: {error}"));
+        }
+        match read_call_result(&mut conn.reader, id, IPC_CALL_TIMEOUT) {
+            Ok(result) => return Ok(result),
+            Err(error) => {
+                close_ipc_connection(connection, active);
+                return Err(error);
+            }
+        }
+    }
+    Err("daemon IPC connection failed".to_owned())
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -353,7 +822,9 @@ pub(crate) struct StoreInner {
     pub workspaces: Signal<Vec<WorkspaceModel>>,
     pub active_workspace: Signal<Option<usize>>,
     pub file_index: RefCell<HashMap<PathBuf, Vec<String>>>,
-    pub skill_index: RefCell<HashMap<(PathBuf, ProviderKind), Vec<super::skills::AgentSkill>>>,
+    pub skill_cache: RefCell<super::skills::SkillCache>,
+    pub skill_revision: Signal<u64>,
+    pub draft_sync_gates: RefCell<HashMap<SessionId, DraftSyncGate>>,
     pub agents: Signal<Vec<AgentStatus>>,
     pub settings_open: Signal<bool>,
     pub settings_tab: Signal<SettingsTab>,
@@ -399,6 +870,21 @@ pub(crate) struct StoreInner {
     pub folder_drop_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub composer_focus_request: Signal<Option<(u64, u32)>>,
     pub daemon_error: Signal<Option<String>>,
+    pub ipc_worker: IpcWorker,
+    pub in_flight_sends: RefCell<std::collections::HashSet<SessionId>>,
+    /// Monotonic guards preventing an older RPC `CallResult` snapshot from
+    /// overwriting a newer snapshot already applied from the subscription.
+    pub rpc_seq_next: std::cell::Cell<u64>,
+    pub rpc_seq_applied: std::cell::Cell<u64>,
+    pub subscription_applies: std::cell::Cell<u64>,
+}
+
+/// Tracks submission order for guarded RPC snapshot application.
+#[derive(Clone, Copy)]
+pub(crate) struct RpcSnapshotGuard {
+    seq: u64,
+    subscription_applies: u64,
+    skip_if_subscription_advanced: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -423,15 +909,16 @@ pub fn clamp_sidebar_width(width: f32) -> f32 {
 
 impl Store {
     pub fn new() -> Self {
+        let daemon_dir = resolve_and_migrate_daemon_dir(
+            std::env::var_os("NSH_PENO_DAEMON_DIR"),
+            peno_daemon::local::state_dir(),
+            data_dir(),
+        );
+        Self::build(daemon_dir, true)
+    }
+
+    fn build(daemon_dir: PathBuf, connect_daemon: bool) -> Self {
         let owner = Owner::current();
-        let env_dir = std::env::var_os("NSH_PENO_DAEMON_DIR")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
-        let app_dir = data_dir();
-        let daemon_dir = env_dir
-            .clone()
-            .or_else(|| app_dir.clone())
-            .unwrap_or_else(peno_daemon::local::state_dir);
         let clock = signal(Instant::now());
         let update_target = UpdateTarget::discover();
         let update_supported = update_target.is_some();
@@ -443,13 +930,21 @@ impl Store {
             .map(|target| target.version().to_owned())
             .or_else(|| nsh_core::element::app_info().and_then(|info| info.version));
         super::voice_prefs::capture_system_locale_early();
+        let ipc_worker = IpcWorker::new(daemon_dir.clone());
+        let theme = super::ui_prefs::load_theme();
+        let language = super::ui_prefs::load_language();
+        let sidebar_width = super::ui_prefs::load_sidebar_width()
+            .map(clamp_sidebar_width)
+            .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
         let store = Store {
             owner,
             inner: stored(StoreInner {
                 workspaces: signal(Vec::new()),
                 active_workspace: signal(None),
                 file_index: RefCell::new(HashMap::new()),
-                skill_index: RefCell::new(HashMap::new()),
+                skill_cache: RefCell::new(super::skills::SkillCache::default()),
+                skill_revision: signal(0),
+                draft_sync_gates: RefCell::new(HashMap::new()),
                 agents: signal(Vec::new()),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
@@ -469,8 +964,8 @@ impl Store {
                 default_models: signal(HashMap::new()),
                 agent_launch: signal(HashMap::new()),
                 agent_models: signal(HashMap::new()),
-                theme: signal(ThemePreference::System),
-                language: signal(LanguagePreference::Auto),
+                theme: signal(theme),
+                language: signal(language),
                 voice_control: stored(None),
                 voice_language: signal(super::voice_prefs::load()),
                 auto_title_summary: signal(false),
@@ -479,7 +974,7 @@ impl Store {
                 lan_access: signal(false),
                 http_proxy: signal(String::new()),
                 http_proxy_bypass: signal(String::new()),
-                sidebar_width: signal(DEFAULT_SIDEBAR_WIDTH),
+                sidebar_width: signal(sidebar_width),
                 clock,
                 revision: signal(0),
                 daemon_dir,
@@ -499,84 +994,140 @@ impl Store {
                 folder_drop_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
                 composer_focus_request: signal(None),
                 daemon_error: signal(None),
+                ipc_worker,
+                in_flight_sends: RefCell::new(std::collections::HashSet::new()),
+                rpc_seq_next: std::cell::Cell::new(0),
+                rpc_seq_applied: std::cell::Cell::new(0),
+                subscription_applies: std::cell::Cell::new(0),
             }),
         };
-        if let Err(error) = store.connect_initial() {
-            eprintln!("peno desktop: cannot connect daemon: {error}");
-            store.daemon_error_signal().set(Some(error));
+        apply_language(language);
+        if theme != ThemePreference::System {
+            set_color_scheme(theme.appearance());
         }
-        if update_supported {
-            store.check_updates(true);
+        if connect_daemon {
+            store.start_subscription();
+            if update_supported {
+                store.check_updates(true);
+            }
         }
         set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
         store
     }
 
-    fn connect_initial(&self) -> Result<(), String> {
-        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
-        let mut reader = connect_verified_daemon_blocking(&dir, Duration::from_secs(10), true)?;
-        {
-            let stream = reader.get_mut();
-            write_frame(stream, &DesktopMessage::Subscribe).map_err(|error| error.to_string())?;
-        }
-        let initial = loop {
-            match read_frame(&mut reader).map_err(|error| error.to_string())? {
-                Some(ServerMessage::State { snapshot }) => break snapshot,
-                Some(_) => continue,
-                None => return Err("daemon closed before initial snapshot".to_owned()),
-            }
-        };
-        reader
-            .get_mut()
-            .set_read_timeout(None)
-            .map_err(|error| error.to_string())?;
-        self.apply_daemon_snapshot(initial);
-        self.daemon_error_signal().set(None);
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DaemonStateSnapshot>();
-        std::thread::Builder::new()
+    fn start_subscription(&self) {
+        let dir = self.daemon_dir();
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        let control = Arc::new(SubscriptionControl {
+            stop: AtomicBool::new(false),
+            wake: wake_tx,
+            active_stream: Mutex::new(None),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<SubscriptionEvent>();
+        let thread_control = control.clone();
+        if let Err(error) = std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
-            .spawn(move || {
-                loop {
-                    match read_frame(&mut reader) {
-                        Ok(Some(ServerMessage::State { snapshot })) => {
-                            if tx.send(snapshot).is_err() {
-                                break;
-                            }
+            .spawn(move || run_subscription_loop(dir, tx, thread_control, wake_rx))
+        {
+            let err_sig = self.daemon_error_signal();
+            set_if_changed(
+                err_sig,
+                Some(format!("cannot start daemon client thread: {error}")),
+            );
+            return;
+        }
+        let store = *self;
+        self.owner.run(move || {
+            drop(spawn(async move {
+                let mut rx = rx;
+                while let Some(event) = rx.recv().await {
+                    match event {
+                        SubscriptionEvent::Snapshot(snapshot) => {
+                            store.inner.with(|inner| {
+                                inner
+                                    .subscription_applies
+                                    .set(inner.subscription_applies.get() + 1)
+                            });
+                            store.apply_daemon_snapshot(*snapshot);
+                            store.set_daemon_error(None);
                         }
-                        Ok(Some(_)) => {}
-                        Ok(None) | Err(_) => break,
+                        SubscriptionEvent::Disconnected(message) => {
+                            store.set_daemon_error(Some(message));
+                        }
                     }
                 }
-            })
-            .map_err(|error| error.to_string())?;
-        let store = *self;
-        spawn(async move {
-            let mut rx = rx;
-            while let Some(snapshot) = rx.recv().await {
-                store.apply_daemon_snapshot(snapshot);
-            }
+            }));
+            let cleanup_control = control.clone();
+            cleanup(move || cleanup_control.stop());
         });
-        Ok(())
     }
 
-    fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
-        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
-        let (result, snapshot) = call_method_io(&dir, method, args)?;
+    fn set_daemon_error(&self, error: Option<String>) {
+        let signal = self.daemon_error_signal();
+        if signal.with_untracked(|current| current.as_ref() == error.as_ref()) {
+            return;
+        }
+        signal.set(error);
+    }
+
+    fn ipc_worker(&self) -> IpcWorker {
+        self.inner.with(|inner| inner.ipc_worker.clone())
+    }
+
+    fn next_rpc_snapshot_guard(&self, skip_if_subscription_advanced: bool) -> RpcSnapshotGuard {
+        self.inner.with(|inner| {
+            let seq = inner.rpc_seq_next.get().wrapping_add(1);
+            inner.rpc_seq_next.set(seq);
+            RpcSnapshotGuard {
+                seq,
+                subscription_applies: inner.subscription_applies.get(),
+                skip_if_subscription_advanced,
+            }
+        })
+    }
+
+    fn apply_rpc_snapshot(&self, snapshot: DaemonStateSnapshot, guard: RpcSnapshotGuard) {
+        let should_apply = self.inner.with(|inner| {
+            let can_apply = guard.seq > inner.rpc_seq_applied.get()
+                && !(guard.skip_if_subscription_advanced
+                    && inner.subscription_applies.get() != guard.subscription_applies);
+            if guard.seq > inner.rpc_seq_applied.get() {
+                inner.rpc_seq_applied.set(guard.seq);
+            }
+            can_apply
+        });
+        if should_apply {
+            self.apply_daemon_snapshot(snapshot);
+        }
+    }
+
+    pub(crate) async fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
+        let guard = self.next_rpc_snapshot_guard(false);
+        match self.ipc_worker().call(method, args).await {
+            Ok((result, snapshot)) => {
+                self.apply_rpc_snapshot(snapshot, guard);
+                self.set_daemon_error(None);
+                result
+            }
+            Err(error) => {
+                self.set_daemon_error(Some(error.clone()));
+                Err(error)
+            }
+        }
+    }
+
+    fn call_method_sync(&self, method: &str, args: Value) -> Result<Value, String> {
+        let (result, snapshot) = self.ipc_worker().call_sync(method, args)?;
         self.apply_daemon_snapshot(snapshot);
+        self.set_daemon_error(None);
         result
     }
 
     fn call_or_log(&self, method: &str, args: Value) {
-        if let Err(error) = self.call_method(method, args) {
+        if let Err(error) = self.call_method_sync(method, args) {
             eprintln!("peno-daemon call {method} failed: {error}");
+            self.set_daemon_error(Some(error));
         }
-    }
-
-    fn call_bool(&self, method: &str, args: Value) -> bool {
-        self.call_method(method, args)
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false)
     }
 
     fn apply_daemon_snapshot(&self, snapshot: DaemonStateSnapshot) {
@@ -810,19 +1361,6 @@ impl Store {
 
         let revision = self.inner.with(|inner| inner.revision);
         revision.update(|value| *value = value.wrapping_add(1));
-        let theme = ThemePreference::from_name(&snapshot.theme).unwrap_or(ThemePreference::System);
-        let theme_signal = self.inner.with(|inner| inner.theme);
-        if theme_signal.with_untracked(|current| *current != theme) {
-            theme_signal.set(theme);
-            set_color_scheme(theme.appearance());
-        }
-        let language =
-            LanguagePreference::from_name(&snapshot.language).unwrap_or(LanguagePreference::Auto);
-        let language_signal = self.inner.with(|inner| inner.language);
-        if language_signal.with_untracked(|current| *current != language) {
-            language_signal.set(language);
-            apply_language(language);
-        }
         set_if_changed(
             self.inner.with(|inner| inner.auto_title_summary),
             snapshot.auto_title_summary,
@@ -846,10 +1384,6 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.http_proxy_bypass),
             snapshot.http_proxy_bypass,
-        );
-        set_if_changed(
-            self.inner.with(|inner| inner.sidebar_width),
-            clamp_sidebar_width(snapshot.sidebar_width),
         );
     }
 
@@ -1247,7 +1781,6 @@ impl Store {
         completion: impl FnOnce(Store, Result<bool, String>) + 'static,
     ) {
         let store = *self;
-        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
         let queue = self
             .inner
             .with(|inner| inner.folder_drop_open_queue.clone());
@@ -1255,25 +1788,17 @@ impl Store {
         owner.run(move || {
             spawn(async move {
                 let _guard = queue.lock().await;
-                let outcome = call_method_async(
-                    dir,
-                    "add_workspace".to_owned(),
-                    json!({ "path": path.to_string_lossy() }),
-                )
-                .await;
+                let outcome = store
+                    .call_method("add_workspace", json!({ "path": path.to_string_lossy() }))
+                    .await;
                 let result = match outcome {
-                    Ok((Ok(value), snapshot)) => {
-                        store.apply_daemon_snapshot(snapshot);
+                    Ok(value) => {
                         let opened = value.as_bool().unwrap_or(true);
                         if opened {
                             store.close_automations();
                             store.close_usage();
                         }
                         Ok(opened)
-                    }
-                    Ok((Err(error), snapshot)) => {
-                        store.apply_daemon_snapshot(snapshot);
-                        Err(error)
                     }
                     Err(error) => Err(error),
                 };
@@ -1367,7 +1892,7 @@ impl Store {
         );
     }
 
-    pub fn set_workspace_icon_from_file(
+    pub async fn set_workspace_icon_from_file(
         &self,
         id: WorkspaceId,
         source: &Path,
@@ -1376,6 +1901,7 @@ impl Store {
             "set_workspace_icon_from_file",
             json!({ "workspace": id, "path": source.to_string_lossy() }),
         )
+        .await
         .map(|_| ())
     }
 
@@ -1401,6 +1927,7 @@ impl Store {
             "refresh_workspace_icon_from_github",
             json!({ "workspace": id }),
         )
+        .await
         .map(|value| value.as_bool().unwrap_or(false))
     }
 
@@ -1456,19 +1983,82 @@ impl Store {
         workspace: WorkspaceModel,
         kind: ProviderKind,
     ) -> Vec<super::skills::AgentSkill> {
-        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let key = (path, kind);
-        if let Some(found) = self
-            .inner
-            .with(|inner| inner.skill_index.borrow().get(&key).cloned())
-        {
-            return found;
+        self.agent_skills_impl(workspace, kind, true)
+    }
+
+    pub fn agent_skills_snapshot(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+    ) -> Vec<super::skills::AgentSkill> {
+        self.agent_skills_impl(workspace, kind, false)
+    }
+
+    fn agent_skills_impl(
+        &self,
+        workspace: WorkspaceModel,
+        kind: ProviderKind,
+        subscribe: bool,
+    ) -> Vec<super::skills::AgentSkill> {
+        if subscribe {
+            let _ = self.inner.with(|inner| inner.skill_revision).get();
         }
-        let found = super::skills::discover_skills(&key.0, kind);
-        self.inner.with(|inner| {
-            inner.skill_index.borrow_mut().insert(key, found.clone());
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let (cached, fresh) = self.inner.with(|inner| {
+            let cache = inner.skill_cache.borrow();
+            (
+                cache.cached(&path, kind),
+                cache.fresh(&path, kind, Duration::from_secs(5)).is_some(),
+            )
         });
-        found
+        if !fresh {
+            self.spawn_agent_skills_fetch(workspace.id, path, kind);
+        }
+        cached.unwrap_or_default()
+    }
+
+    fn spawn_agent_skills_fetch(
+        &self,
+        workspace_id: WorkspaceId,
+        path: PathBuf,
+        kind: ProviderKind,
+    ) {
+        let started = self
+            .inner
+            .with(|inner| inner.skill_cache.borrow_mut().begin_fetch(&path, kind));
+        if !started {
+            return;
+        }
+        let store = *self;
+        self.owner.run(move || {
+            drop(spawn(async move {
+                let result = store
+                    .call_method(
+                        "agent_skills",
+                        json!({ "workspace": workspace_id, "provider": kind }),
+                    )
+                    .await
+                    .and_then(super::skills::parse_agent_skills_value);
+                match result {
+                    Ok(skills) => {
+                        let revision = store.inner.with(|inner| {
+                            inner
+                                .skill_cache
+                                .borrow_mut()
+                                .finish_fetch(&path, kind, skills);
+                            inner.skill_revision
+                        });
+                        revision.update(|value| *value = value.wrapping_add(1));
+                    }
+                    Err(error) => {
+                        eprintln!("peno-daemon call agent_skills failed: {error}");
+                        store.inner.with(|inner| {
+                            inner.skill_cache.borrow_mut().fail_fetch(&path, kind);
+                        });
+                    }
+                }
+            }));
+        });
     }
 
     pub fn new_session(&self) {
@@ -1495,13 +2085,22 @@ impl Store {
         );
     }
 
-    pub fn focus_session(&self, session_id: SessionId) -> bool {
-        let focused = self.call_bool("focus_session", json!({ "session": session_id }));
-        if focused {
-            self.close_automations();
-            self.close_usage();
-        }
-        focused
+    pub fn focus_session(&self, session_id: SessionId) {
+        let store = *self;
+        self.owner.run(move || {
+            drop(spawn(async move {
+                if store
+                    .call_method("focus_session", json!({ "session": session_id }))
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false)
+                {
+                    store.close_automations();
+                    store.close_usage();
+                }
+            }));
+        });
     }
 
     pub fn delete_session_in(&self, workspace: WorkspaceModel, id: SessionId) {
@@ -1570,11 +2169,15 @@ impl Store {
         );
     }
 
-    pub fn regenerate_session_title(&self, workspace: WorkspaceModel, id: SessionId) -> bool {
-        self.call_bool(
+    pub async fn regenerate_session_title(&self, workspace: WorkspaceModel, id: SessionId) -> bool {
+        self.call_method(
             "regenerate_session_title",
             json!({ "workspace": workspace.id, "session": id }),
         )
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
     }
 
     pub fn set_session_pinned(&self, workspace: WorkspaceModel, id: SessionId, pinned: bool) {
@@ -1599,22 +2202,29 @@ impl Store {
         let Some(model) = self.session_model(session_id) else {
             return;
         };
-        let eligible = model
-            .meta
-            .with_untracked(|meta| meta.draft && meta.title_source == TitleSource::Default);
-        if !eligible {
-            return;
-        }
         let draft = model.draft.get_untracked();
-        // Keep the daemon's copy of draft content in sync so switching away
-        // does not discard a nonempty draft as empty.
-        self.call_or_log(
-            "set_draft",
-            json!({ "session": session_id, "draft": draft }),
-        );
-        let preview = draft_preview_title(&draft);
-        if model.meta.with_untracked(|meta| meta.title != preview) {
-            model.meta.update(|meta| meta.title = preview);
+        if model
+            .meta
+            .with_untracked(|meta| meta.draft && meta.title_source == TitleSource::Default)
+        {
+            let preview = draft_preview_title(&draft);
+            if model.meta.with_untracked(|meta| meta.title != preview) {
+                model.meta.update(|meta| meta.title = preview);
+            }
+        }
+        let due = self.inner.with(|inner| {
+            inner
+                .draft_sync_gates
+                .borrow_mut()
+                .entry(session_id)
+                .or_default()
+                .should_send(&draft)
+        });
+        if due {
+            self.call_or_log(
+                "set_draft",
+                json!({ "session": session_id, "draft": draft }),
+            );
         }
     }
 
@@ -1631,44 +2241,104 @@ impl Store {
         })
     }
 
-    pub fn send_composer(&self) -> SendOutcome {
-        self.send_composer_with(None)
+    pub async fn send_composer(&self) -> SendOutcome {
+        self.send_composer_with(None).await
     }
 
-    pub fn send_composer_with(&self, mode: Option<SendMode>) -> SendOutcome {
+    pub async fn send_composer_with(&self, mode: Option<SendMode>) -> SendOutcome {
         let Some(session) = self.active_session() else {
             self.new_session();
             return SendOutcome::Handled;
         };
+        self.send_draft_for_session(session, mode).await
+    }
+
+    async fn send_draft_for_session(
+        &self,
+        session: SessionModel,
+        mode: Option<SendMode>,
+    ) -> SendOutcome {
         let draft = session.draft.get_untracked();
         if draft.is_empty() {
             return SendOutcome::Rejected {
                 reason: "empty".into(),
             };
         }
+        let pre_status = session.meta.get_untracked().status;
+        let optimistic_running = pre_status == SessionStatus::Idle;
+        self.inner.with(|inner| {
+            inner
+                .draft_sync_gates
+                .borrow_mut()
+                .entry(session.id)
+                .or_default()
+                .mark_consumed();
+            inner.in_flight_sends.borrow_mut().insert(session.id);
+        });
+        // Optimistically clear before awaiting the RPC so a fast follow-up prompt
+        // starts from an empty composer instead of appending to the sent text.
+        // Daemon snapshots never write local `session.draft`, so they cannot
+        // resurrect the cleared draft while the send is in flight.
+        session.draft.update(ComposerDraft::clear);
+        if optimistic_running {
+            session
+                .meta
+                .update(|meta| meta.status = SessionStatus::Running);
+        }
+
         let mut args = json!({ "draft": draft });
         if let Some(mode) = mode {
             args["mode"] = json!(mode.as_str());
         }
-        let outcome = self
-            .call_method("send_composer", args)
-            .ok()
-            .and_then(|value| serde_json::from_value::<SendOutcome>(value).ok())
-            .unwrap_or(SendOutcome::Rejected {
-                reason: "not_sent".into(),
-            });
-        if outcome.consumed() {
-            session.draft.update(ComposerDraft::clear);
+        // `send_composer`'s result snapshot is captured at submit time (status Running);
+        // if subscription advanced during flight its newer snapshot is authoritative.
+        let rpc_guard = self.next_rpc_snapshot_guard(true);
+        let response = self.ipc_worker().call("send_composer", args).await;
+        // Clear in-flight before applying the send's own authoritative snapshot.
+        self.inner.with(|inner| {
+            inner.in_flight_sends.borrow_mut().remove(&session.id);
+        });
+        let outcome = match response {
+            Ok((result, snapshot)) => {
+                self.apply_rpc_snapshot(snapshot, rpc_guard);
+                self.set_daemon_error(None);
+                result
+                    .ok()
+                    .and_then(|value| serde_json::from_value::<SendOutcome>(value).ok())
+                    .unwrap_or(SendOutcome::Rejected {
+                        reason: "not_sent".into(),
+                    })
+            }
+            Err(error) => {
+                self.set_daemon_error(Some(error));
+                SendOutcome::Rejected {
+                    reason: "not_sent".into(),
+                }
+            }
+        };
+        if !outcome.consumed() {
+            if session.draft.with_untracked(ComposerDraft::is_empty) {
+                // Restore on failure only when the user has not typed new text meanwhile.
+                session.draft.set(draft);
+            }
+            if optimistic_running {
+                session.meta.update(|meta| {
+                    if meta.status == SessionStatus::Running {
+                        meta.status = pre_status;
+                    }
+                });
+            }
         }
         outcome
     }
 
-    pub fn withdraw_queued(&self, session_id: SessionId, id: u64) -> Option<ComposerDraft> {
+    pub async fn withdraw_queued(&self, session_id: SessionId, id: u64) -> Option<ComposerDraft> {
         let value = self
             .call_method(
                 "withdraw_queued",
                 json!({ "session": session_id, "id": id }),
             )
+            .await
             .ok()?;
         if value.is_null() {
             return None;
@@ -1687,12 +2357,13 @@ impl Store {
         })
     }
 
-    pub fn remove_queued(&self, session_id: SessionId, id: u64) -> bool {
-        self.call_bool("remove_queued", json!({ "session": session_id, "id": id }))
+    pub fn remove_queued(&self, session_id: SessionId, id: u64) {
+        self.call_or_log("remove_queued", json!({ "session": session_id, "id": id }));
     }
 
-    pub fn promote_queued(&self, session_id: SessionId, id: u64) -> SendOutcome {
+    pub async fn promote_queued(&self, session_id: SessionId, id: u64) -> SendOutcome {
         self.call_method("promote_queued", json!({ "session": session_id, "id": id }))
+            .await
             .ok()
             .and_then(|value| serde_json::from_value::<SendOutcome>(value).ok())
             .unwrap_or(SendOutcome::Rejected {
@@ -1700,8 +2371,8 @@ impl Store {
             })
     }
 
-    pub fn resume_queue(&self, session_id: SessionId) -> bool {
-        self.call_bool("resume_queue", json!({ "session": session_id }))
+    pub fn resume_queue(&self, session_id: SessionId) {
+        self.call_or_log("resume_queue", json!({ "session": session_id }));
     }
 
     pub fn follow_up_behavior_signal(&self) -> Signal<FollowUpBehavior> {
@@ -1715,18 +2386,26 @@ impl Store {
         );
     }
 
-    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
-        self.call_bool(
+    pub async fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.call_method(
             "send_message",
             json!({ "session": session_id, "text": text }),
         )
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
     }
 
-    pub fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
-        self.call_bool(
+    pub async fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.call_method(
             "queue_message",
             json!({ "session": session_id, "text": text }),
         )
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
     }
 
     pub fn stop_active(&self) {
@@ -1770,22 +2449,20 @@ impl Store {
             return;
         }
         let store = *self;
+        let confirm = peno_chat_presentation::full_access_confirmation(crate::i18n::chinese());
         self.owner.run(|| {
             spawn(async move {
                 let answer = nsh_core::element::dialog(AlertDialogRequest {
                     id: 0,
-                    title: Some(tr("Enable Full access?", "开启完全访问？")),
-                    message: Some(tr(
-                        "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
-                        "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
-                    )),
+                    title: Some(confirm.title.to_owned()),
+                    message: Some(confirm.message.to_owned()),
                     buttons: vec![
                         DialogButton {
                             text: tr("Cancel", "取消"),
                             style: DialogButtonStyle::Cancel,
                         },
                         DialogButton {
-                            text: tr("Enable Full access", "开启完全访问"),
+                            text: confirm.confirm.to_owned(),
                             style: DialogButtonStyle::Destructive,
                         },
                     ],
@@ -1862,12 +2539,11 @@ impl Store {
         }
         self.inner.with(|inner| {
             inner.file_index.borrow_mut().clear();
-            inner.skill_index.borrow_mut().clear();
+            inner.skill_cache.borrow_mut().clear();
         });
         if let Some(workspace) = self.active_workspace() {
             self.refresh_git_checkout(workspace);
         }
-        self.call_or_log("on_window_focus", json!({ "focused": true }));
     }
 
     pub fn agents_signal(&self) -> Signal<Vec<AgentStatus>> {
@@ -2156,6 +2832,7 @@ impl Store {
     pub fn set_sidebar_width(&self, width: f32) {
         let width = clamp_sidebar_width(width);
         self.sidebar_width_signal().set(width);
+        super::ui_prefs::save_sidebar_width(width);
         self.call_or_log("set_sidebar_width", json!({ "width": width }));
     }
 
@@ -2170,7 +2847,7 @@ impl Store {
                 return v;
             }
             let owner = self.owner;
-            let vc = owner.run(|| crate::ui::composer::voice::VoiceControl::new());
+            let vc = owner.run(crate::ui::composer::voice::VoiceControl::new);
             *s = Some(vc);
             vc
         })
@@ -2186,14 +2863,22 @@ impl Store {
     }
 
     pub fn set_language(&self, language: LanguagePreference) {
+        self.language_signal().set(language);
+        apply_language(language);
+        super::ui_prefs::save_language(language);
         self.call_or_log("set_language", json!({ "language": language.as_str() }));
     }
 
     pub fn set_theme(&self, theme: ThemePreference) {
+        self.theme_signal().set(theme);
+        set_color_scheme(theme.appearance());
+        super::ui_prefs::save_theme(theme);
         self.call_or_log("set_theme", json!({ "theme": theme.as_str() }));
     }
 
     pub fn refresh_agents(&self) {
+        self.inner
+            .with(|inner| inner.skill_cache.borrow_mut().clear());
         self.call_or_log("refresh_agents", json!({}));
     }
 
@@ -2421,13 +3106,16 @@ impl Store {
         })
     }
 
-    pub fn create_automation(&self, input: AutomationInput) -> Result<u64, String> {
-        let result = self.call_method("create_automation", json!({ "input": input }))?;
+    pub async fn create_automation(&self, input: AutomationInput) -> Result<u64, String> {
+        let result = self
+            .call_method("create_automation", json!({ "input": input }))
+            .await?;
         serde_json::from_value(result).map_err(|error| error.to_string())
     }
 
-    pub fn update_automation(&self, id: u64, input: AutomationInput) -> Result<(), String> {
+    pub async fn update_automation(&self, id: u64, input: AutomationInput) -> Result<(), String> {
         self.call_method("update_automation", json!({ "id": id, "input": input }))
+            .await
             .map(|_| ())
     }
 
@@ -2442,8 +3130,10 @@ impl Store {
         );
     }
 
-    pub fn run_automation_now(&self, id: u64) -> Result<u64, String> {
-        let result = self.call_method("run_automation_now", json!({ "id": id }))?;
+    pub async fn run_automation_now(&self, id: u64) -> Result<u64, String> {
+        let result = self
+            .call_method("run_automation_now", json!({ "id": id }))
+            .await?;
         serde_json::from_value(result).map_err(|error| error.to_string())
     }
 
@@ -2457,7 +3147,7 @@ impl Store {
     }
 
     pub fn suggested_bot_avatar(&self) -> String {
-        self.call_method("suggested_bot_avatar", json!({}))
+        self.call_method_sync("suggested_bot_avatar", json!({}))
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_else(|| "bunny".to_owned())
@@ -2483,14 +3173,16 @@ impl Store {
     }
 
     pub fn bot_docs(&self, id: BotId) -> (String, String) {
-        self.call_method("bot_docs", json!({ "id": id }))
+        self.call_method_sync("bot_docs", json!({ "id": id }))
             .ok()
             .and_then(|value| serde_json::from_value::<(String, String)>(value).ok())
             .unwrap_or_default()
     }
 
-    pub fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
-        let result = self.call_method("save_bot", json!({ "id": id, "input": input }))?;
+    pub async fn save_bot(&self, id: Option<BotId>, input: &BotInput) -> Result<BotId, String> {
+        let result = self
+            .call_method("save_bot", json!({ "id": id, "input": input }))
+            .await?;
         serde_json::from_value(result).map_err(|error| error.to_string())
     }
 
@@ -2498,8 +3190,12 @@ impl Store {
         self.call_or_log("delete_bot", json!({ "id": id }));
     }
 
-    pub fn open_bot(&self, bot_id: BotId) -> bool {
-        self.call_bool("open_bot", json!({ "id": bot_id }))
+    pub async fn open_bot(&self, bot_id: BotId) -> bool {
+        self.call_method("open_bot", json!({ "id": bot_id }))
+            .await
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
     }
 
     pub fn bot_sessions(&self, bot_id: BotId) -> Vec<BotSessionRef> {
@@ -2720,16 +3416,21 @@ mod tests {
                 },
             )
             .unwrap();
-            let _env = read_client_line(&mut reader);
-            let call = read_client_line(&mut reader);
-            assert!(
-                matches!(call, DesktopMessage::Call { method, .. } if method == "add_workspace")
-            );
+            let first = read_client_line(&mut reader);
+            let call = if matches!(first, DesktopMessage::Environment { .. }) {
+                read_client_line(&mut reader)
+            } else {
+                first
+            };
+            let DesktopMessage::Call { id, method, .. } = call else {
+                panic!("expected Call frame");
+            };
+            assert_eq!(method, "add_workspace");
             std::thread::sleep(Duration::from_millis(600));
             write_frame(
                 &mut stream,
                 &ServerMessage::CallResult {
-                    id: 1,
+                    id,
                     result: Ok(json!(true)),
                     snapshot: empty_snapshot(),
                 },
@@ -2737,12 +3438,13 @@ mod tests {
             .unwrap();
         });
 
-        let call_dir = dir.clone();
-        let mut future = std::pin::pin!(call_method_async(
-            call_dir,
-            "add_workspace".to_owned(),
-            json!({ "path": "/tmp/example" })
-        ));
+        let worker = IpcWorker::new(dir.clone());
+        let call_worker = worker.clone();
+        let mut future = std::pin::pin!(async move {
+            call_worker
+                .call("add_workspace", json!({ "path": "/tmp/example" }))
+                .await
+        });
         let timer = tokio::time::sleep(Duration::from_millis(200));
         tokio::pin!(timer);
         let timer_fired_first = tokio::select! {
@@ -2761,5 +3463,751 @@ mod tests {
         assert_eq!(completed.0, Ok(json!(true)));
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("peno-client-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    fn write_endpoint_for_listener(dir: &Path, listener: &std::net::TcpListener, token: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        peno_daemon::local::write_endpoint(
+            dir,
+            &peno_daemon::local::Endpoint {
+                port: listener.local_addr().unwrap().port(),
+                token: token.to_owned(),
+                pid: std::process::id(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn accept_subscribed_client(
+        listener: &std::net::TcpListener,
+        token: &str,
+        snapshot: StateSnapshot,
+    ) -> BufReader<TcpStream> {
+        let (mut stream, _) = listener.accept().expect("accept subscriber");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        assert!(matches!(
+            read_client_line(&mut reader),
+            DesktopMessage::Hello { token: got } if got == token
+        ));
+        write_frame(
+            &mut stream,
+            &ServerMessage::Welcome {
+                saved_address: None,
+                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            read_client_line(&mut reader),
+            DesktopMessage::Subscribe
+        ));
+        write_frame(&mut stream, &ServerMessage::State { snapshot }).unwrap();
+        reader
+    }
+
+    #[test]
+    fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() {
+        let dir = temp_test_dir("rpc-ids");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        write_endpoint_for_listener(&dir, &listener, "rpc-id-token");
+        let server = std::thread::spawn(move || {
+            let mut ids = Vec::new();
+            let mut env_frames = 0_u32;
+            let (mut stream, _) = listener.accept().expect("accept rpc client");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            assert!(matches!(
+                read_client_line(&mut reader),
+                DesktopMessage::Hello { .. }
+            ));
+            write_frame(
+                &mut stream,
+                &ServerMessage::Welcome {
+                    saved_address: None,
+                    build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                },
+            )
+            .unwrap();
+            for index in 0..2_u64 {
+                let call = loop {
+                    match read_client_line(&mut reader) {
+                        DesktopMessage::Environment { .. } => env_frames += 1,
+                        call @ DesktopMessage::Call { .. } => break call,
+                        other => panic!("unexpected frame before Call: {other:?}"),
+                    }
+                };
+                let DesktopMessage::Call { id, method, .. } = call else {
+                    unreachable!()
+                };
+                assert_eq!(method, "ping");
+                ids.push(id);
+                write_frame(
+                    &mut stream,
+                    &ServerMessage::CallResult {
+                        id: id.wrapping_add(10_000),
+                        result: Ok(json!("unrelated")),
+                        snapshot: empty_snapshot(),
+                    },
+                )
+                .unwrap();
+                write_frame(
+                    &mut stream,
+                    &ServerMessage::CallResult {
+                        id,
+                        result: Ok(json!(index)),
+                        snapshot: empty_snapshot(),
+                    },
+                )
+                .unwrap();
+            }
+            (ids, env_frames)
+        });
+        let worker = IpcWorker::new(dir.clone());
+        let (first, _) = worker
+            .call_sync("ping", json!({}))
+            .expect("first call transport succeeds");
+        let (second, _) = worker
+            .call_sync("ping", json!({}))
+            .expect("second call transport succeeds");
+        drop(worker);
+        let (ids, env_frames) = server.join().expect("server thread");
+        assert_eq!(first, Ok(json!(0)), "must ignore CallResult for another id");
+        assert_eq!(
+            second,
+            Ok(json!(1)),
+            "must ignore CallResult for another id"
+        );
+        assert_ne!(ids[0], ids[1], "each RPC call must use a fresh request id");
+        assert_eq!(
+            env_frames, 1,
+            "Environment is sent once per persistent socket, not per call"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static RECONNECT_TEST_INPUT: Mutex<Option<(PathBuf, std::sync::mpsc::Sender<String>)>> =
+        Mutex::new(None);
+
+    #[component]
+    fn ReconnectProbeRoot() -> impl IntoElement {
+        let Some((dir, tx)) = RECONNECT_TEST_INPUT.lock().unwrap().take() else {
+            return view();
+        };
+        let store = Store::build(dir, true);
+        spawn(async move {
+            let mut phase = 0_u8;
+            for _ in 0..320 {
+                timer(Duration::from_millis(25)).await;
+                let proxy = store.http_proxy_signal().get();
+                let has_error = store.daemon_error_signal().get().is_some();
+                if phase == 0 && proxy == "first-proxy" {
+                    phase = 1;
+                    let _ = tx.send("initial".to_owned());
+                } else if phase == 1 && has_error {
+                    phase = 2;
+                    let _ = tx.send("error".to_owned());
+                } else if phase == 2 && proxy == "second-proxy" && !has_error {
+                    let _ = tx.send("recovered".to_owned());
+                    break;
+                }
+            }
+        });
+        view()
+    }
+
+    #[test]
+    fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
+        let dir = temp_test_dir("reconnect");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        write_endpoint_for_listener(&dir, &listener, "reconnect-token");
+        let server = std::thread::spawn(move || {
+            let first = StateSnapshot {
+                http_proxy: "first-proxy".to_owned(),
+                ..empty_snapshot()
+            };
+            let reader1 = accept_subscribed_client(&listener, "reconnect-token", first);
+            drop(reader1);
+
+            let second = StateSnapshot {
+                http_proxy: "second-proxy".to_owned(),
+                ..empty_snapshot()
+            };
+            let mut reader2 = accept_subscribed_client(&listener, "reconnect-token", second);
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut reader2, &mut line);
+        });
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        *RECONNECT_TEST_INPUT.lock().unwrap() = Some((dir.clone(), tx));
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ReconnectProbeRoot>());
+        config.data_dir = Some(dir.clone());
+        let app = nsh_testing::Headless::start(config).expect("start headless probe");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(6)).as_deref(),
+            Ok("initial"),
+            "initial snapshot should arrive"
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(6)).as_deref(),
+            Ok("error"),
+            "subscription disconnect should set daemon_error"
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).as_deref(),
+            Ok("recovered"),
+            "client should reconnect, resume snapshots and clear daemon_error"
+        );
+        drop(app);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    type PrefsProbeValue = (ThemePreference, f32, LanguagePreference);
+    static PREFS_TEST_INPUT: Mutex<Option<(PathBuf, std::sync::mpsc::Sender<PrefsProbeValue>)>> =
+        Mutex::new(None);
+
+    #[component]
+    fn PrefsProbeRoot() -> impl IntoElement {
+        let Some((dir, tx)) = PREFS_TEST_INPUT.lock().unwrap().take() else {
+            return view();
+        };
+        let store = Store::build(dir, false);
+        store.theme_signal().set(ThemePreference::Dark);
+        store.sidebar_width_signal().set(333.0);
+        store.language_signal().set(LanguagePreference::Chinese);
+        let snapshot = StateSnapshot {
+            theme: "light".to_owned(),
+            sidebar_width: 410.0,
+            language: "en".to_owned(),
+            ..empty_snapshot()
+        };
+        store.apply_daemon_snapshot(snapshot);
+        let _ = tx.send((
+            store.theme_signal().get_untracked(),
+            store.sidebar_width_signal().get_untracked(),
+            store.language_signal().get_untracked(),
+        ));
+        view()
+    }
+
+    #[test]
+    fn daemon_snapshot_does_not_overwrite_local_ui_preferences() {
+        let dir = temp_test_dir("local-prefs");
+        let (tx, rx) = std::sync::mpsc::channel();
+        *PREFS_TEST_INPUT.lock().unwrap() = Some((dir.clone(), tx));
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<PrefsProbeRoot>());
+        config.data_dir = Some(dir.clone());
+        let app = nsh_testing::Headless::start(config).expect("start headless prefs probe");
+        let got = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("prefs probe result");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            got,
+            (ThemePreference::Dark, 333.0, LanguagePreference::Chinese)
+        );
+    }
+
+    #[test]
+    fn environment_delta_sends_once_and_skips_unchanged_vars() {
+        let vars_a: HashMap<String, String> =
+            [("A".to_owned(), "1".to_owned())].into_iter().collect();
+        let stamp_a = EnvStamp {
+            port: 1234,
+            pid: 99,
+            token: "tok".into(),
+            vars: vars_a,
+        };
+        let mut last = None;
+        assert!(environment_delta(&mut last, stamp_a.clone()));
+        assert!(
+            !environment_delta(&mut last, stamp_a.clone()),
+            "unchanged env for the same daemon launch is not resent"
+        );
+        let mut changed_vars = stamp_a.vars.clone();
+        changed_vars.insert("B".into(), "2".into());
+        assert!(environment_delta(
+            &mut last,
+            EnvStamp {
+                vars: changed_vars,
+                ..stamp_a.clone()
+            }
+        ));
+        assert!(environment_delta(
+            &mut last,
+            EnvStamp {
+                port: 4321,
+                ..stamp_a
+            }
+        ));
+    }
+
+    #[test]
+    fn daemon_dir_uses_canonical_default_and_migrates_legacy_files_once() {
+        let root = temp_test_dir("dir-migration");
+        let legacy = root.join("legacy-app");
+        let canonical = root.join("canonical-daemon");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("state.json"), "{\"marker\":\"legacy\"}").unwrap();
+        std::fs::write(legacy.join("automations.json"), "[{\"id\":1}]").unwrap();
+        std::fs::write(legacy.join("mobile-settings.json"), "{\"theme\":\"dark\"}").unwrap();
+
+        let resolved =
+            resolve_and_migrate_daemon_dir(None, canonical.clone(), Some(legacy.clone()));
+        assert_eq!(resolved, canonical);
+        assert_eq!(
+            std::fs::read_to_string(canonical.join("state.json")).unwrap(),
+            "{\"marker\":\"legacy\"}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(canonical.join("automations.json")).unwrap(),
+            "[{\"id\":1}]"
+        );
+        assert_eq!(
+            std::fs::read_to_string(canonical.join("mobile-settings.json")).unwrap(),
+            "{\"theme\":\"dark\"}"
+        );
+        assert!(
+            legacy.join("state.json").is_file(),
+            "legacy state must remain"
+        );
+
+        std::fs::write(canonical.join("state.json"), "canonical-newer").unwrap();
+        std::fs::write(legacy.join("state.json"), "legacy-changed").unwrap();
+        resolve_and_migrate_daemon_dir(None, canonical.clone(), Some(legacy.clone()));
+        assert_eq!(
+            std::fs::read_to_string(canonical.join("state.json")).unwrap(),
+            "canonical-newer",
+            "migration must never overwrite canonical state.json"
+        );
+
+        let explicit = root.join("explicit-daemon");
+        let resolved_explicit = resolve_and_migrate_daemon_dir(
+            Some(std::ffi::OsString::from(explicit.as_os_str())),
+            canonical.clone(),
+            Some(legacy.clone()),
+        );
+        assert_eq!(resolved_explicit, explicit);
+        assert!(
+            !explicit.exists(),
+            "explicit NSH_PENO_DAEMON_DIR must not trigger legacy migration"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reconnect_backoff_is_bounded_exponential_and_resets_after_success() {
+        let mut backoff = ReconnectBackoff::default();
+        let delays: Vec<Duration> = (0..8).map(|_| backoff.next_delay()).collect();
+        assert_eq!(
+            delays,
+            vec![
+                Duration::from_millis(200),
+                Duration::from_millis(400),
+                Duration::from_millis(800),
+                Duration::from_millis(1600),
+                Duration::from_millis(3200),
+                Duration::from_millis(4000),
+                Duration::from_millis(4000),
+                Duration::from_millis(4000),
+            ]
+        );
+        backoff.reset();
+        assert_eq!(backoff.next_delay(), Duration::from_millis(200));
+    }
+
+    #[test]
+    fn draft_sync_gate_coalesces_keystrokes_and_dedups_unchanged_drafts() {
+        let mut gate = DraftSyncGate::default();
+        assert!(!gate.should_send(&ComposerDraft::default()));
+        let first = ComposerDraft {
+            text: "a".into(),
+            ..ComposerDraft::default()
+        };
+        assert!(gate.should_send(&first));
+        assert!(!gate.should_send(&first), "unchanged draft is not resent");
+        let second = ComposerDraft {
+            text: "ab".into(),
+            ..first.clone()
+        };
+        assert!(gate.should_send(&second));
+        gate.mark_consumed();
+        assert!(
+            !gate.should_send(&ComposerDraft::default()),
+            "consumed draft clears back to default without a redundant set_draft"
+        );
+        assert!(gate.should_send(&first));
+    }
+
+    struct FakeServerShared {
+        send_calls: std::sync::atomic::AtomicUsize,
+        releases: Mutex<HashMap<usize, SendOutcome>>,
+        snapshot: Mutex<StateSnapshot>,
+    }
+
+    impl FakeServerShared {
+        fn new() -> Self {
+            Self {
+                send_calls: std::sync::atomic::AtomicUsize::new(0),
+                releases: Mutex::new(HashMap::new()),
+                snapshot: Mutex::new(empty_snapshot()),
+            }
+        }
+    }
+
+    struct FakeCallServer {
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for FakeCallServer {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn spawn_fake_call_server(
+        listener: std::net::TcpListener,
+        shared: Arc<FakeServerShared>,
+    ) -> FakeCallServer {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking fake listener");
+        let thread_stop = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let conn_handles: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>> =
+                Arc::new(Mutex::new(Vec::new()));
+            while !thread_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let shared = shared.clone();
+                        let stop = thread_stop.clone();
+                        let join = std::thread::spawn(move || {
+                            stream
+                                .set_read_timeout(Some(Duration::from_millis(100)))
+                                .ok();
+                            let mut reader = BufReader::new(stream);
+                            let mut line = String::new();
+                            let hello: Option<DesktopMessage> = loop {
+                                line.clear();
+                                match std::io::BufRead::read_line(&mut reader, &mut line) {
+                                    Ok(0) => return,
+                                    Ok(_) => break serde_json::from_str(line.trim()).ok(),
+                                    Err(error)
+                                        if matches!(
+                                            error.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                        ) =>
+                                    {
+                                        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                                            return;
+                                        }
+                                    }
+                                    Err(_) => return,
+                                }
+                            };
+                            if !matches!(hello, Some(DesktopMessage::Hello { token }) if token == "draft-token")
+                            {
+                                return;
+                            }
+                            if write_frame(
+                                reader.get_mut(),
+                                &ServerMessage::Welcome {
+                                    saved_address: None,
+                                    build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                                },
+                            )
+                            .is_err()
+                            {
+                                return;
+                            }
+                            loop {
+                                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                                    return;
+                                }
+                                line.clear();
+                                let n = match std::io::BufRead::read_line(&mut reader, &mut line) {
+                                    Ok(0) => return,
+                                    Ok(n) => n,
+                                    Err(error)
+                                        if matches!(
+                                            error.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                        ) =>
+                                    {
+                                        continue;
+                                    }
+                                    Err(_) => return,
+                                };
+                                if n == 0 {
+                                    return;
+                                }
+                                let Ok(message) =
+                                    serde_json::from_str::<DesktopMessage>(line.trim())
+                                else {
+                                    continue;
+                                };
+                                if let DesktopMessage::Call { id, method, .. } = message {
+                                    let result = if method == "send_composer" {
+                                        let index = shared
+                                            .send_calls
+                                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                            + 1;
+                                        let deadline =
+                                            std::time::Instant::now() + Duration::from_secs(5);
+                                        let outcome = loop {
+                                            if let Some(found) =
+                                                shared.releases.lock().unwrap().remove(&index)
+                                            {
+                                                break found;
+                                            }
+                                            if std::time::Instant::now() > deadline {
+                                                break SendOutcome::Rejected {
+                                                    reason: "test_timeout".into(),
+                                                };
+                                            }
+                                            std::thread::sleep(Duration::from_millis(5));
+                                        };
+                                        Ok(serde_json::to_value(outcome).unwrap())
+                                    } else {
+                                        Ok(json!(null))
+                                    };
+                                    let snapshot = shared.snapshot.lock().unwrap().clone();
+                                    if write_frame(
+                                        reader.get_mut(),
+                                        &ServerMessage::CallResult {
+                                            id,
+                                            result,
+                                            snapshot,
+                                        },
+                                    )
+                                    .is_err()
+                                    {
+                                        return;
+                                    }
+                                }
+                            }
+                        });
+                        conn_handles.lock().unwrap().push(join);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+            for join in conn_handles.lock().unwrap().drain(..) {
+                let _ = join.join();
+            }
+        });
+        FakeCallServer {
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    #[derive(Debug)]
+    struct SendDraftProbeResult {
+        cleared_before_reply: bool,
+        still_cleared_after_snapshot: bool,
+        restored_on_failure: String,
+        second_cleared_before_reply: bool,
+        untouched_new_typing_after_failure: String,
+        final_draft_empty_after_sent: bool,
+        outcomes: Vec<String>,
+    }
+
+    type SendDraftTestInput = (
+        PathBuf,
+        Arc<FakeServerShared>,
+        std::sync::mpsc::Sender<SendDraftProbeResult>,
+    );
+    static SEND_DRAFT_TEST_INPUT: Mutex<Option<SendDraftTestInput>> = Mutex::new(None);
+
+    #[component]
+    fn SendDraftProbeRoot() -> impl IntoElement {
+        let Some((dir, shared, tx)) = SEND_DRAFT_TEST_INPUT.lock().unwrap().take() else {
+            return view();
+        };
+        let store = Store::build(dir, false);
+        let session = store.owner.run(|| SessionModel {
+            id: 1,
+            meta: signal(SessionMeta {
+                title: "New Session".to_owned(),
+                title_source: TitleSource::Default,
+                title_stage: TitleStage::Seed,
+                status: SessionStatus::Idle,
+                provider: ProviderKind::Claude,
+                session_id: None,
+                started: false,
+                draft: true,
+                model: None,
+                permission_mode: PermissionMode::Ask,
+                cost_usd: None,
+                context_tokens: None,
+                context_window: None,
+                context_ratio: None,
+                updated_at: 0,
+                pinned: false,
+                archived: false,
+                automation_id: None,
+                bot_id: None,
+                bot_home: false,
+            }),
+            items: signal(Vec::new()),
+            permission: signal(None),
+            attention: signal(false),
+            models: signal(Vec::new()),
+            models_loaded: signal(false),
+            permission_modes: signal(Vec::new()),
+            draft: signal(ComposerDraft {
+                text: "first message".to_owned(),
+                ..ComposerDraft::default()
+            }),
+            slash_commands: signal(Vec::new()),
+            stats: signal(SessionStats::default()),
+            effort: signal(Default::default()),
+            effort_by_model: signal(HashMap::new()),
+            title_pending: signal(false),
+            active_output: signal(false),
+            queue: signal(Vec::new()),
+            queue_paused: signal(false),
+            can_steer: signal(false),
+            steering_id: signal(None),
+        });
+        drop(store.owner.run(|| {
+            spawn(async move {
+                let mut outcomes = Vec::new();
+                let mut first_fut = std::pin::pin!(store.send_draft_for_session(session, None));
+                let cleared_before_reply =
+                    tokio::time::timeout(Duration::from_millis(200), &mut first_fut)
+                        .await
+                        .is_err()
+                        && shared.send_calls.load(std::sync::atomic::Ordering::SeqCst) == 1
+                        && session.draft.get_untracked().is_empty();
+                store.apply_daemon_snapshot(empty_snapshot());
+                timer(Duration::from_millis(30)).await;
+                let still_cleared_after_snapshot = session.draft.get_untracked().is_empty();
+                shared.releases.lock().unwrap().insert(
+                    1,
+                    SendOutcome::Rejected {
+                        reason: "busy".into(),
+                    },
+                );
+                let out1 = (&mut first_fut).await;
+                outcomes.push(format!("{out1:?}"));
+                let restored_on_failure = session.draft.get_untracked().text;
+
+                session.draft.update(|draft| {
+                    draft.text = "second attempt".to_owned();
+                });
+                let mut second_fut = std::pin::pin!(store.send_draft_for_session(session, None));
+                let second_cleared_before_reply =
+                    tokio::time::timeout(Duration::from_millis(200), &mut second_fut)
+                        .await
+                        .is_err()
+                        && shared.send_calls.load(std::sync::atomic::Ordering::SeqCst) == 2
+                        && session.draft.get_untracked().is_empty();
+                session.draft.update(|draft| {
+                    draft.text = "typed while sending".to_owned();
+                });
+                shared.releases.lock().unwrap().insert(
+                    2,
+                    SendOutcome::Rejected {
+                        reason: "busy".into(),
+                    },
+                );
+                let out2 = (&mut second_fut).await;
+                outcomes.push(format!("{out2:?}"));
+                let untouched_new_typing_after_failure = session.draft.get_untracked().text;
+
+                session.draft.update(|draft| {
+                    draft.text = "third message".to_owned();
+                });
+                shared.releases.lock().unwrap().insert(3, SendOutcome::Sent);
+                let out3 = store.send_draft_for_session(session, None).await;
+                outcomes.push(format!("{out3:?}"));
+                let final_draft_empty_after_sent = session.draft.get_untracked().is_empty();
+
+                let _ = tx.send(SendDraftProbeResult {
+                    cleared_before_reply,
+                    still_cleared_after_snapshot,
+                    restored_on_failure,
+                    second_cleared_before_reply,
+                    untouched_new_typing_after_failure,
+                    final_draft_empty_after_sent,
+                    outcomes,
+                });
+            })
+        }));
+        view()
+    }
+
+    #[test]
+    fn send_clears_draft_optimistically_before_reply_and_restores_only_when_still_empty() {
+        let dir = temp_test_dir("optimistic-draft");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        write_endpoint_for_listener(&dir, &listener, "draft-token");
+        let shared = Arc::new(FakeServerShared::new());
+        let server = spawn_fake_call_server(listener, shared.clone());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        *SEND_DRAFT_TEST_INPUT.lock().unwrap() = Some((dir.clone(), shared, tx));
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<SendDraftProbeRoot>());
+        config.data_dir = Some(dir.clone());
+        let app = nsh_testing::Headless::start(config).expect("start headless draft probe");
+
+        let got = rx.recv_timeout(Duration::from_secs(8));
+        drop(app);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+        let got = got.expect("draft probe completed");
+        assert!(
+            got.cleared_before_reply,
+            "draft must clear before RPC reply: {got:?}"
+        );
+        assert!(
+            got.still_cleared_after_snapshot,
+            "snapshot must not resurrect cleared draft"
+        );
+        assert_eq!(got.restored_on_failure, "first message");
+        assert!(got.second_cleared_before_reply, "{got:?}");
+        assert_eq!(
+            got.untouched_new_typing_after_failure,
+            "typed while sending"
+        );
+        assert!(got.final_draft_empty_after_sent);
+        assert_eq!(
+            got.outcomes,
+            vec![
+                r#"Rejected { reason: "busy" }"#,
+                r#"Rejected { reason: "busy" }"#,
+                "Sent",
+            ]
+        );
     }
 }

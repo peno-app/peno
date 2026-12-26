@@ -123,20 +123,16 @@ fn sidebar_footer(store: Store) -> impl IntoElement {
                     .on_press(move || store.toggle_settings())
                     .child(
                         view()
-                            .text_color(move || rail_muted())
+                            .text_color(rail_muted)
                             .child(icon_sized(SETTINGS_ICON, 16.0)),
                     )
                     .child(
                         text(move || tr("Settings", "设置"))
                             .flex_1()
                             .text_size(px(14.0))
-                            .text_color(move || rail_foreground()),
+                            .text_color(rail_foreground),
                     )
-                    .child(
-                        text("⌘ , ")
-                            .text_size(px(13.0))
-                            .text_color(move || rail_muted()),
-                    )
+                    .child(text("⌘ , ").text_size(px(13.0)).text_color(rail_muted))
                     .into_element(),
             ),
         )
@@ -234,7 +230,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
         .h_full()
         .flex_none()
         .flex_col()
-        .bg(move || rail_bg())
+        .bg(rail_bg)
         .border_r_1()
         .border_r_color(move || token_color("rail-divider", theme().border))
         .child(
@@ -268,13 +264,13 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .border_curve(BorderCurve::Continuous)
                         .border_1()
                         .border_color(move || token_color("rail-surface-border", rail_bg()))
-                        .focus_within(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                        .focus_within(|s| s.border_color(crate::ui::theme::accent_line))
                         .bg(move || token_color("rail-surface", rail_bg()))
                         .cursor(Cursor::Text)
                         .on_press(move || search_ref.focus())
                         .child(
                             view()
-                                .text_color(move || rail_muted())
+                                .text_color(rail_muted)
                                 .child(icon_sized(SEARCH_ICON, 15.0)),
                         )
                         .child(
@@ -294,7 +290,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .auto_capitalize(AutoCapitalize::None)
                                 .auto_correct(false)
                                 .text_size(px(13.0))
-                                .text_color(move || rail_foreground())
+                                .text_color(rail_foreground)
                                 .bg(AdaptiveColor::TRANSPARENT)
                                 .flex_1()
                                 .min_w(px(0.0))
@@ -374,7 +370,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 }
                             })
                             .text_size(px(12.0))
-                            .text_color(move || rail_muted()),
+                            .text_color(rail_muted),
                         )
                         .into_element(),
                 )
@@ -527,7 +523,7 @@ pub(super) fn section_header(
                 .flex_1()
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || rail_muted()),
+                .text_color(rail_muted),
         )
         .child(action)
 }

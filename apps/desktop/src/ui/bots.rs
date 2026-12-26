@@ -1220,21 +1220,19 @@ fn on_save(store: Store, form: Signal<BotForm>, notice: Signal<Option<String>>) 
         return;
     }
     let id = current.id;
+    let confirm = peno_chat_presentation::full_access_confirmation(crate::i18n::chinese());
     spawn(async move {
         let answer = nsh_core::element::dialog(AlertDialogRequest {
             id: 0,
-            title: Some(tr("Enable Full access?", "开启完全访问？")),
-            message: Some(tr(
-                "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
-                "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
-            )),
+            title: Some(confirm.title.to_owned()),
+            message: Some(confirm.message.to_owned()),
             buttons: vec![
                 DialogButton {
                     text: tr("Cancel", "取消"),
                     style: DialogButtonStyle::Cancel,
                 },
                 DialogButton {
-                    text: tr("Enable Full access", "开启完全访问"),
+                    text: confirm.confirm.to_owned(),
                     style: DialogButtonStyle::Destructive,
                 },
             ],
@@ -1250,16 +1248,21 @@ fn on_save(store: Store, form: Signal<BotForm>, notice: Signal<Option<String>>) 
 }
 
 fn save_form(store: Store, id: Option<BotId>, input: BotInput, notice: Signal<Option<String>>) {
-    match store.save_bot(id, &input) {
-        Ok(bot_id) => {
-            notice.set(None);
-            store.close_bot_settings();
-            if id.is_none() {
-                let _ = store.open_bot(bot_id);
+    let owner = store.owner_handle();
+    owner.run(move || {
+        drop(spawn(async move {
+            match store.save_bot(id, &input).await {
+                Ok(bot_id) => {
+                    if id.is_none() {
+                        store.open_bot(bot_id).await;
+                    }
+                    notice.set(None);
+                    store.close_bot_settings();
+                }
+                Err(error) => notice.set(Some(error)),
             }
-        }
-        Err(error) => notice.set(Some(error)),
-    }
+        }));
+    });
 }
 
 fn confirm_delete_bot(store: Store, id: BotId) {

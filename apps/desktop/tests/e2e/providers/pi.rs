@@ -212,6 +212,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -237,7 +238,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.wait_for("Hello, I'm fake pi.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains(PI_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"pi\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

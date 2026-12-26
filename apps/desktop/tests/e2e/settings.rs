@@ -185,7 +185,7 @@ fn with_mobile_session(
         desktop.press("id:setting-lan-access").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = std::fs::read_to_string(daemon_dir.join("state.json")).unwrap_or_default();
+            let state = read_state_pretty(&daemon_dir);
             if state.contains("\"lan_access\": true") {
                 break;
             }
@@ -225,7 +225,11 @@ fn with_mobile_session(
     }
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<Phone>());
     config.picker = Some(std::sync::Arc::new(Picker));
-    let mut phone = Headless::start(config).unwrap();
+    let mut phone = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .unwrap();
     phone.wait_for("id:chat-invite").unwrap();
     phone
         .wait_for_gone("id:chat-relay", std::time::Duration::from_secs(1))
@@ -685,7 +689,11 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -725,7 +733,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
 
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"agent_launch\""), "{state}");
     assert!(state.contains("--custom-flag"), "{state}");
     assert!(state.contains("--custom-arg extra"), "{state}");
@@ -774,6 +782,7 @@ fn disabled_agent_persists_across_restarts() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -789,7 +798,7 @@ fn disabled_agent_persists_across_restarts() {
         app.press("id:agent-toggle-pi").unwrap();
         app.wait_for("Disabled").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"disabled_agents\""), "{state}");
     assert!(state.contains("\"pi\""), "{state}");
 
@@ -835,6 +844,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -859,7 +869,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.press("id:workspace-new-session-0").unwrap();
         wait_for_picker(&mut app, "Agent: Pi");
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
 
     {
@@ -910,6 +920,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -964,7 +975,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.wait_for("Hello, I'm fake pi.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"default_models\""), "{state}");
     assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
     assert!(state.contains("fake-pi-two"), "{state}");
@@ -1023,7 +1034,11 @@ fn switching_agent_applies_configured_default_model() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
 
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
@@ -1093,6 +1108,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     let process_count = |log: &std::path::Path| {
@@ -1131,7 +1147,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
             "second session reuses the shared catalog without probing"
         );
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"agent_model_catalogs\""), "{state}");
     assert!(state.contains("sonnet"), "{state}");
 
@@ -1183,7 +1199,11 @@ fn appearance_setting_switches_and_persists() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("id:settings-open").unwrap();
@@ -1203,8 +1223,9 @@ fn appearance_setting_switches_and_persists() {
         std::time::Duration::from_secs(2),
     )
     .unwrap();
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"theme\": \"dark\""), "{state}");
+    let state = read_state_pretty(&data_dir);
+    let value: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(value["theme"], "dark", "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
@@ -1238,6 +1259,7 @@ fn language_switching_and_auto_persist() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     {
@@ -1269,8 +1291,9 @@ fn language_switching_and_auto_persist() {
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"language\": \"zh\""), "{state}");
+    let state = read_state_pretty(&data_dir);
+    let value: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(value["language"], "zh", "{state}");
 
     {
         let mut app = start();
@@ -1280,8 +1303,9 @@ fn language_switching_and_auto_persist() {
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"language\": \"auto\""), "{state}");
+    let state = read_state_pretty(&data_dir);
+    let value: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(value["language"], "auto", "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
@@ -1319,6 +1343,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     let helper_starts = || -> Vec<(u32, String)> {
@@ -1349,7 +1374,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     let wait_state = |needle: &str| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+            let state = read_state_pretty(&data_dir);
             if state.contains(needle) {
                 return state;
             }
@@ -1494,7 +1519,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     let wait_state = |needle: &str| -> String {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+            let state = read_state_pretty(&data_dir);
             if state.contains(needle) {
                 return state;
             }
@@ -1512,7 +1537,11 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -1538,7 +1567,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     app.wait_for("Use an http, https, socks, socks4, or socks5 proxy URL.")
         .unwrap();
     app.wait_for("id:http-proxy-error").unwrap();
-    let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+    let state = read_state_pretty(&data_dir);
     assert!(
         !state.contains("ftp://"),
         "invalid proxy must not be saved: {state}"

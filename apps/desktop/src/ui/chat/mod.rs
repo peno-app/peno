@@ -54,7 +54,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
     provide_context(nsh_base::text_view::TextViewParts::new().part(
         nsh_base::text_view::TextViewPart::Link,
         |s| {
-            s.text_color(move || crate::ui::theme::accent_ink())
+            s.text_color(crate::ui::theme::accent_ink)
                 .text_decoration_color(move || crate::ui::theme::accent_ink().opacity(0.45))
         },
     ));
@@ -370,7 +370,7 @@ fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
                                 .w(px(4.0))
                                 .h(px(4.0))
                                 .rounded(px(2.0))
-                                .bg(move || crate::ui::theme::brand_accent())
+                                .bg(crate::ui::theme::brand_accent)
                                 .bind_motion(dot)
                         })),
                 )

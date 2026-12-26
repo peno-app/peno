@@ -113,9 +113,11 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                     .size(ControlSize::Lg)
                     .selected(selected)
                     .on_press(move || {
-                        if !store.open_bot(id) {
-                            store.open_bot_settings(id);
-                        }
+                        spawn(async move {
+                            if !store.open_bot(id).await {
+                                store.open_bot_settings(id);
+                            }
+                        });
                     })
                     .child(dynamic(move || {
                         let avatar = bot.with(|bot| bot.avatar_id().to_owned());
@@ -143,7 +145,7 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                                     text(move || tr("Off", "停用"))
                                         .text_size(px(9.5))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || crate::ui::theme::rail_muted()),
+                                        .text_color(crate::ui::theme::rail_muted),
                                 )
                         },
                     ))
@@ -153,7 +155,7 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                             .w(px(6.0))
                             .h(px(6.0))
                             .rounded_full()
-                            .bg(move || crate::ui::theme::brand_accent())
+                            .bg(crate::ui::theme::brand_accent)
                             .into_element(),
                         1 => view()
                             .flex_none()
@@ -168,7 +170,7 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                         text(move || format_relative_time(activity.get().1))
                             .flex_none()
                             .text_size(px(10.5))
-                            .text_color(move || crate::ui::theme::rail_muted()),
+                            .text_color(crate::ui::theme::rail_muted),
                     )
                     .child(
                         view()

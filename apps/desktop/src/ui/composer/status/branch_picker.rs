@@ -1,12 +1,14 @@
 //! Composer branch picker: switch or create local branches in place.
 //!
-//! All Git work runs on the blocking pool (`nsh_core::element::blocking`);
-//! reactive state here only tracks the popover, search, selection and the
-//! latest reload generation.
+//! Branch listing and switching run on the daemon through async RPCs so the
+//! daemon's `workspace.git` snapshot stays authoritative; reactive state here
+//! only tracks the popover, search, selection and the latest reload generation.
 
 use super::super::*;
 use super::status_chip_color;
+use crate::state::BranchEnvironment;
 use nsh_core::keymap::When;
+use serde_json::{Value, json};
 
 const BRANCH_LIST_MAX_HEIGHT: f32 = 240.0;
 const BRANCH_LIST_PADDING: f32 = 4.0;
@@ -404,7 +406,7 @@ fn current_row(state: PickerSignals) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .text_color(move || crate::ui::theme::accent_ink())
+                .text_color(crate::ui::theme::accent_ink)
                 .child(
                     svg(ImageSrc::svg_markup(CHECK_ICON))
                         .flex_none()
@@ -650,33 +652,49 @@ fn activate_option(ctx: PickerContext, state: PickerSignals, row: BranchRow) {
     };
     state.pending.set(true);
     state.error.set(None);
-    let dir = PathBuf::from(ctx.workspace.path.get_untracked().as_ref());
+    let store = ctx.store;
+    let workspace_id = ctx.workspace.id;
     ctx.owner.run(|| {
         spawn(async move {
-            let handle = nsh_core::element::blocking(move || switch_branch(&dir, &target));
-            let result = match handle.await {
-                Ok(result) => result,
-                Err(_) => Err(BranchSwitchError::Failed(tr(
-                    "Couldn't run git",
-                    "无法运行 git",
-                ))),
+            let result = match store
+                .call_method(
+                    "switch_branch",
+                    json!({ "workspace": workspace_id, "target": target }),
+                )
+                .await
+            {
+                Ok(value) => parse_switch_result(value),
+                Err(error) => Err(BranchSwitchError::Failed(error)),
             };
             finish_switch(ctx, state, result);
         });
     });
 }
 
+fn parse_switch_result(value: Value) -> Result<(), BranchSwitchError> {
+    if value.is_null() {
+        Ok(())
+    } else {
+        match serde_json::from_value::<BranchSwitchError>(value) {
+            Ok(error) => Err(error),
+            Err(error) => Err(BranchSwitchError::Failed(error.to_string())),
+        }
+    }
+}
+
+fn parse_environment_result(value: Value) -> Result<BranchEnvironment, String> {
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
 fn finish_switch(ctx: PickerContext, state: PickerSignals, result: Result<(), BranchSwitchError>) {
     state.pending.set(false);
     match result {
         Ok(()) => {
-            ctx.store.refresh_git_checkout(ctx.workspace);
             state.open.set(false);
             state.query.set(String::new());
             state.error.set(None);
         }
         Err(BranchSwitchError::AlreadyCurrent) => {
-            ctx.store.refresh_git_checkout(ctx.workspace);
             state.open.set(false);
         }
         Err(BranchSwitchError::Blocked(blocker)) => match blocker {
@@ -709,14 +727,17 @@ fn reload(ctx: PickerContext, state: PickerSignals) {
     let generation = state.load_generation.get_untracked();
     state.loading.set(true);
     state.load_error.set(None);
-    let dir = PathBuf::from(ctx.workspace.path.get_untracked().as_ref());
+    let store = ctx.store;
+    let workspace_id = ctx.workspace.id;
     ctx.owner.run(|| {
         spawn(async move {
-            let handle = nsh_core::element::blocking(move || load_branch_environment(&dir));
-            let result = match handle.await {
-                Ok(result) => result,
-                Err(_) => Err(tr("Couldn't read branches", "无法读取分支")),
-            };
+            let result = store
+                .call_method(
+                    "load_branch_environment",
+                    json!({ "workspace": workspace_id }),
+                )
+                .await
+                .and_then(parse_environment_result);
             if state.load_generation.get_untracked() != generation {
                 return;
             }
@@ -805,5 +826,52 @@ fn operation_label(operation: GitOperation) -> String {
         GitOperation::Rebase => tr("rebase", "变基"),
         GitOperation::CherryPick => tr("cherry-pick", "拣选"),
         GitOperation::Revert => tr("revert", "还原"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::is_valid_branch_name;
+
+    #[test]
+    fn switch_result_decodes_daemon_json_contract() {
+        assert_eq!(parse_switch_result(Value::Null), Ok(()));
+        for error in [
+            BranchSwitchError::AlreadyCurrent,
+            BranchSwitchError::InvalidName,
+            BranchSwitchError::Blocked(BranchBlocker::Dirty(2)),
+            BranchSwitchError::Blocked(BranchBlocker::Operation(GitOperation::Merge)),
+            BranchSwitchError::Failed("fatal: checkout failed".to_owned()),
+        ] {
+            let value = serde_json::to_value(&error).unwrap();
+            assert_eq!(parse_switch_result(value), Err(error));
+        }
+    }
+
+    #[test]
+    fn environment_result_and_filter_helpers_share_daemon_rules() {
+        let environment = BranchEnvironment {
+            branches: vec!["main".to_owned(), "feature/a".to_owned()],
+            status: WorktreeStatus {
+                dirty_files: 0,
+                operation: None,
+            },
+        };
+        let value = serde_json::to_value(&environment).unwrap();
+        assert_eq!(parse_environment_result(value), Ok(environment));
+
+        assert!(is_valid_branch_name("feature/b"));
+        assert!(!is_valid_branch_name("bad name"));
+        let choices = branch_choices(
+            &["main".to_owned(), "feature/a".to_owned()],
+            Some("main"),
+            "feature/a",
+        );
+        assert_eq!(choices.current.as_deref(), Some("main"));
+        assert_eq!(
+            choices.options,
+            vec![BranchRow::Local("feature/a".to_owned())]
+        );
     }
 }

@@ -37,6 +37,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     {
@@ -57,7 +58,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         )
         .unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains("\"icon\": \"builtin:rocket\""), "{state}");
 
     {
@@ -117,7 +118,11 @@ fn workspace_icon_uploads_a_local_image() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -137,7 +142,7 @@ fn workspace_icon_uploads_a_local_image() {
     .unwrap();
     let copied = data_dir.join("workspace-icons/workspace-1.png");
     assert!(copied.is_file(), "uploaded icon copied: {copied:?}");
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(
         state.contains("workspace-icons/workspace-1.png"),
         "icon path saved: {state}"
@@ -207,7 +212,11 @@ fn restored_history_loads_in_background() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.wait_for("Old question").unwrap();
     app.wait_for("old answer").unwrap();
     // 12,000 / 200,000 context window -> 6% in the status strip.
@@ -217,7 +226,7 @@ fn restored_history_loads_in_background() {
         "restored user message: {:?}",
         app.screen().texts()
     );
-    let saved = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let saved = read_state_pretty(&data_dir);
     assert!(
         saved.contains("\"context_tokens\": 12000") && saved.contains("\"context_window\": 200000"),
         "context usage saved: {saved}"
@@ -244,7 +253,11 @@ fn restored_history_loads_in_background() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("restart headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("restart headless app");
     app.wait_for("Old question").unwrap();
     app.wait_for("6%").unwrap();
     unsafe {
@@ -327,7 +340,11 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     let animated_scroll = |app: &Headless| {
         app.screen().commands().iter().any(|(_, command)| {
             matches!(command, nsh_core::Command::ScrollTo { animated: true, .. })
@@ -395,6 +412,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
     {
@@ -428,7 +446,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
         app.answer_dialog(DialogAnswer::Press("Cancel".into()))
             .unwrap();
         app.wait_for("id:workspace-more-1").unwrap();
-        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        let state = read_state_pretty(&data_dir);
         assert!(
             state.contains("beta"),
             "cancel keeps the workspace: {state}"
@@ -447,7 +465,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             .unwrap();
         assert!(beta.exists(), "beta folder stays on disk");
         app.wait_for("New Session").unwrap();
-        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        let state = read_state_pretty(&data_dir);
         let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
         let saved = parsed["workspaces"].as_array().unwrap();
         assert_eq!(saved.len(), 1, "{state}");
@@ -488,7 +506,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             .unwrap();
         app.wait_for("Code with Claude Code, natively").unwrap();
         assert!(alpha.exists(), "alpha folder stays on disk");
-        let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
+        let state = read_state_pretty(&data_dir);
         let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
         assert!(
             parsed["workspaces"].as_array().unwrap().is_empty(),

@@ -45,7 +45,11 @@ fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let app = Headless::start(config).expect("start headless app");
+    let app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     (app, data_dir, project, log)
 }
 
@@ -150,7 +154,9 @@ fn create_automation_and_run_now() {
         "session carries the automation name: {texts:?}"
     );
     let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"automation_id\": 1"), "{state}");
+    let value: serde_json::Value = serde_json::from_str(&state).unwrap();
+    let sessions = value["workspaces"][0]["sessions"].as_array().unwrap();
+    assert!(sessions.iter().any(|s| s["automation_id"] == 1), "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
@@ -183,7 +189,11 @@ fn scheduled_catch_up_runs_after_restart() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = Headless::start(config).expect("restart headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("restart headless app");
     app.wait_for("Scheduled Check").unwrap();
 
     app.press("id:automations-open").unwrap();

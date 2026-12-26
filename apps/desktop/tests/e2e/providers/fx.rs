@@ -364,6 +364,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -391,7 +392,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         app.press("Allow Once").unwrap();
         app.wait_for("Created note.txt.").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(state.contains(FX_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"fx\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

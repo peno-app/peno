@@ -340,8 +340,11 @@ fn queue_row(
                                         .tone(ButtonTone::Ghost)
                                         .test_id(format!("composer-queue-steer-{index}"))
                                         .on_press(move || {
-                                            let outcome = store.promote_queued(session.id, id);
-                                            row_notice.set(outcome_notice(&outcome));
+                                            spawn(async move {
+                                                let outcome =
+                                                    store.promote_queued(session.id, id).await;
+                                                row_notice.set(outcome_notice(&outcome));
+                                            });
                                         })
                                         .into_element(),
                                 )
@@ -383,8 +386,11 @@ fn queue_row(
                                             .disabled(move || paused)
                                             .test_id(format!("composer-queue-steer-{index}"))
                                             .on_press(move || {
-                                                let outcome = store.promote_queued(session.id, id);
-                                                row_notice.set(outcome_notice(&outcome));
+                                                spawn(async move {
+                                                    let outcome =
+                                                        store.promote_queued(session.id, id).await;
+                                                    row_notice.set(outcome_notice(&outcome));
+                                                });
                                             })
                                             .into_element(),
                                     )
@@ -412,36 +418,40 @@ fn queue_row(
                                 "在输入框中编辑",
                                 EDIT_ICON,
                                 move || {
-                                    let Some(queued) = store.withdraw_queued(session.id, id) else {
-                                        return;
-                                    };
-                                    let draft_sig = session.draft;
-                                    let mut caret = 0u32;
-                                    draft_sig.update(|draft| {
-                                        if draft.is_empty() {
-                                            *draft = queued;
-                                        } else {
-                                            if !queued.text.trim().is_empty() {
-                                                if !draft.text.is_empty()
-                                                    && !draft.text.ends_with('\n')
-                                                {
-                                                    draft.text.push_str("\n\n");
-                                                } else if !draft.text.is_empty() {
-                                                    draft.text.push('\n');
+                                    spawn(async move {
+                                        let Some(queued) =
+                                            store.withdraw_queued(session.id, id).await
+                                        else {
+                                            return;
+                                        };
+                                        let draft_sig = session.draft;
+                                        let mut caret = 0u32;
+                                        draft_sig.update(|draft| {
+                                            if draft.is_empty() {
+                                                *draft = queued;
+                                            } else {
+                                                if !queued.text.trim().is_empty() {
+                                                    if !draft.text.is_empty()
+                                                        && !draft.text.ends_with('\n')
+                                                    {
+                                                        draft.text.push_str("\n\n");
+                                                    } else if !draft.text.is_empty() {
+                                                        draft.text.push('\n');
+                                                    }
+                                                    draft.text.push_str(&queued.text);
                                                 }
-                                                draft.text.push_str(&queued.text);
+                                                let room = draft_model::MAX_ATTACHMENTS
+                                                    .saturating_sub(draft.attachments.len());
+                                                draft.attachments.extend(
+                                                    queued.attachments.into_iter().take(room),
+                                                );
                                             }
-                                            let room = draft_model::MAX_ATTACHMENTS
-                                                .saturating_sub(draft.attachments.len());
-                                            draft
-                                                .attachments
-                                                .extend(queued.attachments.into_iter().take(room));
-                                        }
-                                        caret = draft.text.encode_utf16().count() as u32;
-                                        draft.caret = caret;
+                                            caret = draft.text.encode_utf16().count() as u32;
+                                            draft.caret = caret;
+                                        });
+                                        store.request_composer_focus(caret);
+                                        row_notice.set(None);
                                     });
-                                    store.request_composer_focus(caret);
-                                    row_notice.set(None);
                                 },
                             ))
                             .child(queue_icon_action(

@@ -576,9 +576,11 @@ fn automation_card(
                         .size(ControlSize::Md)
                         .test_id(format!("automation-run-{id}"))
                         .on_press(move || {
-                            if let Err(error) = store.run_automation_now(id) {
-                                notice.set(Some(error));
-                            }
+                            spawn(async move {
+                                if let Err(error) = store.run_automation_now(id).await {
+                                    notice.set(Some(error));
+                                }
+                            });
                         })
                         .into_element(),
                     )
@@ -691,7 +693,7 @@ fn run_row(store: Store, run: AutomationRun) -> impl IntoElement {
                     .test_id(test_id)
                     .on_press(move || {
                         if let Some(session_id) = session_id {
-                            let _ = store.focus_session(session_id);
+                            store.focus_session(session_id);
                         }
                     })
                     .into_element()
@@ -1778,21 +1780,19 @@ fn on_save(
         return;
     }
     let id = current.id;
+    let confirm = peno_chat_presentation::full_access_confirmation(crate::i18n::chinese());
     spawn(async move {
         let answer = nsh_core::element::dialog(AlertDialogRequest {
             id: 0,
-            title: Some(tr("Enable Full access?", "开启完全访问？")),
-            message: Some(tr(
-                "Full access lets the agent run tools and change files without asking for approval. Only use it for trusted tasks.",
-                "完全访问将允许智能体直接运行工具和修改文件，不再弹出审批。请仅在信任的任务中开启。",
-            )),
+            title: Some(confirm.title.to_owned()),
+            message: Some(confirm.message.to_owned()),
             buttons: vec![
                 DialogButton {
                     text: tr("Cancel", "取消"),
                     style: DialogButtonStyle::Cancel,
                 },
                 DialogButton {
-                    text: tr("Enable Full access", "开启完全访问"),
+                    text: confirm.confirm.to_owned(),
                     style: DialogButtonStyle::Destructive,
                 },
             ],
@@ -1814,17 +1814,22 @@ fn save_form(
     editing: Signal<bool>,
     notice: Signal<Option<String>>,
 ) {
-    let result = match id {
-        Some(id) => store.update_automation(id, input),
-        None => store.create_automation(input).map(|_| ()),
-    };
-    match result {
-        Ok(()) => {
-            notice.set(None);
-            editing.set(false);
-        }
-        Err(error) => notice.set(Some(error)),
-    }
+    let owner = store.owner_handle();
+    owner.run(move || {
+        drop(spawn(async move {
+            let result = match id {
+                Some(id) => store.update_automation(id, input).await,
+                None => store.create_automation(input).await.map(|_| ()),
+            };
+            match result {
+                Ok(()) => {
+                    notice.set(None);
+                    editing.set(false);
+                }
+                Err(error) => notice.set(Some(error)),
+            }
+        }));
+    });
 }
 
 fn confirm_delete_automation(store: Store, id: AutomationId) {

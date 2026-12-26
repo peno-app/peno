@@ -30,7 +30,11 @@ fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     };
     config.data_dir = Some(home.clone());
     config.ui_sets = vec![nsh_base::registry(), nsh_extra::registry()];
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project.clone()]).unwrap();
 
     app.wait_for("Open Folder").unwrap();
@@ -110,8 +114,11 @@ fn voice_input_permission_denial_keeps_draft_and_shows_notice() {
         Some("draft")
     );
     app.press("id:composer-voice-open-settings").unwrap();
-    app.wait_for_gone("id:composer-voice-notice", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:composer-voice-notice",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -131,9 +138,7 @@ fn settings_can_change_speech_recognition_language() {
     app.press("id:composer-voice").unwrap();
     app.wait_for("id:composer-voice-status").unwrap();
 
-    let requests = app
-        .call_fake("nsh-extra/speech", "requests", &[])
-        .unwrap();
+    let requests = app.call_fake("nsh-extra/speech", "requests", &[]).unwrap();
     let items = requests.as_array().expect("requests array");
     let last = items.last().expect("one request");
     assert_eq!(

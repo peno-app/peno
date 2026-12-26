@@ -1053,6 +1053,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -1094,7 +1095,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         wait_for_picker(&mut app, "Model: Haiku");
         wait_for_picker(&mut app, "Thinking: Low");
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(
         state.contains("\"claude:sonnet\": \"high\""),
         "sonnet effort should persist per model: {state}"
@@ -1125,7 +1126,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
     // A remembered level the model no longer offers falls back to Default
     // instead of being sent.
     peno_daemon::local::shutdown_blocking(&data_dir);
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     let invalid = state.replace(
         "\"claude:sonnet\": \"high\"",
         "\"claude:sonnet\": \"ultra\"",

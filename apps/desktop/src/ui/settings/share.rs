@@ -72,7 +72,11 @@ fn is_generic_phone_name(name: &str) -> bool {
 }
 
 fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
-    if let Some(alias) = device.alias.as_deref().filter(|alias| !alias.trim().is_empty()) {
+    if let Some(alias) = device
+        .alias
+        .as_deref()
+        .filter(|alias| !alias.trim().is_empty())
+    {
         return alias.trim().to_owned();
     }
     if let Some(name) = device
@@ -89,7 +93,11 @@ fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
     {
         return model.trim().to_owned();
     }
-    if let Some(name) = device.name.as_deref().filter(|name| !name.trim().is_empty()) {
+    if let Some(name) = device
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+    {
         return name.trim().to_owned();
     }
     if crate::i18n::chinese() {
@@ -145,7 +153,12 @@ mod tests {
     fn phone_display_name_prefers_alias_then_personal_name_then_model_then_stable_number() {
         assert_eq!(
             phone_display_name(
-                &device(1, Some("iPhone"), Some("Desk phone"), DevicePhase::Connected),
+                &device(
+                    1,
+                    Some("iPhone"),
+                    Some("Desk phone"),
+                    DevicePhase::Connected
+                ),
                 0
             ),
             "Desk phone"
@@ -205,7 +218,10 @@ mod tests {
 
         connected.phase = DevicePhase::Retrying;
         connected.reconnect_attempts = 5;
-        assert_eq!(device_status_text(&connected, now), "Reconnecting · attempt 5");
+        assert_eq!(
+            device_status_text(&connected, now),
+            "Reconnecting · attempt 5"
+        );
 
         connected.phase = DevicePhase::Unreachable;
         connected.last_connected_at_ms = Some(now - 3_600_000 * 5);
@@ -221,7 +237,10 @@ mod tests {
         );
 
         connected.phase = DevicePhase::AuthFailed;
-        assert_eq!(device_status_text(&connected, now), "Pairing invalid — re-pair");
+        assert_eq!(
+            device_status_text(&connected, now),
+            "Pairing invalid — re-pair"
+        );
     }
 
     #[test]
@@ -290,11 +309,21 @@ fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
         .count();
     let active = devices
         .iter()
-        .filter(|device| matches!(device_phase(device), DevicePhase::Connecting | DevicePhase::Retrying))
+        .filter(|device| {
+            matches!(
+                device_phase(device),
+                DevicePhase::Connecting | DevicePhase::Retrying
+            )
+        })
         .count();
     let offline = devices
         .iter()
-        .filter(|device| matches!(device_phase(device), DevicePhase::Unreachable | DevicePhase::AuthFailed))
+        .filter(|device| {
+            matches!(
+                device_phase(device),
+                DevicePhase::Unreachable | DevicePhase::AuthFailed
+            )
+        })
         .count();
     let mut parts = Vec::new();
     if connected > 0 {
@@ -322,7 +351,11 @@ fn device_detail_line(device: &DeviceInfo, title: &str, now_ms: i64) -> String {
         parts.push(model.to_owned());
     }
     let os_label = match (
-        device.os.as_deref().map(str::trim).filter(|os| !os.is_empty()),
+        device
+            .os
+            .as_deref()
+            .map(str::trim)
+            .filter(|os| !os.is_empty()),
         device
             .os_version
             .as_deref()
@@ -953,13 +986,13 @@ impl Share {
                                     .w(px(7.0))
                                     .h(px(7.0))
                                     .rounded_full()
-                                    .bg(move || scan_color()),
+                                    .bg(scan_color),
                             )
                             .child(
                                 text(scan_label)
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || scan_color()),
+                                    .text_color(scan_color),
                             ),
                     )
                     .child(
@@ -1042,8 +1075,8 @@ impl Share {
                     .w(px(32.0))
                     .h(px(32.0))
                     .rounded(px(9.0))
-                    .bg(move || crate::ui::theme::nav_selected_bg())
-                    .text_color(move || crate::ui::theme::accent_ink())
+                    .bg(crate::ui::theme::nav_selected_bg)
+                    .text_color(crate::ui::theme::accent_ink)
                     .items_center()
                     .justify_center()
                     .child(
@@ -1085,7 +1118,10 @@ impl Share {
                                     )
                                     .size(ControlSize::Sm)
                                     .on_press(move || {
-                                        draft.set(phone_display_name(&device.get_untracked(), index));
+                                        draft.set(phone_display_name(
+                                            &device.get_untracked(),
+                                            index,
+                                        ));
                                         editing.set(true);
                                     })
                                     .into_element(),
@@ -1121,7 +1157,7 @@ impl Share {
                                         .rounded(px(8.0))
                                         .bg(move || theme().background)
                                         .border_1()
-                                        .border_color(move || crate::ui::theme::accent_line())
+                                        .border_color(crate::ui::theme::accent_line)
                                         .on_change(move |text: &str| draft.set(text.to_owned()))
                                         .on_submit(move |text: &str| {
                                             self.set_alias(link_id, text);

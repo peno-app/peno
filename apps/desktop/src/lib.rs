@@ -26,7 +26,7 @@ fn native(registry: &mut Registry) {
 /// The application's root component.
 #[component]
 pub fn App() -> impl IntoElement {
-    effect(move || ui::theme::ensure_installed());
+    effect(ui::theme::ensure_installed);
     let store = state::Store::new();
     provide_context(store);
     let open = signal(true);

@@ -1,6 +1,6 @@
 //! Shared headless app setup for the end-to-end tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use nsh_core::prelude::*;
@@ -13,8 +13,34 @@ pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
+        .join("../../tests/fixtures")
         .join(name)
+}
+
+/// Reads `state.json` and normalizes it to pretty JSON so string-based
+/// assertions keep matching `"key": value` regardless of compact serialization.
+pub(super) fn read_state_pretty(data_dir: &Path) -> String {
+    let raw = std::fs::read_to_string(data_dir.join("state.json")).unwrap_or_default();
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(value) => serde_json::to_string_pretty(&value).unwrap_or(raw),
+        Err(_) => raw,
+    }
+}
+
+/// Polls until persisted `state.json` contains `needle`, returning pretty JSON.
+pub(super) fn wait_for_state_text(data_dir: &Path, needle: &str) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let state = read_state_pretty(data_dir);
+        if state.contains(needle) {
+            return state;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "state missing {needle}: {state}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
 }
 
 pub(super) fn fake_claude() -> PathBuf {
@@ -63,6 +89,28 @@ pub(super) fn fake_git() -> PathBuf {
 
 pub(super) fn fake_keep_awake() -> PathBuf {
     fixture("fake-keep-awake.py")
+}
+
+static LAST_HELPER_DAEMON_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Test-only desktop daemon isolation: give each headless app its own state dir
+/// and opt into the embedded test daemon when no `peno-daemon` binary is beside
+/// the test runner. Explicit `NSH_PENO_DAEMON_DIR` setups (shared external
+/// daemons) are left untouched.
+pub(super) fn prepare_desktop_engine_config(config: &mut EngineConfig) {
+    let mut last = LAST_HELPER_DAEMON_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let current = std::env::var_os("NSH_PENO_DAEMON_DIR").map(PathBuf::from);
+    if (current.is_none() || current.as_ref() == last.as_ref())
+        && let Some(dir) = config.data_dir.clone()
+    {
+        // SAFETY: e2e callers hold ENV_LOCK while starting apps serially.
+        unsafe { std::env::set_var("NSH_PENO_DAEMON_DIR", &dir) };
+        *last = Some(dir);
+    }
+    // SAFETY: same test-serialized setup path.
+    unsafe { std::env::set_var("NSH_PENO_ALLOW_IN_PROCESS_DAEMON", "1") };
 }
 
 pub(super) fn start_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
@@ -141,7 +189,11 @@ fn start_app_with_root(
     if let Some(os) = os {
         config.environment.os = os;
     }
-    let mut app = Headless::start(config).expect("start headless app");
+    let mut app = {
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config)
+    }
+    .expect("start headless app");
     app.on_open_dialog(vec![project.clone()]).unwrap();
     (app, project, log)
 }

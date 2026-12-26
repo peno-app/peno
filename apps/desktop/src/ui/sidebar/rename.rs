@@ -33,7 +33,7 @@ pub(super) fn workspace_inline_rename_editor(
                 .auto_capitalize(AutoCapitalize::None)
                 .auto_correct(false)
                 .text_size(px(13.5))
-                .text_color(move || crate::ui::theme::rail_foreground())
+                .text_color(crate::ui::theme::rail_foreground)
                 .bg(move || crate::ui::theme::token_color("rail-surface", theme().card))
                 .flex_1()
                 .min_w(px(0.0))
@@ -42,7 +42,7 @@ pub(super) fn workspace_inline_rename_editor(
                 .rounded(px(8.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
-                .border_color(move || crate::ui::theme::accent_line())
+                .border_color(crate::ui::theme::accent_line)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
                 .on_submit(move |text: &str| {
                     store.rename_workspace(workspace.id, Some(text.to_owned()));
@@ -101,7 +101,7 @@ pub(super) fn session_rename_editor(
                 .auto_capitalize(AutoCapitalize::None)
                 .auto_correct(false)
                 .text_size(px(12.0))
-                .text_color(move || crate::ui::theme::rail_foreground())
+                .text_color(crate::ui::theme::rail_foreground)
                 .bg(move || crate::ui::theme::token_color("rail-surface", theme().card))
                 .flex_1()
                 .min_w(px(0.0))
@@ -109,7 +109,7 @@ pub(super) fn session_rename_editor(
                 .py(px(3.0))
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(move || crate::ui::theme::accent_line())
+                .border_color(crate::ui::theme::accent_line)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
                 .on_submit(move |text: &str| {
                     store.rename_session(workspace, entry.id, text.to_owned());

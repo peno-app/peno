@@ -124,7 +124,7 @@ pub(super) fn workspace_block(
                                     .h(px(ITEM_LEAD_COLUMN_WIDTH))
                                     .items_center()
                                     .justify_center()
-                                    .text_color(move || crate::ui::theme::rail_foreground())
+                                    .text_color(crate::ui::theme::rail_foreground)
                                     .child(dynamic(move || match workspace.icon.get() {
                                         WorkspaceIcon::BuiltIn(id) => {
                                             icon_sized(builtin_icon_info(&id).2, 18.0)
@@ -154,7 +154,7 @@ pub(super) fn workspace_block(
                                             .flex_1()
                                             .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || crate::ui::theme::rail_foreground())
+                                            .text_color(crate::ui::theme::rail_foreground)
                                             .truncate(),
                                     )
                                     .child(when(
@@ -185,9 +185,11 @@ pub(super) fn workspace_block(
                                                 .items_center()
                                                 .gap(px(3.0))
                                                 .child(
-                                                    view().w(px(5.0)).h(px(5.0)).rounded_full().bg(
-                                                        move || crate::ui::theme::brand_accent(),
-                                                    ),
+                                                    view()
+                                                        .w(px(5.0))
+                                                        .h(px(5.0))
+                                                        .rounded_full()
+                                                        .bg(crate::ui::theme::brand_accent),
                                                 )
                                                 .child(
                                                     text(move || attention_count.get().to_string())

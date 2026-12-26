@@ -1,5 +1,5 @@
 //! End-to-end (headless): open folder -> new session -> streaming reply -> permission
-//! approval -> deny -> stop, plus the Pi provider flow. `tests/fixtures/fake-claude.py`
+//! approval -> deny -> stop, plus the Pi provider flow. Root `tests/fixtures/fake-claude.py`
 //! and `tests/fixtures/fake-pi.py` stand in for the real CLIs.
 
 use std::path::PathBuf;
@@ -286,6 +286,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
 
@@ -313,7 +314,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Hello, I'm fake claude.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let state = read_state_pretty(&data_dir);
     assert!(
         state.contains("11111111-2222-4333-8444-555555555555"),
         "{state}"
