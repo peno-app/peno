@@ -85,14 +85,14 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
   1. Full-width 56 pt `BLUE_BUTTON` **扫码连接 / Scan to connect** primary action (`chat-scan-qr` on Home,
      `add-scan-qr` in the Add-desktop sheet, icon + 17 pt `BUTTON_TEXT` label, `rounded(16)`). QR scanning from the
      desktop screen is the shortest, lowest-error path so it leads the screen.
-  2. A quiet `MUTED` hairline divider labeled `或粘贴邀请链接 / or paste an invitation` separates primary and fallback paths.
+  2. A quiet `MUTED` hairline divider labeled `或粘贴配对码 / or paste a pairing code` separates primary and fallback paths.
   3. One clean 20 pt `PANEL` invitation card (`MUTED.opacity(0.13)` border, 16 pt horizontal padding, 14 pt bottom):
-     a 44 pt header row with `会话邀请` on the left, the live green validity label (`链接有效 / Link valid`, 13 pt `GREEN`
+     a 44 pt header row with `配对码` on the left, the live green validity label (`配对码有效 / Pairing code valid`, 13 pt `GREEN`
      icon + text with `LiveRegion::Polite`) and the inline `粘贴 / Paste` text button (`chat-paste` / `add-paste`, `BLUE`
      icon + label on a transparent background, 44 pt height) on the right. The 52 pt input sits directly on the card's
      14 pt `PAPER` inset field (concentric with 20 pt outer radius), showing only the input and the 44 pt clear button
-     (`chat-clear` / `add-clear`). Below it a single 12 pt helper line shows `在电脑「设置 → 手机联测」中点击「生成会话邀请」`
-     when empty and `已识别加密邀请，点击连接后核对两端验证码` once `peno://pair` parses. The card border turns `RED.opacity(0.55)` on error.
+     (`chat-clear` / `add-clear`). Below it a single 12 pt helper line shows `在电脑「设置 → 远程连接」中点击「生成配对码」`
+     when empty and `已识别加密配对码，点击连接后核对两端验证码` once `peno://pair` parses. The card border turns `RED.opacity(0.55)` on error.
   4. Full-width 52 pt `chat-connect` (`add-connect` in the sheet): softens to `MUTED.opacity(0.10)` fill with `MUTED`
      text (4.58:1 light / 6.55:1 dark contrast) while no valid link is present, and fills with `BLUE_BUTTON` + `BUTTON_TEXT`
      once valid. It stays pressable when empty so `connect()` / `connect_add()` inline validation still fires.
@@ -141,7 +141,7 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
 
 ## QR code pairing (in-app scan and URL scheme)
 
-**Primary task:** scan the desktop's **session invitation QR code** (Settings → Mobile test) into a pairing flow — by pointing the phone's camera at it inside Peno, or by scanning from a QR screenshot in Photos. Label copy: EN `Scan session invitation QR code`, ZH `扫描会话邀请二维码` (never says "添加电脑"). The desktop QR payload stays `peno://pair?v=2&…`; no new URL format or QR payload is introduced.
+**Primary task:** scan the desktop's **pairing QR code** (Settings → Remote connection) into a pairing flow — by pointing the phone's camera at it inside Peno, or by scanning from a QR screenshot in Photos. Label copy: EN `Scan pairing QR code`, ZH `扫描配对二维码` (never says "添加电脑"). The desktop QR payload stays `peno://pair?v=2&…`; no new URL format or QR payload is introduced.
 
 - **Two ways to scan:**
   - **In-app scanner** (`ScanSheet` in `src/scan.rs`): launched by the full-width **扫码连接 / Scan to connect** primary button (`chat-scan-qr` on Home, `add-scan-qr` in the Add-desktop sheet) above the paste divider. Its accessible label is `扫码连接电脑 / Scan QR code to connect`. The invitation card itself keeps only the 52 pt input, the 44 pt clear badge (`chat-clear` / `add-clear`) when non-empty, and the 44 pt inline Paste button (`chat-paste` / `add-paste`) in the card's label row. The input's `max_length` is 2048 so full invitations with direct endpoints never truncate. Uses `nsh-scanner` (`ScannerView` / `ScanArea`; AVFoundation on iOS, Camera2 on Android; QR-only decoding, tap-to-focus, torch). NSH core and `nsh-extra` have no barcode scanner component (`nsh-extra/camera` is only a photo-capture `UIImagePickerController` / `ACTION_IMAGE_CAPTURE` flow), so `nsh-scanner` is the live camera provider.

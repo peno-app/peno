@@ -773,7 +773,7 @@ paths converge on the same validated invitation flow:
   If no desktop is connected, pairing starts on Home (dismissing any open scan/Add sheet). If a
   desktop is already connected, the phone asks for confirmation (`offer_pairing`) before adding
   and switching to the new computer, never dropping the current pairing silently.
-- **In-app QR scanner:** an inline **QR icon button** on the right edge of the Session invitation input
+- **In-app QR scanner:** an inline **QR icon button** on the right edge of the Pairing code input
   (alongside the **Paste icon button**, both on Home and inside the Add-desktop sheet) presents a full-screen scanner (`src/scan.rs`, `nsh-scanner` for the live
   Camera2 / AVFoundation viewfinder). It decodes QR codes and accepts only `peno://pair?v=2` links,
   ignoring or explaining non-Peno QR codes inline without interrupting the preview. It also

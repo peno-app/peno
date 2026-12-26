@@ -271,7 +271,7 @@ impl Chat {
                                             .items_center()
                                             .gap(px(6.))
                                             .child(
-                                                text(|| tr("Session invitation", "会话邀请"))
+                                                text(|| tr("Pairing code", "配对码"))
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(MUTED)
@@ -337,7 +337,7 @@ impl Chat {
                                             .child(
                                                 input()
                                                     .test_id(if in_sheet { "add-invite" } else { "chat-invite" })
-                                                    .label(|| tr("Session invitation", "会话邀请"))
+                                                    .label(|| tr("Pairing code", "配对码"))
                                                     .placeholder(i18n::pair_invite_placeholder())
                                                     .auto_fill(AutoFill::Off)
                                                     .auto_correct(false)
@@ -372,7 +372,7 @@ impl Chat {
                                                 move || {
                                                     crate::ui::field_clear_button(
                                                         if in_sheet { "add-clear" } else { "chat-clear" },
-                                                        tr("Clear invitation", "清空会话邀请"),
+                                                        tr("Clear pairing code", "清空配对码"),
                                                         move || {
                                                             if in_sheet {
                                                                 self.add_invitation.set(String::new());

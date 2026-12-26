@@ -52,12 +52,12 @@ fn pairing_form_has_no_relay_test_entry() {
     assert!(!app.shows("Test connection only"));
     assert!(!app.screen().matches("id:show-diagnostics").unwrap());
     app.press("id:chat-connect").unwrap();
-    app.wait_for("Paste an invitation from your desktop first.")
+    app.wait_for("Paste a pairing code from your desktop first.")
         .unwrap();
     app.set_clipboard(Some("not-an-invitation".to_owned()));
     app.press("id:chat-paste").unwrap();
     app.wait_for(
-        "Paste the complete invitation link starting with peno://pair? from your desktop.",
+        "Paste the complete pairing code starting with peno://pair? from your desktop.",
     )
     .unwrap();
     app.wait_for("id:chat-clear").unwrap();
@@ -76,7 +76,7 @@ fn pairing_form_has_no_relay_test_entry() {
     );
     app.press("id:chat-connect").unwrap();
     app.wait_for(
-        "Paste the complete invitation link starting with peno://pair? from your desktop.",
+        "Paste the complete pairing code starting with peno://pair? from your desktop.",
     )
     .unwrap();
 }
@@ -204,7 +204,7 @@ fn relay_address_from_invitation_is_not_displayed() {
     let relay = "wss://relay.example.com/v2/ws";
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
     app.wait_for("id:chat-invite").unwrap();
-    assert!(app.shows("Session invitation"));
+    assert!(app.shows("Pairing code"));
     assert!(!app.shows("Relay address"));
     assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
 
@@ -234,7 +234,7 @@ fn scanned_pairing_link_fills_the_fields_and_connects() {
     let link = invitation("ws://127.0.0.1:1/v2/ws");
     let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
     let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
-    app.wait_for("Disconnected. Check the desktop and relay, then use a new invitation.")
+    app.wait_for("Disconnected. Check the desktop and relay, then use a new pairing code.")
         .unwrap();
 }
 
@@ -411,7 +411,7 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     // 1. In-app scanner sheet from Home, cancelled with its Cancel button.
     app.press("id:chat-scan-qr").unwrap();
     app.wait(Duration::from_millis(500)).unwrap();
-    assert!(app.shows("Scan session invitation"));
+    assert!(app.shows("Scan pairing QR code"));
     app.press("id:scan-cancel").unwrap();
     app.wait_for_gone("id:scan-cancel", Duration::from_secs(3)).unwrap();
     app.wait_for("id:chat-invite").unwrap();
@@ -427,7 +427,7 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
         )]
     });
     app.press("id:scan-photos").unwrap();
-    app.wait_for("Not a valid session invitation").unwrap();
+    app.wait_for("Not a valid pairing code").unwrap();
     app.press("id:scan-cancel").unwrap();
     app.wait_for_gone("id:scan-cancel", Duration::from_secs(3)).unwrap();
 
@@ -524,7 +524,7 @@ fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
     assert!(app.screen().enabled("id:chat-connect").unwrap());
 
     app.press("id:chat-connect").unwrap();
-    app.wait_for("请先粘贴桌面端的邀请。").unwrap();
+    app.wait_for("请先粘贴桌面端的配对码。").unwrap();
 
     let invite = invitation("wss://relay.example/v2/ws");
     app.set_clipboard(Some(invite.clone()));

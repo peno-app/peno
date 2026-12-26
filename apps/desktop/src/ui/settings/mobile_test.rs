@@ -34,8 +34,8 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
         .flex_col()
         .gap(px(18.0))
         .child(section_description(
-            "Choose the route used for remote connections. LAN access is independent and provides a direct path when enabled. The selected route is embedded in the invitation and is not shown on the phone.",
-            "选择远程连接使用的线路。局域网访问独立生效，开启后会同时提供直连路径。所选线路会包含在邀请中，手机端不会显示。"))
+            "Choose the route used for remote connections. LAN access is independent and provides a direct path when enabled. The selected route is embedded in the pairing code and is not shown on the phone.",
+            "选择远程连接使用的线路。局域网访问独立生效，开启后会同时提供直连路径。所选线路会包含在配对码中，手机端不会显示。"))
         .child(device_card(store, share, editing_name, name_draft))
         .child(route_card(share, route_form))
         .child(share.card(store))
@@ -792,8 +792,8 @@ fn lan_access_card(store: crate::state::Store) -> impl IntoElement {
                     .child(
                         text(move || {
                             tr(
-                                "Off by default. Lets paired phones connect directly on this network and advertises the host via mDNS while on. Invitations include local endpoints in addition to the selected route.",
-                                "默认关闭。开启后允许已配对手机在当前局域网直连，并在开启期间通过 mDNS 广播主机。邀请除所选线路外还会包含本地地址。",
+                                "Off by default. Lets paired phones connect directly on this network and advertises the host via mDNS while on. Pairing codes include local endpoints in addition to the selected route.",
+                                "默认关闭。开启后允许已配对手机在当前局域网直连，并在开启期间通过 mDNS 广播主机。配对码除所选线路外还会包含本地地址。",
                             )
                         })
                         .text_size(px(12.5))

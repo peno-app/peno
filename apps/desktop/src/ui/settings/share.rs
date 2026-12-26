@@ -432,25 +432,25 @@ impl Share {
     fn status(self) -> String {
         match self.phase.get() {
             Phase::Off if !self.devices.get().is_empty() => tr(
-                "Paired phones stay listed below and reconnect automatically. Create another invitation to add a device.",
-                "已配对的手机显示在下方并会自动重连，可继续生成邀请添加新设备。",
+                "Paired phones stay listed below and reconnect automatically. Generate another pairing code to add a device.",
+                "已配对的手机显示在下方并会自动重连，可继续生成配对码添加新设备。",
             ),
             Phase::Off => tr(
-                "Pair once with a private invitation. The phone reconnects automatically afterwards.",
-                "使用私密邀请配对一次，之后手机会自动重连。",
+                "Pair once with a private pairing code. The phone reconnects automatically afterwards.",
+                "使用私密配对码配对一次，之后手机会自动重连。",
             ),
-            Phase::Connecting => tr("Preparing invitation…", "正在准备邀请…"),
+            Phase::Connecting => tr("Generating pairing code…", "正在生成配对码…"),
             Phase::Invite => tr(
-                "Scan this QR code with your iPhone Camera, or paste the private invitation into Connect desktop within 5 minutes. Do not forward.",
-                "请在 5 分钟内用 iPhone 相机扫描二维码，或将私密邀请粘贴到手机「连接桌面」。请勿转发。",
+                "Scan this QR code with your iPhone Camera, or paste the private pairing code into Connect desktop within 5 minutes. Do not forward.",
+                "请在 5 分钟内用 iPhone 相机扫描二维码，或将私密配对码粘贴到手机「连接桌面」。请勿转发。",
             ),
             Phase::Copied => tr(
-                "Session invitation copied. Scan the QR code or paste it on your phone and tap Connect.",
-                "已复制会话邀请。请扫码或在手机端粘贴，点击「连接」。",
+                "Pairing code copied. Scan the QR code or paste it on your phone and tap Connect.",
+                "已复制配对码。请扫码或在手机端粘贴，点击「连接」。",
             ),
             Phase::CopyFailed => tr(
-                "Clipboard access was blocked. Select and copy the peno://pair?… invitation manually.",
-                "读取剪贴板被系统拦截。请手动选择并复制 peno://pair? 开头的邀请。",
+                "Clipboard access was blocked. Select and copy the peno://pair?… pairing code manually.",
+                "读取剪贴板被系统拦截。请手动选择并复制 peno://pair? 开头的配对码。",
             ),
             Phase::Verify(_) => tr(
                 "Compare both codes. Only allow access if they match.",
@@ -462,12 +462,12 @@ impl Share {
                 "请在「连接线路」中选择有效的 wss://主机/v2/ws 中继线路，或开启局域网访问。",
             ),
             Phase::Failed(Failure::Timeout | Failure::Invitation) => tr(
-                "Invitation expired or pairing was removed. Create another invitation.",
-                "邀请已过期或配对已被移除，请重新生成邀请。",
+                "Pairing code expired or pairing was removed. Generate another pairing code.",
+                "配对码已过期或配对已被移除，请重新生成配对码。",
             ),
             Phase::Failed(Failure::Mismatch | Failure::Protocol) => tr(
-                "Verification failed. Generate a new invitation on a trusted relay.",
-                "连接验证失败，请使用可信中继重新生成邀请。",
+                "Verification failed. Generate a new pairing code on a trusted relay.",
+                "连接验证失败，请使用可信中继重新生成配对码。",
             ),
             Phase::Failed(Failure::RateLimited) => tr(
                 "Rate limited. Retry in one minute.",
@@ -516,7 +516,7 @@ impl Share {
 
     fn scan_panel(self) -> impl IntoElement {
         let scan_label = move || match self.phase.get() {
-            Phase::Copied => tr("Invitation copied", "邀请已复制"),
+            Phase::Copied => tr("Pairing code copied", "配对码已复制"),
             Phase::CopyFailed => tr("Copy blocked", "复制被拦截"),
             _ => tr("Waiting for scan", "等待手机扫码"),
         };
@@ -584,7 +584,7 @@ impl Share {
                                     if self.phase.get() == Phase::Copied {
                                         tr("Copied", "已复制").to_owned()
                                     } else {
-                                        tr("Copy session invitation", "复制会话邀请").to_owned()
+                                        tr("Copy pairing code", "复制配对码").to_owned()
                                     }
                                 })
                                 .size(ControlSize::Md)
@@ -708,7 +708,7 @@ impl Share {
                 .flex_col()
                 .gap(px(14.0))
                 .child(
-                    text(move || tr("Share sessions", "共享会话"))
+                    text(move || tr("Pair a phone", "配对手机"))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate(),
                 )
@@ -766,7 +766,7 @@ impl Share {
                             .child(when(
                                 move || !self.busy(),
                                 move || {
-                                    Button::tr("Create invitation", "生成会话邀请")
+                                    Button::tr("Generate pairing code", "生成配对码")
                                         .size(ControlSize::Md)
                                         .tone(ButtonTone::Primary)
                                         .test_id("share-start")

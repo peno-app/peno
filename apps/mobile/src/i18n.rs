@@ -116,13 +116,13 @@ pub fn upload_status(percent: usize) -> String {
 pub fn invitation_error(ticket: &str) -> &'static str {
     if ticket.trim().is_empty() {
         tr(
-            "Paste an invitation from your desktop first.",
-            "请先粘贴桌面端的邀请。",
+            "Paste a pairing code from your desktop first.",
+            "请先粘贴桌面端的配对码。",
         )
     } else {
         tr(
-            "Paste the complete invitation link starting with peno://pair? from your desktop.",
-            "请粘贴以 peno://pair? 开头的完整邀请链接。",
+            "Paste the complete pairing code starting with peno://pair? from your desktop.",
+            "请粘贴以 peno://pair? 开头的完整配对码。",
         )
     }
 }
@@ -130,20 +130,20 @@ pub fn invitation_error(ticket: &str) -> &'static str {
 pub fn link_error(error: Failure) -> &'static str {
     match error {
         Failure::Invitation => tr(
-            "Invitation expired, already used, removed, or from another relay. Create a new invitation.",
-            "邀请已过期、已使用、配对已被移除或来自其他中继。请核对中继后重新生成邀请。",
+            "Pairing code expired, already used, removed, or from another relay. Generate a new pairing code.",
+            "配对码已过期、已使用、配对已被移除或来自其他中继。请核对中继后重新生成配对码。",
         ),
         Failure::Timeout => tr(
-            "Connection timed out. Create a new invitation.",
-            "连接超时，请重新生成邀请。",
+            "Connection timed out. Generate a new pairing code.",
+            "连接超时，请重新生成配对码。",
         ),
         Failure::Mismatch | Failure::Protocol => tr(
-            "Could not verify this desktop. Check the address and invitation.",
-            "无法验证桌面端，请检查中继地址和邀请。",
+            "Could not verify this desktop. Check the address and pairing code.",
+            "无法验证桌面端，请检查中继地址和配对码。",
         ),
         Failure::Transport | Failure::Cancelled => tr(
-            "Disconnected. Check the desktop and relay, then use a new invitation.",
-            "连接已断开，请检查桌面端和中继，使用新邀请重新连接。",
+            "Disconnected. Check the desktop and relay, then use a new pairing code.",
+            "连接已断开，请检查桌面端和中继，使用新配对码重新连接。",
         ),
         Failure::Tls => tr("Relay TLS verification failed", "中继证书校验失败"),
         Failure::RateLimited => tr(
@@ -155,8 +155,8 @@ pub fn link_error(error: Failure) -> &'static str {
             "桌面端不在线，请打开桌面端应用后重试。",
         ),
         _ => tr(
-            "Could not connect through this relay. Check the invitation and try again.",
-            "无法通过此中继连接，请核对邀请后重试。",
+            "Could not connect through this relay. Check the pairing code and try again.",
+            "无法通过此中继连接，请核对配对码后重试。",
         ),
     }
 }
@@ -274,12 +274,12 @@ pub fn reconnect_progress(attempt: u32, retry_ms: u64) -> String {
 pub fn resume_error(error: Failure) -> &'static str {
     match error {
         Failure::Invitation => tr(
-            "This pairing was removed or expired. Create a new session invitation on the desktop and pair again.",
-            "此配对已失效，桌面端可能已断开或移除了配对。请在桌面端重新生成会话邀请并重新配对。",
+            "This pairing was removed or expired. Generate a new pairing code on the desktop and pair again.",
+            "此配对已失效，桌面端可能已断开或移除了配对。请在桌面端重新生成配对码并重新配对。",
         ),
         Failure::Mismatch | Failure::Protocol => tr(
-            "Could not verify this desktop. Pair again with a new invitation.",
-            "无法验证桌面端，请使用新的会话邀请重新配对。",
+            "Could not verify this desktop. Pair again with a new pairing code.",
+            "无法验证桌面端，请使用新的配对码重新配对。",
         ),
         other => link_error(other),
     }
@@ -316,7 +316,7 @@ pub fn empty_folders_title() -> &'static str {
 }
 
 pub fn invite_valid() -> &'static str {
-    tr("Link valid", "链接有效")
+    tr("Pairing code valid", "配对码有效")
 }
 
 pub fn connect_desktop() -> &'static str {
@@ -342,7 +342,7 @@ pub fn pair_scan_primary_label() -> &'static str {
 }
 
 pub fn pair_or_paste_divider() -> &'static str {
-    tr("or paste an invitation", "或粘贴邀请链接")
+    tr("or paste a pairing code", "或粘贴配对码")
 }
 
 pub fn pair_paste_short() -> &'static str {
@@ -350,20 +350,20 @@ pub fn pair_paste_short() -> &'static str {
 }
 
 pub fn pair_invite_placeholder() -> &'static str {
-    tr("Paste a link starting with peno://pair?", "粘贴以 peno://pair? 开头的链接")
+    tr("Paste a pairing code starting with peno://pair?", "粘贴以 peno://pair? 开头的配对码")
 }
 
 pub fn pair_desktop_hint() -> &'static str {
     tr(
-        "On your computer, go to Settings → Mobile test and click \"Create invitation\"",
-        "在电脑「设置 → 手机联测」中点击「生成会话邀请」",
+        "On your computer, go to Settings → Remote connection and click \"Generate pairing code\"",
+        "在电脑「设置 → 远程连接」中点击「生成配对码」",
     )
 }
 
 pub fn pair_valid_help() -> &'static str {
     tr(
-        "Encrypted invitation recognized. Confirm the code on both devices after connecting.",
-        "已识别加密邀请，点击连接后核对两端验证码",
+        "Encrypted pairing code recognized. Confirm the code on both devices after connecting.",
+        "已识别加密配对码，点击连接后核对两端验证码",
     )
 }
 
@@ -372,15 +372,15 @@ pub fn pair_guide_step_1() -> &'static str {
 }
 
 pub fn pair_guide_step_2() -> &'static str {
-    tr("Go to Settings → Mobile test and click \"Create invitation\".", "2. 进入「设置 → 手机联测」，点击「生成会话邀请」")
+    tr("Go to Settings → Remote connection and click \"Generate pairing code\".", "2. 进入「设置 → 远程连接」，点击「生成配对码」")
 }
 
 pub fn pair_guide_step_3() -> &'static str {
-    tr("Scan the QR code above, or copy and paste the link here.", "3. 用手机扫码上方二维码，或复制邀请链接粘贴到下方")
+    tr("Scan the QR code above, or copy and paste the pairing code here.", "3. 用手机扫码上方二维码，或复制配对码粘贴到下方")
 }
 
 pub fn pair_guide_help() -> &'static str {
-    tr("How to find the invitation", "查看如何获取邀请")
+    tr("How to find the pairing code", "查看如何获取配对码")
 }
 
 pub fn pair_sas_title() -> &'static str {

@@ -45,8 +45,8 @@ pub(crate) fn classify_invite(raw: &str) -> Result<String, &'static str> {
 pub(crate) fn scan_notice(kind: &str) -> String {
     match kind {
         "invalid_invite" => tr(
-            "This Peno invitation is incomplete, expired or unsupported. Scan a fresh code from Settings → Mobile test.",
-            "这个 Peno 邀请不完整、已过期或版本不支持，请扫描桌面端「设置 → 手机联测」里的最新二维码。",
+            "This Peno pairing code is incomplete, expired or unsupported. Scan a fresh code from Settings → Remote connection.",
+            "这个 Peno 配对码不完整、已过期或版本不支持，请扫描桌面端「设置 → 远程连接」里的最新二维码。",
         )
         .to_owned(),
         "no_qr" => tr(
@@ -55,8 +55,8 @@ pub(crate) fn scan_notice(kind: &str) -> String {
         )
         .to_owned(),
         _ => tr(
-            "Not a Peno pairing QR code. Point at the invitation QR in desktop Settings → Mobile test.",
-            "这不是 Peno 配对二维码，请对准电脑端「设置 → 手机联测」中的邀请二维码。",
+            "Not a Peno pairing QR code. Point at the pairing QR in desktop Settings → Remote connection.",
+            "这不是 Peno 配对二维码，请对准电脑端「设置 → 远程连接」中的配对二维码。",
         )
         .to_owned(),
     }
@@ -270,7 +270,7 @@ impl ScanSheet {
                     } else {
                         ModalAnimation::Slide
                     })
-                    .label(tr("Scan session invitation QR code", "扫描会话邀请二维码"))
+                    .label(tr("Scan pairing QR code", "扫描配对二维码"))
                     .close_on_swipe(true)
                     .close_on_escape(true)
                     .on_cancel(move || self.close())
@@ -572,9 +572,9 @@ impl ScanSheet {
                             ScanStatus::Unavailable => tr("Camera unavailable here", "当前环境无法使用相机"),
                             ScanStatus::Failed => tr("Camera couldn't start", "相机暂时无法启动"),
                             _ if !self.notice.get().is_empty() => {
-                                tr("Not a valid session invitation", "不是有效的会话邀请")
+                                tr("Not a valid pairing code", "不是有效的配对码")
                             }
-                            _ => tr("Scan session invitation", "扫描会话邀请二维码"),
+                            _ => tr("Scan pairing QR code", "扫描配对二维码"),
                         })
                         .flex_1()
                         .min_w_0()
@@ -602,8 +602,8 @@ impl ScanSheet {
                     .to_owned(),
                     _ if !self.notice.get().is_empty() => self.notice.get(),
                     _ => tr(
-                        "In desktop Settings → Mobile test, generate an invitation QR code and scan it within 5 minutes.",
-                        "请在电脑端「设置 → 手机联测」生成会话邀请二维码，并在 5 分钟内完成扫描。",
+                        "In desktop Settings → Remote connection, generate a pairing QR code and scan it within 5 minutes.",
+                        "请在电脑端「设置 → 远程连接」生成配对二维码，并在 5 分钟内完成扫描。",
                     )
                     .to_owned(),
                 };
@@ -693,7 +693,7 @@ impl ScanSheet {
                     ),
             )
             .child(
-                text(|| tr("End-to-end encrypted · Accepts only Peno invitation QR codes", "端到端加密 · 仅识别 Peno 会话邀请二维码"))
+                text(|| tr("End-to-end encrypted · Accepts only Peno pairing QR codes", "端到端加密 · 仅识别 Peno 配对二维码"))
                     .w_full()
                     .text_xs()
                     .text_color(MUTED),
@@ -862,7 +862,7 @@ mod tests {
         };
 
         open_scan(&mut app)?;
-        assert!(app.shows("Scan session invitation"));
+        assert!(app.shows("Scan pairing QR code"));
         let url = sample_url();
         app.call_fake(
             "nsh-scanner/camera",
@@ -879,7 +879,7 @@ mod tests {
             "show",
             &[serde_json::json!([{ "rawValue": "https://example.com" }])],
         )?;
-        app.wait_for("Not a valid session invitation")?;
+        app.wait_for("Not a valid pairing code")?;
         assert_eq!(got.lock().unwrap().len(), 1);
         clear_view(&mut app);
 
