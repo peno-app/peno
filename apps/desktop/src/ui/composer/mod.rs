@@ -72,6 +72,7 @@ const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
+const STOP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>"#;
 
 const INPUT_PAD_X: f32 = 16.0;
 const INPUT_PAD_TOP: f32 = 12.0;
@@ -1560,9 +1561,29 @@ fn send_button_tooltip(store: Store, session: SessionModel) -> String {
 }
 
 fn stop_button(store: Store) -> impl IntoElement {
-    Button::tr("Stop", "停止")
-        .size(ControlSize::Lg)
-        .test_id("composer-stop")
-        .on_press(move || store.stop_active())
-        .into_element()
+    view()
+        .flex_none()
+        .tooltip(
+            tooltip()
+                .placement(Placement::Top)
+                .offset(Points(6.0))
+                .child(
+                    view()
+                        .test_id("composer-stop-tooltip")
+                        .child(tooltip_bubble(|| {
+                            tr("Stop the current turn", "停止当前回合").to_owned()
+                        })),
+                ),
+        )
+        .child(
+            IconButton::new(
+                "composer-stop",
+                || tr("Stop", "停止").to_owned(),
+                control_icon(STOP_ICON, 12.0),
+            )
+            .size(ControlSize::Lg)
+            .tone(IconButtonTone::Primary)
+            .on_press(move || store.stop_active())
+            .into_element(),
+        )
 }

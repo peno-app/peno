@@ -569,6 +569,77 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
 }
 
 #[test]
+fn composer_stop_button_matches_send_slot_as_icon_only() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("composer-stop-icon", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.wait_for("id:composer-send").unwrap();
+    let send = app
+        .screen()
+        .layout("id:composer-send")
+        .unwrap()
+        .expect("send button laid out")
+        .bounds;
+
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.25");
+    }
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-stop").unwrap();
+    app.wait_for_gone("id:composer-send", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    let stop = app
+        .screen()
+        .layout("id:composer-stop")
+        .unwrap()
+        .expect("stop button laid out")
+        .bounds;
+    assert!(
+        (stop.origin.x.0 - send.origin.x.0).abs() <= 1.0
+            && (stop.origin.y.0 - send.origin.y.0).abs() <= 1.0,
+        "stop should share the send slot without shifting: send {send:?} stop {stop:?}"
+    );
+    assert!(
+        (stop.size.width.0 - send.size.width.0).abs() <= 1.0
+            && (stop.size.height.0 - send.size.height.0).abs() <= 1.0,
+        "stop should match the send icon button size: send {send:?} stop {stop:?}"
+    );
+    assert!(
+        app.screen().texts().iter().all(|text| *text != "Stop"),
+        "stop button should not render text: {:?}",
+        app.screen().texts()
+    );
+    let stop_node = app
+        .screen()
+        .accessibility(Some("id:composer-stop"))
+        .unwrap()
+        .expect("stop button in accessibility tree");
+    assert_eq!(stop_node.name, "Stop");
+
+    app.hover("id:composer-stop").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:composer-stop-tooltip").unwrap();
+    assert!(
+        app.screen().texts().contains(&"Stop the current turn"),
+        "stop tooltip missing: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:composer-stop").unwrap();
+    app.wait_for("Stopped").unwrap();
+    app.wait_for("id:composer-send").unwrap();
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+    }
+}
+
+#[test]
 fn composer_mention_menu_inserts_workspace_path() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, log) = start_app("mention");

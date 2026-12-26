@@ -286,7 +286,8 @@ from the queue panel. Local composer commands still run immediately.
   clears the pause. On ack success the attempted entry is removed from the queue and the user
   bubble is appended; editing a queue row withdraws it back into the composer.
 - Desktop UI: the composer send slot switches its icon and label between Send, Queue, and Steer
-  with a mode tooltip (Claude steer warns that it interrupts the current reply). The queue panel
+  with a mode tooltip (Claude steer warns that it interrupts the current reply); an empty draft
+  while running swaps the same slot for a matching icon-only Stop button. The queue panel
   shows the first three entries with attachment names and long-text expansion; each row keeps
   Send now/Steer now visible and reveals Edit/Remove icon actions on hover or keyboard focus.
   The phone projects the shared queue as a separate list with a count and a non-interrupting hint
