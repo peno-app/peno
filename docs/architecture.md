@@ -244,6 +244,47 @@ changes, usage, titles). Inline images are normalized too: tool results may carr
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
 images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode/fx send image attachments as native image content blocks.
 
+### Message queue and mid-turn steering
+
+The daemon owns one in-memory prompt queue per session, shared by the desktop and the phone
+(capacity 8; not persisted across daemon restarts or session deletion). Each entry carries its
+full text and attachments; the legacy `queued: Vec<String>` snapshot field and Link v2
+`conversation.queued` remain as display-text projections (attachment names when there is no
+text). A global `follow_up_behavior` setting (`queue` by default or `steer`, persisted in
+`state.json`) chooses what Enter/Send does while a turn is running; the desktop can override it
+per send via the send button/row actions. Local composer commands still run immediately.
+
+- While running with `queue`, `send_composer` enqueues and returns `Queued { id }`; a full queue
+  returns `QueueFull` and leaves the draft untouched. When a turn ends, `drain_queued` sends only
+  the head prompt as the next turn, so subsequent entries wait for their turn.
+- With `steer`, the daemon checks provider capability, status (`WaitingPermission` falls back),
+  slash commands, and whether another steer is pending/awaiting confirmation. Unavailable cases
+  return `QueuedFallback { id, reason }` and enqueue instead. Provider wire support (verified
+  against installed CLIs on 2026-12-26):
+  - Claude Code 2.1.355: a user frame with top-level `"priority": "now"` interrupts the current
+    request (`result` `error_during_execution`, empty result) and then answers the injected
+    prompt in the same process/session. The daemon records the user bubble immediately and
+    swallows that one expected interrupt `result` (`steer_interrupt_pending`) so the session
+    stays running and the queue does not drain between the two results.
+  - Codex 0.180.0: JSON-RPC `turn/steer` with `{threadId, expectedTurnId, input}` acknowledged by
+    a response (`{turnId}` on success, JSON-RPC error when no active turn/invalid). Steering is
+    injected into the active turn's next model step; the current streaming step is not preempted.
+  - Pi 1.12.0: RPC `{"type":"steer","message":...,"images":[...]}` acknowledged by a `response`
+    with `command: "steer"` (`data.disposition: "queued"`). Pi echoes the steered user message and
+    continues with a new assistant message inside the same agent run, before `agent_settled`.
+    Old Pi builds reply `Unknown command: steer`; the daemon then disables steering for that
+    process and queues the message.
+  - ACP providers (Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness, fx)
+    do not support steering and always fall back to the queue.
+- Acknowledged steer requests are single-flight with a 5-second timeout or process exit treated as
+  refusal: the prompt returns to the queue with a warning notice, and an idle unpaused session
+  sends it immediately.
+- Stop interrupts the active turn and pauses a non-empty queue (or pending steer) so nothing is
+  auto-sent after stopping. `resume_queue`, promoting a row, or sending/queueing any new message
+  clears the pause. The phone has no Resume button; its next send (or queueing while busy)
+  clears the pause. On ack success the attempted entry is removed from the queue and the user
+  bubble is appended; editing a queue row withdraws it back into the composer.
+
 Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
 Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
 also show a Thinking level field when the provider/model catalog exposes reasoning effort

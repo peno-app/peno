@@ -76,6 +76,22 @@ The CLI replies with
 `{"type":"control_response","response":{"subtype":"success","request_id":"...","response":{"still_queued":[]}}}`,
 and the turn ends with a `result` (`subtype: "error_during_execution"`, `is_error: true`).
 
+Mid-turn steering (`priority`):
+
+```json
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]},"priority":"now"}
+```
+
+Verified against Claude Code 2.1.355 (2026-12-26): `priority` is a top-level field. Sending
+`"priority": "now"` while a request is streaming interrupts the current request — the CLI emits a
+`result` with `subtype: "error_during_execution"`, `is_error: true`, and an empty result — then
+emits a fresh `system/init`, processes the injected user message as the next request in the same
+process/session, and emits a second `result` (`success`, `queued_turn_count: 0`). The CLI does not
+replay the user frame. `"priority": "next"` joins the next request without interrupting the
+current one (used while compacting). The daemon records the user message itself and suppresses the
+expected interrupt `result`. A plain interrupt without steering also ends with
+`error_during_execution` and is handled as a normal stopped turn.
+
 ## CLI -> client (stdout)
 
 `tests/fixtures/stream-basic.jsonl` (no tool call) and

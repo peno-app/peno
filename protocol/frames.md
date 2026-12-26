@@ -304,8 +304,10 @@ daemon restart. `list` returns to the selected workspace, `open` takes a numeric
 creates one with an optional `agent` id from the advertised agents (default when omitted), and
 `send` takes the open `session` and nonblank `text` (up to 16 KiB). When the session is not idle,
 text-only `send` queues the prompt for dispatch after the active turn finishes (up to 8 queued
-prompts). `stop` takes the open
-`session` and interrupts its active turn, denying any pending approval first. `respond` takes the
+prompts, shared with desktop queue actions and including attachment prompts). `stop` takes the open
+`session` and interrupts its active turn, denying any pending approval first; it also pauses a
+non-empty queue so nothing is automatically sent after stopping. Any new prompt sent or queued
+from the phone or desktop clears the pause (there is no separate phone Resume control). `respond` takes the
 open `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
 or `deny`); an unknown or already resolved request returns `error` with `stale` without changing
 state. `history` takes the open `session` and the oldest loaded message `before` and returns an
@@ -343,7 +345,8 @@ workspaces. The value reflects the live desktop list even after the selected pai
 `conversation` carries structured messages (`user`, `assistant` with `streaming`, `thinking` with
 `streaming`/`duration_ms`, `tool` with `name`/`summary`/`status`/optional bounded `output`,
 `notice` with `tone`), the single pending `interaction` (currently
-`{"type":"approval","request_id","tool","summary"}` or null), `queued` phone prompts, `controls`
+`{"type":"approval","request_id","tool","summary"}` or null), `queued` prompts waiting for the
+next turn (shared desktop/phone queue, projected to display text or attachment names), `controls`
 (current/available model, effort options and permission modes), and `has_more`/`truncated` flags.
 The latest page is built from the tail within the 60 KiB frame budget with no fixed item count.
 An item that does not fit on an empty page is clipped with `truncated: true`. `history` returns
