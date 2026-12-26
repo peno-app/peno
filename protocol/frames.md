@@ -274,7 +274,9 @@ from the previous session contract; see the [golden frames](fixtures/app-v2.json
 
 Phone sends `{id, command}` with positive increasing IDs per link and one outstanding request.
 [Attachment uploads](#attachment-uploads) use additional reliable frames. Repeated/out-of-order
-IDs close the link without dispatch. `workspaces` returns every non-bot workspace currently open on
+IDs close the link without dispatch. After the session is ready the phone also sends
+`{type: "device_info", name}` once per connection so the desktop can show the phone's display
+name (trimmed, at most 64 characters); it needs no reply and is not tied to a command ID. `workspaces` returns every non-bot workspace currently open on
 the desktop and the workspace currently selected on the link. Pairing does not bind a workspace:
 `active` is the first open workspace until the phone selects another, or 0 when none is open. On
 first load the phone expands the active workspace and any others with `collapsed: false`. Later

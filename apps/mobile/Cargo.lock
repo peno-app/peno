@@ -1801,6 +1801,8 @@ dependencies = [
  "nsh-extra",
  "nsh-scanner",
  "nsh-testing",
+ "objc2",
+ "objc2-ui-kit",
  "peno-chat-presentation",
  "peno-link",
  "qrcode",

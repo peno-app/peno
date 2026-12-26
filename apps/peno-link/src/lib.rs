@@ -17,8 +17,9 @@ pub use identity::{Identity, IdentityError, KEY_BYTES};
 pub use invite::{Invite, InviteError};
 pub use peno_protocol::{app, link};
 pub use session::{
-    Credentials, DirectResponder, Failure, Host, Offer, Phone, direct_server_handshake,
-    ensure_relay_token, host_pair_relay, host_push, host_resume, phone_pair, phone_resume, unpair,
+    Credentials, DirectResponder, Failure, Host, Offer, Phone, SharedRelay, connect_host_relay,
+    direct_server_handshake, ensure_relay_token, host_pair_relay, host_pair_relay_shared,
+    host_push, host_push_shared, host_resume, host_resume_shared, phone_pair, phone_resume, unpair,
 };
 
 pub fn default_url() -> String {

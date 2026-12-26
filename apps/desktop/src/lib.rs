@@ -4,6 +4,8 @@
 pub use peno_daemon::agent;
 pub mod host_info;
 pub mod i18n;
+#[cfg(target_os = "macos")]
+mod macos_window_drag;
 pub mod state;
 pub mod ui;
 pub mod update;

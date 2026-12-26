@@ -110,6 +110,7 @@ export const ATTACHMENT_CHUNK_BYTES = 24 * 1024;
 
 export type AttachmentMeta = { id: number; name: string; mime: string; size: number; sha256: string };
 export type PhoneFrame =
+  | { type: "device_info"; name: string }
   | { type: "attachment_start"; meta: AttachmentMeta; total: number }
   | { type: "attachment_chunk"; id: number; index: number; total: number; data: string };
 

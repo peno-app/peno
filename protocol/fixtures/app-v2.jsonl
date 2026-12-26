@@ -60,3 +60,4 @@
 {"id":30,"command":{"type":"refresh_quotas","provider":"claude"}}
 {"reply":28,"view":{"type":"usage","quotas":[{"provider":"claude","account":"dev@example.com","plan":"Max 5x","status":"ready","windows":[{"id":"five_hour","label":"5-hour","used_percent":74.0,"used":74.0,"limit":100.0,"remaining":26.0,"unit":"percent","resets_at_ms":1766400000000}],"updated_at_ms":1766399000000},{"provider":"dsh","status":"error","error":{"code":"rate_limited","retry_after_ms":30000},"updated_at_ms":1766398000000,"retry_after_ms":30000}],"provider_icons":{"claude":"<svg viewBox=\"0 0 24 24\"/>"},"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true}}}
 {"reply":0,"view":{"type":"usage","quotas":[],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true}}}
+{"type":"device_info","name":"iPhone"}

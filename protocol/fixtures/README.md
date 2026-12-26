@@ -9,4 +9,4 @@ the invitation fixture:
 - `direct-v2.jsonl` — Link v2 direct transport frames.
 - `invite-v2.txt` — canonical `peno://pair?v=2` invitation links (online relay + direct,
   offline direct).
-- `app-v2.jsonl` — application queries, updates, history and attachment upload frames.
+- `app-v2.jsonl` — application queries, updates, history, device info and attachment upload frames.

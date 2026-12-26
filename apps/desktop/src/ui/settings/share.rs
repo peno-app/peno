@@ -7,10 +7,10 @@ use crate::host_info::HostInfo;
 use crate::i18n::tr;
 use crate::state::{MobileSettingsFile, RelayLine, RelaySelection, RouteInputError, Store};
 use nsh_base::theme;
-use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 use peno_daemon::local::{
-    DesktopMessage, HostStatus, ServerMessage, connect_or_spawn_in, send_line,
+    DesktopMessage, DeviceInfo, DeviceState, HostStatus, ServerMessage, connect_or_spawn_in,
+    send_line,
 };
 use peno_link::Failure;
 use std::path::PathBuf;
@@ -28,8 +28,6 @@ enum Phase {
     CopyFailed,
     Verify(String),
     Confirmed,
-    Reconnecting,
-    Online,
     Failed(Failure),
 }
 
@@ -37,6 +35,7 @@ enum BridgeCommand {
     Begin { address: String },
     Confirm,
     Forget,
+    ForgetDevice { link_id: u64 },
 }
 
 async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> std::io::Result<()> {
@@ -52,6 +51,7 @@ pub(crate) struct Share {
     pub(super) device_name: Signal<Option<String>>,
     pub(super) host_info: Signal<HostInfo>,
     settings_dir: Stored<PathBuf>,
+    devices: Signal<Vec<DeviceInfo>>,
     ticket: Stored<String>,
     bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
     started: Stored<bool>,
@@ -68,6 +68,7 @@ impl Share {
             selected_relay: signal(settings.selected_relay),
             device_name: signal(settings.device_name),
             host_info: signal(crate::host_info::detect()),
+            devices: signal(Vec::new()),
             settings_dir: stored(dir),
             ticket: stored(String::new()),
             bridge: stored(None),
@@ -206,17 +207,22 @@ impl Share {
     }
 
     pub(super) fn device_status_label(self) -> String {
+        let devices = self.devices.get();
+        if devices
+            .iter()
+            .any(|device| matches!(device.state, DeviceState::Online))
+        {
+            return tr("Connected", "已连接");
+        }
+        if !devices.is_empty() {
+            return tr("Reconnecting", "重连中");
+        }
         match self.phase.with(|phase| phase.clone()) {
-            Phase::Online => tr("Connected", "已连接"),
-            Phase::Reconnecting => tr("Reconnecting", "重连中"),
-            Phase::Connecting => tr("Connecting", "连接中"),
-            Phase::Invite
-            | Phase::Verify(_)
-            | Phase::Confirmed
-            | Phase::Copied
-            | Phase::CopyFailed => tr("Waiting for phone", "等待手机"),
+            Phase::Connecting | Phase::Invite | Phase::Verify(_) | Phase::Confirmed => {
+                tr("Waiting for phone", "等待手机")
+            }
             Phase::Failed(_) => tr("Connection failed", "连接失败"),
-            Phase::Off => tr("Not connected", "未连接"),
+            Phase::Copied | Phase::CopyFailed | Phase::Off => tr("Not connected", "未连接"),
         }
     }
 
@@ -289,6 +295,14 @@ impl Share {
         }
     }
 
+    fn disconnect_device(self, link_id: u64) {
+        let _ = self.bridge.with(|sender| {
+            sender
+                .as_ref()
+                .is_some_and(|sender| sender.send(BridgeCommand::ForgetDevice { link_id }).is_ok())
+        });
+    }
+
     fn apply_status(self, status: HostStatus) {
         match status {
             HostStatus::Off => {
@@ -296,13 +310,27 @@ impl Share {
                 self.phase.set(Phase::Off);
             }
             HostStatus::Connecting => self.phase.set(Phase::Connecting),
-            HostStatus::Invite => self.phase.set(Phase::Invite),
+            HostStatus::Invite => {
+                if !matches!(
+                    self.phase.get(),
+                    Phase::Invite | Phase::Copied | Phase::CopyFailed
+                ) {
+                    self.phase.set(Phase::Invite);
+                }
+            }
             HostStatus::Confirmed => self.phase.set(Phase::Confirmed),
-            HostStatus::Online => self.phase.set(Phase::Online),
-            HostStatus::Reconnecting => self.phase.set(Phase::Reconnecting),
+            HostStatus::Online => {
+                if self.busy() {
+                    self.ticket.replace(String::new());
+                    self.phase.set(Phase::Off);
+                }
+            }
+            HostStatus::Reconnecting => {}
             HostStatus::Failed { failure } => {
-                self.ticket.replace(String::new());
-                self.phase.set(Phase::Failed(failure.into()));
+                if self.busy() {
+                    self.ticket.replace(String::new());
+                    self.phase.set(Phase::Failed(failure.into()));
+                }
             }
         }
     }
@@ -332,9 +360,7 @@ impl Share {
             self.bridge_failed();
             return;
         };
-        if saved_address.is_some() {
-            self.phase.set(Phase::Reconnecting);
-        }
+        let _ = saved_address;
         loop {
             tokio::select! {
                 biased;
@@ -362,6 +388,14 @@ impl Share {
                             break;
                         }
                     }
+                    Some(BridgeCommand::ForgetDevice { link_id }) => {
+                        if send_desktop(&mut writer, DesktopMessage::ForgetDevice { link_id })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                     None => break,
                 },
                 line = lines.next_line() => match line {
@@ -376,6 +410,7 @@ impl Share {
                             self.ticket.replace(String::new());
                             self.phase.set(Phase::Verify(code));
                         }
+                        Ok(ServerMessage::Devices { devices }) => self.devices.set(devices),
                         Ok(_) => {}
                         Err(_) => break,
                     },
@@ -396,6 +431,10 @@ impl Share {
 
     fn status(self) -> String {
         match self.phase.get() {
+            Phase::Off if !self.devices.get().is_empty() => tr(
+                "Paired phones stay listed below and reconnect automatically. Create another invitation to add a device.",
+                "已配对的手机显示在下方并会自动重连，可继续生成邀请添加新设备。",
+            ),
             Phase::Off => tr(
                 "Pair once with a private invitation. The phone reconnects automatically afterwards.",
                 "使用私密邀请配对一次，之后手机会自动重连。",
@@ -418,14 +457,6 @@ impl Share {
                 "请核对手机和桌面上的验证码，仅在一致时允许访问。",
             ),
             Phase::Confirmed => tr("Waiting for confirmation on the phone…", "等待手机确认…"),
-            Phase::Reconnecting => tr(
-                "Connection lost. Reconnecting with the saved pairing…",
-                "连接中断，正在使用已保存的配对自动重连…",
-            ),
-            Phase::Online => tr(
-                "Phone paired. You can close Settings; the daemon keeps sessions running.",
-                "手机已配对。可以关闭设置，请保持桌面应用运行。",
-            ),
             Phase::Failed(Failure::Address) => tr(
                 "Choose a valid wss://host/v2/ws relay route in Connection route, or enable LAN access.",
                 "请在「连接线路」中选择有效的 wss://主机/v2/ws 中继线路，或开启局域网访问。",
@@ -455,160 +486,6 @@ impl Share {
                 "连接失败，请检查中继和本地 daemon 后重试。",
             ),
         }
-    }
-
-    pub(crate) fn indicator(self) -> impl IntoElement {
-        const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>"#;
-        // Looping pulse for the "Reconnecting phone" state. Runs natively on the
-        // UI thread and stops automatically once `phase` leaves Reconnecting.
-        let reconnecting = move || self.phase.get() == Phase::Reconnecting;
-        let dot_breath = motion();
-        let ring_pulse = motion();
-        let label_breath = motion();
-        effect(move || {
-            if reconnecting() && !reduce_motion() {
-                dot_breath.entering(
-                    MotionSpec::new(
-                        KeyframeTiming::new(1200.0)
-                            .easing(Easing::EaseInOut)
-                            .infinite(),
-                    )
-                    .values(MotionChannel::Opacity, [1.0, 0.3, 1.0]),
-                );
-                ring_pulse.entering(
-                    MotionSpec::new(
-                        KeyframeTiming::new(1600.0)
-                            .easing(Easing::EaseOut)
-                            .infinite(),
-                    )
-                    .values(MotionChannel::Scale, [1.0, 2.3])
-                    .values(MotionChannel::Opacity, [0.45, 0.0]),
-                );
-                label_breath.entering(
-                    MotionSpec::new(
-                        KeyframeTiming::new(1600.0)
-                            .easing(Easing::EaseInOut)
-                            .infinite(),
-                    )
-                    .values(MotionChannel::Opacity, [1.0, 0.55, 1.0]),
-                );
-            } else {
-                dot_breath.reset();
-                ring_pulse.reset();
-                label_breath.reset();
-            }
-        });
-        when(
-            move || matches!(self.phase.get(), Phase::Online | Phase::Reconnecting),
-            move || {
-                view()
-                    .test_id("share-indicator")
-                    .w_full()
-                    .flex_none()
-                    .h(px(44.0))
-                    .px(px(20.0))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .border_t_1()
-                    .border_t_color(move || theme().border)
-                    .bg(move || theme().card)
-                    .child(
-                        view()
-                            .role(AccessibilityRole::Status)
-                            .accessibility_live_region(|| LiveRegion::Polite)
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                view()
-                                    .flex_none()
-                                    .w(px(24.0))
-                                    .h(px(24.0))
-                                    .rounded(px(7.0))
-                                    .bg(move || crate::ui::theme::nav_selected_bg())
-                                    .text_color(move || crate::ui::theme::accent_ink())
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        nsh_core::element::svg(
-                                            nsh_core::element::ImageSrc::svg_markup(PHONE_ICON),
-                                        )
-                                        .w(px(13.0))
-                                        .h(px(13.0)),
-                                    ),
-                            )
-                            .child(
-                                view()
-                                    .relative()
-                                    .flex_none()
-                                    .w(px(16.0))
-                                    .h(px(16.0))
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        view()
-                                            .absolute()
-                                            .w(px(8.0))
-                                            .h(px(8.0))
-                                            .rounded_full()
-                                            .bg(move || crate::ui::theme::brand_accent())
-                                            .bind_motion(&ring_pulse),
-                                    )
-                                    .child(
-                                        view()
-                                            .relative()
-                                            .w(px(8.0))
-                                            .h(px(8.0))
-                                            .rounded_full()
-                                            .bg(move || {
-                                                if self.phase.get() == Phase::Online {
-                                                    crate::ui::theme::success_color()
-                                                } else {
-                                                    crate::ui::theme::brand_accent()
-                                                }
-                                            })
-                                            .bind_motion(&dot_breath)
-                                            .transition_colors(),
-                                    ),
-                            )
-                            .child(
-                                view().flex_none().bind_motion(&label_breath).child(
-                                    text(move || {
-                                        if self.phase.get() == Phase::Online {
-                                            tr("Sharing with phone", "正与手机共享")
-                                        } else {
-                                            tr("Reconnecting phone", "正在重连手机")
-                                        }
-                                    })
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || theme().foreground),
-                                ),
-                            )
-                            .child(when(
-                                move || self.phase.get() == Phase::Online,
-                                move || {
-                                    text(move || tr("· Live", "· 实时同步"))
-                                        .text_size(px(12.0))
-                                        .text_color(move || theme().muted_foreground)
-                                },
-                            )),
-                    )
-                    .child(
-                        view().flex_none().child(
-                            Button::tr("Disconnect", "断开并移除配对")
-                                .size(ControlSize::Sm)
-                                .tone(ButtonTone::Outline)
-                                .test_id("share-disconnect")
-                                .on_press(move || self.stop())
-                                .into_element(),
-                        ),
-                    )
-            },
-        )
     }
 
     fn scan_phase(self) -> bool {
@@ -717,7 +594,7 @@ impl Share {
                                 .into_element(),
                             )
                             .child(
-                                Button::tr("Stop sharing", "停止共享")
+                                Button::tr("Cancel", "取消")
                                     .size(ControlSize::Md)
                                     .test_id("share-stop")
                                     .on_press(move || self.stop())
@@ -725,6 +602,101 @@ impl Share {
                             ),
                     ),
             )
+    }
+
+    fn device_row(self, device: ReadSignal<DeviceInfo>) -> impl IntoElement {
+        const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>"#;
+        let link_id = device.with_untracked(|device| device.link_id);
+        let row_id = format!("share-device-{link_id}");
+        let name_id = format!("share-device-name-{link_id}");
+        let status_id = format!("share-device-status-{link_id}");
+        let disconnect_id = format!("share-device-disconnect-{link_id}");
+        view()
+            .test_id(&row_id)
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(12.0))
+            .border_curve(BorderCurve::Continuous)
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(move || theme().background)
+            .child(
+                view()
+                    .flex_none()
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(9.0))
+                    .bg(move || crate::ui::theme::nav_selected_bg())
+                    .text_color(move || crate::ui::theme::accent_ink())
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(PHONE_ICON))
+                            .w(px(15.0))
+                            .h(px(15.0)),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        view().test_id(&name_id).w_full().child(
+                            text(move || {
+                                device
+                                    .with(|device| device.name.clone())
+                                    .filter(|name| !name.trim().is_empty())
+                                    .unwrap_or_else(|| tr("Phone", "手机").to_owned())
+                            })
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().foreground)
+                            .truncate(),
+                        ),
+                    )
+                    .child(
+                        view().test_id(&status_id).child(
+                            text(move || match device.with(|device| device.state) {
+                                DeviceState::Online => tr("Connected", "已连接"),
+                                DeviceState::Reconnecting => tr("Reconnecting", "重连中"),
+                            })
+                            .text_size(px(12.0))
+                            .text_color(move || {
+                                match device.with(|device| device.state) {
+                                    DeviceState::Online => crate::ui::theme::success_color(),
+                                    DeviceState::Reconnecting => crate::ui::theme::brand_accent(),
+                                }
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                Button::tr("Disconnect", "断开")
+                    .size(ControlSize::Sm)
+                    .tone(ButtonTone::Outline)
+                    .test_id(&disconnect_id)
+                    .on_press(move || self.disconnect_device(link_id))
+                    .into_element(),
+            )
+    }
+
+    fn devices_panel(self) -> impl IntoElement {
+        view()
+            .test_id("share-devices")
+            .w_full()
+            .flex_col()
+            .gap(px(8.0))
+            .child(each(
+                move || self.devices.get(),
+                |device: &DeviceInfo| device.link_id.to_string(),
+                move |device, _| self.device_row(device),
+            ))
     }
 
     pub(super) fn card(self, store: Store) -> impl IntoElement {
@@ -747,6 +719,10 @@ impl Share {
                         .line_height(px(20.0))
                         .text_color(move || theme().muted_foreground),
                 )
+                .child(when(
+                    move || !self.devices.get().is_empty(),
+                    move || self.devices_panel(),
+                ))
                 .child(when(scan_phase, move || self.scan_panel()))
                 .child(when(
                     move || matches!(self.phase.get(), Phase::Verify(_)),
@@ -812,7 +788,7 @@ impl Share {
                             .child(when(
                                 move || self.busy(),
                                 move || {
-                                    Button::tr("Stop sharing", "停止共享")
+                                    Button::tr("Cancel", "取消")
                                         .size(ControlSize::Md)
                                         .test_id("share-stop")
                                         .on_press(move || self.stop())

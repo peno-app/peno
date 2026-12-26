@@ -614,6 +614,16 @@ impl Chat {
         self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));
+        if let Err(err) = link
+            .send_aux(&probe::app::PhoneFrame::DeviceInfo {
+                name: crate::device_name(),
+            })
+            .await
+        {
+            self.commands.replace(None);
+            self.pending.set(false);
+            return ServeEnd::Failed(err);
+        }
         self.refresh.replace(true);
         self.flush_navigation();
         let (push_tx, mut push_rx) = mpsc::unbounded_channel::<String>();

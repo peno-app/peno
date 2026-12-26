@@ -525,8 +525,8 @@ v1 envelopes is discarded rather than migrated.
    approval requests/resolutions, session state, usage), snapshots and attachment transfer.
    The relay never parses these.
 
-Application frames include `attachment_start`, `attachment_chunk` and `send_attachments`; their
-size, order, integrity and temporary-storage rules are specified in
+Application frames include `device_info`, `attachment_start`, `attachment_chunk` and
+`send_attachments`; their size, order, integrity and temporary-storage rules are specified in
 [Link v2 application frames](../protocol/frames.md#attachment-uploads).
 
 ### Reliability classes and batching
@@ -571,7 +571,10 @@ the whole URL is secret because it contains the code and PSK.
   direct-only (LAN only, no relay fallback or push until re-paired with a relay). A daemon can
   hold multiple pairings and a phone can pair with several desktops; the mobile UI shows the
   endpoint/route and whether the pairing uses the official relay, a self-hosted relay or direct
-  LAN only.
+  LAN only. The daemon serves every saved pairing concurrently on one shared authenticated host
+  relay socket (or independent direct connections), keeps per-pairing session state, and reports
+  the paired phones with their phone-provided display names in the desktop remote-connection
+  page, where each device can be disconnected independently.
 
 ### E2EE requirements (locked in `frames.md`)
 

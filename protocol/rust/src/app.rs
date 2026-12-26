@@ -136,6 +136,8 @@ impl AttachmentMeta {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PhoneFrame {
+    #[serde(rename = "device_info")]
+    DeviceInfo { name: String },
     #[serde(rename = "attachment_start")]
     AttachmentStart { meta: AttachmentMeta, total: u32 },
     #[serde(rename = "attachment_chunk")]

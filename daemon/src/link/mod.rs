@@ -2,26 +2,27 @@
 
 pub mod direct;
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use peno_link::invite::Invite;
-use peno_link::link::{MAX_DIRECT_ENDPOINTS, Role, Transport};
-use peno_link::session::{self, Credentials, Host};
-use peno_link::{Failure, Offer, invite, normalize_relay};
-use peno_protocol::app::{Interaction, Status as LinkStatus, Update, View};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use peno_link::link::{MAX_DIRECT_ENDPOINTS, Transport};
+use peno_link::session::{self, Credentials, Host, SharedRelay};
+use peno_link::{Failure, Identity, Offer, invite, normalize_relay};
+use peno_protocol::app::{Interaction, PhoneFrame, Status as LinkStatus, Update, View};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 
 use crate::api::engine::EngineHandle;
-use crate::local::{HostStatus, ServerMessage};
+use crate::local::{DeviceInfo, DeviceState, HostStatus, ServerMessage};
 use crate::state::{self, HostIdentityState, LinkRecord};
 
 use self::direct::{DirectEvent, DirectHub};
 
-const MOBILE_LINK_ID: u64 = 1;
 const DIRECT_URL_WAIT: Duration = Duration::from_secs(1);
 const RELAY_CANCEL_WAIT: Duration = Duration::from_secs(2);
 
@@ -29,6 +30,7 @@ pub enum Control {
     Begin { address: String },
     Confirm,
     Forget,
+    ForgetDevice { link_id: u64 },
 }
 
 pub struct Channels {
@@ -36,20 +38,232 @@ pub struct Channels {
     pub control: mpsc::UnboundedReceiver<Control>,
     pub engine: EngineHandle,
     pub direct: DirectHub,
-    pub direct_events: mpsc::UnboundedReceiver<DirectEvent>,
+    pub direct_events: Option<mpsc::UnboundedReceiver<DirectEvent>>,
+    pub devices: watch::Sender<Vec<DeviceInfo>>,
 }
 
-enum Flow {
-    Idle,
-    Detached,
-    Failed(Failure),
+#[derive(Clone)]
+struct DirectBus {
+    routes: Arc<Mutex<HashMap<String, (u64, mpsc::UnboundedSender<DirectEvent>)>>>,
+    next: Arc<AtomicU64>,
+}
+
+impl DirectBus {
+    fn start(mut source: mpsc::UnboundedReceiver<DirectEvent>) -> Self {
+        let bus = Self {
+            routes: Arc::new(Mutex::new(HashMap::new())),
+            next: Arc::new(AtomicU64::new(1)),
+        };
+        let dispatch = bus.clone();
+        tokio::spawn(async move {
+            while let Some(event) = source.recv().await {
+                dispatch.dispatch(event);
+            }
+        });
+        bus
+    }
+
+    fn subscribe(&self, pairing_id: &str) -> DirectSubscription {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.routes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(pairing_id.to_owned(), (id, tx));
+        DirectSubscription {
+            bus: self.clone(),
+            pairing_id: pairing_id.to_owned(),
+            id,
+            rx,
+        }
+    }
+
+    fn dispatch(&self, event: DirectEvent) {
+        if matches!(event, DirectEvent::Disabled) {
+            let senders: Vec<_> = self
+                .routes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .values()
+                .map(|(_, tx)| tx.clone())
+                .collect();
+            for tx in senders {
+                let _ = tx.send(DirectEvent::Disabled);
+            }
+            return;
+        }
+        let pairing_id = match &event {
+            DirectEvent::Verify { pairing_id, .. }
+            | DirectEvent::Paired { pairing_id, .. }
+            | DirectEvent::PairFailed { pairing_id, .. }
+            | DirectEvent::Resumed { pairing_id, .. } => pairing_id.clone(),
+            DirectEvent::Disabled => return,
+        };
+        let sender = self
+            .routes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&pairing_id)
+            .map(|(_, tx)| tx.clone());
+        match sender {
+            Some(tx) => {
+                let _ = tx.send(event);
+            }
+            None => match event {
+                DirectEvent::Verify { reply, .. } => {
+                    let _ = reply.send(false);
+                }
+                DirectEvent::Paired { link, .. } => drop(link),
+                _ => {}
+            },
+        }
+    }
+}
+
+struct DirectSubscription {
+    bus: DirectBus,
+    pairing_id: String,
+    id: u64,
+    rx: mpsc::UnboundedReceiver<DirectEvent>,
+}
+
+impl DirectSubscription {
+    async fn recv(&mut self) -> Option<DirectEvent> {
+        self.rx.recv().await
+    }
+}
+
+impl Drop for DirectSubscription {
+    fn drop(&mut self) {
+        let mut routes = self
+            .bus
+            .routes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if routes
+            .get(&self.pairing_id)
+            .is_some_and(|(id, _)| *id == self.id)
+        {
+            routes.remove(&self.pairing_id);
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct RelayPool {
+    inner: Arc<tokio::sync::Mutex<HashMap<(String, String, String), SharedRelay>>>,
+}
+
+impl RelayPool {
+    async fn connect(
+        &self,
+        relay: &str,
+        identity: &Identity,
+        token: &str,
+    ) -> Result<SharedRelay, Failure> {
+        let key = (
+            relay.to_owned(),
+            identity.device_id.clone(),
+            token.to_owned(),
+        );
+        let mut map = self.inner.lock().await;
+        if let Some(connection) = map.get(&key) {
+            if connection.is_alive() {
+                return Ok(connection.clone());
+            }
+            map.remove(&key);
+        }
+        let connection = timeout(
+            Duration::from_secs(15),
+            session::connect_host_relay(relay, identity, token),
+        )
+        .await
+        .map_err(|_| Failure::Timeout)??;
+        map.insert(key, connection.clone());
+        Ok(connection)
+    }
+}
+
+fn credential_identity(credentials: &Credentials) -> Identity {
+    Identity {
+        device_id: credentials.device_id.clone(),
+        public_key: credentials.public_key.clone(),
+        private_key: credentials.private_key.clone(),
+    }
+}
+
+async fn unpair_via_pool(pool: &RelayPool, credentials: &Credentials) {
+    if credentials.url.is_empty() || credentials.token.is_empty() {
+        return;
+    }
+    let identity = credential_identity(credentials);
+    if let Ok(connection) = pool
+        .connect(&credentials.url, &identity, &credentials.token)
+        .await
+    {
+        let _ = timeout(
+            Duration::from_secs(2),
+            connection.unpair(&credentials.pairing_id),
+        )
+        .await;
+    }
+}
+
+enum PairCommand {
+    Confirm,
+    Cancel,
+}
+
+enum TaskEvent {
+    Pair { task_id: u64, event: PairTaskEvent },
+    Link(LinkEvent),
+}
+
+enum PairTaskEvent {
+    Invitation { ticket: String },
+    Verify { code: String },
+    Confirmed,
+    Completed { outcome: PairOutcome },
 }
 
 #[allow(clippy::large_enum_variant)]
+enum PairOutcome {
+    Paired {
+        link: Host,
+        credentials: Credentials,
+    },
+    Cancelled,
+    Failed(Failure),
+}
+
+enum LinkCommand {
+    Forget,
+}
+
+enum LinkEvent {
+    State {
+        link_id: u64,
+        state: DeviceState,
+    },
+    DeviceName {
+        link_id: u64,
+        name: String,
+    },
+    Removed {
+        link_id: u64,
+        failure: Option<Failure>,
+    },
+}
+
+struct PendingPair {
+    task_id: u64,
+    commands: mpsc::UnboundedSender<PairCommand>,
+}
+
 enum Attempt {
-    Resumed(Result<Box<Host>, Failure>),
+    Resumed(Result<Host, Failure>),
     Direct(Option<DirectEvent>),
-    Control(Option<Control>),
+    Command(Option<LinkCommand>),
 }
 
 enum LinkEnd {
@@ -64,10 +278,9 @@ enum WaitEnd {
     Direct(Box<Host>),
 }
 
-#[allow(clippy::large_enum_variant)]
-enum IdleEvent {
-    Control(Option<Control>),
-    Direct(Option<DirectEvent>),
+struct RetryState {
+    delay: Duration,
+    last_pushed: Option<String>,
 }
 
 enum ConfirmTarget {
@@ -76,11 +289,6 @@ enum ConfirmTarget {
 }
 
 type ConfirmSlot = Arc<Mutex<Option<ConfirmTarget>>>;
-
-struct RetryState {
-    delay: Duration,
-    last_pushed: Option<String>,
-}
 
 fn is_permanent(failure: Failure) -> bool {
     matches!(
@@ -124,39 +332,6 @@ fn send_message(out: &broadcast::Sender<ServerMessage>, message: ServerMessage) 
     let _ = out.send(message);
 }
 
-fn remove_link(
-    dir: &Path,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
-    direct: &DirectHub,
-) {
-    if let Some(info) = active.take() {
-        direct.remove_pairing(&info.credentials.pairing_id);
-        links.retain(|link| link.link_id != info.link_id);
-        let _ = state::save_links(dir, links);
-    }
-}
-
-async fn forget(
-    dir: &Path,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
-    credentials: &Credentials,
-    out: &broadcast::Sender<ServerMessage>,
-    engine: &EngineHandle,
-    direct: &DirectHub,
-) {
-    direct.remove_pairing(&credentials.pairing_id);
-    remove_link(dir, active, links, direct);
-    engine.clear_mobile(MOBILE_LINK_ID);
-    let _ = timeout(
-        Duration::from_secs(2),
-        session::unpair(credentials, Role::Host),
-    )
-    .await;
-    send_status(out, HostStatus::Off);
-}
-
 fn remaining_until(expires_at: i64) -> Duration {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -166,7 +341,7 @@ fn remaining_until(expires_at: i64) -> Duration {
 }
 
 fn build_invitation(
-    identity: &peno_link::Identity,
+    identity: &Identity,
     offer: &Offer,
     relay: Option<&str>,
     direct: &[String],
@@ -206,116 +381,382 @@ fn clear_confirm(confirm: &ConfirmSlot, direct_only: bool) {
     }
 }
 
-pub async fn run_host(dir: std::path::PathBuf, initial: Vec<LinkRecord>, mut channels: Channels) {
-    if let Some(failure) = drive_host(&dir, initial, &mut channels).await {
-        send_status(
-            &channels.out,
-            HostStatus::Failed {
-                failure: failure.into(),
-            },
-        );
+fn sanitize_phone_name(raw: &str) -> Option<String> {
+    let trimmed: String = raw.trim().chars().take(64).collect();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+async fn obtain_shared_relay(
+    dir: &std::path::Path,
+    host: &mut HostIdentityState,
+    direct: &DirectHub,
+    pool: &RelayPool,
+    relay_url: &str,
+) -> Result<SharedRelay, Failure> {
+    let existing = host.relay_tokens.get(relay_url).cloned();
+    if let Some(token) = existing.as_deref().filter(|token| !token.is_empty()) {
+        match pool.connect(relay_url, &host.identity, token).await {
+            Ok(connection) => return Ok(connection),
+            Err(Failure::Invitation | Failure::Rejected) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let mut identity = host.identity.clone();
+    let token = timeout(
+        Duration::from_secs(10),
+        session::ensure_relay_token(relay_url, &mut identity, existing.as_deref()),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    host.identity = identity.clone();
+    host.relay_tokens
+        .insert(relay_url.to_owned(), token.clone());
+    direct.set_identity(identity.clone());
+    let _ = state::save_identity(dir, host);
+    timeout(
+        Duration::from_secs(15),
+        pool.connect(relay_url, &identity, &token),
+    )
+    .await
+    .map_err(|_| Failure::Timeout)?
+}
+
+pub async fn run_host(dir: std::path::PathBuf, initial: Vec<LinkRecord>, channels: Channels) {
+    if let Some(failure) = drive_host(dir, initial, channels).await {
+        log::error!("peno-daemon: link host stopped: {failure:?}");
     }
 }
 
-async fn next_idle(channels: &mut Channels) -> IdleEvent {
-    tokio::select! {
-        biased;
-        control = channels.control.recv() => IdleEvent::Control(control),
-        event = channels.direct_events.recv() => IdleEvent::Direct(event),
+struct Runtime {
+    dir: PathBuf,
+    engine: EngineHandle,
+    direct: DirectHub,
+    out: broadcast::Sender<ServerMessage>,
+    devices: watch::Sender<Vec<DeviceInfo>>,
+    pool: RelayPool,
+    bus: DirectBus,
+    events_tx: mpsc::UnboundedSender<TaskEvent>,
+    events_rx: mpsc::UnboundedReceiver<TaskEvent>,
+    links: Vec<LinkRecord>,
+    states: HashMap<u64, DeviceState>,
+    link_commands: HashMap<u64, mpsc::UnboundedSender<LinkCommand>>,
+    pending: Option<PendingPair>,
+    next_pair_id: u64,
+    tasks: JoinSet<()>,
+}
+
+impl Runtime {
+    fn publish_devices(&self) {
+        let devices: Vec<DeviceInfo> = self
+            .links
+            .iter()
+            .map(|link| DeviceInfo {
+                link_id: link.link_id,
+                pairing_id: link.credentials.pairing_id.clone(),
+                name: link.device_name.clone(),
+                state: self
+                    .states
+                    .get(&link.link_id)
+                    .copied()
+                    .unwrap_or(DeviceState::Reconnecting),
+            })
+            .collect();
+        let _ = self.devices.send(devices);
+    }
+
+    fn spawn_link(&mut self, info: LinkRecord, initial: Option<Host>) {
+        let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+        self.link_commands.insert(info.link_id, commands_tx);
+        self.tasks.spawn(link_task(
+            info,
+            initial,
+            commands_rx,
+            self.events_tx.clone(),
+            self.engine.clone(),
+            self.pool.clone(),
+            self.bus.clone(),
+        ));
+    }
+
+    fn remove_link(&mut self, link_id: u64, notify_task: bool) -> bool {
+        let Some(index) = self.links.iter().position(|link| link.link_id == link_id) else {
+            return false;
+        };
+        let info = self.links.remove(index);
+        self.states.remove(&link_id);
+        self.direct.remove_pairing(&info.credentials.pairing_id);
+        self.engine.clear_mobile(link_id);
+        if let Some(commands) = self.link_commands.remove(&link_id) {
+            if notify_task {
+                let _ = commands.send(LinkCommand::Forget);
+            }
+        }
+        let _ = state::save_links(&self.dir, &self.links);
+        self.publish_devices();
+        true
+    }
+
+    fn forget_all_links(&mut self) {
+        let ids: Vec<u64> = self.links.iter().map(|link| link.link_id).collect();
+        for link_id in ids {
+            self.remove_link(link_id, true);
+        }
+        if self.pending.is_none() {
+            send_status(&self.out, HostStatus::Off);
+        }
+    }
+
+    fn handle_control(&mut self, control: Control) {
+        match control {
+            Control::Begin { address } => {
+                if self.pending.is_some() {
+                    return;
+                }
+                self.next_pair_id += 1;
+                let task_id = self.next_pair_id;
+                let (commands, commands_rx) = mpsc::unbounded_channel();
+                self.pending = Some(PendingPair { task_id, commands });
+                send_status(&self.out, HostStatus::Connecting);
+                self.tasks.spawn(pair_task(
+                    self.dir.clone(),
+                    address,
+                    task_id,
+                    commands_rx,
+                    self.events_tx.clone(),
+                    self.engine.clone(),
+                    self.direct.clone(),
+                    self.pool.clone(),
+                    self.bus.clone(),
+                ));
+            }
+            Control::Confirm => {
+                if let Some(pending) = &self.pending {
+                    let _ = pending.commands.send(PairCommand::Confirm);
+                }
+            }
+            Control::Forget => {
+                if let Some(pending) = &self.pending {
+                    let _ = pending.commands.send(PairCommand::Cancel);
+                } else {
+                    self.forget_all_links();
+                }
+            }
+            Control::ForgetDevice { link_id } => {
+                if self.remove_link(link_id, true)
+                    && self.links.is_empty()
+                    && self.pending.is_none()
+                {
+                    send_status(&self.out, HostStatus::Off);
+                }
+            }
+        }
+    }
+
+    fn handle_pair_event(&mut self, task_id: u64, event: PairTaskEvent) {
+        if self.pending.as_ref().map(|pending| pending.task_id) != Some(task_id) {
+            return;
+        }
+        match event {
+            PairTaskEvent::Invitation { ticket } => {
+                send_message(&self.out, ServerMessage::Invitation { ticket });
+            }
+            PairTaskEvent::Verify { code } => {
+                send_message(&self.out, ServerMessage::Verify { code });
+            }
+            PairTaskEvent::Confirmed => {
+                send_status(&self.out, HostStatus::Confirmed);
+            }
+            PairTaskEvent::Completed { outcome } => {
+                self.pending = None;
+                match outcome {
+                    PairOutcome::Paired { link, credentials } => {
+                        let link_id = self
+                            .links
+                            .iter()
+                            .map(|link| link.link_id)
+                            .max()
+                            .unwrap_or(0)
+                            + 1;
+                        let info = LinkRecord {
+                            link_id,
+                            credentials,
+                            device_name: None,
+                        };
+                        self.links.push(info.clone());
+                        self.states.insert(link_id, DeviceState::Online);
+                        let _ = state::save_links(&self.dir, &self.links);
+                        self.publish_devices();
+                        self.spawn_link(info, Some(link));
+                        send_status(&self.out, HostStatus::Online);
+                    }
+                    PairOutcome::Cancelled => {
+                        send_status(&self.out, HostStatus::Off);
+                    }
+                    PairOutcome::Failed(failure) => {
+                        send_status(
+                            &self.out,
+                            HostStatus::Failed {
+                                failure: failure.into(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_link_event(&mut self, event: LinkEvent) {
+        match event {
+            LinkEvent::State { link_id, state } => {
+                if !self.links.iter().any(|link| link.link_id == link_id) {
+                    return;
+                }
+                self.states.insert(link_id, state);
+                self.publish_devices();
+                if self.pending.is_none() && self.links.len() == 1 {
+                    match state {
+                        DeviceState::Online => send_status(&self.out, HostStatus::Online),
+                        DeviceState::Reconnecting => {
+                            send_status(&self.out, HostStatus::Reconnecting)
+                        }
+                    }
+                }
+            }
+            LinkEvent::DeviceName { link_id, name } => {
+                let Some(name) = sanitize_phone_name(&name) else {
+                    return;
+                };
+                if let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id)
+                    && link.device_name.as_deref() != Some(name.as_str())
+                {
+                    link.device_name = Some(name);
+                    let _ = state::save_links(&self.dir, &self.links);
+                    self.publish_devices();
+                }
+            }
+            LinkEvent::Removed { link_id, failure } => {
+                if self.remove_link(link_id, false) {
+                    if let Some(failure) = failure {
+                        send_status(
+                            &self.out,
+                            HostStatus::Failed {
+                                failure: failure.into(),
+                            },
+                        );
+                    } else if self.links.is_empty() && self.pending.is_none() {
+                        send_status(&self.out, HostStatus::Off);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn run(mut self, mut control: mpsc::UnboundedReceiver<Control>) {
+        let initial_links = self.links.clone();
+        self.publish_devices();
+        for info in initial_links {
+            self.spawn_link(info, None);
+        }
+        enum LoopEvent {
+            Control(Option<Control>),
+            Task(Option<TaskEvent>),
+            Joined,
+        }
+        loop {
+            let event = tokio::select! {
+                control = control.recv() => LoopEvent::Control(control),
+                task = self.events_rx.recv() => LoopEvent::Task(task),
+                joined = self.tasks.join_next(), if !self.tasks.is_empty() => {
+                    if let Some(Err(error)) = joined {
+                        log::error!("peno-daemon: link task failed: {error}");
+                    }
+                    LoopEvent::Joined
+                }
+            };
+            match event {
+                LoopEvent::Control(Some(control)) => self.handle_control(control),
+                LoopEvent::Control(None) => break,
+                LoopEvent::Task(Some(TaskEvent::Pair { task_id, event })) => {
+                    self.handle_pair_event(task_id, event);
+                }
+                LoopEvent::Task(Some(TaskEvent::Link(event))) => self.handle_link_event(event),
+                LoopEvent::Task(None) => break,
+                LoopEvent::Joined => {}
+            }
+        }
+        self.tasks.abort_all();
     }
 }
 
 async fn drive_host(
-    dir: &Path,
+    dir: std::path::PathBuf,
     initial: Vec<LinkRecord>,
-    channels: &mut Channels,
+    channels: Channels,
 ) -> Option<Failure> {
-    let Ok(mut host) = state::load_identity(dir) else {
+    if state::load_identity(&dir).is_err() {
         return Some(Failure::Transport);
+    }
+    let Channels {
+        out,
+        control,
+        engine,
+        direct,
+        direct_events,
+        devices,
+    } = channels;
+    let direct_events = direct_events.expect("direct event receiver");
+    let bus = DirectBus::start(direct_events);
+    let (events_tx, events_rx) = mpsc::unbounded_channel();
+    let mut states = HashMap::new();
+    for link in &initial {
+        states.insert(link.link_id, DeviceState::Reconnecting);
+    }
+    let runtime = Runtime {
+        dir,
+        engine,
+        direct,
+        out,
+        devices,
+        pool: RelayPool::default(),
+        bus,
+        events_tx,
+        events_rx,
+        links: initial,
+        states,
+        link_commands: HashMap::new(),
+        pending: None,
+        next_pair_id: 0,
+        tasks: JoinSet::new(),
     };
-    let mut links = initial;
-    let mut active = links.first().cloned();
-    if let Some(info) = active.clone() {
-        match connect_and_serve(dir, &mut active, &mut links, None, &info, channels).await {
-            Flow::Failed(error) => return Some(error),
-            Flow::Detached => return None,
-            Flow::Idle => {}
-        }
-    }
-    loop {
-        match next_idle(channels).await {
-            IdleEvent::Control(Some(Control::Begin { address })) => {
-                match begin(dir, &mut host, &mut active, &mut links, &address, channels).await {
-                    Flow::Failed(error) => return Some(error),
-                    Flow::Detached => return None,
-                    Flow::Idle => {}
-                }
-            }
-            IdleEvent::Control(Some(Control::Confirm)) => {}
-            IdleEvent::Control(Some(Control::Forget)) => {
-                if let Some(info) = active.clone() {
-                    forget(
-                        dir,
-                        &mut active,
-                        &mut links,
-                        &info.credentials,
-                        &channels.out,
-                        &channels.engine,
-                        &channels.direct,
-                    )
-                    .await;
-                } else {
-                    remove_link(dir, &mut active, &mut links, &channels.direct);
-                    send_status(&channels.out, HostStatus::Off);
-                }
-            }
-            IdleEvent::Control(None) => return None,
-            IdleEvent::Direct(Some(DirectEvent::Resumed { pairing_id, link })) => {
-                let Some(info) = links
-                    .iter()
-                    .find(|link| link.credentials.pairing_id == pairing_id)
-                    .cloned()
-                else {
-                    continue;
-                };
-                active = Some(info.clone());
-                if let Flow::Failed(error) =
-                    connect_and_serve(dir, &mut active, &mut links, Some(*link), &info, channels)
-                        .await
-                {
-                    return Some(error);
-                }
-            }
-            IdleEvent::Direct(Some(DirectEvent::Verify { reply, .. })) => {
-                let _ = reply.send(false);
-            }
-            IdleEvent::Direct(Some(DirectEvent::Paired { .. }))
-            | IdleEvent::Direct(Some(DirectEvent::PairFailed { .. }))
-            | IdleEvent::Direct(Some(DirectEvent::Disabled)) => {}
-            IdleEvent::Direct(None) => return None,
-        }
-    }
+    runtime.run(control).await;
+    None
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn begin(
-    dir: &Path,
-    host: &mut HostIdentityState,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
-    address: &str,
-    channels: &mut Channels,
-) -> Flow {
-    let out = channels.out.clone();
-    send_status(&out, HostStatus::Connecting);
-    let mut identity = host.identity.clone();
-    let lan_desired = channels
-        .engine
+async fn pair_task(
+    dir: PathBuf,
+    address: String,
+    task_id: u64,
+    mut commands: mpsc::UnboundedReceiver<PairCommand>,
+    events: mpsc::UnboundedSender<TaskEvent>,
+    engine: EngineHandle,
+    direct: DirectHub,
+    pool: RelayPool,
+    bus: DirectBus,
+) {
+    let emit = |event: PairTaskEvent| {
+        let _ = events.send(TaskEvent::Pair { task_id, event });
+    };
+    let Ok(mut host) = state::load_identity(&dir) else {
+        emit(PairTaskEvent::Completed {
+            outcome: PairOutcome::Failed(Failure::Transport),
+        });
+        return;
+    };
+    let lan_desired = engine
         .latest()
         .await
         .is_some_and(|snapshot| snapshot.lan_access);
-    let direct_urls: Vec<String> = channels
-        .direct
+    let direct_urls: Vec<String> = direct
         .await_urls(lan_desired, DIRECT_URL_WAIT)
         .await
         .into_iter()
@@ -324,83 +765,43 @@ async fn begin(
     let relay = if address.trim().is_empty() {
         None
     } else {
-        match normalize_relay(address) {
+        match normalize_relay(&address) {
             Ok(url) => Some(url),
             Err(_) => {
-                send_status(
-                    &out,
-                    HostStatus::Failed {
-                        failure: Failure::Address.into(),
-                    },
-                );
-                return Flow::Idle;
+                emit(PairTaskEvent::Completed {
+                    outcome: PairOutcome::Failed(Failure::Address),
+                });
+                return;
             }
         }
     };
     if relay.is_none() && direct_urls.is_empty() {
-        send_status(
-            &out,
-            HostStatus::Failed {
-                failure: Failure::Address.into(),
-            },
-        );
-        return Flow::Idle;
+        emit(PairTaskEvent::Completed {
+            outcome: PairOutcome::Failed(Failure::Address),
+        });
+        return;
     }
     let offer = match Offer::new() {
         Ok(offer) => offer,
         Err(error) => {
-            send_status(
-                &out,
-                HostStatus::Failed {
-                    failure: error.into(),
-                },
-            );
-            return Flow::Idle;
+            emit(PairTaskEvent::Completed {
+                outcome: PairOutcome::Failed(error),
+            });
+            return;
         }
     };
-    let relay_token = if let Some(relay_url) = relay.as_deref() {
-        let existing = host.relay_tokens.get(relay_url).cloned();
-        match timeout(
-            Duration::from_secs(10),
-            session::ensure_relay_token(relay_url, &mut identity, existing.as_deref()),
-        )
-        .await
-        {
-            Ok(Ok(token)) => {
-                host.identity = identity.clone();
-                host.relay_tokens
-                    .insert(relay_url.to_owned(), token.clone());
-                channels.direct.set_identity(identity.clone());
-                let _ = state::save_identity(dir, host);
-                Some(token)
-            }
-            Ok(Err(error)) => {
+    let shared_relay = if let Some(relay_url) = relay.as_deref() {
+        match obtain_shared_relay(&dir, &mut host, &direct, &pool, relay_url).await {
+            Ok(connection) => Some(connection),
+            Err(error) => {
                 if direct_urls.is_empty() {
-                    send_status(
-                        &out,
-                        HostStatus::Failed {
-                            failure: error.into(),
-                        },
-                    );
-                    return Flow::Idle;
+                    emit(PairTaskEvent::Completed {
+                        outcome: PairOutcome::Failed(error),
+                    });
+                    return;
                 }
                 log::warn!(
                     "peno-daemon: relay registration failed, continuing with LAN direct only: {error:?}"
-                );
-                None
-            }
-            Err(_) => {
-                if direct_urls.is_empty() {
-                    send_status(
-                        &out,
-                        HostStatus::Failed {
-                            failure: Failure::Timeout.into(),
-                        },
-                    );
-                    return Flow::Idle;
-                }
-                log::warn!(
-                    "peno-daemon: relay registration timed out, continuing with LAN direct only"
                 );
                 None
             }
@@ -409,9 +810,8 @@ async fn begin(
         None
     };
 
-    channels
-        .direct
-        .add_pending(offer.clone(), direct_urls.clone());
+    direct.add_pending(offer.clone(), direct_urls.clone());
+    let mut direct_events = bus.subscribe(&offer.pairing_id);
     let mut direct_pending = true;
     let confirm: ConfirmSlot = Arc::new(Mutex::new(None));
     let published = Arc::new(AtomicBool::new(false));
@@ -420,33 +820,39 @@ async fn begin(
     let mut relay_active = false;
     let mut cancel_tx: Option<oneshot::Sender<()>> = None;
     let mut relay_handle: Option<tokio::task::JoinHandle<()>> = None;
-    if let (Some(relay_url), Some(token)) = (relay.clone(), relay_token) {
+    if let Some(relay_conn) = shared_relay {
         let (cancel_send, cancel_rx) = oneshot::channel();
         cancel_tx = Some(cancel_send);
-        let identity_clone = identity.clone();
+        let identity = host.identity.clone();
         let offer_clone = offer.clone();
         let direct_clone = direct_urls.clone();
-        let publish_out = out.clone();
         let published_flag = published.clone();
-        let verify_out = out.clone();
         let confirm_slot = confirm.clone();
+        let publish_events = events.clone();
+        let verify_events = events.clone();
+        let relay_conn_clone = relay_conn.clone();
         relay_handle = Some(tokio::spawn(async move {
-            let outcome = session::host_pair_relay(
-                &relay_url,
-                &identity_clone,
-                &token,
+            let outcome = session::host_pair_relay_shared(
+                &relay_conn_clone,
+                &identity,
                 &offer_clone,
                 &direct_clone,
                 move |ticket| {
                     published_flag.store(true, Ordering::SeqCst);
-                    send_message(&publish_out, ServerMessage::Invitation { ticket });
+                    let _ = publish_events.send(TaskEvent::Pair {
+                        task_id,
+                        event: PairTaskEvent::Invitation { ticket },
+                    });
                 },
                 move |code, tx| {
                     *confirm_slot
                         .lock()
                         .unwrap_or_else(|error| error.into_inner()) =
                         Some(ConfirmTarget::Relay(tx));
-                    send_message(&verify_out, ServerMessage::Verify { code });
+                    let _ = verify_events.send(TaskEvent::Pair {
+                        task_id,
+                        event: PairTaskEvent::Verify { code },
+                    });
                 },
                 cancel_rx,
             )
@@ -455,20 +861,17 @@ async fn begin(
         }));
         relay_active = true;
     } else {
-        match build_invitation(&identity, &offer, None, &direct_urls) {
+        match build_invitation(&host.identity, &offer, None, &direct_urls) {
             Ok(ticket) => {
                 published.store(true, Ordering::SeqCst);
-                send_message(&out, ServerMessage::Invitation { ticket });
+                emit(PairTaskEvent::Invitation { ticket });
             }
             Err(error) => {
-                channels.direct.remove_pending(&offer.pairing_id);
-                send_status(
-                    &out,
-                    HostStatus::Failed {
-                        failure: error.into(),
-                    },
-                );
-                return Flow::Idle;
+                direct.remove_pending(&offer.pairing_id);
+                emit(PairTaskEvent::Completed {
+                    outcome: PairOutcome::Failed(error),
+                });
+                return;
             }
         }
     }
@@ -479,12 +882,14 @@ async fn begin(
         tokio::select! {
             biased;
             _ = &mut expiry => {
-                channels.direct.remove_pending(&offer.pairing_id);
+                direct.remove_pending(&offer.pairing_id);
                 stop_relay(&mut cancel_tx, &mut relay_handle).await;
                 clear_confirm(&confirm, true);
                 clear_confirm(&confirm, false);
-                send_status(&out, HostStatus::Failed { failure: Failure::Timeout.into() });
-                return Flow::Idle;
+                emit(PairTaskEvent::Completed {
+                    outcome: PairOutcome::Failed(Failure::Timeout),
+                });
+                return;
             }
             outcome = relay_rx.recv(), if relay_active => {
                 relay_active = false;
@@ -493,34 +898,36 @@ async fn begin(
                 }
                 match outcome.unwrap_or(Err(Failure::Transport)) {
                     Ok((link, credentials)) => {
-                        channels.direct.remove_pending(&offer.pairing_id);
+                        direct.remove_pending(&offer.pairing_id);
                         clear_confirm(&confirm, true);
                         break Ok((link, credentials));
                     }
                     Err(error) => {
                         clear_confirm(&confirm, false);
                         if !published.load(Ordering::SeqCst) || !direct_pending {
-                            channels.direct.remove_pending(&offer.pairing_id);
-                            send_status(&out, HostStatus::Failed { failure: error.into() });
-                            return Flow::Idle;
+                            direct.remove_pending(&offer.pairing_id);
+                            emit(PairTaskEvent::Completed {
+                                outcome: PairOutcome::Failed(error),
+                            });
+                            return;
                         }
                         continue;
                     }
                 }
             }
-            event = channels.direct_events.recv() => match event {
+            event = direct_events.recv() => match event {
                 Some(DirectEvent::Verify { pairing_id, code, reply }) => {
                     if pairing_id == offer.pairing_id && direct_pending {
                         *confirm.lock().unwrap_or_else(|error| error.into_inner()) =
                             Some(ConfirmTarget::Direct(reply));
-                        send_message(&out, ServerMessage::Verify { code });
+                        emit(PairTaskEvent::Verify { code });
                     } else {
                         let _ = reply.send(false);
                     }
                 }
                 Some(DirectEvent::Paired { pairing_id, link, credentials }) => {
                     if pairing_id == offer.pairing_id && direct_pending {
-                        channels.direct.remove_pending(&offer.pairing_id);
+                        direct.remove_pending(&offer.pairing_id);
                         stop_relay(&mut cancel_tx, &mut relay_handle).await;
                         clear_confirm(&confirm, false);
                         break Ok((*link, credentials));
@@ -529,29 +936,33 @@ async fn begin(
                 }
                 Some(DirectEvent::PairFailed { pairing_id, failure }) => {
                     if pairing_id == offer.pairing_id {
-                        channels.direct.remove_pending(&offer.pairing_id);
+                        direct.remove_pending(&offer.pairing_id);
                         direct_pending = false;
                         clear_confirm(&confirm, true);
                         if relay_handle.is_none() {
-                            send_status(&out, HostStatus::Failed { failure: failure.into() });
-                            return Flow::Idle;
+                            emit(PairTaskEvent::Completed {
+                                outcome: PairOutcome::Failed(failure),
+                            });
+                            return;
                         }
                     }
                 }
                 Some(DirectEvent::Disabled) => {
-                    channels.direct.remove_pending(&offer.pairing_id);
+                    direct.remove_pending(&offer.pairing_id);
                     direct_pending = false;
                     clear_confirm(&confirm, true);
                     if relay_handle.is_none() {
-                        send_status(&out, HostStatus::Failed { failure: Failure::Address.into() });
-                        return Flow::Idle;
+                        emit(PairTaskEvent::Completed {
+                            outcome: PairOutcome::Failed(Failure::Address),
+                        });
+                        return;
                     }
                 }
                 Some(DirectEvent::Resumed { link, .. }) => drop(link),
-                None => return Flow::Detached,
+                None => return,
             },
-            control = channels.control.recv() => match control {
-                Some(Control::Confirm) => {
+            command = commands.recv() => match command {
+                Some(PairCommand::Confirm) => {
                     let target = confirm.lock().unwrap_or_else(|error| error.into_inner()).take();
                     match target {
                         Some(ConfirmTarget::Relay(tx)) => {
@@ -562,41 +973,29 @@ async fn begin(
                         }
                         None => {}
                     }
-                    send_status(&out, HostStatus::Confirmed);
+                    emit(PairTaskEvent::Confirmed);
                 }
-                Some(Control::Forget) => {
-                    channels.direct.remove_pending(&offer.pairing_id);
+                Some(PairCommand::Cancel) => {
+                    direct.remove_pending(&offer.pairing_id);
                     stop_relay(&mut cancel_tx, &mut relay_handle).await;
                     clear_confirm(&confirm, true);
                     clear_confirm(&confirm, false);
-                    if let Some(info) = active.clone() {
-                        forget(
-                            dir,
-                            active,
-                            links,
-                            &info.credentials,
-                            &out,
-                            &channels.engine,
-                            &channels.direct,
-                        )
-                        .await;
-                    } else {
-                        send_status(&out, HostStatus::Off);
-                    }
-                    return Flow::Idle;
+                    emit(PairTaskEvent::Completed {
+                        outcome: PairOutcome::Cancelled,
+                    });
+                    return;
                 }
-                Some(Control::Begin { .. }) => {}
                 None => {
-                    channels.direct.remove_pending(&offer.pairing_id);
+                    direct.remove_pending(&offer.pairing_id);
                     stop_relay(&mut cancel_tx, &mut relay_handle).await;
-                    return Flow::Detached;
+                    return;
                 }
             },
         }
     };
     match result {
         Ok((link, credentials)) => {
-            channels.direct.add_pairing(
+            direct.add_pairing(
                 &credentials.pairing_id,
                 &credentials.peer_id,
                 &credentials.peer_key,
@@ -605,35 +1004,24 @@ async fn begin(
             if !credentials.token.is_empty() {
                 host.relay_tokens
                     .insert(credentials.url.clone(), credentials.token.clone());
-                let _ = state::save_identity(dir, host);
+                let _ = state::save_identity(&dir, &host);
             }
-            let link_id = links.iter().map(|link| link.link_id).max().unwrap_or(0) + 1;
-            let info = LinkRecord {
-                link_id,
-                credentials,
-            };
-            links.push(info.clone());
-            let _ = state::save_links(dir, links);
-            *active = Some(info.clone());
-            send_status(&out, HostStatus::Online);
-            connect_and_serve(dir, active, links, Some(link), &info, channels).await
+            emit(PairTaskEvent::Completed {
+                outcome: PairOutcome::Paired { link, credentials },
+            });
         }
-        Err(err) => {
-            send_status(
-                &out,
-                HostStatus::Failed {
-                    failure: err.into(),
-                },
-            );
-            Flow::Idle
+        Err(error) => {
+            emit(PairTaskEvent::Completed {
+                outcome: PairOutcome::Failed(error),
+            });
         }
     }
 }
 
 // Write consecutive parts without interleaving another reply or a live snapshot.
-async fn bind_directory(engine: &EngineHandle) -> Result<View, Failure> {
+async fn bind_directory(engine: &EngineHandle, link_id: u64) -> Result<View, Failure> {
     engine
-        .mobile_subscribe(MOBILE_LINK_ID)
+        .mobile_subscribe(link_id)
         .await
         .map_err(|_| Failure::Transport)?
         .ok_or(Failure::Protocol)
@@ -660,22 +1048,25 @@ async fn send_update(link: &mut Host, update: &Update) -> Result<(), Failure> {
     }
 }
 
-async fn connect_and_serve(
-    dir: &Path,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
+#[allow(clippy::too_many_arguments)]
+async fn link_task(
+    info: LinkRecord,
     initial: Option<Host>,
-    info: &LinkRecord,
-    channels: &mut Channels,
-) -> Flow {
+    mut commands: mpsc::UnboundedReceiver<LinkCommand>,
+    events: mpsc::UnboundedSender<TaskEvent>,
+    engine: EngineHandle,
+    pool: RelayPool,
+    bus: DirectBus,
+) {
+    let link_id = info.link_id;
     let credentials = info.credentials.clone();
-    let out = channels.out.clone();
-    let control = &mut channels.control;
-    let engine = &channels.engine;
-    let direct = &channels.direct;
-    let direct_events = &mut channels.direct_events;
-    let has_relay = !credentials.url.is_empty() && !credentials.token.is_empty();
+    let mut direct_events = bus.subscribe(&credentials.pairing_id);
+    let notify = |event: LinkEvent| {
+        let _ = events.send(TaskEvent::Link(event));
+    };
     let mut initial = initial;
+    let has_relay = !credentials.url.is_empty() && !credentials.token.is_empty();
+    let identity = credential_identity(&credentials);
     let mut retry = RetryState {
         delay: Duration::from_millis(500),
         last_pushed: None,
@@ -684,30 +1075,41 @@ async fn connect_and_serve(
         let mut link = match initial.take() {
             Some(link) => link,
             None => {
-                send_status(&out, HostStatus::Reconnecting);
+                notify(LinkEvent::State {
+                    link_id,
+                    state: DeviceState::Reconnecting,
+                });
                 let outcome = if has_relay {
-                    let resume = session::host_resume(&credentials);
+                    let resume = async {
+                        let connection = pool
+                            .connect(&credentials.url, &identity, &credentials.token)
+                            .await?;
+                        session::host_resume_shared(&connection, &credentials).await
+                    };
                     tokio::pin!(resume);
                     tokio::select! {
                         biased;
-                        control = control.recv() => Attempt::Control(control),
+                        command = commands.recv() => Attempt::Command(command),
                         event = direct_events.recv() => Attempt::Direct(event),
-                        result = &mut resume => Attempt::Resumed(result.map(Box::new)),
+                        result = &mut resume => Attempt::Resumed(result),
                     }
                 } else {
                     tokio::select! {
                         biased;
-                        control = control.recv() => Attempt::Control(control),
+                        command = commands.recv() => Attempt::Command(command),
                         event = direct_events.recv() => Attempt::Direct(event),
                     }
                 };
                 match outcome {
-                    Attempt::Control(Some(Control::Forget)) => {
-                        forget(dir, active, links, &credentials, &out, engine, direct).await;
-                        return Flow::Idle;
+                    Attempt::Command(Some(LinkCommand::Forget)) => {
+                        unpair_via_pool(&pool, &credentials).await;
+                        notify(LinkEvent::Removed {
+                            link_id,
+                            failure: None,
+                        });
+                        return;
                     }
-                    Attempt::Control(Some(_)) => continue,
-                    Attempt::Control(None) => return Flow::Detached,
+                    Attempt::Command(None) => return,
                     Attempt::Direct(Some(DirectEvent::Resumed { pairing_id, link }))
                         if pairing_id == credentials.pairing_id =>
                     {
@@ -722,37 +1124,33 @@ async fn connect_and_serve(
                         continue;
                     }
                     Attempt::Direct(Some(_)) => continue,
-                    Attempt::Direct(None) => return Flow::Detached,
-                    Attempt::Resumed(Ok(link)) => *link,
+                    Attempt::Direct(None) => return,
+                    Attempt::Resumed(Ok(link)) => link,
                     Attempt::Resumed(Err(err)) if is_permanent(err) => {
-                        remove_link(dir, active, links, direct);
-                        engine.clear_mobile(MOBILE_LINK_ID);
-                        send_status(
-                            &out,
-                            HostStatus::Failed {
-                                failure: err.into(),
-                            },
-                        );
-                        return Flow::Idle;
+                        notify(LinkEvent::Removed {
+                            link_id,
+                            failure: Some(err),
+                        });
+                        return;
                     }
                     Attempt::Resumed(Err(_)) => {
                         match wait_disconnected(
-                            dir,
-                            active,
-                            links,
-                            control,
-                            &out,
-                            engine,
+                            &mut commands,
+                            &engine,
+                            link_id,
                             &credentials,
                             &mut retry,
-                            direct,
-                            direct_events,
+                            &pool,
+                            &mut direct_events,
                         )
                         .await
                         {
                             WaitEnd::Retry => continue,
-                            WaitEnd::Forget => return Flow::Idle,
-                            WaitEnd::Detached => return Flow::Detached,
+                            WaitEnd::Forget => {
+                                unpair_via_pool(&pool, &credentials).await;
+                                return;
+                            }
+                            WaitEnd::Detached => return,
                             WaitEnd::Direct(link) => {
                                 initial = Some(*link);
                                 continue;
@@ -762,19 +1160,32 @@ async fn connect_and_serve(
                 }
             }
         };
-        send_status(&out, HostStatus::Online);
+        notify(LinkEvent::State {
+            link_id,
+            state: DeviceState::Online,
+        });
         retry.delay = Duration::from_millis(500);
         // Reattach the index subscription from one coherent logical snapshot.
-        let subscription = match bind_directory(engine).await {
+        let subscription = match bind_directory(&engine, link_id).await {
             Ok(view) => view,
-            Err(err) => return Flow::Failed(err),
+            Err(err) => {
+                notify(LinkEvent::Removed {
+                    link_id,
+                    failure: Some(err),
+                });
+                return;
+            }
         };
         let subscription = Update {
             reply: 0,
             view: subscription,
         };
         if let Err(err) = send_update(&mut link, &subscription).await {
-            return Flow::Failed(err);
+            notify(LinkEvent::Removed {
+                link_id,
+                failure: Some(err),
+            });
+            return;
         }
         let mut last_phone_id = 0u64;
         let mut last_view = Some(subscription.view);
@@ -784,16 +1195,13 @@ async fn connect_and_serve(
         let end = loop {
             tokio::select! {
                 biased;
-                control = control.recv() => match control {
-                    Some(Control::Forget) => {
+                command = commands.recv() => match command {
+                    Some(LinkCommand::Forget) => {
                         let _ = timeout(Duration::from_secs(1), link.unpair()).await;
-                        remove_link(dir, active, links, direct);
-                        engine.clear_mobile(MOBILE_LINK_ID);
-                        send_status(&out, HostStatus::Off);
-                        return Flow::Idle;
+                        notify(LinkEvent::Removed { link_id, failure: None });
+                        return;
                     }
-                    Some(_) => continue,
-                    None => return Flow::Detached,
+                    None => return,
                 },
                 event = direct_events.recv() => match event {
                     Some(DirectEvent::Verify { reply, .. }) => {
@@ -815,7 +1223,7 @@ async fn connect_and_serve(
                     }
                     Some(DirectEvent::Paired { .. })
                     | Some(DirectEvent::PairFailed { .. }) => {}
-                    None => return Flow::Detached,
+                    None => return,
                 },
                 result = link.recv() => {
                     let frame = match result {
@@ -823,22 +1231,23 @@ async fn connect_and_serve(
                         Err(err) => break LinkEnd::Failed(err),
                     };
                     match frame {
-                        peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentStart { meta, total }) => {
-                            let frame = peno_protocol::app::PhoneFrame::AttachmentStart { meta, total };
-                            let _ = engine.mobile_frame(MOBILE_LINK_ID, frame).await;
-                            continue;
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::DeviceInfo { name }) => {
+                            notify(LinkEvent::DeviceName { link_id, name });
                         }
-                        peno_protocol::app::HostFrame::Phone(peno_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data }) => {
-                            let frame = peno_protocol::app::PhoneFrame::AttachmentChunk { id, index, total, data };
-                            let _ = engine.mobile_frame(MOBILE_LINK_ID, frame).await;
-                            continue;
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::AttachmentStart { meta, total }) => {
+                            let frame = PhoneFrame::AttachmentStart { meta, total };
+                            let _ = engine.mobile_frame(link_id, frame).await;
+                        }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::AttachmentChunk { id, index, total, data }) => {
+                            let frame = PhoneFrame::AttachmentChunk { id, index, total, data };
+                            let _ = engine.mobile_frame(link_id, frame).await;
                         }
                         peno_protocol::app::HostFrame::Query(query) => {
                             if query.id <= last_phone_id {
                                 break LinkEnd::Failed(Failure::Protocol);
                             }
                             last_phone_id = query.id;
-                            let Ok(reply) = engine.mobile_command(MOBILE_LINK_ID, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
+                            let Ok(reply) = engine.mobile_command(link_id, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
                             let update = Update { reply: query.id, view: reply.view };
                             if let Err(err) = send_update(&mut link, &update).await {
                                 break LinkEnd::Failed(err);
@@ -850,7 +1259,7 @@ async fn connect_and_serve(
                     }
                 },
                 _ = ticker.tick() => {
-                    let view = engine.mobile_snapshot(MOBILE_LINK_ID).await.ok().flatten();
+                    let view = engine.mobile_snapshot(link_id).await.ok().flatten();
                     if let Some(view) = view
                         && last_view.as_ref() != Some(&view)
                     {
@@ -878,36 +1287,36 @@ async fn connect_and_serve(
             }
             LinkEnd::Failed(err) if is_permanent(err) => {
                 let _ = timeout(Duration::from_secs(1), link.unpair()).await;
-                remove_link(dir, active, links, direct);
-                engine.clear_mobile(MOBILE_LINK_ID);
-                send_status(
-                    &out,
-                    HostStatus::Failed {
-                        failure: err.into(),
-                    },
-                );
-                return Flow::Idle;
+                engine.clear_mobile(link_id);
+                notify(LinkEvent::Removed {
+                    link_id,
+                    failure: Some(err),
+                });
+                return;
             }
             LinkEnd::Failed(_) => {
                 drop(link);
-                send_status(&out, HostStatus::Reconnecting);
+                notify(LinkEvent::State {
+                    link_id,
+                    state: DeviceState::Reconnecting,
+                });
                 match wait_disconnected(
-                    dir,
-                    active,
-                    links,
-                    control,
-                    &out,
-                    engine,
+                    &mut commands,
+                    &engine,
+                    link_id,
                     &credentials,
                     &mut retry,
-                    direct,
-                    direct_events,
+                    &pool,
+                    &mut direct_events,
                 )
                 .await
                 {
                     WaitEnd::Retry => {}
-                    WaitEnd::Forget => return Flow::Idle,
-                    WaitEnd::Detached => return Flow::Detached,
+                    WaitEnd::Forget => {
+                        unpair_via_pool(&pool, &credentials).await;
+                        return;
+                    }
+                    WaitEnd::Detached => return,
                     WaitEnd::Direct(new_link) => initial = Some(*new_link),
                 }
             }
@@ -917,26 +1326,35 @@ async fn connect_and_serve(
 
 #[allow(clippy::too_many_arguments)]
 async fn wait_disconnected(
-    dir: &Path,
-    active: &mut Option<LinkRecord>,
-    links: &mut Vec<LinkRecord>,
-    control: &mut mpsc::UnboundedReceiver<Control>,
-    out: &broadcast::Sender<ServerMessage>,
+    commands: &mut mpsc::UnboundedReceiver<LinkCommand>,
     engine: &EngineHandle,
+    link_id: u64,
     credentials: &Credentials,
     retry: &mut RetryState,
-    direct: &DirectHub,
-    direct_events: &mut mpsc::UnboundedReceiver<DirectEvent>,
+    pool: &RelayPool,
+    direct_events: &mut DirectSubscription,
 ) -> WaitEnd {
     let has_relay = !credentials.url.is_empty() && !credentials.token.is_empty();
     let deadline = tokio::time::Instant::now() + retry.delay;
     loop {
         if has_relay
-            && let Some(view) = engine.mobile_snapshot(MOBILE_LINK_ID).await.ok().flatten()
+            && let Some(view) = engine.mobile_snapshot(link_id).await.ok().flatten()
             && let Some(key) = approval_key(&view)
             && retry.last_pushed.as_ref() != Some(&key)
         {
-            let _ = timeout(Duration::from_secs(2), session::host_push(credentials)).await;
+            let identity = credential_identity(credentials);
+            if let Ok(connection) = pool
+                .connect(&credentials.url, &identity, &credentials.token)
+                .await
+                && let Ok(sent) = timeout(
+                    Duration::from_secs(2),
+                    session::host_push_shared(&connection, &credentials.pairing_id),
+                )
+                .await
+                .unwrap_or(Ok(false))
+            {
+                let _ = sent;
+            }
             retry.last_pushed = Some(key);
         }
         let now = tokio::time::Instant::now();
@@ -947,12 +1365,8 @@ async fn wait_disconnected(
         let step = (deadline - now).min(Duration::from_millis(250));
         tokio::select! {
             biased;
-            control = control.recv() => match control {
-                Some(Control::Forget) => {
-                    forget(dir, active, links, credentials, out, engine, direct).await;
-                    return WaitEnd::Forget;
-                }
-                Some(_) => {}
+            command = commands.recv() => match command {
+                Some(LinkCommand::Forget) => return WaitEnd::Forget,
                 None => return WaitEnd::Detached,
             },
             event = direct_events.recv() => match event {

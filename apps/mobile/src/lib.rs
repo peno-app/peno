@@ -15,6 +15,26 @@ use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
 
+pub(crate) fn device_name() -> String {
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            let raw = objc2_ui_kit::UIDevice::currentDevice(mtm)
+                .name()
+                .to_string();
+            let trimmed: String = raw.trim().chars().take(64).collect();
+            if !trimmed.is_empty() {
+                return trimmed;
+            }
+        }
+        "iPhone".to_owned()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        "Peno Phone".to_owned()
+    }
+}
+
 #[native_module("peno-mobile/native")]
 fn native(registry: &mut Registry) {
     push::install();

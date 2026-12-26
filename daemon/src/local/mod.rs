@@ -77,6 +77,23 @@ impl From<FailureKind> for Failure {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceState {
+    Online,
+    Reconnecting,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceInfo {
+    pub link_id: u64,
+    pub pairing_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub state: DeviceState,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostStatus {
     Off,
@@ -99,6 +116,9 @@ pub enum DesktopMessage {
     },
     Confirm,
     Forget,
+    ForgetDevice {
+        link_id: u64,
+    },
     Reply {
         id: u64,
         view: View,
@@ -133,6 +153,9 @@ pub enum ServerMessage {
     },
     Verify {
         code: String,
+    },
+    Devices {
+        devices: Vec<DeviceInfo>,
     },
     AttachmentStart {
         meta: peno_protocol::app::AttachmentMeta,

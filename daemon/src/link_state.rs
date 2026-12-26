@@ -23,6 +23,8 @@ pub struct HostIdentityState {
 pub struct LinkRecord {
     pub link_id: u64,
     pub credentials: Credentials,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

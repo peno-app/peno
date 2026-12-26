@@ -14,7 +14,8 @@ use crate::api::engine::EngineHandle;
 use crate::link::direct::{DirectHub, configured_port, spawn_lan_manager};
 use crate::link::{Channels, Control};
 use crate::local::{
-    DesktopMessage, Endpoint, ServerMessage, endpoint_path, random_token, send_line, write_endpoint,
+    DesktopMessage, DeviceInfo, DeviceState, Endpoint, ServerMessage, endpoint_path, random_token,
+    send_line, write_endpoint,
 };
 use crate::state;
 
@@ -25,6 +26,7 @@ struct Shared {
     engine: EngineHandle,
     link_control: mpsc::UnboundedSender<Control>,
     link_events: broadcast::Sender<ServerMessage>,
+    devices: watch::Receiver<Vec<DeviceInfo>>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -56,6 +58,16 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     let (link_control_tx, link_control_rx) = mpsc::unbounded_channel::<Control>();
     let (link_events_tx, _) = broadcast::channel::<ServerMessage>(128);
     let initial = state::load_links(&dir);
+    let initial_devices: Vec<DeviceInfo> = initial
+        .iter()
+        .map(|link| DeviceInfo {
+            link_id: link.link_id,
+            pairing_id: link.credentials.pairing_id.clone(),
+            name: link.device_name.clone(),
+            state: DeviceState::Reconnecting,
+        })
+        .collect();
+    let (devices_tx, devices_rx) = watch::channel(initial_devices);
     let identity = state::load_identity(&dir)
         .map_err(std::io::Error::other)?
         .identity;
@@ -76,7 +88,8 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             control: link_control_rx,
             engine: engine.clone(),
             direct,
-            direct_events: direct_rx,
+            direct_events: Some(direct_rx),
+            devices: devices_tx,
         },
     ));
     let shared = Shared {
@@ -85,6 +98,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
         engine,
         link_control: link_control_tx,
         link_events: link_events_tx,
+        devices: devices_rx,
         shutdown: shutdown_tx.clone(),
     };
     let mut shutdown_watch = shutdown_rx.clone();
@@ -160,6 +174,10 @@ async fn handle_connection(
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
     let _ = out_tx.send(welcome);
+    let mut devices_rx = shared.devices.clone();
+    let _ = out_tx.send(ServerMessage::Devices {
+        devices: devices_rx.borrow_and_update().clone(),
+    });
     let write_task = tokio::spawn(async move {
         while let Some(message) = out_rx.recv().await {
             if let Err(error) = send_line(&mut writer, &message).await {
@@ -222,6 +240,9 @@ async fn handle_connection(
                     }
                     Ok(DesktopMessage::Confirm) => { let _ = shared.link_control.send(Control::Confirm); }
                     Ok(DesktopMessage::Forget) => { let _ = shared.link_control.send(Control::Forget); }
+                    Ok(DesktopMessage::ForgetDevice { link_id }) => {
+                        let _ = shared.link_control.send(Control::ForgetDevice { link_id });
+                    }
                     Ok(DesktopMessage::Reply { id: _, view }) => {
                         // Legacy desktop bridge frame; the daemon now dispatches mobile commands.
                         let _ = view;
@@ -232,6 +253,11 @@ async fn handle_connection(
                 },
                 _ => break,
             },
+            changed = devices_rx.changed() => {
+                if changed.is_err() { continue; }
+                let devices = devices_rx.borrow_and_update().clone();
+                if out_tx.send(ServerMessage::Devices { devices }).is_err() { break; }
+            }
             changed = snaps.changed(), if subscribed => {
                 if changed.is_err() { continue; }
                 let snapshot = snaps.borrow_and_update().clone();

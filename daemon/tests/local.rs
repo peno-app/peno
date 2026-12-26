@@ -20,6 +20,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
+        device_name: None,
         credentials: Credentials {
             url: "ws://127.0.0.1:1/v2/ws".into(),
             device_id: "host_01".into(),
@@ -108,12 +109,17 @@ async fn local_bridge_authenticates_and_reports_saved_address() {
     send_line(&mut writer, &DesktopMessage::Forget)
         .await
         .unwrap();
-    let line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let message: ServerMessage = serde_json::from_str(&line).unwrap();
+    let message = loop {
+        let line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let message: ServerMessage = serde_json::from_str(&line).unwrap();
+        if !matches!(message, ServerMessage::Devices { .. }) {
+            break message;
+        }
+    };
     assert!(matches!(
         message,
         ServerMessage::Status {
@@ -238,7 +244,7 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
                     .await
                     .unwrap();
             }
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     };
@@ -257,7 +263,9 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
                     .unwrap();
                 break;
             }
-            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            ServerMessage::Status { .. }
+            | ServerMessage::Invitation { .. }
+            | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -366,6 +374,7 @@ async fn call_desktop(
             | ServerMessage::State { .. }
             | ServerMessage::Status { .. }
             | ServerMessage::Invitation { .. }
+            | ServerMessage::Devices { .. }
             | ServerMessage::Verify { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
@@ -402,13 +411,14 @@ async fn lan_direct_pair_resume_and_revoke() {
     let invitation = loop {
         match read_desktop(&mut lines).await {
             ServerMessage::Invitation { ticket } => break ticket,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     };
     let invite = peno_link::invite::parse(&invitation).unwrap();
     assert!(invite.relay.is_none());
-    assert_eq!(invite.direct.len(), 1);
+    assert!(!invite.direct.is_empty());
+    assert!(invite.direct.len() <= peno_link::link::MAX_DIRECT_ENDPOINTS);
 
     let phone = tokio::spawn(async move {
         let identity = Identity::generate().unwrap();
@@ -425,7 +435,9 @@ async fn lan_direct_pair_resume_and_revoke() {
                     .unwrap();
                 break;
             }
-            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            ServerMessage::Status { .. }
+            | ServerMessage::Invitation { .. }
+            | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -497,7 +509,7 @@ async fn lan_direct_pair_resume_and_revoke() {
             ServerMessage::Status {
                 status: peno_daemon::local::HostStatus::Off,
             } => break,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -563,7 +575,7 @@ async fn lan_direct_pair_resume_and_revoke() {
                         failure: peno_daemon::local::FailureKind::Address,
                     },
             } => break,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -695,6 +707,7 @@ async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
                         "round {round} failed unexpectedly: {status:?}"
                     );
                 }
+                ServerMessage::Devices { .. } => {}
                 other => panic!("unexpected daemon message: {other:?}"),
             }
         }
@@ -743,7 +756,7 @@ async fn begin_lan_with_relay(
     loop {
         match read_desktop(lines).await {
             ServerMessage::Invitation { ticket } => return ticket,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -756,7 +769,9 @@ async fn wait_verify_and_confirm(desktop: &mut OwnedWriteHalf, lines: &mut Deskt
                 send_line(desktop, &DesktopMessage::Confirm).await.unwrap();
                 return;
             }
-            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            ServerMessage::Status { .. }
+            | ServerMessage::Invitation { .. }
+            | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -847,7 +862,7 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
             ServerMessage::Status {
                 status: peno_daemon::local::HostStatus::Off,
             } => break,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -927,7 +942,7 @@ async fn unreachable_direct_candidate_falls_back_to_relay() {
             ServerMessage::Status {
                 status: peno_daemon::local::HostStatus::Off,
             } => break,
-            ServerMessage::Status { .. } => {}
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
             other => panic!("unexpected daemon message: {other:?}"),
         }
     }
@@ -978,7 +993,8 @@ async fn lan_direct_falls_back_when_relay_unavailable() {
     };
     let invite = peno_link::invite::parse(&invitation).unwrap();
     assert!(invite.relay.is_none());
-    assert_eq!(invite.direct.len(), 1);
+    assert!(!invite.direct.is_empty());
+    assert!(invite.direct.len() <= peno_link::link::MAX_DIRECT_ENDPOINTS);
 
     send_line(&mut desktop, &DesktopMessage::Forget)
         .await
@@ -993,6 +1009,187 @@ async fn lan_direct_falls_back_when_relay_unavailable() {
             break;
         }
     }
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn wait_device(
+    lines: &mut DesktopLines,
+    link_id: u64,
+    name: &str,
+) -> peno_daemon::local::DeviceInfo {
+    loop {
+        if let ServerMessage::Devices { devices } = read_desktop(lines).await
+            && let Some(device) = devices
+                .iter()
+                .find(|device| device.link_id == link_id && device.name.as_deref() == Some(name))
+        {
+            return device.clone();
+        }
+    }
+}
+
+async fn pair_phone(
+    desktop: &mut OwnedWriteHalf,
+    lines: &mut DesktopLines,
+    invitation: String,
+    name: &str,
+) -> (peno_link::Phone, Credentials) {
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&invitation, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    loop {
+        match read_desktop(lines).await {
+            ServerMessage::Verify { .. } => {
+                send_line(desktop, &DesktopMessage::Confirm).await.unwrap();
+                break;
+            }
+            ServerMessage::Status { .. }
+            | ServerMessage::Invitation { .. }
+            | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    let (mut link, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    link.send_aux(&peno_protocol::app::PhoneFrame::DeviceInfo { name: name.into() })
+        .await
+        .unwrap();
+    (link, credentials)
+}
+
+async fn query_workspaces(link: &mut peno_link::Phone, id: u64) {
+    link.send(&Query {
+        id,
+        command: Command::Workspaces {},
+    })
+    .await
+    .unwrap();
+    loop {
+        let update = timeout(Duration::from_secs(10), link.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == id {
+            assert!(matches!(update.view, View::Workspaces { .. }));
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn multiple_relay_phones_connect_concurrently_and_disconnect_individually() {
+    let dir = temp_dir("multi-relay");
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: relay.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let first_invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let (mut phone_one, _) =
+        pair_phone(&mut desktop, &mut lines, first_invitation, "Phone One").await;
+    query_workspaces(&mut phone_one, 1).await;
+    let device = wait_device(&mut lines, 1, "Phone One").await;
+    assert_eq!(device.state, peno_daemon::local::DeviceState::Online);
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: relay.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let second_invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let (mut phone_two, _) =
+        pair_phone(&mut desktop, &mut lines, second_invitation, "Phone Two").await;
+    query_workspaces(&mut phone_two, 1).await;
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Devices { devices } => {
+                let names: Vec<_> = devices
+                    .iter()
+                    .filter_map(|device| device.name.clone())
+                    .collect();
+                if names == vec!["Phone One".to_owned(), "Phone Two".to_owned()] {
+                    break;
+                }
+            }
+            ServerMessage::Status { .. } | ServerMessage::Invitation { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    query_workspaces(&mut phone_one, 2).await;
+
+    send_line(&mut desktop, &DesktopMessage::ForgetDevice { link_id: 1 })
+        .await
+        .unwrap();
+    let closed = timeout(Duration::from_secs(5), async {
+        let _ = phone_one
+            .send(&Query {
+                id: 3,
+                command: Command::Workspaces {},
+            })
+            .await;
+        loop {
+            if phone_one.recv().await.is_err() {
+                break true;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(closed, "disconnected phone must lose its session");
+    query_workspaces(&mut phone_two, 2).await;
+    assert_eq!(load_links(&dir).len(), 1);
+    assert!(!load_links(&dir)[0].credentials.pairing_id.is_empty());
+    let _ = wait_device(&mut lines, 2, "Phone Two").await;
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    assert!(load_links(&dir).is_empty());
+    drop(phone_one);
+    drop(phone_two);
+    drop(lines);
+    let _ = desktop.shutdown().await;
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

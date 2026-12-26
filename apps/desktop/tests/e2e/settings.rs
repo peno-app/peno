@@ -294,7 +294,7 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             phone.press("id:chat-send").unwrap();
             desktop.wait_for("Received: /ship staging").unwrap();
             phone.wait_for("Received: /ship staging").unwrap();
-            desktop.press("id:share-disconnect").unwrap();
+            desktop.press("id:share-device-disconnect-1").unwrap();
         },
     );
 }
@@ -312,7 +312,14 @@ fn mobile_sessions_connect_directly_on_lan() {
         true,
         |_| {},
         |desktop, phone| {
-            desktop.wait_for("Sharing with phone").unwrap();
+            desktop.wait_for("id:share-devices").unwrap();
+            desktop.wait_for("id:share-device-1").unwrap();
+            desktop
+                .wait_for("id:share-device-name-1 >> text:Peno Phone")
+                .unwrap();
+            desktop
+                .wait_for("id:share-device-status-1 >> text:Connected")
+                .unwrap();
             phone.press("id:chat-devices").unwrap();
             phone.wait_for("LAN direct · Connected").unwrap();
             phone
@@ -330,7 +337,10 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop.wait_for("Received: direct question").unwrap();
             phone.wait_for("Received: direct question").unwrap();
             exercise_mobile_permissions(desktop, phone);
-            desktop.press("id:share-disconnect").unwrap();
+            desktop.press("id:settings-open").unwrap();
+            desktop.press("id:settings-nav-mobile").unwrap();
+            desktop.wait_for("id:share-device-disconnect-1").unwrap();
+            desktop.press("id:share-device-disconnect-1").unwrap();
         },
     );
 }
@@ -389,43 +399,39 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone
         .wait_for_within("id:chat-open-1", Duration::from_secs(12))
         .unwrap();
-    desktop.wait_for("id:share-disconnect").unwrap();
-    desktop.wait_for("id:share-indicator").unwrap();
-    desktop.wait_for("Sharing with phone").unwrap();
-    let indicator_style = desktop
+    desktop.wait_for("id:share-devices").unwrap();
+    desktop.wait_for("id:share-device-1").unwrap();
+    desktop
+        .wait_for("id:share-device-name-1 >> text:Peno Phone")
+        .unwrap();
+    desktop
+        .wait_for("id:share-device-status-1 >> text:Connected")
+        .unwrap();
+    let row_style = desktop
         .screen()
-        .view_style("id:share-indicator")
+        .view_style("id:share-device-1")
         .unwrap()
-        .expect("share indicator style");
-    let background = indicator_style
+        .expect("device row style");
+    let background = row_style
         .background_color
-        .expect("share indicator has a background");
+        .expect("device row has a background");
     assert_eq!(
         background & 0xff,
         0xff,
-        "share indicator background must be opaque over the transparent window"
+        "device row background must be opaque over the transparent window"
     );
     assert!(
-        indicator_style.border_widths[0].0 > 0.0,
-        "share indicator has a top hairline"
-    );
-    let indicator_layout = desktop
-        .screen()
-        .layout("id:share-indicator")
-        .unwrap()
-        .expect("share indicator layout");
-    assert!(
-        (indicator_layout.bounds.size.height.0 - 44.0).abs() < 0.5,
-        "share indicator keeps the 44pt status bar height"
+        row_style.border_widths[0].0 > 0.0,
+        "device row keeps its hairline border"
     );
     let disconnect_layout = desktop
         .screen()
-        .layout("id:share-disconnect")
+        .layout("id:share-device-disconnect-1")
         .unwrap()
         .expect("disconnect button layout");
     assert!(
-        (disconnect_layout.bounds.size.height.0 - 28.0).abs() < 0.5,
-        "disconnect button uses the compact height inside the status bar"
+        disconnect_layout.bounds.size.height.0 < 34.0,
+        "disconnect button uses the compact height inside the device row"
     );
     desktop.press("id:settings-open").unwrap();
     desktop
@@ -514,7 +520,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
-    desktop.press("id:share-disconnect").unwrap();
+    desktop.press("id:share-device-disconnect-1").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
     assert!(!phone.screen().texts().contains(&"queued follow-up"));

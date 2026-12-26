@@ -53,7 +53,7 @@ pub(crate) async fn send_request(socket: &mut Socket, frame: Request) -> Result<
     send(socket, RelayRequest::new(frame)).await
 }
 
-pub(crate) async fn read(socket: &mut Socket) -> Result<Response, Failure> {
+pub(crate) async fn read_response(socket: &mut Socket) -> Result<Response, Failure> {
     loop {
         let message = socket
             .next()
@@ -67,10 +67,14 @@ pub(crate) async fn read(socket: &mut Socket) -> Result<Response, Failure> {
             _ => return Err(Failure::Protocol),
         };
         let frame: RelayResponse = decode_response(&text).map_err(|_| Failure::Protocol)?;
-        return match frame.frame {
-            Response::Error { error, .. } => Err(failure_for_error(error)),
-            other => Ok(other),
-        };
+        return Ok(frame.frame);
+    }
+}
+
+pub(crate) async fn read(socket: &mut Socket) -> Result<Response, Failure> {
+    match read_response(socket).await? {
+        Response::Error { error, .. } => Err(failure_for_error(error)),
+        other => Ok(other),
     }
 }
 

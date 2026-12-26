@@ -41,6 +41,26 @@ pub fn shell(store: Store) -> impl IntoElement {
     menu::install(store);
     let share = settings::Share::new(store);
     share.auto_resume(store);
+    #[cfg(target_os = "macos")]
+    {
+        let settings_open = store.settings_open_signal();
+        let owner = Owner::current();
+        effect(move || {
+            let open = settings_open.get();
+            owner.run(|| {
+                spawn(async move {
+                    let _ = run_on_main_thread(move || {
+                        if open {
+                            crate::macos_window_drag::install_for_settings_window();
+                        } else {
+                            crate::macos_window_drag::cleanup();
+                        }
+                    })
+                    .await;
+                });
+            });
+        });
+    }
     current_window().on_focus_change(move |focused| {
         if !focused {
             store.clear_folder_drop_preview();
@@ -92,7 +112,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(sidebar::sidebar(store))
-                .child(main_pane(store, share)),
+                .child(main_pane(store)),
         )
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
@@ -110,8 +130,8 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .parent("main")
                 .default_position(WindowPosition::ParentCenter)
                 .default_size(Size {
-                    width: px(860.0),
-                    height: px(620.0),
+                    width: px(1040.0),
+                    height: px(720.0),
                 })
                 .title(move || tr("Settings", "设置"))
                 .attributes({
@@ -127,8 +147,8 @@ pub fn shell(store: Store) -> impl IntoElement {
                     attributes.transparent = Some(true);
                     attributes.backdrop = Some(Backdrop::Sidebar);
                     attributes.min_size = Some(Some(Size {
-                        width: px(700.0),
-                        height: px(480.0),
+                        width: px(780.0),
+                        height: px(560.0),
                     }));
                     attributes.close_on_escape = Some(true);
                     attributes
@@ -509,7 +529,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
     })
 }
 
-fn main_pane(store: Store, share: settings::Share) -> impl IntoElement {
+fn main_pane(store: Store) -> impl IntoElement {
     view()
         .test_id("main-pane")
         .relative()
@@ -530,7 +550,6 @@ fn main_pane(store: Store, share: settings::Share) -> impl IntoElement {
             move || !store.automations_open_signal().get() && !store.usage_open_signal().get(),
             move || chat_pane(store),
         ))
-        .child(share.indicator())
         .child(right_pane_drop_preview_layer(store))
 }
 
