@@ -27,6 +27,7 @@ use self::direct::{DirectEvent, DirectHub};
 
 const DIRECT_URL_WAIT: Duration = Duration::from_secs(1);
 const RELAY_CANCEL_WAIT: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(30);
 
 pub enum Control {
     Begin { address: String },
@@ -153,12 +154,27 @@ impl Drop for DirectSubscription {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct RelayPool {
     inner: Arc<tokio::sync::Mutex<HashMap<(String, String, String), SharedRelay>>>,
+    revocations: broadcast::Sender<String>,
+}
+
+impl Default for RelayPool {
+    fn default() -> Self {
+        let (revocations, _) = broadcast::channel(64);
+        Self {
+            inner: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            revocations,
+        }
+    }
 }
 
 impl RelayPool {
+    fn subscribe_revocations(&self) -> broadcast::Receiver<String> {
+        self.revocations.subscribe()
+    }
+
     async fn connect(
         &self,
         relay: &str,
@@ -183,6 +199,19 @@ impl RelayPool {
         )
         .await
         .map_err(|_| Failure::Timeout)??;
+        let mut revocations = connection.subscribe_revocations();
+        let bus = self.revocations.clone();
+        tokio::spawn(async move {
+            loop {
+                match revocations.recv().await {
+                    Ok(pairing_id) => {
+                        let _ = bus.send(pairing_id);
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
         map.insert(key, connection.clone());
         Ok(connection)
     }
@@ -255,6 +284,9 @@ enum LinkEvent {
         link_id: u64,
         failure: Option<FailureKind>,
     },
+    Reset {
+        link_id: u64,
+    },
     DeviceIdentity {
         link_id: u64,
         name: String,
@@ -277,11 +309,14 @@ enum Attempt {
     Resumed(Result<Host, Failure>),
     Direct(Option<DirectEvent>),
     Command(Option<LinkCommand>),
+    Link(Box<Host>),
+    Revoked(Result<String, broadcast::error::RecvError>),
 }
 
 enum LinkEnd {
     Failed(Failure),
     Replaced(Box<Host>),
+    Unpaired,
 }
 
 enum WaitEnd {
@@ -289,6 +324,13 @@ enum WaitEnd {
     Forget,
     Detached,
     Direct(Box<Host>),
+    Unpaired,
+}
+
+enum DirectWait {
+    Link(Box<Host>),
+    Forget,
+    Detached,
 }
 
 struct RetryState {
@@ -769,6 +811,14 @@ impl Runtime {
                 runtime.last_failure = failure;
                 self.publish_devices();
             }
+            LinkEvent::Reset { link_id } => {
+                let Some(runtime) = self.device_states.get_mut(&link_id) else {
+                    return;
+                };
+                runtime.reconnect_attempts = 0;
+                runtime.last_failure = None;
+                self.publish_devices();
+            }
             LinkEvent::DeviceIdentity {
                 link_id,
                 name,
@@ -1247,6 +1297,7 @@ async fn link_task(
         delay: Duration::from_millis(500),
         last_pushed: None,
     };
+    let mut revoked_rx = pool.subscribe_revocations();
     loop {
         let mut link = match initial.take() {
             Some(link) => link,
@@ -1268,13 +1319,23 @@ async fn link_task(
                         biased;
                         command = commands.recv() => Attempt::Command(command),
                         event = direct_events.recv() => Attempt::Direct(event),
+                        revoked = revoked_rx.recv() => Attempt::Revoked(revoked),
                         result = &mut resume => Attempt::Resumed(result),
                     }
                 } else {
-                    tokio::select! {
-                        biased;
-                        command = commands.recv() => Attempt::Command(command),
-                        event = direct_events.recv() => Attempt::Direct(event),
+                    match wait_direct(
+                        &mut commands,
+                        &mut direct_events,
+                        &events,
+                        link_id,
+                        &credentials.pairing_id,
+                        &mut retry,
+                    )
+                    .await
+                    {
+                        DirectWait::Link(link) => Attempt::Link(link),
+                        DirectWait::Forget => Attempt::Command(Some(LinkCommand::Forget)),
+                        DirectWait::Detached => Attempt::Command(None),
                     }
                 };
                 match outcome {
@@ -1287,7 +1348,19 @@ async fn link_task(
                         return;
                     }
                     Attempt::Command(None) => return,
-                    Attempt::Command(Some(LinkCommand::Retry)) => continue,
+                    Attempt::Command(Some(LinkCommand::Retry)) => {
+                        let _ = events.send(TaskEvent::Link(LinkEvent::Reset { link_id }));
+                        continue;
+                    }
+                    Attempt::Link(link) => *link,
+                    Attempt::Revoked(Ok(pairing_id)) if pairing_id == credentials.pairing_id => {
+                        notify(LinkEvent::Removed {
+                            link_id,
+                            failure: None,
+                        });
+                        return;
+                    }
+                    Attempt::Revoked(_) => continue,
                     Attempt::Direct(Some(DirectEvent::Resumed { pairing_id, link }))
                         if pairing_id == credentials.pairing_id =>
                     {
@@ -1320,6 +1393,7 @@ async fn link_task(
                             &mut retry,
                             &pool,
                             &mut direct_events,
+                            &mut revoked_rx,
                             &events,
                             Some(err.into()),
                         )
@@ -1334,6 +1408,13 @@ async fn link_task(
                             WaitEnd::Direct(link) => {
                                 initial = Some(*link);
                                 continue;
+                            }
+                            WaitEnd::Unpaired => {
+                                notify(LinkEvent::Removed {
+                                    link_id,
+                                    failure: None,
+                                });
+                                return;
                             }
                         }
                     }
@@ -1407,6 +1488,14 @@ async fn link_task(
                     | Some(DirectEvent::PairFailed { .. }) => {}
                     None => return,
                 },
+                revoked = revoked_rx.recv() => match revoked {
+                    Ok(pairing_id) if pairing_id == credentials.pairing_id => {
+                        break LinkEnd::Unpaired;
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
                 result = link.recv() => {
                     let frame = match result {
                         Ok(frame) => frame,
@@ -1426,6 +1515,9 @@ async fn link_task(
                                 os,
                                 os_version,
                             });
+                        }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::Unpair {}) => {
+                            break LinkEnd::Unpaired;
                         }
                         peno_protocol::app::HostFrame::Phone(PhoneFrame::AttachmentStart { meta, total }) => {
                             let frame = PhoneFrame::AttachmentStart { meta, total };
@@ -1478,6 +1570,15 @@ async fn link_task(
             LinkEnd::Replaced(new_link) => {
                 initial = Some(*new_link);
             }
+            LinkEnd::Unpaired => {
+                unpair_via_pool(&pool, &credentials).await;
+                engine.clear_mobile(link_id);
+                notify(LinkEvent::Removed {
+                    link_id,
+                    failure: None,
+                });
+                return;
+            }
             LinkEnd::Failed(err) if is_permanent(err) => {
                 let _ = timeout(Duration::from_secs(1), link.unpair()).await;
                 engine.clear_mobile(link_id);
@@ -1502,6 +1603,7 @@ async fn link_task(
                     &mut retry,
                     &pool,
                     &mut direct_events,
+                    &mut revoked_rx,
                     &events,
                     Some(err.into()),
                 )
@@ -1514,6 +1616,13 @@ async fn link_task(
                     }
                     WaitEnd::Detached => return,
                     WaitEnd::Direct(new_link) => initial = Some(*new_link),
+                    WaitEnd::Unpaired => {
+                        notify(LinkEvent::Removed {
+                            link_id,
+                            failure: None,
+                        });
+                        return;
+                    }
                 }
             }
         }
@@ -1529,6 +1638,7 @@ async fn wait_disconnected(
     retry: &mut RetryState,
     pool: &RelayPool,
     direct_events: &mut DirectSubscription,
+    revoked_rx: &mut broadcast::Receiver<String>,
     events: &mpsc::UnboundedSender<TaskEvent>,
     failure: Option<FailureKind>,
 ) -> WaitEnd {
@@ -1557,7 +1667,7 @@ async fn wait_disconnected(
         }
         let now = tokio::time::Instant::now();
         if now >= deadline {
-            retry.delay = (retry.delay * 2).min(Duration::from_secs(4));
+            retry.delay = next_retry(retry.delay);
             let _ = events.send(TaskEvent::Link(LinkEvent::Attempt { link_id, failure }));
             return WaitEnd::Retry;
         }
@@ -1568,7 +1678,7 @@ async fn wait_disconnected(
                 Some(LinkCommand::Forget) => return WaitEnd::Forget,
                 Some(LinkCommand::Retry) => {
                     retry.delay = Duration::from_millis(500);
-                    let _ = events.send(TaskEvent::Link(LinkEvent::Attempt { link_id, failure: None }));
+                    let _ = events.send(TaskEvent::Link(LinkEvent::Reset { link_id }));
                     return WaitEnd::Retry;
                 }
                 None => return WaitEnd::Detached,
@@ -1588,7 +1698,72 @@ async fn wait_disconnected(
                 | Some(DirectEvent::Disabled) => {}
                 None => return WaitEnd::Detached,
             },
+            revoked = revoked_rx.recv() => match revoked {
+                Ok(pairing_id) if pairing_id == credentials.pairing_id => {
+                    return WaitEnd::Unpaired;
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return WaitEnd::Detached,
+            },
             _ = tokio::time::sleep(step) => {}
+        }
+    }
+}
+
+fn next_retry(delay: Duration) -> Duration {
+    let base = (delay * 2).min(RETRY_MAX);
+    let spread = (base.as_millis() as u64 / 10).max(1);
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let offset = (seed % (spread * 2)) as i64 - spread as i64;
+    Duration::from_millis((base.as_millis() as i64 + offset).max(100) as u64)
+}
+
+async fn wait_direct(
+    commands: &mut mpsc::UnboundedReceiver<LinkCommand>,
+    direct_events: &mut DirectSubscription,
+    events: &mpsc::UnboundedSender<TaskEvent>,
+    link_id: u64,
+    expected: &str,
+    retry: &mut RetryState,
+) -> DirectWait {
+    let mut delay = retry.delay.max(Duration::from_millis(500));
+    loop {
+        tokio::select! {
+            biased;
+            command = commands.recv() => match command {
+                Some(LinkCommand::Forget) => return DirectWait::Forget,
+                Some(LinkCommand::Retry) => {
+                    let _ = events.send(TaskEvent::Link(LinkEvent::Reset { link_id }));
+                    delay = Duration::from_millis(500);
+                    retry.delay = delay;
+                }
+                None => return DirectWait::Detached,
+            },
+            event = direct_events.recv() => match event {
+                Some(DirectEvent::Resumed { pairing_id, link }) if pairing_id == expected => {
+                    return DirectWait::Link(link);
+                }
+                Some(DirectEvent::Resumed { link, .. }) => drop(link),
+                Some(DirectEvent::Verify { reply, .. }) => {
+                    let _ = reply.send(false);
+                }
+                Some(DirectEvent::Paired { .. })
+                | Some(DirectEvent::PairFailed { .. })
+                | Some(DirectEvent::Disabled) => {}
+                None => return DirectWait::Detached,
+            },
+            _ = tokio::time::sleep(delay) => {
+                let _ = events.send(TaskEvent::Link(LinkEvent::Attempt {
+                    link_id,
+                    failure: Some(FailureKind::Transport),
+                }));
+                delay = next_retry(delay);
+                retry.delay = delay;
+            },
         }
     }
 }

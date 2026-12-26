@@ -16,7 +16,7 @@ use peno_protocol::link::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use snow::{Builder, HandshakeState, TransportState};
-use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::discovery;
@@ -484,6 +484,7 @@ struct SharedRelayInner {
     token: String,
     push: bool,
     out: mpsc::UnboundedSender<Request>,
+    revocations: broadcast::Sender<String>,
     routes: StdMutex<HashMap<String, (u64, RouteSender)>>,
     waiter: StdMutex<Option<Waiter>>,
     control: AsyncMutex<()>,
@@ -546,6 +547,12 @@ impl SharedRelay {
 
     pub fn is_alive(&self) -> bool {
         self.inner.alive.load(Ordering::SeqCst)
+    }
+
+    /// Pairing IDs revoked by the relay on this authenticated host socket, including
+    /// pairings that currently have no active route.
+    pub fn subscribe_revocations(&self) -> broadcast::Receiver<String> {
+        self.inner.revocations.subscribe()
     }
 
     fn route(&self, pairing_id: &str) -> RelayRoute {
@@ -656,6 +663,9 @@ impl SharedRelay {
 }
 
 fn dispatch_relay_response(inner: &SharedRelayInner, response: Response) {
+    if let Response::Unpaired { pairing_id } = &response {
+        let _ = inner.revocations.send(pairing_id.clone());
+    }
     {
         let mut waiter = inner
             .waiter
@@ -761,11 +771,13 @@ async fn run_shared_relay(
 
 fn start_shared_relay(url: String, token: String, push: bool, socket: Socket) -> SharedRelay {
     let (out, out_rx) = mpsc::unbounded_channel();
+    let (revocations, _) = broadcast::channel(64);
     let inner = Arc::new(SharedRelayInner {
         url,
         token,
         push,
         out,
+        revocations,
         routes: StdMutex::new(HashMap::new()),
         waiter: StdMutex::new(None),
         control: AsyncMutex::new(()),

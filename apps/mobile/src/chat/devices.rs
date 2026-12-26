@@ -444,7 +444,7 @@ impl Chat {
         let active = self.devices.with_untracked(|d| d.active);
         self.owner.run(|| spawn(async move {
             let answer = alert_dialog().title(tr("Unpair desktop?", "解除桌面配对？"))
-                .description(tr("This removes its drafts from this phone. You’ll need a new invitation to reconnect. Desktop sessions are not deleted.", "此电脑的手机草稿将被移除，重新连接需要新邀请。桌面会话不会删除。"))
+                .description(tr("This removes the pairing on this phone and this computer. Desktop sessions are not deleted. You’ll need a new invitation to reconnect.", "将解除手机与这台电脑的配对；电脑端会话不会删除。重新连接需要新的配对邀请。"))
                 .cancel("cancel", tr("Cancel", "取消")).destructive("forget", tr("Unpair", "解除配对")).show().await;
             if answer.is_ok_and(|v| v.action.as_deref() == Some("forget")) && active.is_some() && self.devices.with_untracked(|d| d.active) == active { self.disconnect(); }
         }));
@@ -773,8 +773,8 @@ impl Chat {
                     );
                 let hint = text(|| {
                     tr(
-                        "Removes pairing and local drafts from this phone only.",
-                        "仅移除本机上的配对与草稿，不影响电脑端会话。",
+                        "Removes the pairing on this phone and the paired computer.",
+                        "同时解除手机与电脑端的配对。",
                     )
                 })
                 .px_2()

@@ -146,6 +146,8 @@ pub enum PhoneFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         os_version: Option<String>,
     },
+    #[serde(rename = "unpair")]
+    Unpair {},
     #[serde(rename = "attachment_start")]
     AttachmentStart { meta: AttachmentMeta, total: u32 },
     #[serde(rename = "attachment_chunk")]

@@ -629,9 +629,13 @@ the whole URL is secret because it contains the code and PSK.
 ### Revocation and trust model
 
 - Unpair from either side removes that pairing locally, removes it on the relay and closes its
-  active splices; the persistent device identity and its bearer token remain for other pairings.
-  Lost phone: revoke its relay tokens and remove its pairings on the daemon; the next relay or
-  direct connection is rejected. Self-hosted admins get an admin CLI for the same operation.
+  active splices; an active session carries the encrypted `unpair` application frame over relay
+  and direct transports alike, so a phone-initiated unpair reaches the desktop over LAN direct
+  too, and direct-only pairings unpaired offline are cleared locally on that device until
+  removed on the other. The persistent device identity and its bearer token remain for other
+  pairings. Lost phone: revoke its relay tokens and remove its pairings on the daemon; the next
+  relay or direct connection is rejected. Self-hosted admins get an admin CLI for the same
+  operation.
 - E2EE protects content from the relay (official included) and from LAN observers on the direct
   transport. The relay still sees metadata: IP addresses, connection times, frame sizes and
   which devices are paired. mDNS advertises only host id, port, version and display name on the
@@ -795,8 +799,11 @@ the desktop daemon uses its private state directory and enables its LAN listener
 only host id, port, version and display name while enabled. They reconnect automatically with
 backoff when the link drops; the daemon resumes its active saved pairing on startup, and the
 desktop restores its saved link status when its app restarts.
-Explicit unpairing removes the selected pairing locally and attempts remote revocation over the
-relay; daemon revocation closes matching direct sessions and rejects later direct connections.
+Explicit unpairing from the phone sends an encrypted `unpair` application frame on the active
+session (relay or LAN direct), removes the local pairing and attempts relay revocation; the
+desktop removes the pairing, stops retrying and closes its session. Daemon revocation closes
+matching direct sessions and rejects later direct connections. Direct-only pairings unpaired
+while the desktop is unreachable remain listed as unreachable on the desktop until removed there.
 Switching computers closes the active connection without revoking the pairing.
 
 ### Device storage and recovery

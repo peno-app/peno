@@ -279,7 +279,10 @@ IDs close the link without dispatch. After the session is ready the phone also s
 show the phone's display name and device details. `name` is trimmed to at most 64 characters;
 `model`, `os` and `os_version` are optional, trimmed, and at most 64, 32 and 32 characters
 respectively. Older clients omit the optional fields. The frame needs no reply and is not tied
-to a command ID. `workspaces` returns every non-bot workspace currently open on
+to a command ID. The phone may send `{type: "unpair"}` on the active encrypted session to end the
+pairing from its side: the desktop removes the pairing locally and on the relay, closes the
+session and stops reconnecting. The frame needs no reply; the phone closes after sending it.
+`workspaces` returns every non-bot workspace currently open on
 the desktop and the workspace currently selected on the link. Pairing does not bind a workspace:
 `active` is the first open workspace until the phone selects another, or 0 when none is open. On
 first load the phone expands the active workspace and any others with `collapsed: false`. Later
@@ -455,8 +458,12 @@ TBD:
 - Relay tokens, pairing codes, PSKs and private keys are never put in URLs, logs or application
   frames. The invitation URL itself is secret.
 - Revocation: `unpair`/`device_revoke` remove relay routes and tokens; daemon revocation closes
-  matching direct sessions too. Lost phone = revoke the device on the relay and remove the
-  pairing on the daemon; direct-only pairings are revoked locally on the daemon.
+  matching direct sessions too. An active session carries the encrypted `unpair` application frame
+  over both transports, so a phone-initiated unpair reaches the desktop over relay or direct LAN
+  alike. Lost phone = revoke the device on the relay and remove the
+  pairing on the daemon; direct-only pairings are revoked locally on the daemon. A direct-only
+  pairing removed while offline on one side cannot notify the other; its desktop row remains
+  until removed there.
 
 ## Fixtures
 

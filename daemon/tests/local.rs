@@ -671,6 +671,98 @@ async fn lan_direct_pair_resume_and_revoke() {
 }
 
 #[tokio::test]
+async fn lan_direct_phone_unpair_removes_desktop_link() {
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let dir = temp_dir("lan-direct-unpair");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    let snapshot = call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    assert!(snapshot.lan_access);
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let (mut phone, credentials) =
+        pair_phone(&mut desktop, &mut lines, invitation, "Unpair Phone").await;
+    assert!(credentials.url.is_empty());
+    query_workspaces(&mut phone, 1).await;
+    let device = wait_device(&mut lines, 1, "Unpair Phone").await;
+    assert_eq!(device.state, peno_daemon::local::DeviceState::Online);
+
+    phone
+        .send_aux(&peno_protocol::app::PhoneFrame::Unpair {})
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match timeout(deadline.saturating_duration_since(Instant::now()), read_desktop(&mut lines))
+            .await
+            .unwrap_or_else(|_| panic!("desktop did not report unpair"))
+        {
+            ServerMessage::Devices { devices } if devices.is_empty() => break,
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    assert!(load_links(&dir).is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            phone.recv(),
+        )
+        .await
+        {
+            Ok(Err(_)) => break,
+            Ok(Ok(_)) => {}
+            Err(_) => panic!("phone session must close after unpair"),
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rejected = loop {
+        match peno_link::phone_resume(&credentials).await {
+            Ok(_) => break false,
+            Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(150)).await,
+            Err(_) => break true,
+        }
+    };
+    assert!(rejected, "unpaired direct pairing must reject resume");
+    sleep(Duration::from_millis(1200)).await;
+    assert!(load_links(&dir).is_empty());
+
+    drop(phone);
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
     use futures_util::{SinkExt, StreamExt};
     use peno_daemon::local::HostStatus;
@@ -1171,6 +1263,87 @@ async fn query_workspaces(link: &mut peno_link::Phone, id: u64) {
             return;
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn relay_phone_unpair_removes_desktop_link() {
+    let dir = temp_dir("relay-unpair");
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: relay.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let (mut phone, credentials) =
+        pair_phone(&mut desktop, &mut lines, invitation, "Relay Unpair").await;
+    assert!(!credentials.url.is_empty());
+    query_workspaces(&mut phone, 1).await;
+    let device = wait_device(&mut lines, 1, "Relay Unpair").await;
+    assert_eq!(device.state, peno_daemon::local::DeviceState::Online);
+
+    phone
+        .send_aux(&peno_protocol::app::PhoneFrame::Unpair {})
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match timeout(deadline.saturating_duration_since(Instant::now()), read_desktop(&mut lines))
+            .await
+            .unwrap_or_else(|_| panic!("desktop did not report unpair"))
+        {
+            ServerMessage::Devices { devices } if devices.is_empty() => break,
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    assert!(load_links(&dir).is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            phone.recv(),
+        )
+        .await
+        {
+            Ok(Err(_)) => break,
+            Ok(Ok(_)) => {}
+            Err(_) => panic!("phone session must close after unpair"),
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rejected = loop {
+        match peno_link::phone_resume(&credentials).await {
+            Ok(_) => break false,
+            Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(150)).await,
+            Err(_) => break true,
+        }
+    };
+    assert!(rejected, "unpaired relay pairing must reject resume");
+    sleep(Duration::from_millis(1200)).await;
+    assert!(load_links(&dir).is_empty());
+
+    drop(phone);
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

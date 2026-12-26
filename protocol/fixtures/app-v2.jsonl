@@ -62,3 +62,4 @@
 {"reply":0,"view":{"type":"usage","quotas":[],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true}}}
 {"type":"device_info","name":"iPhone"}
 {"type":"device_info","name":"Work iPhone","model":"iPhone","os":"iOS","os_version":"18.1"}
+{"type":"unpair"}

@@ -504,8 +504,13 @@ impl Chat {
             }
             match end {
                 ServeEnd::Stopped => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(1),
+                        link.send_aux(&probe::app::PhoneFrame::Unpair {}),
+                    )
+                    .await;
                     let _ = tokio::time::timeout(Duration::from_secs(1), link.unpair()).await;
-                    self.finish_stopped(None).await;
+                    self.finish_stopped(Some(&credentials)).await;
                     return;
                 }
                 ServeEnd::Failed(err) if is_permanent(err) => {
