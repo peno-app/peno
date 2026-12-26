@@ -33,7 +33,7 @@ pub(super) fn status_strip(
     view()
         .test_id("composer-status-strip")
         .w_full()
-        .px(px(4.0))
+        .px(px(14.0))
         .py(px(8.0))
         .flex_row()
         .items_center()

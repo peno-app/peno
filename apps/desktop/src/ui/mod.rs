@@ -92,7 +92,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(sidebar::sidebar(store))
-                .child(main_pane(store)),
+                .child(main_pane(store, share)),
         )
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
@@ -156,7 +156,6 @@ pub fn shell(store: Store) -> impl IntoElement {
             };
             untracked(|| bots::bot_settings(store, target)).into_element()
         }))
-        .child(share.indicator())
         .child(image_viewer(store))
         .child(folder_drop_notice(store))
 }
@@ -510,7 +509,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
     })
 }
 
-fn main_pane(store: Store) -> impl IntoElement {
+fn main_pane(store: Store, share: settings::Share) -> impl IntoElement {
     view()
         .test_id("main-pane")
         .relative()
@@ -531,6 +530,7 @@ fn main_pane(store: Store) -> impl IntoElement {
             move || !store.automations_open_signal().get() && !store.usage_open_signal().get(),
             move || chat_pane(store),
         ))
+        .child(share.indicator())
         .child(right_pane_drop_preview_layer(store))
 }
 

@@ -301,6 +301,40 @@ impl Share {
     }
 
     pub(crate) fn indicator(self) -> impl IntoElement {
+        const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>"#;
+        // Looping pulse for the "Reconnecting phone" state. Runs natively on the
+        // UI thread and stops automatically once `phase` leaves Reconnecting.
+        let reconnecting = move || self.phase.get() == Phase::Reconnecting;
+        let dot_breath = motion();
+        let ring_pulse = motion();
+        let label_breath = motion();
+        effect(move || {
+            if reconnecting() && !reduce_motion() {
+                dot_breath.entering(MotionSpec::new(
+                    KeyframeTiming::new(1200.0)
+                        .easing(Easing::EaseInOut)
+                        .infinite(),
+                ).values(MotionChannel::Opacity, [1.0, 0.3, 1.0]));
+                ring_pulse.entering(
+                    MotionSpec::new(
+                        KeyframeTiming::new(1600.0)
+                            .easing(Easing::EaseOut)
+                            .infinite(),
+                    )
+                    .values(MotionChannel::Scale, [1.0, 2.3])
+                    .values(MotionChannel::Opacity, [0.45, 0.0]),
+                );
+                label_breath.entering(MotionSpec::new(
+                    KeyframeTiming::new(1600.0)
+                        .easing(Easing::EaseInOut)
+                        .infinite(),
+                ).values(MotionChannel::Opacity, [1.0, 0.55, 1.0]));
+            } else {
+                dot_breath.reset();
+                ring_pulse.reset();
+                label_breath.reset();
+            }
+        });
         when(
             move || matches!(self.phase.get(), Phase::Online | Phase::Reconnecting),
             move || {
@@ -309,13 +343,13 @@ impl Share {
                     .w_full()
                     .flex_none()
                     .h(px(44.0))
-                    .px(px(16.0))
+                    .px(px(20.0))
                     .flex_row()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .border_t_1()
-                    .border_t_color(move || theme().border.opacity(0.55))
-                    .bg(move || theme().muted)
+                    .border_t_color(move || theme().border)
+                    .bg(move || theme().card)
                     .child(
                         view()
                             .role(AccessibilityRole::Status)
@@ -324,40 +358,90 @@ impl Share {
                             .min_w(px(0.0))
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 view()
                                     .flex_none()
-                                    .w(px(8.0))
-                                    .h(px(8.0))
-                                    .rounded_full()
-                                    .bg(move || {
-                                        if self.phase.get() == Phase::Online {
-                                            crate::ui::theme::success_color()
-                                        } else {
-                                            theme().muted_foreground
-                                        }
-                                    })
-                                    .transition_colors(),
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(7.0))
+                                    .bg(move || crate::ui::theme::nav_selected_bg())
+                                    .text_color(move || crate::ui::theme::accent_ink())
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        nsh_core::element::svg(
+                                            nsh_core::element::ImageSrc::svg_markup(PHONE_ICON),
+                                        )
+                                        .w(px(13.0))
+                                        .h(px(13.0)),
+                                    ),
                             )
                             .child(
-                                text(move || {
-                                    if self.phase.get() == Phase::Online {
-                                        tr("Sharing with phone", "正与手机共享")
-                                    } else {
-                                        tr("Reconnecting phone", "正在重连手机")
-                                    }
-                                })
-                                .flex_none()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
-                            ),
+                                view()
+                                    .relative()
+                                    .flex_none()
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        view()
+                                            .absolute()
+                                            .w(px(8.0))
+                                            .h(px(8.0))
+                                            .rounded_full()
+                                            .bg(move || crate::ui::theme::brand_accent())
+                                            .bind_motion(&ring_pulse),
+                                    )
+                                    .child(
+                                        view()
+                                            .relative()
+                                            .w(px(8.0))
+                                            .h(px(8.0))
+                                            .rounded_full()
+                                            .bg(move || {
+                                                if self.phase.get() == Phase::Online {
+                                                    crate::ui::theme::success_color()
+                                                } else {
+                                                    crate::ui::theme::brand_accent()
+                                                }
+                                            })
+                                            .bind_motion(&dot_breath)
+                                            .transition_colors(),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .bind_motion(&label_breath)
+                                    .child(
+                                        text(move || {
+                                            if self.phase.get() == Phase::Online {
+                                                tr("Sharing with phone", "正与手机共享")
+                                            } else {
+                                                tr("Reconnecting phone", "正在重连手机")
+                                            }
+                                        })
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                    ),
+                            )
+                            .child(when(
+                                move || self.phase.get() == Phase::Online,
+                                move || {
+                                    text(move || tr("· Live", "· 实时同步"))
+                                        .text_size(px(12.0))
+                                        .text_color(move || theme().muted_foreground)
+                                },
+                            )),
                     )
                     .child(
                         view().flex_none().child(
                             Button::tr("Disconnect", "断开并移除配对")
                                 .size(ControlSize::Sm)
+                                .tone(ButtonTone::Outline)
                                 .test_id("share-disconnect")
                                 .on_press(move || self.stop())
                                 .into_element(),
