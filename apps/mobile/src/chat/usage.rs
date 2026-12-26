@@ -214,7 +214,13 @@ impl Chat {
                     .w_full()
                     .items_center()
                     .accessibility_elements_hidden(true)
-                    .child(view().w(px(36.)).h(px(5.)).rounded_full().bg(MUTED.opacity(0.28))),
+                    .child(
+                        view()
+                            .w(px(36.))
+                            .h(px(5.))
+                            .rounded_full()
+                            .bg(MUTED.opacity(0.28)),
+                    ),
             )
             .child(dynamic(move || {
                 let Some(provider_id) = self.usage_sheet.get() else {
@@ -479,9 +485,16 @@ fn detail_card(
                     .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
                     .disabled(move || loading)
                     .disabled_style(|s| s.opacity(0.55))
-                    .accessibility_label(move || Some(SharedString::from(i18n::usage_refresh_all())))
+                    .accessibility_label(move || {
+                        Some(SharedString::from(i18n::usage_refresh_all()))
+                    })
                     .on_press(move || chat.refresh_provider_quota(&provider))
-                    .child(text(i18n::usage_refresh()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(BUTTON_TEXT)),
+                    .child(
+                        text(i18n::usage_refresh())
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(BUTTON_TEXT),
+                    ),
             )
         })
         .when(!has_windows && status == QuotaStatus::Ready, |v| {

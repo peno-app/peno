@@ -79,10 +79,11 @@ impl VoiceInput {
         self.current_draft.replace(current_draft);
         self.original.replace(draft.clone());
         self.caret.replace(byte_caret);
-        self.insert_session.with(|slot| *slot.borrow_mut() = Some(SpeechInsertSession::new(byte_at)));
+        self.insert_session
+            .with(|slot| *slot.borrow_mut() = Some(SpeechInsertSession::new(byte_at)));
 
         let generation = {
-            let next = self.generation.with(|v| v.clone()).wrapping_add(1);
+            let next = self.generation.with(|v| *v).wrapping_add(1);
             self.generation.replace(next);
             next
         };
@@ -112,7 +113,7 @@ impl VoiceInput {
                         self.finish_session(generation);
                         return;
                     };
-                    if self.generation.with(|v| v.clone()) != generation {
+                    if self.generation.with(|v| *v) != generation {
                         return;
                     }
                     match event {
@@ -122,11 +123,14 @@ impl VoiceInput {
                         SpeechEvent::Result { text, .. } => {
                             self.transcript.set(text.clone());
                             let current = self.current_draft.with(|f| f());
-                            let (full, caret) = self.insert_session.with(|slot| {
-                                slot.borrow_mut()
-                                    .as_mut()
-                                    .map(|session| session.apply(&current, &text))
-                            }).unwrap_or((current, byte_caret));
+                            let (full, caret) = self
+                                .insert_session
+                                .with(|slot| {
+                                    slot.borrow_mut()
+                                        .as_mut()
+                                        .map(|session| session.apply(&current, &text))
+                                })
+                                .unwrap_or((current, byte_caret));
                             apply(full, Some(caret));
                         }
                         SpeechEvent::End { error } => {
@@ -137,7 +141,7 @@ impl VoiceInput {
                                 if kind == "not-allowed" {
                                     apply(
                                         self.original.with(|v| v.clone()),
-                                        Some(self.caret.with(|v| v.clone())),
+                                        Some(self.caret.with(|v| *v)),
                                     );
                                 }
                                 // "no-speech" after a real transcript is only a
@@ -198,7 +202,7 @@ impl VoiceInput {
             return;
         }
         let original = self.original.with(|v| v.clone());
-        let caret = self.caret.with(|v| v.clone());
+        let caret = self.caret.with(|v| *v);
         self.stop_internal();
         apply(original, Some(caret));
     }
@@ -235,7 +239,7 @@ impl VoiceInput {
     }
 
     fn finish_session(self, generation: u64) {
-        if self.generation.with(|v| v.clone()) != generation {
+        if self.generation.with(|v| *v) != generation {
             return;
         }
         self.session.with(|v| v.clone()).borrow_mut().take();
@@ -247,7 +251,7 @@ impl VoiceInput {
     fn stop_internal(&self) {
         self.permission_denied.set(false);
         self.generation
-            .replace(self.generation.with(|v| v.clone()).wrapping_add(1));
+            .replace(self.generation.with(|v| *v).wrapping_add(1));
         if let Some(task) = self.task.replace(None) {
             task.cancel();
         }

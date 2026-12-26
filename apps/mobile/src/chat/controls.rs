@@ -462,19 +462,7 @@ fn model_value(model: &ModelOption) -> String {
 }
 
 fn effort_display_name(id: &str, fallback: &str) -> String {
-    match id {
-        "off" | "none" | "disabled" => tr("Off", "关闭").to_owned(),
-        "enabled" => tr("Default", "默认").to_owned(),
-        "minimal" => tr("Minimal", "极简").to_owned(),
-        "low" => tr("Low", "低").to_owned(),
-        "medium" => tr("Medium", "中").to_owned(),
-        "high" => tr("High", "高").to_owned(),
-        "xhigh" => tr("Extra high", "超高").to_owned(),
-        "max" => tr("Max", "最高").to_owned(),
-        "ultra" => "Ultra".to_owned(),
-        _ if !fallback.is_empty() => fallback.to_owned(),
-        _ => id.to_owned(),
-    }
+    peno_chat_presentation::effort_label(id, Some(fallback), crate::i18n::chinese())
 }
 
 fn effort_hint_for(id: &str) -> Option<fn() -> String> {
@@ -516,13 +504,7 @@ fn effort_hint_for(id: &str) -> Option<fn() -> String> {
 }
 
 fn permission_label(mode: &str) -> String {
-    match mode {
-        "ask" => tr("Default permissions", "默认权限").to_owned(),
-        "accept-edits" => tr("Auto accept edits", "允许编辑").to_owned(),
-        "auto" => tr("Auto-review", "自动审批").to_owned(),
-        "full-access" => tr("Full access", "完全访问").to_owned(),
-        other => other.to_owned(),
-    }
+    peno_chat_presentation::permission_mode_label(mode, crate::i18n::chinese())
 }
 
 fn permission_description(mode: &str) -> String {
@@ -870,6 +852,43 @@ mod tests {
         });
         chat.sheet_open.set(true);
         view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn permission_and_effort_labels_match_desktop_labels() {
+        // Both permission_label and effort_display_name delegate to the same shared
+        // mapping used by desktop's labels.rs (locale read requires the engine thread).
+        for (mode, en, zh) in [
+            ("ask", "Default permissions", "默认权限"),
+            ("accept-edits", "Auto accept edits", "允许编辑"),
+            ("auto", "Auto-review", "自动审批"),
+            ("full-access", "Full access", "完全访问"),
+        ] {
+            assert_eq!(
+                peno_chat_presentation::permission_mode_label(mode, false),
+                en
+            );
+            assert_eq!(
+                peno_chat_presentation::permission_mode_label(mode, true),
+                zh
+            );
+        }
+        assert_eq!(
+            peno_chat_presentation::permission_mode_label("custom-mode", false),
+            "custom-mode"
+        );
+        assert_eq!(
+            peno_chat_presentation::effort_label("persistent", None, false),
+            "Persistent"
+        );
+        assert_eq!(
+            peno_chat_presentation::effort_label("xhigh", Some("Ignored"), false),
+            "Extra high"
+        );
+        assert_eq!(
+            peno_chat_presentation::effort_label("custom", Some("Custom label"), false),
+            "Custom label"
+        );
     }
 
     #[test]

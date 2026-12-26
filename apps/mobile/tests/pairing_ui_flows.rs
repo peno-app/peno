@@ -56,10 +56,8 @@ fn pairing_form_has_no_relay_test_entry() {
         .unwrap();
     app.set_clipboard(Some("not-an-invitation".to_owned()));
     app.press("id:chat-paste").unwrap();
-    app.wait_for(
-        "Paste the complete pairing code starting with peno://pair? from your desktop.",
-    )
-    .unwrap();
+    app.wait_for("Paste the complete pairing code starting with peno://pair? from your desktop.")
+        .unwrap();
     app.wait_for("id:chat-clear").unwrap();
     app.press("id:chat-clear").unwrap();
     app.wait_for_gone("id:chat-clear", std::time::Duration::from_secs(2))
@@ -75,10 +73,8 @@ fn pairing_form_has_no_relay_test_entry() {
         Some(long_invite.as_str())
     );
     app.press("id:chat-connect").unwrap();
-    app.wait_for(
-        "Paste the complete pairing code starting with peno://pair? from your desktop.",
-    )
-    .unwrap();
+    app.wait_for("Paste the complete pairing code starting with peno://pair? from your desktop.")
+        .unwrap();
 }
 
 #[test]
@@ -104,7 +100,8 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
     app.press("id:desktop-add").unwrap();
     app.wait_for("id:add-invite").unwrap();
     app.back().unwrap();
-    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2))
+        .unwrap();
     app.wait_for("id:desktop-1").unwrap();
     app.press("id:desktop-1").unwrap();
     app.wait_for("id:chat-forget").unwrap();
@@ -190,7 +187,11 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
     app.wait_for("text:/Attempt failed · Cannot reach the relay/")
         .unwrap();
     assert!(storage.entries().contains_key("reconnect_diag_v1"));
-    assert!(!app.screen().matches("id:chat-reconnect-diagnostics").unwrap());
+    assert!(
+        !app.screen()
+            .matches("id:chat-reconnect-diagnostics")
+            .unwrap()
+    );
     assert!(!app.shows("连接诊断"));
     app.wait_for("Cannot reach the relay").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Unpair".into()));
@@ -299,7 +300,12 @@ fn direct_only_pairing_shows_lan_route_without_endpoint() {
     app.wait_for("id:chat-devices").unwrap();
     app.press("id:chat-devices").unwrap();
     app.wait_for("text:/LAN direct · /").unwrap();
-    assert!(app.screen().texts().iter().all(|t| !t.contains("192.168.1.20")));
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|t| !t.contains("192.168.1.20"))
+    );
     app.wait_for(
         "LAN-only pairing has no background notifications. Pair through a relay to enable push.",
     )
@@ -326,7 +332,8 @@ fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
     let mut config = EngineConfig::new(root);
     config.storage = Some(storage);
     config.environment.os = Os::Ios;
-    config.viewport = nsh_core::geometry::Size::new(nsh_core::element::px(390.0), nsh_core::element::px(844.0));
+    config.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(390.0), nsh_core::element::px(844.0));
     config.environment.safe_area.top = nsh_core::element::px(59.0);
     config.environment.safe_area.bottom = nsh_core::element::px(34.0);
     let mut app = Headless::start(config).unwrap();
@@ -345,15 +352,23 @@ fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
     app.press("id:add-paste").unwrap();
     app.wait_for("id:add-error").unwrap();
     app.press("id:add-desktop-cancel").unwrap();
-    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2)).unwrap();
+    app.wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2))
+        .unwrap();
     app.wait_for("id:desktop-add").unwrap();
 
     // Pinned footer stays inside the viewport even after scrolling the long list.
-    app.scroll("id:devices-scroll", nsh_core::element::px(2000.0)).unwrap();
-    app.scroll("id:devices-scroll", nsh_core::element::px(-2000.0)).unwrap();
+    app.scroll("id:devices-scroll", nsh_core::element::px(2000.0))
+        .unwrap();
+    app.scroll("id:devices-scroll", nsh_core::element::px(-2000.0))
+        .unwrap();
     let unpair = app.screen().layout("id:chat-disconnect").unwrap().unwrap();
-    assert!(!unpair.clipped, "unpair footer must not be clipped: {unpair:?}");
-    assert!(unpair.bounds.origin.y + unpair.bounds.size.height <= nsh_core::element::px(844.0 - 20.0));
+    assert!(
+        !unpair.clipped,
+        "unpair footer must not be clipped: {unpair:?}"
+    );
+    assert!(
+        unpair.bounds.origin.y + unpair.bounds.size.height <= nsh_core::element::px(844.0 - 20.0)
+    );
 
     // Add sheet has only invitation entry, no relay self-test entry.
     app.press("id:desktop-add").unwrap();
@@ -365,7 +380,7 @@ fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
 #[test]
 fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     use nsh_core::platform::Os;
-    
+
     use nsh_core::image::ImageData;
     use qrcode::{EcLevel, QrCode};
 
@@ -403,7 +418,8 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     let mut config = EngineConfig::new(root);
     config.environment.os = Os::Ios;
     config.environment.reduce_motion = true;
-    config.viewport = nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
+    config.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-invite").unwrap();
     app.wait_for("id:chat-scan-qr").unwrap();
@@ -413,7 +429,8 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     app.wait(Duration::from_millis(500)).unwrap();
     assert!(app.shows("Scan pairing QR code"));
     app.press("id:scan-cancel").unwrap();
-    app.wait_for_gone("id:scan-cancel", Duration::from_secs(3)).unwrap();
+    app.wait_for_gone("id:scan-cancel", Duration::from_secs(3))
+        .unwrap();
     app.wait_for("id:chat-invite").unwrap();
 
     // 2. Scanner accepts only peno://pair links; a random URL stays in the scanner.
@@ -429,7 +446,8 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     app.press("id:scan-photos").unwrap();
     app.wait_for("Not a valid pairing code").unwrap();
     app.press("id:scan-cancel").unwrap();
-    app.wait_for_gone("id:scan-cancel", Duration::from_secs(3)).unwrap();
+    app.wait_for_gone("id:scan-cancel", Duration::from_secs(3))
+        .unwrap();
 
     // 3. Photo pick of a real invitation QR fills the invitation and starts connecting.
     app.press("id:chat-scan-qr").unwrap();
@@ -442,7 +460,8 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
         )]
     });
     app.press("id:scan-photos").unwrap();
-    app.wait_for_gone("id:scan-cancel", Duration::from_secs(4)).unwrap();
+    app.wait_for_gone("id:scan-cancel", Duration::from_secs(4))
+        .unwrap();
     app.wait(Duration::from_secs(2)).unwrap();
     // Pairing fails on ws://127.0.0.1:9 and returns to Offline with a non-empty error.
     app.wait_for("id:chat-invite").unwrap();
@@ -452,7 +471,8 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     app.wait(Duration::from_millis(400)).unwrap();
     let other_url = invitation("ws://127.0.0.1:10/v2/ws");
     app.open_with_url(&other_url).unwrap();
-    app.wait_for_gone("id:scan-cancel", Duration::from_secs(4)).unwrap();
+    app.wait_for_gone("id:scan-cancel", Duration::from_secs(4))
+        .unwrap();
     app.wait(Duration::from_secs(2)).unwrap();
     app.wait_for("id:chat-invite").unwrap();
 }
@@ -471,7 +491,8 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
     config.storage = Some(storage);
     config.environment.os = Os::Ios;
     config.environment.reduce_motion = true;
-    config.viewport = nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
+    config.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
     app.press("id:chat-devices").unwrap();
@@ -485,7 +506,11 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
     app.wait(Duration::from_millis(500)).unwrap();
     app.press("id:scan-cancel").unwrap();
     app.wait(Duration::from_millis(700)).unwrap();
-    assert!(!app.shows("Import QR from Photos…"), "scanner closed, texts={:?}", app.screen().texts());
+    assert!(
+        !app.shows("Import QR from Photos…"),
+        "scanner closed, texts={:?}",
+        app.screen().texts()
+    );
     app.wait_for("id:add-invite").unwrap();
 
     // Narrow 320pt viewport with dark Chinese at 1.6x text stays scrollable and unclipped.
@@ -497,13 +522,16 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
         nsh_core::platform::Languages::one(narrow.environment.locale);
     narrow.environment.font_scale = 1.6;
     narrow.environment.reduce_motion = true;
-    narrow.viewport = nsh_core::geometry::Size::new(nsh_core::element::px(320.), nsh_core::element::px(640.));
+    narrow.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(320.), nsh_core::element::px(640.));
     let mut small = Headless::start(narrow).unwrap();
     small.wait_for("id:chat-scan-qr").unwrap();
     small.press("id:chat-scan-qr").unwrap();
     small.wait(Duration::from_millis(500)).unwrap();
     small.wait_for("id:scan-photos").unwrap();
-    small.scroll("id:scan-scroll", nsh_core::element::px(600.)).unwrap();
+    small
+        .scroll("id:scan-scroll", nsh_core::element::px(600.))
+        .unwrap();
     // Every fixed action remains reachable by id and enabled.
     assert!(small.screen().enabled("id:scan-cancel").unwrap());
     assert!(small.screen().enabled("id:scan-photos").unwrap());
@@ -549,10 +577,8 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
     config.environment.locale_settings.languages =
         nsh_core::platform::Languages::one(config.environment.locale);
     config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
-    config.viewport = nsh_core::geometry::Size::new(
-        nsh_core::element::px(390.),
-        nsh_core::element::px(844.),
-    );
+    config.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-scan-qr").unwrap();
 
@@ -570,7 +596,10 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
     app.wait_for("1. 在电脑端打开 Peno 并打开任意项目文件夹")
         .unwrap();
     assert_eq!(
-        app.screen().accessibility_state("id:chat-guide-toggle").unwrap().expanded,
+        app.screen()
+            .accessibility_state("id:chat-guide-toggle")
+            .unwrap()
+            .expanded,
         Some(true)
     );
     app.press("id:chat-guide-toggle").unwrap();
@@ -592,14 +621,18 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
     cfg2.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     cfg2.environment.locale_settings.languages =
         nsh_core::platform::Languages::one(cfg2.environment.locale);
-    cfg2.viewport = nsh_core::geometry::Size::new(
-        nsh_core::element::px(390.),
-        nsh_core::element::px(844.),
-    );
+    cfg2.viewport =
+        nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
     let mut app2 = Headless::start(cfg2).unwrap();
     app2.wait_for("id:chat-devices").unwrap();
     assert_eq!(
-        app2.screen().layout("id:chat-devices").unwrap().unwrap().bounds.size.height,
+        app2.screen()
+            .layout("id:chat-devices")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .height,
         nsh_core::element::px(56.)
     );
 }

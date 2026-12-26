@@ -392,10 +392,7 @@ fn user_bubbles_and_assistant_cards_use_the_new_visual_hierarchy() -> Result<(),
         .unwrap()
         .background_color
         .unwrap();
-    assert_eq!(
-        bubble_bg,
-        nsh_core::Color::from(ACCENT_TINT.light).0
-    );
+    assert_eq!(bubble_bg, nsh_core::Color::from(ACCENT_TINT.light).0);
     Ok(())
 }
 
@@ -438,9 +435,22 @@ fn approval_panel_stacks_always_allow_below_primary_actions() -> Result<(), Stri
     let deny = b("id:chat-deny");
     let allow_once = b("id:chat-allow-once");
     let always = b("id:chat-allow-always");
-    assert_eq!(deny.origin.y, allow_once.origin.y, "Deny and Allow once share the primary row");
-    assert!(always.origin.y >= allow_once.bottom(), "Always allow sits on its own row below");
-    let deny_bg = app.screen().view_style("id:chat-deny")?.unwrap().background_color;
-    assert_eq!(deny_bg, Some(nsh_core::Color::from(RED.opacity(0.10).light).0));
+    assert_eq!(
+        deny.origin.y, allow_once.origin.y,
+        "Deny and Allow once share the primary row"
+    );
+    assert!(
+        always.origin.y >= allow_once.bottom(),
+        "Always allow sits on its own row below"
+    );
+    let deny_bg = app
+        .screen()
+        .view_style("id:chat-deny")?
+        .unwrap()
+        .background_color;
+    assert_eq!(
+        deny_bg,
+        Some(nsh_core::Color::from(RED.opacity(0.10).light).0)
+    );
     Ok(())
 }

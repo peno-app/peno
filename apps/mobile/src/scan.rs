@@ -14,7 +14,9 @@ use nsh_scanner::{
     ScannerViewEvent, UNAVAILABLE, UNDECLARED, scan_area, scanner_view,
 };
 
-use crate::{ACCENT_TINT, BLUE, HERO_DARK, BRAND_ORANGE, INK, MUTED, PANEL, PAPER, RED, VIEWER, WHITE, tr};
+use crate::{
+    ACCENT_TINT, BLUE, BRAND_ORANGE, HERO_DARK, INK, MUTED, PANEL, PAPER, RED, VIEWER, WHITE, tr,
+};
 
 const ICON_FLASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></svg>"#;
 
@@ -408,9 +410,14 @@ impl ScanSheet {
                                     .px(px(12.))
                                     .py(px(7.))
                                     .child(
-                                        text(|| tr("Align QR code inside the frame", "将二维码放入框内自动识别"))
-                                            .text_xs()
-                                            .text_color(WHITE),
+                                        text(|| {
+                                            tr(
+                                                "Align QR code inside the frame",
+                                                "将二维码放入框内自动识别",
+                                            )
+                                        })
+                                        .text_xs()
+                                        .text_color(WHITE),
                                     ),
                             )
                             .child(self.torch_control_inline()),
@@ -425,12 +432,16 @@ impl ScanSheet {
             let v = if left {
                 v.left(px(0.)).border_l(px(4.)).border_l_color(BRAND_ORANGE)
             } else {
-                v.right(px(0.)).border_r(px(4.)).border_r_color(BRAND_ORANGE)
+                v.right(px(0.))
+                    .border_r(px(4.))
+                    .border_r_color(BRAND_ORANGE)
             };
             let v = if top {
                 v.top(px(0.)).border_t(px(4.)).border_t_color(BRAND_ORANGE)
             } else {
-                v.bottom(px(0.)).border_b(px(4.)).border_b_color(BRAND_ORANGE)
+                v.bottom(px(0.))
+                    .border_b(px(4.))
+                    .border_b_color(BRAND_ORANGE)
             };
             let v = match (left, top) {
                 (true, true) => v.rounded_tl(px(12.)),
@@ -532,7 +543,9 @@ impl ScanSheet {
                             ..AccessibilityState::default()
                         })
                         .on_press(move || self.torch.update(|t| *t = !*t))
-                        .child(dynamic(move || icon(if self.torch.get() { HERO_DARK } else { WHITE }, ICON_FLASH)))
+                        .child(dynamic(move || {
+                            icon(if self.torch.get() { HERO_DARK } else { WHITE }, ICON_FLASH)
+                        }))
                         .into_element()
                 },
             ))
@@ -726,21 +739,37 @@ mod tests {
             let mix = |f: u32, b: u32| ((f as f64 * 0.78 + b as f64 * 0.22).round() as u32) & 0xff;
             (mix((fg >> 24) & 0xff, (dark >> 24) & 0xff) << 24)
                 | (mix((fg >> 16) & 0xff, (dark >> 16) & 0xff) << 16)
-                | (mix((fg >> 8) & 0xff, (dark >> 8) & 0xff) << 8) | 0xffu32
+                | (mix((fg >> 8) & 0xff, (dark >> 8) & 0xff) << 8)
+                | 0xffu32
         };
         let lum = |c: u32| {
             let ch = c as f64 / 255.0;
-            if ch <= 0.03928 { ch / 12.92 } else { ((ch + 0.055) / 1.055).powf(2.4) }
+            if ch <= 0.03928 {
+                ch / 12.92
+            } else {
+                ((ch + 0.055) / 1.055).powf(2.4)
+            }
         };
         let l1 = 0.2126 * lum(0xff) + 0.7152 * lum(0xff) + 0.0722 * lum(0xff);
-        let l2 = 0.2126 * lum((hint_bg >> 24) & 0xff) + 0.7152 * lum((hint_bg >> 16) & 0xff) + 0.0722 * lum((hint_bg >> 8) & 0xff);
-        assert!((l1 + 0.05) / (l2 + 0.05) > 4.5, "scan hint pill must exceed 4.5:1");
+        let l2 = 0.2126 * lum((hint_bg >> 24) & 0xff)
+            + 0.7152 * lum((hint_bg >> 16) & 0xff)
+            + 0.0722 * lum((hint_bg >> 8) & 0xff);
+        assert!(
+            (l1 + 0.05) / (l2 + 0.05) > 4.5,
+            "scan hint pill must exceed 4.5:1"
+        );
         let mut cfg = EngineConfig::new(nsh_testing::windowed_root::<ScanOnlyHarness>());
         cfg.environment.reduce_motion = true;
         cfg.viewport = Size::new(px(390.), px(844.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
         app.wait_for("id:scan-photos").unwrap();
-        assert!(!app.screen().layout("id:scan-photos").unwrap().unwrap().clipped);
+        assert!(
+            !app.screen()
+                .layout("id:scan-photos")
+                .unwrap()
+                .unwrap()
+                .clipped
+        );
     }
 
     #[component]

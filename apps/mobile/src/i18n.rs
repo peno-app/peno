@@ -350,7 +350,10 @@ pub fn pair_paste_short() -> &'static str {
 }
 
 pub fn pair_invite_placeholder() -> &'static str {
-    tr("Paste a pairing code starting with peno://pair?", "粘贴以 peno://pair? 开头的配对码")
+    tr(
+        "Paste a pairing code starting with peno://pair?",
+        "粘贴以 peno://pair? 开头的配对码",
+    )
 }
 
 pub fn pair_desktop_hint() -> &'static str {
@@ -368,15 +371,24 @@ pub fn pair_valid_help() -> &'static str {
 }
 
 pub fn pair_guide_step_1() -> &'static str {
-    tr("Open Peno on your computer and open a project folder.", "1. 在电脑端打开 Peno 并打开任意项目文件夹")
+    tr(
+        "Open Peno on your computer and open a project folder.",
+        "1. 在电脑端打开 Peno 并打开任意项目文件夹",
+    )
 }
 
 pub fn pair_guide_step_2() -> &'static str {
-    tr("Go to Settings → Remote connection and click \"Generate pairing code\".", "2. 进入「设置 → 远程连接」，点击「生成配对码」")
+    tr(
+        "Go to Settings → Remote connection and click \"Generate pairing code\".",
+        "2. 进入「设置 → 远程连接」，点击「生成配对码」",
+    )
 }
 
 pub fn pair_guide_step_3() -> &'static str {
-    tr("Scan the QR code above, or copy and paste the pairing code here.", "3. 用手机扫码上方二维码，或复制配对码粘贴到下方")
+    tr(
+        "Scan the QR code above, or copy and paste the pairing code here.",
+        "3. 用手机扫码上方二维码，或复制配对码粘贴到下方",
+    )
 }
 
 pub fn pair_guide_help() -> &'static str {

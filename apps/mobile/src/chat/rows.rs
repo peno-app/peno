@@ -5,8 +5,8 @@ use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Disclosures {
-    steps: HashSet<u64>,
-    groups: HashMap<u64, bool>,
+    pub(super) steps: HashSet<u64>,
+    pub(super) groups: HashMap<u64, bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -395,8 +395,11 @@ fn message_row(
                         .gap(px(8.))
                         .child({
                             let src_memo = chat.agent_icon_source(
-                                chat.current.with(|c| c.as_ref().and_then(|s| s.agent_id.clone())),
-                                chat.current.with(|c| c.as_ref().map(|s| s.agent.clone()).unwrap_or_default()),
+                                chat.current
+                                    .with(|c| c.as_ref().and_then(|s| s.agent_id.clone())),
+                                chat.current.with(|c| {
+                                    c.as_ref().map(|s| s.agent.clone()).unwrap_or_default()
+                                }),
                             );
                             view()
                                 .size(px(26.))

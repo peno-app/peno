@@ -329,11 +329,7 @@ impl Previews {
         self.bubble_styled(message, false)
     }
 
-    pub(super) fn bubble_styled(
-        self,
-        message: Option<Message>,
-        on_blue: bool,
-    ) -> impl IntoElement {
+    pub(super) fn bubble_styled(self, message: Option<Message>, on_blue: bool) -> impl IntoElement {
         let Some(Message::User {
             id,
             text: body,

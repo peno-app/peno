@@ -58,18 +58,18 @@ pub(crate) fn session_row(
     let status = move || session.with(|s| i18n::session_access(s.status, s.writable));
     let badge_text = move || session.with(|s| i18n::session_badge_label(s.status, s.writable));
     let tint = move || session.with(|s| status_color(s.status));
-    let initial = move || session.with(|s| {
-        s.agent
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().collect::<String>())
-            .filter(|c| !c.trim().is_empty())
-            .unwrap_or_else(|| "A".into())
-    });
-    let leading_tile = view()
-        .flex_none()
-        .size(px(34.))
-        .child(when(
+    let initial = move || {
+        session.with(|s| {
+            s.agent
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>())
+                .filter(|c| !c.trim().is_empty())
+                .unwrap_or_else(|| "A".into())
+        })
+    };
+    let leading_tile = view().flex_none().size(px(34.)).child(
+        when(
             move || source.get().is_some(),
             move || {
                 view()
@@ -93,7 +93,8 @@ pub(crate) fn session_row(
                         .font_weight(FontWeight::BOLD)
                         .text_color(BLUE),
                 )
-        }));
+        }),
+    );
 
     let title_row = view()
         .flex_row()
@@ -197,7 +198,13 @@ pub(crate) fn session_row(
         .px(px(14.))
         .py(px(11.))
         .border_l(px(3.))
-        .border_l_color(move || if session.with(|s| s.status == Status::Running) { BRAND_ORANGE } else { PANEL.opacity(0.) })
+        .border_l_color(move || {
+            if session.with(|s| s.status == Status::Running) {
+                BRAND_ORANGE
+            } else {
+                PANEL.opacity(0.)
+            }
+        })
         .bg(move || {
             if session.with(|s| s.status == Status::Running) {
                 ACCENT_TINT.opacity(0.28)
@@ -248,16 +255,13 @@ pub(crate) fn separator() -> impl IntoElement {
 
 pub(crate) fn session_separator() -> impl IntoElement {
     // Aligns with the title after card inset (14) + icon tile (34) + gap (11) = 59 pt.
-    view()
-        .ps(px(62.))
-        .w_full()
-        .child(
-            view()
-                .w_full()
-                .h(|| px(1. / pixel_ratio().max(1.)))
-                .bg(MUTED.opacity(0.2))
-                .test_id("chat-session-divider"),
-        )
+    view().ps(px(62.)).w_full().child(
+        view()
+            .w_full()
+            .h(|| px(1. / pixel_ratio().max(1.)))
+            .bg(MUTED.opacity(0.2))
+            .test_id("chat-session-divider"),
+    )
 }
 
 /// Primary or secondary action button inside an empty-state card.
@@ -283,13 +287,33 @@ pub(crate) fn empty_new_session_button(
             .transition_colors()
             .duration(feedback())
             .ease_out()
-            .bg(if primary { BLUE_BUTTON } else { BLUE.opacity(0.09) })
-            .hover(|s| s.bg(if primary { BLUE_BUTTON.opacity(0.9) } else { BLUE.opacity(0.15) }))
-            .active(|s| s.bg(if primary { BLUE_BUTTON.opacity(0.82) } else { BLUE.opacity(0.2) }))
+            .bg(if primary {
+                BLUE_BUTTON
+            } else {
+                BLUE.opacity(0.09)
+            })
+            .hover(|s| {
+                s.bg(if primary {
+                    BLUE_BUTTON.opacity(0.9)
+                } else {
+                    BLUE.opacity(0.15)
+                })
+            })
+            .active(|s| {
+                s.bg(if primary {
+                    BLUE_BUTTON.opacity(0.82)
+                } else {
+                    BLUE.opacity(0.2)
+                })
+            })
             .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
             .disabled(move || pending.get() || agents.with(Vec::is_empty))
             .disabled_style(|s| s.opacity(0.45))
-            .child(icon(ICON_PLUS, 18., if primary { BUTTON_TEXT } else { BLUE }))
+            .child(icon(
+                ICON_PLUS,
+                18.,
+                if primary { BUTTON_TEXT } else { BLUE },
+            ))
             .child(
                 text(i18n::new_session())
                     .text_base()
@@ -481,10 +505,8 @@ pub(crate) fn new_session_button(
     pending: Signal<bool>,
     create: impl Fn(&str) + Copy + 'static,
 ) -> impl IntoElement {
-    let trigger = move || {
-        new_session_trigger()
-            .disabled(move || pending.get() || agents.with(Vec::is_empty))
-    };
+    let trigger =
+        move || new_session_trigger().disabled(move || pending.get() || agents.with(Vec::is_empty));
     when(
         move || agents.with(Vec::len) > 1,
         move || {

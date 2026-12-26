@@ -31,6 +31,10 @@ pub(crate) struct Header {
     pub can_toggle: bool,
 }
 
+fn title_color(header: &Header) -> AdaptiveColor {
+    if header.alert { RED } else { INK }
+}
+
 fn indicator_color(state: Indicator) -> AdaptiveColor {
     match state {
         Indicator::Done => GREEN,
@@ -158,17 +162,7 @@ pub(crate) fn disclosure(
                         .truncate()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            header.with(|h| {
-                                if h.alert {
-                                    RED
-                                } else if h.indicator == Indicator::Running {
-                                    INK
-                                } else {
-                                    INK
-                                }
-                            })
-                        }),
+                        .text_color(move || header.with(title_color)),
                 )
                 .child(when(
                     move || header.with(|h| h.detail.is_some()),
@@ -211,4 +205,33 @@ pub(crate) fn disclosure(
                 .child(preview)
                 .content(content),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_color_is_red_only_for_alert_headers() {
+        for indicator in [
+            Indicator::Done,
+            Indicator::Thinking,
+            Indicator::Running,
+            Indicator::Approval,
+            Indicator::Failed,
+            Indicator::Stopped,
+        ] {
+            let mut header = Header {
+                title: String::new(),
+                detail: None,
+                accessible: String::new(),
+                indicator,
+                alert: false,
+                can_toggle: false,
+            };
+            assert_eq!(title_color(&header), INK);
+            header.alert = true;
+            assert_eq!(title_color(&header), RED);
+        }
+    }
 }

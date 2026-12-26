@@ -486,8 +486,10 @@ mod tests {
             view().flex_1().child(chat.conversation())
         }
 
-        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<ReplyFixture>()))
-            .map_err(|e| e.to_string())?;
+        let mut app = Headless::start(EngineConfig::new(
+            nsh_testing::windowed_root::<ReplyFixture>(),
+        ))
+        .map_err(|e| e.to_string())?;
         app.wait_for(INPUT)?;
         app.type_text(INPUT, "hello")?;
         app.clear_commands();

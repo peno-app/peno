@@ -493,24 +493,19 @@ impl Chat {
             }
         };
         let searching = computed(move || self.query.with(Option::is_some));
-        let show_desktop_title = move || {
-            online() && !searching.get() && self.has_active_device()
-        };
+        let show_desktop_title = move || online() && !searching.get() && self.has_active_device();
         let devices = move || online() && !searching.get() && self.has_devices();
         nav_page()
             .title(title)
             .header_back_title(back_title)
-            .header_style_with(move |s| {
-                s.bg(PANEL).text_color(INK).tint_color(INK)
-            })
+            .header_style_with(move |s| s.bg(PANEL).text_color(INK).tint_color(INK))
             .header_title(when(
                 move || online() && searching.get(),
                 move || self.session_search(),
             ))
-            .header_title(when(
-                show_desktop_title,
-                move || self.home_online_title_view(),
-            ))
+            .header_title(when(show_desktop_title, move || {
+                self.home_online_title_view()
+            }))
             .header_left_items(move || {
                 if devices() {
                     vec![
@@ -558,9 +553,13 @@ impl Chat {
     fn home_online_title_view(self) -> impl IntoElement {
         button()
             .test_id("chat-home-desktop-title")
-            .accessibility_label(move || Some(SharedString::from(format!(
-                "{} · {}", self.active_desktop_label(), i18n::switch_desktop()
-            ))))
+            .accessibility_label(move || {
+                Some(SharedString::from(format!(
+                    "{} · {}",
+                    self.active_desktop_label(),
+                    i18n::switch_desktop()
+                )))
+            })
             .h(px(44.))
             .max_w(px(230.))
             .px(px(8.))
@@ -596,17 +595,18 @@ impl Chat {
             let agent_id = agent_id_cloned.clone();
             let agent_name = agent_name_cloned.clone();
             self.workspace_agent_icons.with(|icons| {
-                if let Some(id) = agent_id.as_deref() {
-                    if let Some(svg) = icons.get(id) {
-                        if nsh_core::svg::size(svg.as_bytes()).is_ok() {
-                            return Some(ImageSrc::svg_markup(svg));
-                        }
-                    }
+                if let Some(id) = agent_id.as_deref()
+                    && let Some(svg) = icons.get(id)
+                    && nsh_core::svg::size(svg.as_bytes()).is_ok()
+                {
+                    return Some(ImageSrc::svg_markup(svg));
                 }
                 let want = agent_name.to_lowercase();
                 for (key, svg) in icons.iter() {
                     let k = key.to_lowercase();
-                    if (want.contains(&k) || k.contains(&want)) && nsh_core::svg::size(svg.as_bytes()).is_ok() {
+                    if (want.contains(&k) || k.contains(&want))
+                        && nsh_core::svg::size(svg.as_bytes()).is_ok()
+                    {
                         return Some(ImageSrc::svg_markup(svg));
                     }
                 }
@@ -642,111 +642,111 @@ impl Chat {
                 .unwrap_or_default()
         };
         nav_page()
-                .title(title)
-                .header_style_with(|s| s.bg(PANEL).text_color(INK).tint_color(BLUE))
-                .header_title(
-                    view()
-                        .items_center()
-                        .min_w(px(0.))
-                        .gap(px(2.))
-                        .child(
-                            text(title)
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(16.))
-                                .text_color(INK),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.))
-                                .child(
-                                    view()
-                                        .accessibility_elements_hidden(true)
-                                        .size(px(5.5))
-                                        .rounded_full()
-                                        .bg(move || {
-                                            self.current
-                                                .get()
-                                                .map(|s| crate::ui::sessions::status_color(s.status))
-                                                .unwrap_or(MUTED)
-                                        }),
-                                )
-                                .child(
-                                    text(status)
-                                        .test_id("chat-status")
-                                        .truncate()
-                                        .text_size(px(11.5))
-                                        .text_color(move || {
-                                            match self.current.get().map(|s| s.status) {
-                                                Some(Status::Approval) => RED,
-                                                Some(Status::Running | Status::Loading) => BLUE,
-                                                _ => MUTED,
-                                            }
-                                        }),
-                                ),
-                        ),
-                )
-                .header_right_items(move || {
-                    if !self.capabilities.with(|c| c.manage) {
-                        return Vec::new();
-                    }
-                    let pinned = self.current.get().is_some_and(|s| s.pinned);
-                    let busy = self.pending.get();
-                    vec![
-                        HeaderItem::symbol("ellipsis")
-                            .key("chat-more")
-                            .label(tr("More", "更多"))
-                            .menu([
-                                MenuItem::new(tr("Rename", "重命名"))
-                                    .symbol("pencil")
-                                    .disabled(busy)
-                                    .on_select(move || self.rename()),
-                                MenuItem::new(if pinned {
-                                    tr("Unpin", "取消置顶")
-                                } else {
-                                    tr("Pin", "置顶")
-                                })
-                                .symbol(if pinned { "pin.slash" } else { "pin" })
+            .title(title)
+            .header_style_with(|s| s.bg(PANEL).text_color(INK).tint_color(BLUE))
+            .header_title(
+                view()
+                    .items_center()
+                    .min_w(px(0.))
+                    .gap(px(2.))
+                    .child(
+                        text(title)
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(16.))
+                            .text_color(INK),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(
+                                view()
+                                    .accessibility_elements_hidden(true)
+                                    .size(px(5.5))
+                                    .rounded_full()
+                                    .bg(move || {
+                                        self.current
+                                            .get()
+                                            .map(|s| crate::ui::sessions::status_color(s.status))
+                                            .unwrap_or(MUTED)
+                                    }),
+                            )
+                            .child(
+                                text(status)
+                                    .test_id("chat-status")
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(move || {
+                                        match self.current.get().map(|s| s.status) {
+                                            Some(Status::Approval) => RED,
+                                            Some(Status::Running | Status::Loading) => BLUE,
+                                            _ => MUTED,
+                                        }
+                                    }),
+                            ),
+                    ),
+            )
+            .header_right_items(move || {
+                if !self.capabilities.with(|c| c.manage) {
+                    return Vec::new();
+                }
+                let pinned = self.current.get().is_some_and(|s| s.pinned);
+                let busy = self.pending.get();
+                vec![
+                    HeaderItem::symbol("ellipsis")
+                        .key("chat-more")
+                        .label(tr("More", "更多"))
+                        .menu([
+                            MenuItem::new(tr("Rename", "重命名"))
+                                .symbol("pencil")
                                 .disabled(busy)
-                                .on_select(move || self.pin_session()),
-                                MenuItem::new(tr("Archive", "归档"))
-                                    .symbol("archivebox")
-                                    .disabled(busy)
-                                    .on_select(move || self.archive_session()),
-                                MenuItem::new(tr("Delete", "删除"))
-                                    .symbol("trash")
-                                    .destructive(true)
-                                    .disabled(busy)
-                                    .on_select(move || self.delete_session()),
-                            ]),
-                    ]
-                })
-                .header_right(when(
-                    move || self.capabilities.with(|c| c.manage),
-                    move || self.more_menu(),
-                ))
-                .on_dismiss(move || self.leave_conversation())
-        .child(
-            view()
-                .flex_1()
-                .w_full()
-                .items_center()
-                .bg(PAPER)
-                .pl_safe_area()
-                .pr_safe_area()
-                .pb_keyboard()
-                .child(
-                    view()
-                        .w_full()
-                        .flex_1()
-                        .max_w(px(620.))
-                        // Above the home indicator, unless the keyboard covers it.
-                        .pb(composer_bottom_padding)
-                        .child(self.conversation()),
-                ),
-        )
+                                .on_select(move || self.rename()),
+                            MenuItem::new(if pinned {
+                                tr("Unpin", "取消置顶")
+                            } else {
+                                tr("Pin", "置顶")
+                            })
+                            .symbol(if pinned { "pin.slash" } else { "pin" })
+                            .disabled(busy)
+                            .on_select(move || self.pin_session()),
+                            MenuItem::new(tr("Archive", "归档"))
+                                .symbol("archivebox")
+                                .disabled(busy)
+                                .on_select(move || self.archive_session()),
+                            MenuItem::new(tr("Delete", "删除"))
+                                .symbol("trash")
+                                .destructive(true)
+                                .disabled(busy)
+                                .on_select(move || self.delete_session()),
+                        ]),
+                ]
+            })
+            .header_right(when(
+                move || self.capabilities.with(|c| c.manage),
+                move || self.more_menu(),
+            ))
+            .on_dismiss(move || self.leave_conversation())
+            .child(
+                view()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .bg(PAPER)
+                    .pl_safe_area()
+                    .pr_safe_area()
+                    .pb_keyboard()
+                    .child(
+                        view()
+                            .w_full()
+                            .flex_1()
+                            .max_w(px(620.))
+                            // Above the home indicator, unless the keyboard covers it.
+                            .pb(composer_bottom_padding)
+                            .child(self.conversation()),
+                    ),
+            )
     }
 }
 
@@ -757,65 +757,6 @@ fn composer_bottom_padding() -> Points {
         } else {
             safe_area().bottom
         }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nsh_engine::EngineConfig;
-    use nsh_testing::Headless;
-
-    #[test]
-    fn composer_bottom_padding_drops_safe_area_above_keyboard() -> Result<(), String> {
-        #[component]
-        fn Fixture() -> impl IntoElement {
-            view()
-                .w_full()
-                .h_full()
-                .flex_col()
-                .pb_keyboard()
-                .child(
-                    view()
-                        .w_full()
-                        .flex_1()
-                        .flex_col()
-                        .justify_end()
-                        .pb(composer_bottom_padding)
-                        .child(view().test_id("composer-bar").w_full().h(px(44.))),
-                )
-        }
-
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
-        config.viewport = Size::new(px(390.), px(844.));
-        config.environment.safe_area.bottom = px(34.);
-        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
-        app.wait_for("id:composer-bar")?;
-        let hidden_bottom = app
-            .screen()
-            .layout("id:composer-bar")?
-            .ok_or("missing composer bar")?
-            .bounds
-            .origin
-            .y;
-        assert!(
-            (hidden_bottom.0 - (844. - 10. - 34. - 44.)).abs() < 0.5,
-            "hidden_bottom={hidden_bottom:?}, expected 756"
-        );
-
-        app.set_environment("keyboard shown", |env| env.keyboard_height = px(300.))?;
-        let keyboard_bottom = app
-            .screen()
-            .layout("id:composer-bar")?
-            .ok_or("missing composer bar")?
-            .bounds
-            .origin
-            .y;
-        assert!(
-            (keyboard_bottom.0 - (844. - 300. - 10. - 44.)).abs() < 0.5,
-            "keyboard_bottom={keyboard_bottom:?}, expected 490"
-        );
-        Ok(())
-    }
 }
 
 fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
@@ -894,3 +835,57 @@ const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewB
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+
+    #[test]
+    fn composer_bottom_padding_drops_safe_area_above_keyboard() -> Result<(), String> {
+        #[component]
+        fn Fixture() -> impl IntoElement {
+            view().w_full().h_full().flex_col().pb_keyboard().child(
+                view()
+                    .w_full()
+                    .flex_1()
+                    .flex_col()
+                    .justify_end()
+                    .pb(composer_bottom_padding)
+                    .child(view().test_id("composer-bar").w_full().h(px(44.))),
+            )
+        }
+
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
+        config.viewport = Size::new(px(390.), px(844.));
+        config.environment.safe_area.bottom = px(34.);
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+        app.wait_for("id:composer-bar")?;
+        let hidden_bottom = app
+            .screen()
+            .layout("id:composer-bar")?
+            .ok_or("missing composer bar")?
+            .bounds
+            .origin
+            .y;
+        assert!(
+            (hidden_bottom.0 - (844. - 10. - 34. - 44.)).abs() < 0.5,
+            "hidden_bottom={hidden_bottom:?}, expected 756"
+        );
+
+        app.set_environment("keyboard shown", |env| env.keyboard_height = px(300.))?;
+        let keyboard_bottom = app
+            .screen()
+            .layout("id:composer-bar")?
+            .ok_or("missing composer bar")?
+            .bounds
+            .origin
+            .y;
+        assert!(
+            (keyboard_bottom.0 - (844. - 300. - 10. - 44.)).abs() < 0.5,
+            "keyboard_bottom={keyboard_bottom:?}, expected 490"
+        );
+        Ok(())
+    }
+}

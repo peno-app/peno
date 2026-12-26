@@ -106,28 +106,33 @@ fn Fixture() -> impl IntoElement {
                 };
             });
         }))
-        .child(button().test_id("fixture-switch").child(text("Switch")).on_press(move || {
-            let mut next = snapshot("future");
-            if let View::Sessions {
-                workspace,
-                workspace_count,
-                truncated,
-                ..
-            } = &mut next
-            {
-                *workspace = "A very long folder name for a narrow phone".into();
-                *workspace_count = 1;
-                chat.workspaces.set(vec![Workspace {
-                    id: 1,
-                    name: workspace.clone(),
-                    collapsed: false,
-                    sessions: vec![],
-                    truncated: false,
-                }]);
-                *truncated = true;
-            }
-            chat.apply(next, false);
-        }))
+        .child(
+            button()
+                .test_id("fixture-switch")
+                .child(text("Switch"))
+                .on_press(move || {
+                    let mut next = snapshot("future");
+                    if let View::Sessions {
+                        workspace,
+                        workspace_count,
+                        truncated,
+                        ..
+                    } = &mut next
+                    {
+                        *workspace = "A very long folder name for a narrow phone".into();
+                        *workspace_count = 1;
+                        chat.workspaces.set(vec![Workspace {
+                            id: 1,
+                            name: workspace.clone(),
+                            collapsed: false,
+                            sessions: vec![],
+                            truncated: false,
+                        }]);
+                        *truncated = true;
+                    }
+                    chat.apply(next, false);
+                }),
+        )
         .child(button().child(text("Many")).on_press(move || {
             chat.workspaces.update(|pages| {
                 let rows = &mut pages[0].sessions;
@@ -755,7 +760,10 @@ fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
     let updated = app.screen().layout(preview)?.unwrap().bounds;
     assert_eq!(updated.size.height, initial.size.height);
     let row = app.screen().layout("id:chat-open-7")?.unwrap().bounds;
-    assert!(updated.right() <= row.right() - px(14.), "{updated:?}, {row:?}");
+    assert!(
+        updated.right() <= row.right() - px(14.),
+        "{updated:?}, {row:?}"
+    );
     assert_eq!(app.screen().layout(time)?.unwrap().bounds, age);
     app.press("Update preview")?;
     app.wait_for("id:chat-open-7 >> text:No preview available")?;
@@ -777,7 +785,10 @@ fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<
         let next = bounds("id:chat-open-2");
         // Divider starts at the second-line content column (after the 34pt icon tile and 11pt gap).
         let divider = bounds("id:chat-session-divider >> nth=0");
-        assert_eq!(divider.origin.x, bounds("id:chat-open-1 >> id:chat-agent-icon").right() + px(11.));
+        assert_eq!(
+            divider.origin.x,
+            bounds("id:chat-open-1 >> id:chat-agent-icon").right() + px(11.)
+        );
         assert!((divider.right().0 - first.right().0).abs() <= 1.0);
         assert!(divider.size.height > px(0.) && divider.size.height <= px(1.));
         assert!(first.bottom() <= divider.origin.y && divider.bottom() <= next.origin.y);
@@ -1007,7 +1018,10 @@ fn recycled_rows_open_the_filtered_session_at_large_type() -> Result<(), String>
 fn online_status_card_shows_connection_and_keeps_search_viewport_stable() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
     app.wait_for("id:chat-online-status")?;
-    assert!(app.screen().matches("id:chat-online-status >> text:Desktop")?);
+    assert!(
+        app.screen()
+            .matches("id:chat-online-status >> text:Desktop")?
+    );
     let browse_list = app.screen().layout("id:chat-sessions")?.unwrap().bounds;
 
     app.press("id:chat-search-open")?;
@@ -1063,7 +1077,8 @@ fn empty_directory_shows_folder_guidance_card_without_new_session_button() -> Re
     }
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
         EmptyDirectoryFixture,
-    >())).map_err(|e| e.to_string())?;
+    >()))
+    .map_err(|e| e.to_string())?;
     app.wait_for("id:chat-online-status")?;
     app.wait_for("Open a folder in the desktop app to see it here.")?;
     assert!(!app.screen().matches("id:chat-new-empty")?);

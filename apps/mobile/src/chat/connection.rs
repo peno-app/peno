@@ -27,6 +27,82 @@ enum ServeEnd {
     Failed(Failure),
 }
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn link_failure_end(err: Failure) -> ServeEnd {
+    ServeEnd::Failed(err)
+}
+
+#[derive(Debug, PartialEq)]
+enum RequestEvent {
+    Apply {
+        update: Box<Update>,
+        complete: bool,
+        sent: bool,
+    },
+    Buffered,
+    Ignore,
+    Resync,
+}
+
+/// Tracks the single in-flight command slot and directory reassembly without
+/// coupling stale/late protocol traffic to transport lifetime.
+#[derive(Default)]
+struct LinkRequests {
+    last_id: u64,
+    current: Option<(u64, bool)>,
+    directory: probe::app::DirectoryReceiver,
+}
+
+impl LinkRequests {
+    fn begin(&mut self, sent: bool) -> u64 {
+        self.last_id += 1;
+        self.current = Some((self.last_id, sent));
+        self.directory = probe::app::DirectoryReceiver::default();
+        self.last_id
+    }
+
+    fn in_flight(&self) -> bool {
+        self.current.is_some()
+    }
+
+    fn on_timeout(&mut self) -> bool {
+        let had_request = self.current.take().is_some();
+        if had_request {
+            self.directory = probe::app::DirectoryReceiver::default();
+        }
+        had_request
+    }
+
+    fn on_update(&mut self, update: Update) -> RequestEvent {
+        let reply = update.reply;
+        if reply != 0 && self.current.map(|(id, _)| id) != Some(reply) {
+            return RequestEvent::Ignore;
+        }
+        let matches_current = reply != 0 && self.current.map(|(id, _)| id) == Some(reply);
+        match self.directory.push(update) {
+            Ok(Some(update)) => {
+                let (complete, sent) = if matches_current {
+                    let (_, is_send) = self.current.take().expect("matches_current checked");
+                    (true, is_send && !matches!(update.view, View::Error { .. }))
+                } else {
+                    (false, false)
+                };
+                RequestEvent::Apply {
+                    update: Box::new(update),
+                    complete,
+                    sent,
+                }
+            }
+            Ok(None) => RequestEvent::Buffered,
+            Err(_) => {
+                self.current = None;
+                RequestEvent::Resync
+            }
+        }
+    }
+}
+
 impl Chat {
     pub(super) fn observe_lifecycle(self) {
         use nsh_core::platform::Lifecycle;
@@ -649,10 +725,8 @@ impl Chat {
                 Err(err) => return ServeEnd::Failed(err),
             }
         }
-        let mut id = 0;
-        let mut pending = None;
-        let mut directory = probe::app::DirectoryReceiver::default();
-        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let mut requests = LinkRequests::default();
+        let mut deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         loop {
             tokio::select! {
                 biased;
@@ -667,12 +741,11 @@ impl Chat {
                         match link.register_push(&token).await {
                             Ok(()) => { registered_token = token; self.registered.set(true); },
                             Err(Failure::Rejected | Failure::RateLimited) => {}
-                            Err(err) => return ServeEnd::Failed(err),
+                            Err(err) => return link_failure_end(err),
                         }
                     }
                 }
-                Some(command) = rx.recv(), if pending.is_none() => {
-                    id += 1;
+                Some(command) = rx.recv(), if !requests.in_flight() => {
                     let sent = matches!(command, Command::Send { .. } | Command::SendAttachments { .. });
                     if let Command::SendAttachments { attachments, .. } = &command {
                         let files = self.attachments.get_untracked();
@@ -688,16 +761,16 @@ impl Chat {
                         if let Err(err) = self.send_attachments(link, &files).await {
                             self.commands.replace(None);
                             self.pending.set(false);
-                            return ServeEnd::Failed(err);
+                            return link_failure_end(err);
                         }
                     }
+                    let id = requests.begin(sent);
                     if let Err(err) = link.send(&Query { id, command }).await {
                         self.commands.replace(None);
                         self.pending.set(false);
-                        return ServeEnd::Failed(err);
+                        return link_failure_end(err);
                     }
-                    pending = Some(sent);
-                    deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                    deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
                 }
                 result = link.recv() => {
                     let update = match result {
@@ -705,51 +778,246 @@ impl Chat {
                         Err(err) => {
                             self.commands.replace(None);
                             self.pending.set(false);
-                            return ServeEnd::Failed(err);
+                            return link_failure_end(err);
                         }
                     };
-                    if update.reply != 0 && (update.reply != id || pending.is_none()) {
-                        self.commands.replace(None);
-                        self.pending.set(false);
-                        return ServeEnd::Failed(Failure::Protocol);
-                    }
-                    let Update { reply, view } = match directory.push(update) {
-                        Ok(Some(update)) => update,
-                        Ok(None) => {
+                    match requests.on_update(update) {
+                        RequestEvent::Ignore => continue,
+                        RequestEvent::Buffered => {
                             // A large reply still owns the request slot until the last frame.
-                            if pending.is_some() {
-                                deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                            if requests.in_flight() {
+                                deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
                             }
                             continue;
                         }
-                        Err(_) => {
-                            self.commands.replace(None);
-                            self.pending.set(false);
-                            return ServeEnd::Failed(Failure::Protocol);
-                        }
-                    };
-                    // Publish the free command slot together with its reply. Otherwise a
-                    // waiting picker can request the same page before its items arrive.
-                    if reply != 0 || !self.pending.get_untracked() {
-                        batch(|| {
-                            let mut sent = false;
-                            if reply != 0 {
+                        RequestEvent::Resync => {
+                            // Stale or malformed partial chunk: drop only the pending operation
+                            // and re-request the visible snapshot over the healthy link.
+                            batch(|| {
                                 self.upload.set(None);
                                 self.sending.set(false);
-                                sent = pending.take() == Some(true) && !matches!(view, View::Error { .. });
                                 self.pending.set(false);
-                            }
-                            self.apply(view, sent);
+                            });
+                            self.refresh.replace(true);
                             self.flush_navigation();
-                        });
+                            continue;
+                        }
+                        RequestEvent::Apply { update, complete, sent } => {
+                            let Update { reply, view } = *update;
+                            // Publish the free command slot together with its reply. Otherwise a
+                            // waiting picker can request the same page before its items arrive.
+                            if complete {
+                                batch(|| {
+                                    self.upload.set(None);
+                                    self.sending.set(false);
+                                    self.pending.set(false);
+                                    self.apply(view, sent);
+                                    self.flush_navigation();
+                                });
+                            } else if reply == 0 && !self.pending.get_untracked() {
+                                batch(|| {
+                                    self.apply(view, false);
+                                    self.flush_navigation();
+                                });
+                            }
+                        }
                     }
                 }
-                _ = tokio::time::sleep_until(deadline), if pending.is_some() || self.phase.get_untracked() != Phase::Online => {
-                    self.commands.replace(None);
-                    self.pending.set(false);
-                    return ServeEnd::Failed(Failure::Timeout);
+                _ = tokio::time::sleep_until(deadline), if requests.in_flight() => {
+                    // Per-request timeout fails only that operation; the transport stays up
+                    // and the refresh path re-requests the visible snapshot.
+                    requests.on_timeout();
+                    batch(|| {
+                        self.upload.set(None);
+                        self.sending.set(false);
+                        self.pending.set(false);
+                    });
+                    self.refresh.replace(true);
+                    self.flush_navigation();
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe::app::{Capabilities, Problem, Workspace};
+
+    fn caps() -> Capabilities {
+        Capabilities {
+            stop: true,
+            approvals: true,
+            allow_always: true,
+            queue: true,
+            controls: true,
+            manage: true,
+            attachments: false,
+            skills: false,
+            quotas: false,
+        }
+    }
+
+    fn workspaces_view(reply: u64, active: u64, group_ids: &[u64], more: bool) -> Update {
+        Update {
+            reply,
+            view: View::Workspaces {
+                active,
+                workspaces: group_ids
+                    .iter()
+                    .map(|id| Workspace {
+                        id: *id,
+                        name: format!("ws-{id}"),
+                        collapsed: false,
+                        sessions: vec![],
+                        truncated: false,
+                    })
+                    .collect(),
+                agent: None,
+                agents: vec![],
+                agent_icons: Default::default(),
+                capabilities: caps(),
+                more,
+            },
+        }
+    }
+
+    #[test]
+    fn stray_reply_id_does_not_disconnect_and_matching_reply_still_completes() {
+        let mut requests = LinkRequests::default();
+        let id = requests.begin(false);
+        assert_eq!(id, 1);
+        let stray = Update {
+            reply: 999,
+            view: View::Error {
+                reason: Problem::Busy,
+            },
+        };
+        assert_eq!(requests.on_update(stray), RequestEvent::Ignore);
+        assert!(requests.in_flight());
+
+        let reply = Update {
+            reply: id,
+            view: View::Error {
+                reason: Problem::Missing,
+            },
+        };
+        assert_eq!(
+            requests.on_update(reply.clone()),
+            RequestEvent::Apply {
+                update: Box::new(reply.clone()),
+                complete: true,
+                sent: false,
+            }
+        );
+        assert!(!requests.in_flight());
+    }
+
+    #[test]
+    fn late_reply_after_timeout_is_ignored_and_next_request_is_unaffected() {
+        let mut requests = LinkRequests::default();
+        let first_id = requests.begin(true);
+        assert!(requests.on_timeout());
+        assert!(!requests.in_flight());
+        assert!(!requests.on_timeout());
+
+        let second_id = requests.begin(false);
+        assert_ne!(second_id, first_id);
+        let late = Update {
+            reply: first_id,
+            view: View::Error {
+                reason: Problem::Stale,
+            },
+        };
+        assert_eq!(requests.on_update(late), RequestEvent::Ignore);
+        assert!(requests.in_flight());
+
+        let current_reply = Update {
+            reply: second_id,
+            view: View::Error {
+                reason: Problem::Busy,
+            },
+        };
+        let RequestEvent::Apply { complete, .. } = requests.on_update(current_reply) else {
+            panic!("current reply must apply");
+        };
+        assert!(complete);
+        assert!(!requests.in_flight());
+    }
+
+    #[test]
+    fn stale_directory_chunk_resyncs_without_killing_transport_and_keeps_no_partial_rows() {
+        let mut requests = LinkRequests::default();
+        let id = requests.begin(false);
+        assert_eq!(
+            requests.on_update(workspaces_view(id, 1, &[1, 2], true)),
+            RequestEvent::Buffered
+        );
+        // Same reply/active continuation with empty workspaces is stale.
+        assert_eq!(
+            requests.on_update(workspaces_view(id, 1, &[], false)),
+            RequestEvent::Resync
+        );
+        assert!(!requests.in_flight());
+
+        // Link is still usable: a subsequent request and snapshot complete normally.
+        let next_id = requests.begin(false);
+        let RequestEvent::Apply {
+            update, complete, ..
+        } = requests.on_update(workspaces_view(next_id, 2, &[3], false))
+        else {
+            panic!("fresh snapshot must apply");
+        };
+        assert!(complete);
+        assert_eq!(*update, workspaces_view(next_id, 2, &[3], false));
+    }
+
+    #[test]
+    fn interleaved_background_views_pass_through_chunked_directory_without_failing() {
+        let mut requests = LinkRequests::default();
+        let id = requests.begin(false);
+        assert_eq!(
+            requests.on_update(workspaces_view(id, 1, &[1], true)),
+            RequestEvent::Buffered
+        );
+        let background = Update {
+            reply: 0,
+            view: View::Error {
+                reason: Problem::Busy,
+            },
+        };
+        assert_eq!(
+            requests.on_update(background.clone()),
+            RequestEvent::Apply {
+                update: Box::new(background.clone()),
+                complete: false,
+                sent: false,
+            }
+        );
+        assert!(requests.in_flight());
+        let RequestEvent::Apply { complete, .. } =
+            requests.on_update(workspaces_view(id, 1, &[2], false))
+        else {
+            panic!("continuation must complete directory");
+        };
+        assert!(complete);
+        assert!(!requests.in_flight());
+    }
+
+    #[test]
+    fn genuine_socket_read_errors_still_surface_disconnect() {
+        assert!(matches!(
+            link_failure_end(Failure::Transport),
+            ServeEnd::Failed(Failure::Transport)
+        ));
+        assert!(matches!(
+            link_failure_end(Failure::Mismatch),
+            ServeEnd::Failed(Failure::Mismatch)
+        ));
+        assert!(matches!(
+            link_failure_end(Failure::PeerOffline),
+            ServeEnd::Failed(Failure::PeerOffline)
+        ));
     }
 }

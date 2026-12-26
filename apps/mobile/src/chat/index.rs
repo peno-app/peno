@@ -151,10 +151,8 @@ impl Chat {
     fn empty_list(self, workspace: u64) -> impl IntoElement {
         let filtering = move || self.query.with(Option::is_some);
         let copy = computed(move || {
-            let (title, hint) = i18n::empty_session_list(
-                filtering(),
-                !self.agents.with(Vec::is_empty),
-            );
+            let (title, hint) =
+                i18n::empty_session_list(filtering(), !self.agents.with(Vec::is_empty));
             (
                 title,
                 if self.active_workspace.get() == workspace || filtering() {
@@ -349,7 +347,12 @@ impl Chat {
                     view()
                         .flex_1()
                         .min_w_0()
-                        .child(text(title).text_sm().font_weight(FontWeight::MEDIUM).text_color(INK))
+                        .child(
+                            text(title)
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(INK),
+                        )
                         .child(text(sub).text_xs().text_color(MUTED)),
                 )
         };
@@ -513,8 +516,9 @@ impl Chat {
                                             .iter()
                                             .find(|w| w.id == ws_id)
                                             .and_then(|page| {
-                                                rows.get(at.index())
-                                                    .and_then(|&(index, _)| page.sessions.get(index))
+                                                rows.get(at.index()).and_then(|&(index, _)| {
+                                                    page.sessions.get(index)
+                                                })
                                             })
                                             .cloned()
                                             .into_iter()
@@ -562,14 +566,12 @@ impl Chat {
                                         .iter()
                                         .find(|w| w.id == ws_id)
                                         .map(|page| {
-                                            let query = self
-                                                .query
-                                                .with(|q| {
-                                                    q.as_deref()
-                                                        .unwrap_or_default()
-                                                        .trim()
-                                                        .to_lowercase()
-                                                });
+                                            let query = self.query.with(|q| {
+                                                q.as_deref()
+                                                    .unwrap_or_default()
+                                                    .trim()
+                                                    .to_lowercase()
+                                            });
                                             let name_lower = page.name.to_lowercase();
                                             page.sessions
                                                 .iter()
@@ -636,19 +638,19 @@ impl Chat {
                                                             |s| s.flex_col().items_start().gap_1(),
                                                         )
                                                         .child(
-                                                            text(move || group.with(|g| g.1.clone()))
-                                                                .min_w_0()
-                                                                .flex_shrink(1.)
-                                                                .truncate()
-                                                                .style_when(
-                                                                    || font_scale() > 1.3,
-                                                                    |s| {
-                                                                        s.w_full().number_of_lines(2)
-                                                                    },
-                                                                )
-                                                                .text_size(px(15.))
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(INK),
+                                                            text(move || {
+                                                                group.with(|g| g.1.clone())
+                                                            })
+                                                            .min_w_0()
+                                                            .flex_shrink(1.)
+                                                            .truncate()
+                                                            .style_when(
+                                                                || font_scale() > 1.3,
+                                                                |s| s.w_full().number_of_lines(2),
+                                                            )
+                                                            .text_size(px(15.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(INK),
                                                         )
                                                         .child(
                                                             text(move || {
@@ -684,9 +686,8 @@ impl Chat {
             .estimated_item_size(|| px(180.))
             .header({
                 let limited = move || {
-                    self.workspaces.with(|lists| {
-                        lists.iter().any(|w| w.truncated && !w.sessions.is_empty())
-                    })
+                    self.workspaces
+                        .with(|lists| lists.iter().any(|w| w.truncated && !w.sessions.is_empty()))
                 };
                 view()
                     .w_full()
@@ -743,19 +744,16 @@ impl Chat {
                                     Some(i18n::session_count(w.sessions.len(), w.truncated))
                                 })
                             });
-                            view()
-                                .w_full()
-                                .pb(px(14.))
-                                .child(folders::workspace(
-                                    item,
-                                    folders::Group {
-                                        selected,
-                                        expanded,
-                                        detail,
-                                    },
-                                    move || self.toggle_workspace(id),
-                                    when(expanded, move || session_list(id)),
-                                ))
+                            view().w_full().pb(px(14.)).child(folders::workspace(
+                                item,
+                                folders::Group {
+                                    selected,
+                                    expanded,
+                                    detail,
+                                },
+                                move || self.toggle_workspace(id),
+                                when(expanded, move || session_list(id)),
+                            ))
                         },
                     )
                 },
@@ -889,9 +887,9 @@ impl Chat {
                                 move || {
                                     !searching.get()
                                         && !self.workspaces.with(Vec::is_empty)
-                                        && self
-                                            .workspaces
-                                            .with(|lists| lists.iter().all(|w| w.sessions.is_empty()))
+                                        && self.workspaces.with(|lists| {
+                                            lists.iter().all(|w| w.sessions.is_empty())
+                                        })
                                 },
                                 move || self.capabilities_hint_card(),
                             )),

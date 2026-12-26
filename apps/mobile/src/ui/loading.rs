@@ -29,7 +29,7 @@ fn accessible_status(
     view()
         .role(AccessibilityRole::Status)
         .accessible(true)
-        .label(move || label())
+        .label(label)
         .accessibility_state(AccessibilityState {
             busy: true,
             ..AccessibilityState::default()
@@ -45,13 +45,13 @@ pub(crate) fn loading_status(
     label: impl Fn() -> String + Copy + 'static,
 ) -> impl IntoElement {
     view().test_id(test_id).child(accessible_status(
-        move || label(),
+        label,
         view()
             .flex_row()
             .items_center()
             .gap(px(8.))
             .child(spinner(14.))
-            .child(text(move || label()).text_size(px(12.)).text_color(MUTED)),
+            .child(text(label).text_size(px(12.)).text_color(MUTED)),
     ))
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn conversation_loading(
                 .gap(px(14.))
                 .child(spinner(22.))
                 .child(
-                    text(move || label())
+                    text(label)
                         .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(MUTED)

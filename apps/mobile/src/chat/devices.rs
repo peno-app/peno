@@ -971,7 +971,7 @@ fn speech_language_menu_inner(chat: Chat) -> impl IntoElement {
                                                         .child(when(
                                                             move || lang == SpeechLanguage::System,
                                                             move || {
-                                                                text(|| crate::speech_prefs::system_language_tag())
+                                                                text(crate::speech_prefs::system_language_tag)
                                                                     .text_size(px(12.))
                                                                     .text_color(MUTED)
                                                             },
@@ -1218,6 +1218,20 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
 fn speech_language_group(chat: Chat) -> impl IntoElement {
     view().w_full().child(chat.speech_language_menu())
 }
+
+fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {
+    use peno_chat_presentation::speech::SpeechLanguage::*;
+    match lang {
+        System => "voice-lang-option-auto",
+        ChineseSimplified => "voice-lang-option-zh-CN",
+        ChineseTraditional => "voice-lang-option-zh-TW",
+        Cantonese => "voice-lang-option-yue-CN",
+        EnglishUs => "voice-lang-option-en-US",
+        Japanese => "voice-lang-option-ja-JP",
+        Korean => "voice-lang-option-ko-KR",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1510,10 +1524,14 @@ mod tests {
         app.wait_for("id:chat-disconnect")?;
         assert!(!app.screen().layout("id:chat-disconnect")?.unwrap().clipped);
         for _ in 0..8 {
-            if app.screen().layout("id:desktop-alias-2")?.is_some_and(|l| !l.clipped) {
+            if app
+                .screen()
+                .layout("id:desktop-alias-2")?
+                .is_some_and(|l| !l.clipped)
+            {
                 break;
             }
-            let _ = app.scroll("id:devices-scroll", px(-300.))?;
+            app.scroll("id:devices-scroll", px(-300.))?;
         }
         let alias = app.screen().layout("id:desktop-alias-2")?.unwrap();
         assert!(!alias.clipped);
@@ -1564,18 +1582,5 @@ mod tests {
         let saved = devices.current().unwrap();
         assert_eq!(saved.last_direct.as_deref(), Some(second));
         assert_eq!(devices.entries.len(), 1);
-    }
-}
-
-fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {
-    use peno_chat_presentation::speech::SpeechLanguage::*;
-    match lang {
-        System => "voice-lang-option-auto",
-        ChineseSimplified => "voice-lang-option-zh-CN",
-        ChineseTraditional => "voice-lang-option-zh-TW",
-        Cantonese => "voice-lang-option-yue-CN",
-        EnglishUs => "voice-lang-option-en-US",
-        Japanese => "voice-lang-option-ja-JP",
-        Korean => "voice-lang-option-ko-KR",
     }
 }

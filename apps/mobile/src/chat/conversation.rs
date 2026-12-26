@@ -1028,7 +1028,7 @@ impl Chat {
                                                 .on_press(move || self.voice.finish())
                                                 .child(when(
                                                     move || self.voice.listening.get(),
-                                                    move || voice_halo(),
+                                                    voice_halo,
                                                 ))
                                                 .child(icon(
                                                     voice::ICON_CHECK_DONE,
@@ -1186,6 +1186,80 @@ impl Chat {
     }
 }
 
+fn open_voice_app_settings(chat: Chat) {
+    chat.voice.notice.set(None);
+    chat.voice.permission_denied.set(false);
+    chat.owner.run(|| {
+        spawn(async move {
+            let _ = nsh_core::mobile::open_app_settings().await;
+        });
+    });
+}
+
+fn voice_bar_motion(index: usize) -> MotionSpec {
+    MotionSpec::new(
+        KeyframeTiming::new(920.0)
+            .easing(Easing::EaseInOut)
+            .delay(index as f32 * 115.0)
+            .infinite(),
+    )
+    .values(MotionChannel::ScaleY, [0.38, 1.0, 0.62, 0.38])
+}
+
+fn voice_waveform() -> impl IntoElement {
+    let heights = [5.0, 12.0, 16.0, 10.0, 4.0];
+    view()
+        .h(px(18.))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(2.5))
+        .accessibility_elements_hidden(true)
+        .child(wave_bar(0, heights[0]))
+        .child(wave_bar(1, heights[1]))
+        .child(wave_bar(2, heights[2]))
+        .child(wave_bar(3, heights[3]))
+        .child(wave_bar(4, heights[4]))
+}
+
+fn wave_bar(index: usize, height: f32) -> AnyElement {
+    let bar = motion();
+    if !reduce_motion() {
+        bar.play(voice_bar_motion(index));
+    }
+    view()
+        .w(px(3.))
+        .h(px(height))
+        .rounded_full()
+        .bg(BRAND_ORANGE)
+        .origin_center()
+        .bind_motion(&bar)
+        .into_element()
+}
+
+fn voice_halo() -> AnyElement {
+    let halo = motion();
+    if !reduce_motion() {
+        halo.play(
+            MotionSpec::new(
+                KeyframeTiming::new(1800.0)
+                    .easing(Easing::EaseOut)
+                    .infinite(),
+            )
+            .values(MotionChannel::Scale, [1.0, 1.45])
+            .values(MotionChannel::Opacity, [0.28, 0.0]),
+        );
+    }
+    view()
+        .absolute()
+        .inset_0()
+        .rounded_full()
+        .bg(BRAND_ORANGE)
+        .accessibility_elements_hidden(true)
+        .bind_motion(&halo)
+        .into_element()
+}
+
 #[cfg(test)]
 mod voice_input_tests {
     static VOICE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1249,7 +1323,11 @@ mod voice_input_tests {
         app.wait_for("id:chat-voice-cancel")?;
         app.wait_for("id:chat-voice-finish")?;
         // Input stays mounted and editable; only Cancel/Done appear on the right.
-        assert!(app.screen().matches("id:chat-input")?, "input layout: {:?}", app.screen().layout("id:chat-input")?);
+        assert!(
+            app.screen().matches("id:chat-input")?,
+            "input layout: {:?}",
+            app.screen().layout("id:chat-input")?
+        );
         assert!(!app.shows("id:chat-voice-start"));
         assert!(!app.shows("id:chat-attach"));
 
@@ -1259,7 +1337,11 @@ mod voice_input_tests {
             width: px(320.0),
             height: px(640.0),
         })?;
-        for selector in ["id:chat-voice-cancel", "id:chat-voice-finish", "id:chat-input"] {
+        for selector in [
+            "id:chat-voice-cancel",
+            "id:chat-voice-finish",
+            "id:chat-input",
+        ] {
             let rect = app
                 .screen()
                 .layout(selector)?
@@ -1336,7 +1418,11 @@ mod voice_input_tests {
         assert_eq!(app.screen().input_text("id:chat-input")?, Some("Keep me"));
         {
             let titles = seen.lock().unwrap_or_else(|e| e.into_inner());
-            assert_eq!(titles.len(), 1, "expected one permission alert, got {titles:?}");
+            assert_eq!(
+                titles.len(),
+                1,
+                "expected one permission alert, got {titles:?}"
+            );
             assert!(
                 titles[0].contains("denied") || titles[0].contains("权限被拒绝"),
                 "unexpected alert title: {}",
@@ -1358,7 +1444,7 @@ mod voice_input_tests {
         let long_text = "这是一段比较长的语音输入内容，用来验证输入框会随着文字增多自动换行增高，而不是被限制在两行以内。我们可以继续说下去，直到内容超出最大高度后再滚动查看。";
         app.call_fake("nsh-extra/speech", "hear", &[long_text.into()])?;
         let input_text = app.screen().input_text("id:chat-input")?;
-        assert_eq!(input_text.as_deref(), Some(long_text));
+        assert_eq!(input_text, Some(long_text));
 
         let rect = app.screen().layout("id:chat-input")?.unwrap();
         assert!(
@@ -1392,8 +1478,7 @@ mod voice_input_tests {
             crate::speech_prefs::load(),
             peno_chat_presentation::speech::SpeechLanguage::System
         );
-        let mut config =
-            EngineConfig::new(nsh_testing::windowed_root::<SpeechSettingsFixture>());
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<SpeechSettingsFixture>());
         config.ui_sets = vec![nsh_extra::registry()];
         let mut app = Headless::start(config).unwrap();
 
@@ -1401,91 +1486,21 @@ mod voice_input_tests {
         app.press("id:voice-lang-row")?;
         app.wait_for("id:voice-lang-option-ja-JP")?;
         app.press("id:voice-lang-option-ja-JP")?;
-        app.wait_for_gone("id:voice-lang-option-ja-JP", std::time::Duration::from_secs(2))?;
+        app.wait_for_gone(
+            "id:voice-lang-option-ja-JP",
+            std::time::Duration::from_secs(2),
+        )?;
+        assert_eq!(crate::speech_prefs::load().as_str(), "ja-JP");
         assert_eq!(
-            crate::speech_prefs::load().as_str(),
+            crate::speech_prefs::effective_tag(crate::speech_prefs::load()),
             "ja-JP"
         );
-        assert_eq!(crate::speech_prefs::effective_tag(crate::speech_prefs::load()), "ja-JP");
         assert_eq!(
-            crate::speech_prefs::effective_tag(peno_chat_presentation::speech::SpeechLanguage::System),
+            crate::speech_prefs::effective_tag(
+                peno_chat_presentation::speech::SpeechLanguage::System
+            ),
             crate::speech_prefs::system_language_tag()
         );
         Ok(())
     }
-}
-
-
-fn open_voice_app_settings(chat: Chat) {
-    chat.voice.notice.set(None);
-    chat.voice.permission_denied.set(false);
-    chat.owner.run(|| {
-        spawn(async move {
-            let _ = nsh_core::mobile::open_app_settings().await;
-        });
-    });
-}
-
-fn voice_bar_motion(index: usize) -> MotionSpec {
-    MotionSpec::new(
-        KeyframeTiming::new(920.0)
-            .easing(Easing::EaseInOut)
-            .delay(index as f32 * 115.0)
-            .infinite(),
-    )
-    .values(MotionChannel::ScaleY, [0.38, 1.0, 0.62, 0.38])
-}
-
-fn voice_waveform() -> impl IntoElement {
-    let heights = [5.0, 12.0, 16.0, 10.0, 4.0];
-    view()
-        .h(px(18.))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(2.5))
-        .accessibility_elements_hidden(true)
-        .child(wave_bar(0, heights[0]))
-        .child(wave_bar(1, heights[1]))
-        .child(wave_bar(2, heights[2]))
-        .child(wave_bar(3, heights[3]))
-        .child(wave_bar(4, heights[4]))
-}
-
-fn wave_bar(index: usize, height: f32) -> AnyElement {
-    let bar = motion();
-    if !reduce_motion() {
-        bar.play(voice_bar_motion(index));
-    }
-    view()
-        .w(px(3.))
-        .h(px(height))
-        .rounded_full()
-        .bg(BRAND_ORANGE)
-        .origin_center()
-        .bind_motion(&bar)
-        .into_element()
-}
-
-fn voice_halo() -> AnyElement {
-    let halo = motion();
-    if !reduce_motion() {
-        halo.play(
-            MotionSpec::new(
-                KeyframeTiming::new(1800.0)
-                    .easing(Easing::EaseOut)
-                    .infinite(),
-            )
-            .values(MotionChannel::Scale, [1.0, 1.45])
-            .values(MotionChannel::Opacity, [0.28, 0.0]),
-        );
-    }
-    view()
-        .absolute()
-        .inset_0()
-        .rounded_full()
-        .bg(BRAND_ORANGE)
-        .accessibility_elements_hidden(true)
-        .bind_motion(&halo)
-        .into_element()
 }

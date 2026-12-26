@@ -10,10 +10,7 @@ fn current_ticket(chat: &Chat, in_sheet: bool) -> String {
 }
 
 /// Full-width primary Scan action (56 pt charcoal pill-card) above the paste form.
-fn primary_scan_button(
-    id: &'static str,
-    press: impl Fn() + 'static,
-) -> impl IntoElement {
+fn primary_scan_button(id: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
     button()
         .test_id(id)
         .accessibility_label(tr("Scan QR code to connect", "扫码连接电脑"))
@@ -62,7 +59,13 @@ fn primary_connect_button(
         .transition_colors()
         .duration(120.)
         .ease_out()
-        .bg(move || if r1() { BLUE_BUTTON } else { MUTED.opacity(0.10) })
+        .bg(move || {
+            if r1() {
+                BLUE_BUTTON
+            } else {
+                MUTED.opacity(0.10)
+            }
+        })
         .active(|s| s.opacity(0.82))
         .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
         .on_press(press)
@@ -122,28 +125,41 @@ fn pairing_guide_disclosure() -> impl IntoElement {
             .into_element()
         }));
 
-    view()
-        .w_full()
-        .child(
-            collapsible()
-                .w_full()
-                .open(open)
-                .reveal(true)
-                .child(trigger)
-                .content(
-                    view()
-                        .w_full()
-                        .rounded(px(16.))
-                        .bg(PANEL)
-                        .border_1()
-                        .border_color(MUTED.opacity(0.12))
-                        .p(px(14.))
-                        .gap(px(8.))
-                        .child(text(i18n::pair_guide_step_1()).text_xs().line_height(px(18.)).text_color(INK))
-                        .child(text(i18n::pair_guide_step_2()).text_xs().line_height(px(18.)).text_color(INK))
-                        .child(text(i18n::pair_guide_step_3()).text_xs().line_height(px(18.)).text_color(INK)),
-                ),
-        )
+    view().w_full().child(
+        collapsible()
+            .w_full()
+            .open(open)
+            .reveal(true)
+            .child(trigger)
+            .content(
+                view()
+                    .w_full()
+                    .rounded(px(16.))
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(MUTED.opacity(0.12))
+                    .p(px(14.))
+                    .gap(px(8.))
+                    .child(
+                        text(i18n::pair_guide_step_1())
+                            .text_xs()
+                            .line_height(px(18.))
+                            .text_color(INK),
+                    )
+                    .child(
+                        text(i18n::pair_guide_step_2())
+                            .text_xs()
+                            .line_height(px(18.))
+                            .text_color(INK),
+                    )
+                    .child(
+                        text(i18n::pair_guide_step_3())
+                            .text_xs()
+                            .line_height(px(18.))
+                            .text_color(INK),
+                    ),
+            ),
+    )
 }
 
 impl Chat {
@@ -176,30 +192,32 @@ impl Chat {
         };
         let paste_handler = move || {
             let answer = clipboard_text();
-            self.owner.run(|| spawn(async move {
-                let pasted = answer.await;
-                if !idle() {
-                    return;
-                }
-                let trimmed = pasted.trim().to_owned();
-                if in_sheet {
-                    self.add_invitation.set(trimmed);
-                } else {
-                    self.invitation.set(trimmed);
-                }
-                if probe::Invite::parse(&pasted).is_ok() {
-                    self.add_error.set(String::new());
-                    if !in_sheet {
-                        self.error.set(String::new());
+            self.owner.run(|| {
+                spawn(async move {
+                    let pasted = answer.await;
+                    if !idle() {
+                        return;
                     }
-                } else {
-                    let message = crate::i18n::invitation_error(&pasted);
-                    if !in_sheet {
-                        self.error.set(message.into());
+                    let trimmed = pasted.trim().to_owned();
+                    if in_sheet {
+                        self.add_invitation.set(trimmed);
+                    } else {
+                        self.invitation.set(trimmed);
                     }
-                    self.add_error.set(message.into());
-                }
-            }));
+                    if probe::Invite::parse(&pasted).is_ok() {
+                        self.add_error.set(String::new());
+                        if !in_sheet {
+                            self.error.set(String::new());
+                        }
+                    } else {
+                        let message = crate::i18n::invitation_error(&pasted);
+                        if !in_sheet {
+                            self.error.set(message.into());
+                        }
+                        self.add_error.set(message.into());
+                    }
+                })
+            });
         };
         let scan_press = move || {
             self.scan.launch(if in_sheet {
@@ -277,7 +295,7 @@ impl Chat {
                                                     .text_color(MUTED)
                                                     .flex_none(),
                                             )
-                                            .child(when(move || valid_ticket(), move || {
+                                            .child(when(valid_ticket, move || {
                                                 view()
                                                     .h(px(44.))
                                                     .flex_1()

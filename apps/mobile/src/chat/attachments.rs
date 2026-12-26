@@ -5,10 +5,10 @@ use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) struct PendingPick {
-    photos: bool,
-    session: u64,
-    remaining: usize,
-    desktop: Option<String>,
+    pub(super) photos: bool,
+    pub(super) session: u64,
+    pub(super) remaining: usize,
+    pub(super) desktop: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]

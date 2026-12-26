@@ -48,10 +48,7 @@ pub(crate) fn workspace(
             move || expanded.get(),
             |s| s.rounded_t(px(20.)).rounded_b(px(0.)),
         )
-        .style_when(
-            move || !expanded.get(),
-            |s| s.rounded(px(20.)),
-        )
+        .style_when(move || !expanded.get(), |s| s.rounded(px(20.)))
         .selected(selected)
         .expanded(move || Some(expanded.get()))
         .accessibility_label(move || {
@@ -74,11 +71,13 @@ pub(crate) fn workspace(
                         MUTED.opacity(0.10)
                     }
                 })
-                .child(when(
-                    move || expanded.get() || selected.get(),
-                    || icon(crate::ui::ICON_FOLDER_OPEN, 18., BLUE),
-                )
-                .otherwise(|| icon(ICON_FOLDER, 18., MUTED))),
+                .child(
+                    when(
+                        move || expanded.get() || selected.get(),
+                        || icon(crate::ui::ICON_FOLDER_OPEN, 18., BLUE),
+                    )
+                    .otherwise(|| icon(ICON_FOLDER, 18., MUTED)),
+                ),
         )
         .child(
             view()
