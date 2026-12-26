@@ -2,10 +2,7 @@
 
 use super::*;
 
-use crate::ui::controls::{
-    ControlSize, IconButton, IconButtonTone, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_RADIUS, RowButton,
-    quiet_trigger,
-};
+use crate::ui::controls::{ControlSize, IconButton, IconButtonTone, RowButton};
 use nsh_core::keymap::When;
 
 const ADD_MENU_WIDTH: f32 = 280.0;
@@ -195,28 +192,45 @@ pub(super) fn add_menu(
 }
 
 fn add_trigger(open: Signal<bool>) -> impl IntoElement {
-    quiet_trigger!(
-        button()
-            .test_id("composer-add")
-            .accessibility_label(move || Some(SharedString::from(tr(
-                "Add to message",
-                "添加到消息"
-            ))))
-            .flex_none()
-            .w(px(QUIET_TRIGGER_HEIGHT))
-            .h(px(QUIET_TRIGGER_HEIGHT))
-            .rounded(px(QUIET_TRIGGER_RADIUS))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
-            .child(
-                view()
-                    .text_color(move || theme().muted_foreground)
-                    .child(icon(PLUS_ICON)),
-            ),
-        move || open.get()
-    )
+    let open_for_hover = open;
+    button()
+        .test_id("composer-add")
+        .accessibility_label(move || Some(SharedString::from(tr("Add to message", "添加到消息"))))
+        .flex_none()
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(px(8.3))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .bg(move || {
+            if open.get() {
+                theme().accent
+            } else {
+                theme().muted
+            }
+        })
+        .hover(move |s| {
+            s.border_color(move || theme().input.opacity(0.85))
+                .bg(move || {
+                    if open_for_hover.get() {
+                        theme().accent
+                    } else {
+                        theme().border.opacity(0.6)
+                    }
+                })
+        })
+        .transition_colors()
+        .active(|s| s.opacity(0.75))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
+        .child(
+            view()
+                .text_color(move || theme().foreground.opacity(0.85))
+                .child(icon(PLUS_ICON)),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]

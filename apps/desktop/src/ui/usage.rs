@@ -211,7 +211,7 @@ fn providers_panel(store: Store) -> impl IntoElement {
         .rounded(px(14.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
+        .border_color(move || theme().border)
         .bg(move || theme().card)
         .shadow_md()
         .flex_col()
@@ -330,8 +330,8 @@ fn quota_card(store: Store, quota: ProviderQuota, spin: Motion) -> impl IntoElem
         .rounded(px(18.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .overflow_hidden()
         .child(
             view()
@@ -441,13 +441,13 @@ fn plan_badge(plan: String) -> impl IntoElement {
         .items_center()
         .rounded(px(6.0))
         .border_1()
-        .border_color(move || theme().primary.opacity(0.25))
-        .bg(move || theme().primary.opacity(0.08))
+        .border_color(move || crate::ui::theme::brand_accent().opacity(0.35))
+        .bg(move || crate::ui::theme::brand_accent().opacity(0.08))
         .child(
             text(move || plan.clone())
                 .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().primary),
+                .text_color(move || crate::ui::theme::accent_ink()),
         )
 }
 
@@ -507,7 +507,7 @@ fn window_row(store: Store, provider: ProviderKind, window: QuotaWindow) -> impl
         && window.limit.is_none()
         && window.remaining.is_some();
     let used_fraction = (window.used_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32;
-    let tone = move || usage_tone(pct, theme().primary);
+    let tone = move || usage_tone(pct, crate::ui::theme::brand_accent());
     let clock = store.clock_signal();
     let row_test_id = format!("usage-window-{}-{id}", provider.as_str());
     let mut row = view()
@@ -692,8 +692,8 @@ fn empty_state(store: Store, providers_open: Signal<bool>) -> impl IntoElement {
         .rounded(px(18.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .p(px(20.0))
         .flex_col()
         .gap(px(10.0))

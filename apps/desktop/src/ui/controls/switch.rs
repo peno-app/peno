@@ -27,7 +27,7 @@ pub(crate) fn switch_control(
                 .items_center()
                 .bg(move || theme().muted)
                 .transition_colors()
-                .checked(|s| s.bg(move || theme().primary))
+                .checked(|s| s.bg(move || crate::ui::theme::brand_accent()))
         })
         .thumb_style(|s| {
             s.w(px(18.0))
@@ -37,7 +37,7 @@ pub(crate) fn switch_control(
                 .translate_x(px(0.0))
                 .transition()
                 .checked(|s| {
-                    s.bg(move || theme().primary_foreground)
+                    s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
                         .translate_x(px(18.0))
                 })
         })

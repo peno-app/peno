@@ -1,6 +1,7 @@
 //! Collapsible workspace group block in the sidebar.
 
 use super::empty::folder_chevron;
+use super::icons;
 use super::icons::{FOLDER_ICON, builtin_icon_info, icon_sized};
 use super::menus::{workspace_menu_items, workspace_more_menu};
 use super::rename::workspace_inline_rename_editor;
@@ -74,9 +75,9 @@ pub(super) fn workspace_block(
     let block = view()
         .w_full()
         .flex_col()
-        .py(px(2.0))
+        .py(px(1.0))
         .child(
-            view().w_full().px(px(8.0)).child(
+            view().w_full().px(px(10.0)).child(
                 RowButton::new(move || {
                     if collapsed.get() {
                         format!("{} {}", tr("Expand", "展开"), name())
@@ -87,7 +88,7 @@ pub(super) fn workspace_block(
                 .test_id(format!("workspace-toggle-{index}"))
                 .expanded(move || !collapsed.get())
                 .tone(RowTone::Sidebar)
-                .size(ControlSize::Lg)
+                .size(ControlSize::Md)
                 .on_press(move || {
                     if renaming.get_untracked() {
                         return;
@@ -123,7 +124,7 @@ pub(super) fn workspace_block(
                                     .h(px(ITEM_LEAD_COLUMN_WIDTH))
                                     .items_center()
                                     .justify_center()
-                                    .text_color(move || theme().sidebar_foreground)
+                                    .text_color(move || crate::ui::theme::rail_foreground())
                                     .child(dynamic(move || match workspace.icon.get() {
                                         WorkspaceIcon::BuiltIn(id) => {
                                             icon_sized(builtin_icon_info(&id).2, 18.0)
@@ -137,7 +138,7 @@ pub(super) fn workspace_block(
                                             .child(image(path).w(px(18.0)).h(px(18.0)))
                                             .into_element(),
                                         WorkspaceIcon::None => {
-                                            icon_sized(FOLDER_ICON, 18.0).into_element()
+                                            icon_sized(FOLDER_ICON, 17.0).into_element()
                                         }
                                     })),
                             )
@@ -153,7 +154,7 @@ pub(super) fn workspace_block(
                                             .flex_1()
                                             .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().sidebar_foreground)
+                                            .text_color(move || crate::ui::theme::rail_foreground())
                                             .truncate(),
                                     )
                                     .child(when(
@@ -177,20 +178,22 @@ pub(super) fn workspace_block(
                                                 .px(px(6.0))
                                                 .py(px(2.0))
                                                 .rounded(px(9.0))
-                                                .bg(move || theme().primary.opacity(0.12))
+                                                .bg(move || crate::ui::theme::brand_accent().opacity(0.16))
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(3.0))
                                                 .child(
-                                                    text("●")
-                                                        .text_size(px(8.0))
-                                                        .text_color(move || theme().primary),
+                                                    view()
+                                                        .w(px(5.0))
+                                                        .h(px(5.0))
+                                                        .rounded_full()
+                                                        .bg(move || crate::ui::theme::brand_accent()),
                                                 )
                                                 .child(
                                                     text(move || attention_count.get().to_string())
                                                         .text_size(px(10.0))
                                                         .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(move || theme().primary),
+                                                        .text_color(move || crate::ui::theme::brand_accent()),
                                                 )
                                         },
                                     ))
@@ -215,15 +218,18 @@ pub(super) fn workspace_block(
                                                 .items_center()
                                                 .gap(px(3.0))
                                                 .child(
-                                                    text("◐")
-                                                        .text_size(px(10.0))
-                                                        .text_color(move || theme().primary),
+                                                    view()
+                                                        .w(px(6.0))
+                                                        .h(px(6.0))
+                                                        .rounded_full()
+                                                        .border_1()
+                                                        .border_color(move || crate::ui::theme::brand_accent()),
                                                 )
                                                 .child(
                                                     text(move || running_count.get().to_string())
                                                         .text_size(px(10.0))
                                                         .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || theme().primary),
+                                                        .text_color(move || crate::ui::theme::brand_accent()),
                                                 )
                                         },
                                     )),
@@ -263,7 +269,7 @@ pub(super) fn workspace_block(
                                                     name()
                                                 )
                                             },
-                                            text("+").text_size(px(17.0)),
+                                            icon_sized(icons::PLUS_ICON, 14.0),
                                         )
                                         .size(ControlSize::Md)
                                         .tone(IconButtonTone::Sidebar)
@@ -280,13 +286,10 @@ pub(super) fn workspace_block(
             move || !collapsed.get(),
             move || {
                 view()
-                    .pl(px(ITEM_LEAD_COLUMN_LEFT - WORKSPACE_TREE_GUIDE_LEFT - 1.0))
+                    .pl(px(0.0))
                     .pb(px(8.0))
-                    .pt(px(2.0))
-                    .ml(px(WORKSPACE_TREE_GUIDE_LEFT))
-                    .mr(px(10.0))
-                    .border_l_1()
-                    .border_l_color(move || theme().sidebar_border.opacity(0.6))
+                    .pt(px(1.0))
+                    .px(px(10.0))
                     .child(each(
                         filtered_sessions,
                         |entry: &SessionEntry| entry.id,

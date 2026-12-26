@@ -206,7 +206,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
         })
         .bg(move || {
             if status.get().enabled {
-                theme().card.opacity(0.80)
+                theme().card
             } else {
                 theme().muted.opacity(0.35)
             }
@@ -317,7 +317,7 @@ fn agent_card(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement
                     .text_color(move || {
                         let snapshot = status.get();
                         if available() && snapshot.enabled {
-                            theme().primary
+                            crate::ui::theme::success_color()
                         } else {
                             theme().muted_foreground
                         }
@@ -425,7 +425,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || theme().primary))
+                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_command(kind, value.to_owned());
                                 }),
@@ -489,7 +489,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || theme().primary))
+                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_arguments(kind, value.to_owned());
                                 }),
@@ -546,7 +546,7 @@ fn launch_panel(
                                 .bg(move || theme().background)
                                 .border_1()
                                 .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || theme().primary))
+                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                                 .on_change(move |value: &str| {
                                     store.set_agent_launch_env(kind, value.to_owned());
                                 }),

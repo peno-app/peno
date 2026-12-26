@@ -99,11 +99,7 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
         })
         .child(dynamic(move || {
             let kind = session.meta.with(|meta| meta.provider);
-            svg(ImageSrc::svg_markup(provider_icon(kind)))
-                .flex_none()
-                .w(px(15.0))
-                .h(px(15.0))
-                .into_element()
+            crate::ui::controls::agent_icon_tile(kind, 20.0).into_element()
         }))
         .child(
             text(move || session_config_label(session))

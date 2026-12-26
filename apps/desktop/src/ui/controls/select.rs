@@ -47,13 +47,6 @@ impl SelectSize {
         }
     }
 
-    fn border_opacity(self) -> f32 {
-        match self {
-            SelectSize::Regular => 0.55,
-            SelectSize::Compact => 0.30,
-        }
-    }
-
     fn hover(self) -> AdaptiveColor {
         match self {
             SelectSize::Regular => theme().muted.opacity(0.55),
@@ -102,9 +95,9 @@ where
         trigger
             .border_curve(BorderCurve::Continuous)
             .border_1()
-            .border_color(move || theme().border.opacity(size.border_opacity()))
+            .border_color(move || theme().border)
             .bg(move || match size {
-                SelectSize::Regular => theme().background.opacity(0.75),
+                SelectSize::Regular => theme().card,
                 SelectSize::Compact => theme().foreground.opacity(0.05),
             })
             .hover(move |s| s.bg(move || size.hover()))
@@ -177,8 +170,8 @@ pub(crate) fn app_select(
                 .rounded(px(12.0))
                 .min_w(px(240.0))
                 .border_1()
-                .border_color(theme().border.opacity(0.45))
-                .bg(theme().card.opacity(0.96))
+                .border_color(theme().border)
+                .bg(theme().card)
         })
         .empty(
             view().px(px(10.0)).py(px(10.0)).child(

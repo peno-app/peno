@@ -27,7 +27,7 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
                 .gap(px(4.0))
                 .text_color(move || {
                     if live() {
-                        theme().primary
+                        crate::ui::theme::accent_ink()
                     } else {
                         theme().muted_foreground
                     }
@@ -57,7 +57,7 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
                     .text_size(px(11.0))
                     .text_color(move || {
                         if live() {
-                            theme().primary
+                            crate::ui::theme::accent_ink()
                         } else {
                             theme().muted_foreground
                         }
@@ -167,8 +167,8 @@ fn token_breakdown_bar(input: u64, output: u64, cached: u64) -> impl IntoElement
         return bar;
     }
     for (amount, color) in [
-        (input, theme().primary.opacity(0.40)),
-        (output, theme().primary),
+        (input, crate::ui::theme::brand_accent().opacity(0.35)),
+        (output, crate::ui::theme::brand_accent()),
         (cached, theme().muted_foreground.opacity(0.45)),
     ] {
         if amount > 0 {
@@ -221,7 +221,7 @@ fn token_speed_tooltip_view(
         let stats = stats.get();
         let live = stats.live_speed_tps.is_some();
         let accent = if live {
-            theme().primary
+            crate::ui::theme::accent_ink()
         } else {
             theme().foreground
         };
@@ -260,7 +260,7 @@ fn token_speed_tooltip_view(
             tr("Token speed", "Token 速度"),
             tooltip_icon(GAUGE_ICON, accent),
             accent,
-            live.then(|| (tr("Generating", "生成中"), theme().primary)),
+            live.then(|| (tr("Generating", "生成中"), crate::ui::theme::accent_ink())),
         );
         let mut body = view()
             .w_full()
@@ -307,14 +307,14 @@ fn token_speed_tooltip_view(
                 .pt(px(1.0));
             if input > 0 {
                 legend = legend.child(token_legend_item(
-                    theme().primary.opacity(0.40),
+                    crate::ui::theme::brand_accent().opacity(0.35),
                     tr("In", "输入"),
                     format_tokens(input),
                 ));
             }
             if output > 0 {
                 legend = legend.child(token_legend_item(
-                    theme().primary,
+                    crate::ui::theme::brand_accent(),
                     tr("Out", "输出"),
                     format_tokens(output),
                 ));

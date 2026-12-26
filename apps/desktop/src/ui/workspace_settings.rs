@@ -74,7 +74,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                         .rounded(px(14.0))
                                         .border_curve(BorderCurve::Continuous)
                                         .border_1()
-                                        .border_color(move || theme().border.opacity(0.45))
+                                        .border_color(move || theme().border)
                                         .bg(move || theme().card)
                                         .items_center()
                                         .justify_center()
@@ -139,7 +139,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                                 .max_length(80u32)
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground)
-                                .bg(move || theme().background.opacity(0.75))
+                                .bg(move || theme().card)
                                 .w_full()
                                 .h(px(FIELD_HEIGHT))
                                 .px(px(12.0))
@@ -370,8 +370,8 @@ fn workspace_section_card(
         .rounded(px(16.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .p(px(16.0))
         .flex_col()
         .gap(px(12.0))
@@ -430,7 +430,7 @@ fn builtin_icon_option(
         .border_1()
         .border_color(move || {
             if selected() {
-                theme().primary
+                crate::ui::theme::accent_line()
             } else {
                 theme().border.opacity(0.6)
             }
@@ -452,7 +452,7 @@ fn builtin_icon_option(
             view()
                 .text_color(move || {
                     if selected() {
-                        theme().primary
+                        crate::ui::theme::accent_ink()
                     } else {
                         theme().foreground
                     }

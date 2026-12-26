@@ -38,6 +38,7 @@ const CIRCLE_SLASH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width
 const LOADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>"#;
 const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 const COPY_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
+const ARROW_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>"#;
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 
 fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
@@ -48,6 +49,17 @@ fn stroke_icon(markup: &'static str, size: f32) -> impl IntoElement {
 }
 
 pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
+    // Links normally read `theme().primary` (charcoal); give them our warm
+    // accent ink so links read as links on light/dark surfaces.
+    provide_context(
+        nsh_base::text_view::TextViewParts::new().part(
+            nsh_base::text_view::TextViewPart::Link,
+            |s| {
+                s.text_color(move || crate::ui::theme::accent_ink())
+                    .text_decoration_color(move || crate::ui::theme::accent_ink().opacity(0.45))
+            },
+        ),
+    );
     let items = session.items;
     let status = computed(move || session.meta.with(|meta| meta.status));
     // Grouping depends only on item kinds and settle state, so it re-runs on
@@ -57,6 +69,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
         items.with(|list| project_rows(list, status.get() == SessionStatus::Idle))
     });
     let workspace = store.session_cwd(session.id).unwrap_or_default();
+    let session_provider = session.meta.with_untracked(|meta| meta.provider);
     let scroll_ref = element_ref();
     let at_end = signal(true);
     // Arm big-step follow animations only after the first content is laid
@@ -76,7 +89,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                 move || rows.with(Vec::len) + usize::from(pending.get()),
                 move |at| {
                     let row_workspace = workspace.clone();
-                    view().w_full().px(px(28.0)).child(dynamic(move || {
+                    view().w_full().px(px(0.0)).child(dynamic(move || {
                         let index = at.index();
                         let row_count = rows.with(Vec::len);
                         if index >= row_count {
@@ -97,7 +110,12 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                                     .w_full()
                                     .pt(px(top))
                                     .pb(px(bottom))
-                                    .child(row_view(row, store, row_workspace.clone()))
+                                    .child(row_view(
+                                        row,
+                                        store,
+                                        row_workspace.clone(),
+                                        session_provider,
+                                    ))
                                     .into_element()
                             }
                             None => view().into_element(),
@@ -126,14 +144,21 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
             .empty(
                 view()
                     .w_full()
-                    .pt(px(96.0))
+                    .pt(px(80.0))
                     .flex_col()
                     .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        text(move || tr("Start a new conversation", "开始一段新对话"))
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().foreground),
+                    )
                     .child(
                         text(move || {
                             tr(
                                 "Send a message below to start the conversation.",
-                                "在下方发送消息以开始对话。",
+                                "在下方输入消息，Agent 会在当前项目目录中开始工作。",
                             )
                         })
                         .text_size(px(13.0))
@@ -177,9 +202,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                             .active(|s| s.opacity(0.7))
                             .on_press(move || scroll_ref.scroll_to_end(true))
                             .child(
-                                text("↓")
-                                    .text_size(px(12.0))
-                                    .text_color(move || theme().primary),
+                                view().text_color(crate::ui::theme::accent_ink()).child(stroke_icon(ARROW_DOWN_ICON, 14.0)),
                             )
                             .child(
                                 text(move || tr("Jump to latest", "跳到最新"))
@@ -197,6 +220,7 @@ fn item_view(
     workspace: PathBuf,
     final_answer: bool,
     turn_result: Option<ItemSlot>,
+    session_provider: crate::agent::provider::ProviderKind,
 ) -> impl IntoElement {
     // An item's kind never changes (each item owns one signal; only content/status is updated).
     let kind = slot.data.with_untracked(|data| match data {
@@ -209,7 +233,15 @@ fn item_view(
     });
     match kind {
         0 => user_view(slot, store).into_element(),
-        1 => assistant_view(slot, store, workspace, final_answer, turn_result).into_element(),
+        1 => assistant_view(
+            slot,
+            store,
+            workspace,
+            final_answer,
+            turn_result,
+            session_provider,
+        )
+        .into_element(),
         2 => thinking_view(slot).into_element(),
         3 => tool_view(slot, store).into_element(),
         4 => notice_view(slot).into_element(),
@@ -217,13 +249,26 @@ fn item_view(
     }
 }
 
-fn row_view(row: TimelineRow, store: Store, workspace: PathBuf) -> impl IntoElement {
+fn row_view(
+    row: TimelineRow,
+    store: Store,
+    workspace: PathBuf,
+    session_provider: crate::agent::provider::ProviderKind,
+) -> impl IntoElement {
     match row {
         TimelineRow::Item {
             slot,
             final_answer,
             turn_result,
-        } => item_view(slot, store, workspace, final_answer, turn_result).into_element(),
+        } => item_view(
+            slot,
+            store,
+            workspace,
+            final_answer,
+            turn_result,
+            session_provider,
+        )
+        .into_element(),
         TimelineRow::Process(group) => process::process_view(group, store).into_element(),
     }
 }
@@ -325,7 +370,7 @@ fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
                                 .w(px(4.0))
                                 .h(px(4.0))
                                 .rounded(px(2.0))
-                                .bg(move || theme().primary)
+                                .bg(move || crate::ui::theme::brand_accent())
                                 .bind_motion(dot)
                         })),
                 )
@@ -352,13 +397,14 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
         .items_end()
         .child(
             view()
-                .max_w(px(620.0))
-                .px(px(16.0))
-                .py(px(10.0))
-                .rounded(px(18.0))
+                .max_w(relative(0.78))
+                .px(px(18.0))
+                .py(px(12.0))
+                .rounded(px(15.0))
+                .border_curve(BorderCurve::Continuous)
                 .bg(move || theme().secondary)
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(when(
                     move || {
                         data.with(|item| match item {
@@ -396,7 +442,8 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             _ => String::new(),
                         })
                     })
-                    .text_size(px(14.0))
+                    .text_size(px(14.5))
+                    .line_height(px(22.0))
                     .text_color(move || theme().secondary_foreground)
                     .select_text(),
                 ),
@@ -484,6 +531,7 @@ fn assistant_view(
     workspace: PathBuf,
     final_answer: bool,
     turn_result: Option<ItemSlot>,
+    session_provider: crate::agent::provider::ProviderKind,
 ) -> impl IntoElement {
     let data = slot.data;
     let hovered = signal(false);
@@ -529,15 +577,48 @@ fn assistant_view(
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .w_full()
-        .py(px(2.0))
+        .py(px(4.0))
         .flex_col()
         .items_start()
+        .gap(px(8.0))
         .child(
-            when(
-                move || streaming.get(),
-                move || assistant_text(store, workspace_streaming.clone(), data, true, caret),
-            )
-            .otherwise(move || assistant_text(store, workspace_idle.clone(), data, false, caret)),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(crate::ui::controls::agent_icon_tile(session_provider, 28.0))
+                .child(
+                    text(session_provider.display_name().to_owned())
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(when(
+                    move || has_time,
+                    move || {
+                        text(move || {
+                            slot.created_at_ms
+                                .map(time::format_clock_time)
+                                .unwrap_or_default()
+                        })
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground)
+                    },
+                )),
+        )
+        .child(
+            view().w_full().child(
+                when(
+                    move || streaming.get(),
+                    move || {
+                        assistant_text(store, workspace_streaming.clone(), data, true, caret)
+                            .into_element()
+                    },
+                )
+                .otherwise(move || {
+                    assistant_text(store, workspace_idle.clone(), data, false, caret).into_element()
+                }),
+            ),
         )
         .child(when(
             move || show_footer.get(),
@@ -752,7 +833,7 @@ fn copy_button(
                     dynamic(move || {
                         if copied.get() {
                             view()
-                                .text_color(move || theme().primary)
+                                .text_color(crate::ui::theme::accent_ink())
                                 .child(stroke_icon(COPY_CHECK_ICON, 14.0))
                                 .into_element()
                         } else {

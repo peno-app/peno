@@ -28,7 +28,6 @@ use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
 use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
-use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -66,7 +65,7 @@ const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" he
 const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
-const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
+const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
 
 const INPUT_PAD_X: f32 = 16.0;
 const INPUT_PAD_TOP: f32 = 12.0;
@@ -90,11 +89,10 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
     view()
         .flex_none()
         .w_full()
-        .px(px(24.0))
-        .pb(px(20.0))
-        .pt(px(10.0))
+        .pb(px(12.0))
+        .pt(px(8.0))
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(6.0))
         .child(when(
             move || permission.get().is_some(),
             move || permission_bar(store, session),
@@ -105,59 +103,106 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
 fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
     let permission = session.permission;
     let session_id = session.id;
+    let cwd_label = active_workspace_path(store)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     view()
         .test_id("permission-bar")
         .role(AccessibilityRole::Alert)
         .w_full()
-        .rounded(px(18.0))
+        .rounded(px(15.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().destructive.opacity(0.35))
-        .bg(move || theme().card.opacity(0.88))
+        .border_color(move || crate::ui::theme::accent_line())
+        .bg(move || theme().card)
         .shadow_sm()
-        .px(px(14.0))
-        .py(px(12.0))
+        .px(px(16.0))
+        .py(px(14.0))
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(
             view()
                 .w_full()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(12.0))
                 .child(
                     view()
                         .flex_none()
-                        .text_color(move || theme().destructive)
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded(px(9.0))
+                        .bg(move || crate::ui::theme::warning_bg())
+                        .text_color(move || crate::ui::theme::warning_color())
+                        .items_center()
+                        .justify_center()
                         .child(icon(SHIELD_ICON)),
                 )
                 .child(
-                    text(move || tr("Approval required", "需要审批"))
-                        .flex_none()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().destructive),
-                )
-                .child(
                     view()
-                        .flex_none()
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(5.0))
-                        .bg(move || theme().secondary)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(3.0))
                         .child(
-                            text(move || pending_tool(&permission))
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
+                            text(move || tr("Approval required", "允许执行此操作吗？"))
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(move || {
+                                let name = session
+                                    .meta
+                                    .with(|meta| meta.provider.display_name().to_owned());
+                                if cwd_label.is_empty() {
+                                    format!("{name} · {}", pending_tool(&permission))
+                                } else {
+                                    format!("{name} · {cwd_label} · {}", pending_tool(&permission))
+                                }
+                            })
+                            .text_size(px(12.0))
+                            .text_color(move || theme().muted_foreground)
+                            .truncate(),
                         ),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(move || theme().muted)
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    text(move || pending_tool(&permission))
+                        .flex_none()
+                        .font_family(
+                            theme()
+                                .font_mono
+                                .clone()
+                                .unwrap_or_else(|| "monospace".into()),
+                        )
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
                 )
                 .child(
                     text(move || pending_summary(&permission))
                         .flex_1()
                         .min_w(px(0.0))
+                        .font_family(
+                            theme()
+                                .font_mono
+                                .clone()
+                                .unwrap_or_else(|| "monospace".into()),
+                        )
                         .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground)
+                        .text_color(move || theme().foreground.opacity(0.88))
                         .truncate(),
                 ),
         )
@@ -171,6 +216,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .child(
                     Button::tr("Deny", "拒绝")
                         .size(ControlSize::Lg)
+                        .tone(ButtonTone::Danger)
                         .on_press(move || {
                             store.respond_permission(session_id, PermissionDecision::Deny)
                         })
@@ -179,6 +225,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .child(
                     Button::tr("Always Allow for Session", "本次会话始终允许")
                         .size(ControlSize::Lg)
+                        .tone(ButtonTone::Outline)
                         .on_press(move || {
                             store.respond_permission(session_id, PermissionDecision::AllowAlways)
                         })
@@ -662,17 +709,19 @@ fn input_card(
         .test_id("composer-card")
         .element_ref(&card_ref)
         .w_full()
-        .rounded(px(24.0))
-        .clip_path(ClipInset::new().rounded(px(24.0)))
+        .rounded(px(18.0))
+        .clip_path(ClipInset::new().rounded(px(18.0)))
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || {
             if drag_active.get() || message_box_folder_kind(store).is_some() {
-                theme().primary.opacity(0.6)
+                crate::ui::theme::brand_accent()
             } else {
-                theme().border.opacity(0.45)
+                theme().input.opacity(0.85)
             }
         })
+        .focus_within(|s| s.border_color(move || crate::ui::theme::accent_line()))
+        .shadow_sm()
         .bg(move || theme().card)
         .flex_col()
         .on_file_drag_enter(move |event: &FileDragEvent| {
@@ -766,7 +815,7 @@ fn input_card(
                                     .py(px(8.0))
                                     .rounded(px(8.0))
                                     .border_1()
-                                    .border_color(move || theme().primary.opacity(0.5))
+                                    .border_color(move || crate::ui::theme::brand_accent().opacity(0.6))
                                     .bg(move || theme().accent)
                                     .child(
                                         text(move || match message_box_folder_kind(store) {

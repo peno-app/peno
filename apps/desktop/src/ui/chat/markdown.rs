@@ -121,7 +121,7 @@ pub(super) fn assistant_text(
                     .h(px(16.0))
                     .w(px(2.0))
                     .rounded(px(1.0))
-                    .bg(move || theme().primary)
+                    .bg(move || crate::ui::theme::brand_accent())
                     .bind_motion(&caret),
             )
     } else {

@@ -6,6 +6,7 @@ use super::thinking::thinking_view;
 use super::tools::{tool_row_label, tool_view};
 use super::*;
 use crate::i18n::process_labels;
+use crate::ui::theme as ui_theme;
 use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
 
 /// A run of adjacent thinking/tool steps. The first member owns the reader's
@@ -285,136 +286,155 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         },
         move || {
             let slots = preview_slots.clone();
-            view().w_full().pl(px(13.0)).pb(px(2.0)).pt(px(1.0)).child(
-                view()
-                    .w_full()
-                    .border_l_1()
-                    .border_l_color(move || theme().border)
-                    .pl(px(15.0))
-                    .py(px(2.0))
-                    .flex_col()
-                    .children(
+            view()
+                .w_full()
+                .pl(px(6.0))
+                .pr(px(6.0))
+                .pb(px(2.0))
+                .pt(px(2.0))
+                .child(
+                    view().w_full().flex_col().children(
                         slots
                             .into_iter()
                             .map(|slot| process_member_view(slot, store)),
                     ),
-            )
+                )
         },
     );
     let content_members = members;
     let content = dynamic(move || {
         let members = content_members.clone();
-        view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
-            view()
-                .w_full()
-                .border_l_1()
-                .border_l_color(move || theme().border)
-                .pl(px(15.0))
-                .py(px(2.0))
-                .flex_col()
-                .children(
-                    members
-                        .into_iter()
-                        .map(|slot| process_member_view(slot, store)),
-                ),
-        )
+        view()
+            .w_full()
+            .border_t_1()
+            .border_t_color(move || theme().border.opacity(0.85))
+            .mt(px(4.0))
+            .pt(px(6.0))
+            .pb(px(6.0))
+            .px(px(6.0))
+            .flex_col()
+            .children(
+                members
+                    .into_iter()
+                    .map(|slot| process_member_view(slot, store)),
+            )
     });
     view().w_full().child(
-        collapsible()
-            .open(open)
-            .reveal(true)
-            .content(content)
+        view()
+            .w_full()
+            .rounded(px(14.0))
+            .border_curve(BorderCurve::Continuous)
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(move || theme().card)
+            .p(px(10.0))
+            .flex_col()
             .child(
-                view()
-                    .w_full()
-                    .flex_col()
+                collapsible()
+                    .open(open)
+                    .reveal(true)
+                    .content(content)
                     .child(
-                        RowButton::new(move || accessible.get())
-                            .test_id(test_id)
-                            .size(ControlSize::Xs)
-                            .expanded(move || open.get())
-                            .on_press(move || {
-                                if awaiting.get_untracked() {
-                                    return;
-                                }
-                                let next = !open.get_untracked();
-                                fold.set(Some(next));
-                            })
+                        view()
+                            .w_full()
+                            .flex_col()
                             .child(
-                                view()
-                                    .flex_none()
-                                    .w(px(18.0))
-                                    .h(px(18.0))
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(dynamic(move || {
-                                        let snapshot = stats.get();
-                                        if snapshot.active {
-                                            if snapshot.awaiting > 0 {
-                                                view()
-                                                    .text_color(move || theme().destructive)
-                                                    .child(stroke_icon(CIRCLE_ALERT_ICON, 15.0))
-                                                    .into_element()
-                                            } else {
-                                                view()
-                                                    .bind_motion(&spin)
-                                                    .text_color(move || theme().primary)
-                                                    .child(stroke_icon(LOADER_ICON, 15.0))
-                                                    .into_element()
-                                            }
-                                        } else if snapshot.failed > 0 {
-                                            view()
-                                                .text_color(move || theme().destructive)
-                                                .child(stroke_icon(CIRCLE_X_ICON, 15.0))
-                                                .into_element()
-                                        } else if snapshot.interrupted > 0 {
-                                            view()
-                                                .text_color(move || theme().muted_foreground)
-                                                .child(stroke_icon(CIRCLE_SLASH_ICON, 15.0))
-                                                .into_element()
-                                        } else {
-                                            view()
-                                                .text_color(move || theme().muted_foreground)
-                                                .child(stroke_icon(CIRCLE_CHECK_ICON, 15.0))
-                                                .into_element()
+                                RowButton::new(move || accessible.get())
+                                    .test_id(test_id)
+                                    .size(ControlSize::Md)
+                                    .expanded(move || open.get())
+                                    .on_press(move || {
+                                        if awaiting.get_untracked() {
+                                            return;
                                         }
-                                    })),
+                                        let next = !open.get_untracked();
+                                        fold.set(Some(next));
+                                    })
+                                    .child(
+                                        view()
+                                            .flex_none()
+                                            .w(px(20.0))
+                                            .h(px(20.0))
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(dynamic(move || {
+                                                let snapshot = stats.get();
+                                                if snapshot.active {
+                                                    if snapshot.awaiting > 0 {
+                                                        view()
+                                                            .text_color(move || {
+                                                                ui_theme::warning_color()
+                                                            })
+                                                            .child(stroke_icon(
+                                                                CIRCLE_ALERT_ICON,
+                                                                17.0,
+                                                            ))
+                                                            .into_element()
+                                                    } else {
+                                                        view()
+                                                            .bind_motion(&spin)
+                                                            .text_color(crate::ui::theme::brand_accent())
+                                                            .child(stroke_icon(LOADER_ICON, 17.0))
+                                                            .into_element()
+                                                    }
+                                                } else if snapshot.failed > 0 {
+                                                    view()
+                                                        .text_color(move || theme().destructive)
+                                                        .child(stroke_icon(CIRCLE_X_ICON, 17.0))
+                                                        .into_element()
+                                                } else if snapshot.interrupted > 0 {
+                                                    view()
+                                                        .text_color(move || {
+                                                            theme().muted_foreground
+                                                        })
+                                                        .child(stroke_icon(CIRCLE_SLASH_ICON, 17.0))
+                                                        .into_element()
+                                                } else {
+                                                    view()
+                                                        .text_color(move || {
+                                                            ui_theme::success_color()
+                                                        })
+                                                        .child(stroke_icon(CIRCLE_CHECK_ICON, 17.0))
+                                                        .into_element()
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        text(move || title.get())
+                                            .flex_none()
+                                            .text_size(px(13.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || {
+                                                let snapshot = stats.get();
+                                                if snapshot.failed > 0 || snapshot.awaiting > 0 {
+                                                    theme().destructive
+                                                } else {
+                                                    theme().foreground
+                                                }
+                                            }),
+                                    )
+                                    .child(view().flex_1().min_w(px(6.0)))
+                                    .child(
+                                        text(move || detail.get())
+                                            .flex_shrink(1.0)
+                                            .min_w(px(0.0))
+                                            .truncate()
+                                            .text_size(px(12.0))
+                                            .text_color(move || {
+                                                let snapshot = stats.get();
+                                                if snapshot.failed > 0 || snapshot.awaiting > 0 {
+                                                    theme().destructive
+                                                } else {
+                                                    theme().muted_foreground
+                                                }
+                                            }),
+                                    )
+                                    .child(disclosure_chevron(open))
+                                    .into_element(),
                             )
-                            .child(
-                                text(move || title.get())
-                                    .flex_none()
-                                    .text_size(px(13.0))
-                                    .text_color(move || {
-                                        let snapshot = stats.get();
-                                        if snapshot.failed > 0 || snapshot.awaiting > 0 {
-                                            theme().destructive
-                                        } else if snapshot.active {
-                                            theme().foreground
-                                        } else {
-                                            theme().muted_foreground
-                                        }
-                                    }),
-                            )
-                            .child(
-                                text(move || detail.get())
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(move || {
-                                        let snapshot = stats.get();
-                                        if snapshot.failed > 0 || snapshot.awaiting > 0 {
-                                            theme().destructive
-                                        } else {
-                                            theme().muted_foreground
-                                        }
-                                    }),
-                            )
-                            .child(disclosure_chevron(open))
-                            .into_element(),
-                    )
-                    .child(preview),
+                            .child(preview),
+                    ),
             ),
     )
 }

@@ -404,7 +404,7 @@ fn current_row(state: PickerSignals) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .text_color(move || theme().primary)
+                .text_color(move || crate::ui::theme::accent_ink())
                 .child(
                     svg(ImageSrc::svg_markup(CHECK_ICON))
                         .flex_none()
@@ -438,7 +438,7 @@ fn copy_button(state: PickerSignals) -> impl IntoElement {
         view()
             .text_color(move || {
                 if state.copied.get() {
-                    theme().primary
+                    crate::ui::theme::accent_ink()
                 } else {
                     theme().muted_foreground
                 }

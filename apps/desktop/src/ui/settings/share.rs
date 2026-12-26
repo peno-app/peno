@@ -333,7 +333,7 @@ impl Share {
                                     .rounded_full()
                                     .bg(move || {
                                         if self.phase.get() == Phase::Online {
-                                            theme().primary
+                                            crate::ui::theme::success_color()
                                         } else {
                                             theme().muted_foreground
                                         }

@@ -77,6 +77,8 @@ impl ControlSize {
 pub(crate) enum ButtonTone {
     Primary,
     Secondary,
+    Outline,
+    Danger,
     Ghost,
 }
 
@@ -166,6 +168,7 @@ impl Button {
         let hover_disabled_bg = disabled.clone();
         let hover_opacity_disabled = disabled.clone();
         let hover_opacity_tone = self.tone.clone();
+        let border_tone = self.tone.clone();
         let text_tone = self.tone;
         let mut element = button()
             .accessibility_label(move || Some(SharedString::from(accessibility())))
@@ -177,9 +180,16 @@ impl Button {
             .justify_center()
             .rounded(px(radius))
             .border_curve(BorderCurve::Continuous)
+            .border_1()
+            .border_color(move || match border_tone() {
+                ButtonTone::Outline => theme().input.opacity(0.7),
+                _ => AdaptiveColor::TRANSPARENT,
+            })
             .bg(move || match bg_tone() {
                 ButtonTone::Primary => theme().primary,
                 ButtonTone::Secondary => theme().foreground.opacity(SURFACE_HOVER_ALPHA),
+                ButtonTone::Outline => theme().card,
+                ButtonTone::Danger => super::super::theme::token_color("danger-bg", theme().muted),
                 ButtonTone::Ghost => AdaptiveColor::TRANSPARENT,
             })
             .hover(move |s| {
@@ -190,6 +200,8 @@ impl Button {
                     } else {
                         SURFACE_HOVER_ALPHA_STRONG
                     }),
+                    ButtonTone::Outline => theme().muted,
+                    ButtonTone::Danger => theme().destructive.opacity(0.18),
                     ButtonTone::Ghost => {
                         if hover_disabled_bg() {
                             AdaptiveColor::TRANSPARENT
@@ -222,6 +234,10 @@ impl Button {
             .text_color(move || match text_tone() {
                 ButtonTone::Primary => theme().primary_foreground,
                 ButtonTone::Secondary => theme().foreground,
+                ButtonTone::Outline => theme().foreground,
+                ButtonTone::Danger => {
+                    super::super::theme::token_color("danger-ink", theme().destructive)
+                }
                 ButtonTone::Ghost => theme().muted_foreground,
             })
             .child(
@@ -363,9 +379,10 @@ impl IconButton {
                 IconButtonTone::Default | IconButtonTone::Sidebar | IconButtonTone::OnMedia => {
                     if base_bg_selected() {
                         match tone {
-                            IconButtonTone::Sidebar => {
-                                theme().sidebar_foreground.opacity(SIDEBAR_SELECTED_ALPHA)
-                            }
+                            IconButtonTone::Sidebar => super::super::theme::token_color(
+                                "rail-surface",
+                                super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
+                            ),
                             IconButtonTone::OnMedia => {
                                 AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.16)
                             }
@@ -398,14 +415,14 @@ impl IconButton {
                 IconButtonTone::Sidebar => s.bg(move || {
                     if hover_disabled() {
                         if hover_selected() {
-                            theme().sidebar_foreground.opacity(SIDEBAR_SELECTED_ALPHA)
+                            super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA)
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }
                     } else if hover_selected() {
-                        theme().sidebar_foreground.opacity(SIDEBAR_SELECTED_ALPHA)
+                        super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA)
                     } else {
-                        theme().sidebar_foreground.opacity(SIDEBAR_HOVER_ALPHA)
+                        super::super::theme::rail_foreground().opacity(SIDEBAR_HOVER_ALPHA)
                     }
                 }),
                 IconButtonTone::OnMedia => s.bg(move || {
@@ -437,7 +454,8 @@ impl IconButton {
                         theme().primary_foreground
                     }
                 }
-                IconButtonTone::Default | IconButtonTone::Sidebar => theme().muted_foreground,
+                IconButtonTone::Default => theme().muted_foreground,
+                IconButtonTone::Sidebar => super::super::theme::rail_muted(),
                 IconButtonTone::OnMedia => AdaptiveColor::rgb(0xffffff, 0xffffff),
             })
             .child(self.icon);

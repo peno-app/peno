@@ -11,6 +11,7 @@ mod workspace;
 use empty::{collapse_all_icon, sidebar_hint, sidebar_search_empty};
 use icons::{CLOCK_ICON, PLUS_ICON, SEARCH_ICON, SETTINGS_ICON, icon_tooltip};
 pub(crate) use icons::{builtin_icon_info, icon_sized};
+const CLOSE_SMALL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 use workspace::workspace_block;
 
 use nsh_base::theme;
@@ -26,15 +27,13 @@ use crate::state::workspace_drop::{
     FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for, handle_folder_drop,
 };
 use crate::state::{SessionEntry, SessionModel, Store, WorkspaceModel, clamp_sidebar_width};
+use crate::ui::theme::{rail_bg, rail_foreground, rail_muted, token_color};
 
 /// Shared leading-icon column for sidebar item rows: Bot avatars, workspace
 /// icons and session status dots all center in this column, and titles start
 /// after [`ITEM_CONTENT_GAP`] so every list lines up on one vertical axis.
-pub(super) const ITEM_LEAD_COLUMN_LEFT: f32 = 40.0;
-pub(super) const ITEM_LEAD_COLUMN_WIDTH: f32 = 20.0;
-pub(super) const ITEM_CONTENT_GAP: f32 = 8.0;
-/// Inset of the workspace tree guide line from the sidebar edge.
-pub(super) const WORKSPACE_TREE_GUIDE_LEFT: f32 = 27.0;
+pub(super) const ITEM_LEAD_COLUMN_WIDTH: f32 = 18.0;
+pub(super) const ITEM_CONTENT_GAP: f32 = 10.0;
 
 /// Sessions shown in the sidebar: archived rows are hidden, and an empty
 /// new-session draft stays out of the list until something is typed.
@@ -58,9 +57,9 @@ fn usage_entry(store: Store) -> impl IntoElement {
                 view()
                     .text_color(move || {
                         if selected() {
-                            theme().sidebar_foreground
+                            rail_foreground()
                         } else {
-                            theme().muted_foreground
+                            rail_muted()
                         }
                     })
                     .child(icon_sized(USAGE_ICON, 15.0)),
@@ -68,18 +67,79 @@ fn usage_entry(store: Store) -> impl IntoElement {
             .child(
                 text(move || tr("Usage", "用量"))
                     .flex_1()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(13.0))
                     .text_color(move || {
                         if selected() {
-                            theme().sidebar_foreground
+                            rail_foreground()
                         } else {
-                            theme().sidebar_foreground.opacity(0.82)
+                            rail_foreground().opacity(0.94)
                         }
                     }),
             )
             .into_element(),
     )
+}
+
+fn brand_header() -> impl IntoElement {
+    view()
+        .flex_none()
+        .w_full()
+        .px(px(22.0))
+        .pt(px(10.0))
+        .pb(px(14.0))
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            image(asset!("logo.png"))
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(7.0))
+                .flex_none(),
+        )
+        .child(
+            text("Peno")
+                .text_size(px(22.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF)),
+        )
+}
+
+fn sidebar_footer(store: Store) -> impl IntoElement {
+    view()
+        .flex_none()
+        .w_full()
+        .border_t_1()
+        .border_t_color(move || token_color("rail-divider", rail_bg()))
+        .px(px(16.0))
+        .py(px(8.0))
+        .child(
+            view().w_full().child(
+                RowButton::new(move || tr("Settings", "设置").to_owned())
+                    .tone(RowTone::Sidebar)
+                    .size(ControlSize::Lg)
+                    .test_id("settings-open")
+                    .selected(move || store.settings_open_signal().get())
+                    .on_press(move || store.toggle_settings())
+                    .child(
+                        view()
+                            .text_color(move || rail_muted())
+                            .child(icon_sized(SETTINGS_ICON, 16.0)),
+                    )
+                    .child(
+                        text(move || tr("Settings", "设置"))
+                            .flex_1()
+                            .text_size(px(14.0))
+                            .text_color(move || rail_foreground()),
+                    )
+                    .child(
+                        text("⌘ , ")
+                            .text_size(px(13.0))
+                            .text_color(move || rail_muted()),
+                    )
+                    .into_element(),
+            ),
+        )
 }
 
 fn sidebar_workspace_drop_preview_layer(store: Store) -> impl IntoElement {
@@ -174,105 +234,49 @@ pub fn sidebar(store: Store) -> impl IntoElement {
         .h_full()
         .flex_none()
         .flex_col()
-        .bg(move || theme().sidebar)
+        .bg(move || rail_bg())
         .border_r_1()
-        .border_r_color(move || theme().sidebar_border.opacity(0.55))
+        .border_r_color(move || token_color("rail-divider", theme().border))
         .child(
             view()
                 .flex_none()
-                .h(px(48.0))
+                .h(px(44.0))
                 .pl(move || title_bar().left + px(10.0))
                 .pr(px(12.0))
                 .flex_row()
                 .items_center()
                 .justify_end()
-                .window_drag(true)
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(when(
-                            move || has_visible_workspaces.get(),
-                            move || {
-                                view()
-                                    .flex_none()
-                                    .tooltip(tooltip().child(icon_tooltip(move || {
-                                        if any_expanded.get() {
-                                            tr("Collapse all workspaces", "折叠全部工作区")
-                                        } else {
-                                            tr("Expand all workspaces", "展开全部工作区")
-                                        }
-                                    })))
-                                    .child(
-                                        IconButton::new(
-                                            "collapse-all-workspaces",
-                                            move || {
-                                                if any_expanded.get() {
-                                                    tr("Collapse all", "折叠全部").to_owned()
-                                                } else {
-                                                    tr("Expand all", "展开全部").to_owned()
-                                                }
-                                            },
-                                            collapse_all_icon(any_expanded),
-                                        )
-                                        .size(ControlSize::Md)
-                                        .tone(IconButtonTone::Sidebar)
-                                        .on_press(move || {
-                                            store.set_all_workspaces_collapsed(
-                                                any_expanded.get_untracked(),
-                                            );
-                                        })
-                                        .into_element(),
-                                    )
-                            },
-                        ))
-                        .child(
-                            view()
-                                .flex_none()
-                                .tooltip(
-                                    tooltip().child(icon_tooltip(move || tr("Settings", "设置"))),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        "settings-open",
-                                        move || tr("Settings", "设置").to_owned(),
-                                        icon_sized(SETTINGS_ICON, 16.0),
-                                    )
-                                    .size(ControlSize::Md)
-                                    .tone(IconButtonTone::Sidebar)
-                                    .on_press(move || store.toggle_settings())
-                                    .into_element(),
-                                ),
-                        ),
-                ),
+                .window_drag(true),
         )
+        .child(brand_header())
         .child(
             view()
                 .flex_none()
-                .px(px(12.0))
+                .px(px(16.0))
                 .pb(px(12.0))
                 .pt(px(2.0))
                 .child(
                     view()
                         .test_id("sidebar-search-card")
                         .w_full()
+                        .h(px(36.0))
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
                         .px(px(11.0))
-                        .py(px(8.0))
-                        .rounded(px(12.0))
+                        .rounded(px(9.0))
                         .border_curve(BorderCurve::Continuous)
                         .border_1()
-                        .border_color(move || theme().sidebar_border.opacity(0.30))
-                        .focus_within(|s| s.border_color(move || theme().primary.opacity(0.65)))
-                        .bg(move || theme().sidebar_foreground.opacity(0.06))
+                        .border_color(move || {
+                            token_color("rail-surface-border", rail_bg())
+                        })
+                        .focus_within(|s| s.border_color(move || crate::ui::theme::accent_line()))
+                        .bg(move || token_color("rail-surface", rail_bg()))
                         .cursor(Cursor::Text)
                         .on_press(move || search_ref.focus())
                         .child(
                             view()
-                                .text_color(move || theme().muted_foreground)
+                                .text_color(move || rail_muted())
                                 .child(icon_sized(SEARCH_ICON, 15.0)),
                         )
                         .child(
@@ -282,25 +286,17 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 .accessible(true)
                                 .role(AccessibilityRole::Search)
                                 .label(move || {
-                                    tr(
-                                        "Search bots, workspaces and sessions",
-                                        "搜索 Bot、工作区或会话",
-                                    )
+                                    tr("Search bots, workspaces and sessions", "搜索工作区与会话")
                                 })
                                 .placeholder(move || {
-                                    tr(
-                                        "Search bots, workspaces or sessions…",
-                                        "搜索 Bot、工作区或会话…",
-                                    )
+                                    tr("Search workspaces and sessions", "搜索工作区与会话")
                                 })
-                                .placeholder_color(move || {
-                                    nsh_core::element::color(theme().muted_foreground)
-                                })
+                                .placeholder_color(move || nsh_core::element::color(rail_muted()))
                                 .value(move || query.get())
                                 .auto_capitalize(AutoCapitalize::None)
                                 .auto_correct(false)
-                                .text_size(px(12.5))
-                                .text_color(move || theme().sidebar_foreground)
+                                .text_size(px(13.0))
+                                .text_color(move || rail_foreground())
                                 .bg(AdaptiveColor::TRANSPARENT)
                                 .flex_1()
                                 .min_w(px(0.0))
@@ -317,7 +313,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                 IconButton::new(
                                     "sidebar-search-clear",
                                     move || tr("Clear search", "清除搜索").to_owned(),
-                                    text("×").text_size(px(13.0)),
+                                    icon_sized(CLOSE_SMALL_ICON, 12.0),
                                 )
                                 .size(ControlSize::Xs)
                                 .tone(IconButtonTone::Sidebar)
@@ -330,7 +326,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
         .child(
             view()
                 .flex_none()
-                .px(px(12.0))
+                .px(px(16.0))
                 .pb(px(8.0))
                 .flex_col()
                 .gap(px(2.0))
@@ -346,9 +342,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                             view()
                                 .text_color(move || {
                                     if store.automations_open_signal().get() {
-                                        theme().sidebar_foreground
+                                        rail_foreground()
                                     } else {
-                                        theme().muted_foreground
+                                        rail_muted()
                                     }
                                 })
                                 .child(icon_sized(CLOCK_ICON, 15.0)),
@@ -356,13 +352,12 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .child(
                             text(move || tr("Automations", "定时任务"))
                                 .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(14.0))
                                 .text_color(move || {
                                     if store.automations_open_signal().get() {
-                                        theme().sidebar_foreground
+                                        rail_foreground()
                                     } else {
-                                        theme().sidebar_foreground.opacity(0.82)
+                                        rail_foreground().opacity(0.94)
                                     }
                                 }),
                         )
@@ -380,10 +375,17 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                                     count.to_string()
                                 }
                             })
-                            .text_size(px(11.0))
-                            .text_color(move || theme().muted_foreground),
+                            .text_size(px(12.0))
+                            .text_color(move || rail_muted()),
                         )
                         .into_element(),
+                )
+                .child(
+                    view()
+                        .h(px(1.0))
+                        .my(px(8.0))
+                        .mx(px(4.0))
+                        .bg(move || token_color("rail-divider", rail_bg())),
                 ),
         )
         .child(
@@ -400,12 +402,52 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .pt(px(4.0))
                         .child(section_header(
                             move || tr("Workspaces", "工作区").to_owned(),
-                            section_action_button(
-                                "open-folder",
-                                "Open Folder",
-                                "打开文件夹",
-                                move || store.open_folder_dialog(),
-                            ),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2.0))
+                                .child(when(
+                                    move || has_visible_workspaces.get(),
+                                    move || {
+                                        view()
+                                            .tooltip(tooltip().child(icon_tooltip(move || {
+                                                if any_expanded.get() {
+                                                    tr("Collapse all workspaces", "折叠全部工作区")
+                                                } else {
+                                                    tr("Expand all workspaces", "展开全部工作区")
+                                                }
+                                            })))
+                                            .child(
+                                                IconButton::new(
+                                                    "collapse-all-workspaces",
+                                                    move || {
+                                                        if any_expanded.get() {
+                                                            tr("Collapse all", "折叠全部")
+                                                                .to_owned()
+                                                        } else {
+                                                            tr("Expand all", "展开全部").to_owned()
+                                                        }
+                                                    },
+                                                    collapse_all_icon(any_expanded),
+                                                )
+                                                .size(ControlSize::Sm)
+                                                .tone(IconButtonTone::Sidebar)
+                                                .on_press(move || {
+                                                    store.set_all_workspaces_collapsed(
+                                                        any_expanded.get_untracked(),
+                                                    );
+                                                })
+                                                .into_element(),
+                                            )
+                                    },
+                                ))
+                                .child(section_action_button(
+                                    "open-folder",
+                                    "Open Folder",
+                                    "打开文件夹",
+                                    move || store.open_folder_dialog(),
+                                ))
+                                .into_element(),
                         ))
                         .child(when(move || !has_visible_workspaces.get(), sidebar_hint))
                         .child(each(
@@ -432,6 +474,7 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                     move || sidebar_search_empty(query),
                 )),
         )
+        .child(sidebar_footer(store))
         .child(
             resize_handle()
                 .axis(Axis::Horizontal)
@@ -457,9 +500,9 @@ pub fn sidebar(store: Store) -> impl IntoElement {
                         .test_id("sidebar-resize-handle")
                         .w(px(3.0))
                         .h_full()
-                        .bg(move || theme().primary.opacity(0.0))
-                        .group_hover(|s| s.bg(move || theme().primary.opacity(0.55)))
-                        .group_active(|s| s.bg(move || theme().primary.opacity(0.9)))
+                        .bg(move || crate::ui::theme::brand_accent().opacity(0.0))
+                        .group_hover(|s| s.bg(move || crate::ui::theme::brand_accent().opacity(0.55)))
+                        .group_active(|s| s.bg(move || crate::ui::theme::brand_accent().opacity(0.9)))
                         .transition_colors(),
                 ),
         )
@@ -471,17 +514,18 @@ pub(super) fn section_header(
 ) -> impl IntoElement {
     view()
         .w_full()
-        .px(px(20.0))
-        .py(px(4.0))
+        .px(px(18.0))
+        .pt(px(6.0))
+        .pb(px(4.0))
         .flex_row()
         .items_center()
         .gap(px(4.0))
         .child(
             text(title)
                 .flex_1()
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().muted_foreground),
+                .text_color(move || rail_muted()),
         )
         .child(action)
 }
@@ -529,10 +573,7 @@ fn workspace_matches_query(workspace: &WorkspaceModel, query: &str) -> bool {
     workspace_display_name(workspace)
         .to_lowercase()
         .contains(query)
-        || workspace
-            .path
-            .get()
-            .to_string()
+        || workspace_folder_name(workspace)
             .to_lowercase()
             .contains(query)
 }

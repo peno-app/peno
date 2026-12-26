@@ -2,8 +2,6 @@
 
 use super::menus::{session_actions_menu, session_menu_items};
 use super::rename::session_rename_editor;
-use super::{ITEM_CONTENT_GAP, ITEM_LEAD_COLUMN_WIDTH};
-
 use nsh_base::theme;
 use nsh_base::{ContextMenuEvents, context_menu};
 use nsh_core::prelude::*;
@@ -11,6 +9,7 @@ use nsh_core::prelude::*;
 use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceModel};
 use crate::ui::controls::{ControlSize, RowButton, RowTone};
+use crate::ui::theme::{rail_bg, rail_foreground, rail_muted, warning_color};
 
 pub(super) fn session_row(
     store: Store,
@@ -37,17 +36,8 @@ pub(super) fn session_row(
             }
         }
     });
-    let spinning = computed(move || {
-        !model.attention.get() && matches!(model.meta.get().status, SessionStatus::Running)
-    });
-    let spin = motion();
-    effect(move || {
-        if spinning.get() && !reduce_motion() {
-            spin.play(MotionPreset::Spin);
-        } else {
-            spin.reset();
-        }
-    });
+    let provider = model.meta.with_untracked(|meta| meta.provider);
+
     let row = RowButton::new(move || {
         let meta = model.meta.get();
         let state = if model.attention.get() {
@@ -77,66 +67,74 @@ pub(super) fn session_row(
     .child(when(
         move || !renaming.get(),
         move || {
+            let badge = view()
+                .absolute()
+                .bottom(px(-1.0))
+                .right(px(-1.0))
+                .w(px(7.0))
+                .h(px(7.0))
+                .rounded_full()
+                .bg(move || {
+                    if model.attention.get()
+                        || model.meta.get().status == SessionStatus::WaitingPermission
+                    {
+                        warning_color()
+                    } else {
+                        crate::ui::theme::brand_accent()
+                    }
+                })
+                .border_1()
+                .border_color(move || rail_bg());
+
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(ITEM_CONTENT_GAP))
+                .gap(px(10.0))
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
                     view()
+                        .relative()
                         .flex_none()
-                        .w(px(ITEM_LEAD_COLUMN_WIDTH))
+                        .w(px(20.0))
+                        .h(px(20.0))
                         .items_center()
                         .justify_center()
-                        .child(
-                            view().bind_motion(&spin).child(
-                                text(move || {
-                                    let meta = model.meta.get();
-                                    if model.attention.get() {
-                                        "●"
-                                    } else {
-                                        match meta.status {
-                                            SessionStatus::Running => "◐",
-                                            SessionStatus::WaitingPermission => "●",
-                                            SessionStatus::Idle => "○",
-                                        }
-                                    }
-                                })
-                                .text_size(px(11.0))
-                                .text_color(move || {
-                                    let meta = model.meta.get();
-                                    if model.attention.get() {
-                                        theme().primary
-                                    } else {
-                                        match meta.status {
-                                            SessionStatus::Running => theme().primary,
-                                            SessionStatus::WaitingPermission => theme().destructive,
-                                            SessionStatus::Idle => theme().muted_foreground,
-                                        }
-                                    }
-                                }),
-                            ),
-                        ),
+                        .child(crate::ui::controls::agent_icon_tile(provider, 20.0))
+                        .child(when(
+                            move || {
+                                model.attention.get()
+                                    || model.meta.with(|meta| {
+                                        matches!(
+                                            meta.status,
+                                            SessionStatus::Running
+                                                | SessionStatus::WaitingPermission
+                                        )
+                                    })
+                            },
+                            move || badge.clone(),
+                        )),
                 )
                 .child(when(
                     move || model.meta.with(|meta| meta.automation_id.is_some()),
                     move || {
                         view()
                             .flex_none()
-                            .text_color(move || theme().muted_foreground)
+                            .text_color(move || rail_muted())
                             .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
                     },
                 ))
                 .child(
                     text(move || model.meta.with(|meta| meta.title.clone()))
                         .flex_1()
+                        .min_w(px(0.0))
                         .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || {
                             if selected() {
-                                theme().sidebar_foreground
+                                AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF)
                             } else {
-                                theme().sidebar_foreground.opacity(0.82)
+                                rail_foreground().opacity(0.92)
                             }
                         })
                         .truncate(),
@@ -144,8 +142,8 @@ pub(super) fn session_row(
                 .child(
                     text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
                         .flex_none()
-                        .text_size(px(10.5))
-                        .text_color(move || theme().muted_foreground),
+                        .text_size(px(11.0))
+                        .text_color(move || rail_muted().opacity(0.85)),
                 )
                 .child(session_actions_menu(
                     store,
@@ -202,37 +200,33 @@ pub(super) fn format_relative_time(timestamp_ms: u64) -> String {
         .unwrap_or(0);
     let chinese = crate::i18n::chinese();
     if now <= timestamp_ms {
-        return tr("just now", "刚刚").to_string();
+        return tr("now", "刚刚").to_string();
     }
     let seconds = (now - timestamp_ms) / 1000;
     if seconds < 60 {
-        tr("just now", "刚刚").to_string()
+        tr("now", "刚刚").to_string()
     } else if seconds < 3600 {
         let minutes = seconds / 60;
         if chinese {
-            format!("{minutes} 分钟前")
-        } else if minutes == 1 {
-            "1 min ago".to_string()
+            format!("{minutes} 分钟")
         } else {
-            format!("{minutes} mins ago")
+            format!("{minutes}m")
         }
     } else if seconds < 86_400 {
         let hours = seconds / 3600;
         if chinese {
-            format!("{hours} 小时前")
-        } else if hours == 1 {
-            "1 hour ago".to_string()
+            format!("{hours} 小时")
         } else {
-            format!("{hours} hours ago")
+            format!("{hours}h")
         }
+    } else if seconds < 2 * 86_400 {
+        tr("Yesterday", "昨天").to_string()
     } else {
         let days = seconds / 86_400;
         if chinese {
-            format!("{days} 天前")
-        } else if days == 1 {
-            "1 day ago".to_string()
+            format!("{days} 天")
         } else {
-            format!("{days} days ago")
+            format!("{days}d")
         }
     }
 }

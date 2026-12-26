@@ -123,7 +123,7 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                                             .w(px(4.0))
                                             .h(px(4.0))
                                             .rounded(px(2.0))
-                                            .bg(move || theme().primary)
+                                            .bg(move || crate::ui::theme::brand_accent())
                                             .bind_motion(dot)
                                     }))
                                     .into_element()

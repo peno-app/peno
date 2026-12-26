@@ -13,7 +13,9 @@ use nsh_platform_windows as platform;
 fn main() -> impl std::process::Termination {
     env_logger::init();
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<nsh_app_peno::App>()),
+        platform::AppSource::Rust(
+            platform::Root::of::<nsh_app_peno::App>().tokens(nsh_app_peno::ui::brand_tokens()),
+        ),
         platform::AppOptions {
             title: "Peno".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]

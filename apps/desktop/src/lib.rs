@@ -15,6 +15,7 @@ use nsh_core::prelude::*;
 /// `peno/native` (`README.md`, "Adding a TSX entry").
 #[native_module("peno/native")]
 fn native(registry: &mut Registry) {
+    registry.tokens_from(ui::theme::tokens_source);
     registry.register::<App>();
     registry.assets(assets!());
 }
@@ -22,6 +23,7 @@ fn native(registry: &mut Registry) {
 /// The application's root component.
 #[component]
 pub fn App() -> impl IntoElement {
+    effect(move || ui::theme::ensure_installed());
     let store = state::Store::new();
     provide_context(store);
     let open = signal(true);

@@ -91,7 +91,7 @@ fn http_proxy_card(store: Store) -> impl IntoElement {
                             .bg(move || theme().background)
                             .border_1()
                             .border_color(move || theme().border)
-                            .focus(|s| s.border_color(move || theme().primary))
+                            .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                             .on_change(move |value: &str| {
                                 proxy_draft.set(value.to_owned());
                                 proxy_error.set(None);
@@ -160,7 +160,7 @@ fn http_proxy_card(store: Store) -> impl IntoElement {
                             .bg(move || theme().background)
                             .border_1()
                             .border_color(move || theme().border)
-                            .focus(|s| s.border_color(move || theme().primary))
+                            .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                             .on_change(move |value: &str| {
                                 bypass_draft.set(value.to_owned());
                             })

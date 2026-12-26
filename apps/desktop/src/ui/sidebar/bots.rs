@@ -5,7 +5,6 @@ use super::session::format_relative_time;
 use super::{section_action_button, section_header};
 use crate::ui::bot_avatars::avatar_view;
 
-use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_core::prelude::*;
 
@@ -128,7 +127,7 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                             .min_w(px(0.0))
                             .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().sidebar_foreground.opacity(0.9))
+                            .text_color(move || crate::ui::theme::rail_foreground().opacity(0.9))
                             .truncate(),
                     )
                     .child(when(
@@ -139,12 +138,12 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                                 .px(px(5.0))
                                 .py(px(1.0))
                                 .rounded(px(5.0))
-                                .bg(move || theme().sidebar_foreground.opacity(0.08))
+                                .bg(move || crate::ui::theme::rail_foreground().opacity(0.08))
                                 .child(
                                     text(move || tr("Off", "停用"))
                                         .text_size(px(9.5))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().muted_foreground),
+                                        .text_color(move || crate::ui::theme::rail_muted()),
                                 )
                         },
                     ))
@@ -154,14 +153,14 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                             .w(px(6.0))
                             .h(px(6.0))
                             .rounded_full()
-                            .bg(move || theme().primary)
+                            .bg(move || crate::ui::theme::brand_accent())
                             .into_element(),
                         1 => view()
                             .flex_none()
                             .w(px(6.0))
                             .h(px(6.0))
                             .rounded_full()
-                            .bg(move || theme().muted_foreground.opacity(0.7))
+                            .bg(move || crate::ui::theme::rail_muted().opacity(0.7))
                             .into_element(),
                         _ => view().into_element(),
                     }))
@@ -169,7 +168,7 @@ fn bot_block(store: Store, bot: ReadSignal<Bot>, id: BotId) -> impl IntoElement 
                         text(move || format_relative_time(activity.get().1))
                             .flex_none()
                             .text_size(px(10.5))
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || crate::ui::theme::rail_muted()),
                     )
                     .child(
                         view()

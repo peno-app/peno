@@ -72,10 +72,13 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
                     view()
                         .w_full()
                         .flex_none()
-                        .h(px(48.0))
+                        .h(px(56.0))
                         .px(px(28.0))
                         .flex_row()
                         .items_center()
+                        .bg(move || theme().card)
+                        .border_b_1()
+                        .border_b_color(move || theme().border)
                         .window_drag(true)
                         .child(
                             text(move || settings_tab_title(tab.get()))
@@ -141,23 +144,26 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
         .flex_none()
         .h_full()
         .flex_col()
-        .bg(move || theme().sidebar.opacity(0.55))
+        .bg(move || super::theme::settings_nav_bg())
+        .border_r_1()
+        .border_r_color(move || theme().border)
         .child(
             view()
                 .flex_none()
-                .h(px(48.0))
-                .pl(move || title_bar().left + px(10.0))
-                .pr(px(12.0))
+                .h(px(56.0))
+                .pl(move || title_bar().left + px(12.0))
+                .pr(px(16.0))
                 .flex_row()
                 .items_center()
+                .gap(px(8.0))
                 .window_drag(true)
                 .child(
                     text(move || tr("Settings", "设置"))
                         .role(AccessibilityRole::Header)
                         .accessibility_level(2)
-                        .text_size(px(13.0))
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().sidebar_foreground)
+                        .text_color(move || theme().foreground)
                         .truncate(),
                 ),
         )
@@ -241,24 +247,40 @@ fn nav_item(
         .gap(px(10.0))
         .px(px(12.0))
         .py(px(9.0))
-        .rounded(px(10.0))
+        .rounded(px(9.0))
         .border_curve(BorderCurve::Continuous)
         .bg(move || {
             if selected() {
-                theme().sidebar_foreground.opacity(0.09)
+                super::theme::nav_selected_bg()
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(|s| s.bg(move || theme().sidebar_foreground.opacity(0.05)))
+        .hover(move |s| {
+            s.bg(move || {
+                if selected() {
+                    super::theme::nav_selected_bg()
+                } else {
+                    theme().foreground.opacity(0.05)
+                }
+            })
+        })
         .transition_colors()
         .cursor_pointer()
-        .active(|s| s.opacity(0.6))
+        .active(|s| s.opacity(0.7))
+        .child(when(selected, move || {
+            view()
+                .w(px(3.0))
+                .h(px(14.0))
+                .rounded(px(1.5))
+                .bg(move || super::theme::brand_accent())
+                .into_element()
+        }))
         .child(
             view()
                 .text_color(move || {
                     if selected() {
-                        theme().sidebar_foreground
+                        super::theme::accent_ink()
                     } else {
                         theme().muted_foreground
                     }
@@ -271,9 +293,9 @@ fn nav_item(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if selected() {
-                        theme().sidebar_foreground
+                        super::theme::accent_ink()
                     } else {
-                        theme().muted_foreground
+                        theme().foreground.opacity(0.88)
                     }
                 }),
         )
@@ -291,11 +313,11 @@ fn section_description(
 fn settings_card(content: impl IntoElement) -> impl IntoElement {
     view()
         .w_full()
-        .rounded(px(18.0))
+        .rounded(px(14.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .overflow_hidden()
         .child(content)
 }

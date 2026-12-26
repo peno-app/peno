@@ -11,6 +11,8 @@ mod labels;
 mod menu;
 mod settings;
 mod sidebar;
+pub(crate) mod theme;
+pub use theme::brand_tokens;
 mod usage;
 mod workspace_settings;
 
@@ -185,7 +187,7 @@ fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> i
         .border_1()
         .border_color(move || match store.folder_drop_preview_signal().get() {
             Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
-                theme().primary.opacity(0.45)
+                crate::ui::theme::brand_accent().opacity(0.55)
             }
             _ => theme().muted_foreground.opacity(0.4),
         })
@@ -208,7 +210,7 @@ fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> i
             view()
                 .text_color(move || match store.folder_drop_preview_signal().get() {
                     Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
-                        theme().primary
+                        crate::ui::theme::brand_accent()
                     }
                     _ => theme().muted_foreground,
                 })
@@ -499,9 +501,9 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     .active(|s| s.opacity(0.65))
                     .on_press(move || store.close_image_preview())
                     .child(
-                        text("✕")
-                            .text_size(px(13.0))
-                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
+                        view()
+                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff))
+                            .child(controls::control_icon(DROP_CLOSE_ICON, 14.0)),
                     ),
             )
             .into_element()
@@ -559,35 +561,67 @@ fn empty_state(store: Store) -> impl IntoElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(14.0))
+        .gap(px(16.0))
         .px(px(32.0))
+        .child(
+            image(asset!("logo.png"))
+                .w(px(72.0))
+                .h(px(72.0))
+                .rounded(px(18.0))
+                .flex_none(),
+        )
         .child(
             text(move || tr("Code with Claude Code, natively", "原生体验，与 Claude Code 一起编程"))
                 .role(AccessibilityRole::Header)
                 .accessibility_level(1)
-                .text_size(px(22.0))
-                .font_weight(FontWeight::SEMIBOLD),
+                .text_size(px(28.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
         )
         .child(
             text(move || {
                 tr(
-                    "Open a local folder to get started. Sessions run the local claude in the project directory, with streaming replies and permission approvals right here.",
-                    "打开本地文件夹即可开始。会话会在项目目录中运行本地 Agent，并在此处实时显示流式回复和权限审批。",
+                    "Open a local project to get started, or drop a project folder here to use any coding agent with streaming replies and inline approvals.",
+                    "打开本地项目文件夹即可开始，同一个工作区可以使用不同的编程智能体，实时查看回复并处理权限审批。",
                 )
             })
-                .text_size(px(14.0))
+                .max_w(px(520.0))
+                .text_size(px(15.0))
+                .line_height(px(23.0))
                 .text_color(move || theme().muted_foreground)
                 .text_center(),
         )
         .child(
-            Button::new(move || tr("Open Folder", "打开文件夹").to_owned())
-                .accessibility_label(move || tr("Open Folder to Start", "打开文件夹以开始").to_owned())
-                .size(ControlSize::Lg)
-                .tone(ButtonTone::Primary)
-                .on_press(move || {
-                    store.open_folder_dialog();
-                })
-                .into_element(),
+            view()
+                .pt(px(8.0))
+                .flex_row()
+                .gap(px(12.0))
+                .child(
+                    Button::new(move || tr("Open Folder", "打开文件夹").to_owned())
+                        .accessibility_label(move || tr("Open Folder to Start", "打开文件夹以开始").to_owned())
+                        .size(ControlSize::Lg)
+                        .tone(ButtonTone::Primary)
+                        .on_press(move || {
+                            store.open_folder_dialog();
+                        })
+                        .into_element(),
+                )
+                .child(when(
+                    move || {
+                        store
+                            .workspaces_signal()
+                            .get()
+                            .iter()
+                            .any(|w| w.bot_owner.is_none())
+                    },
+                    move || {
+                        Button::tr("New Session", "新建会话")
+                            .size(ControlSize::Lg)
+                            .tone(ButtonTone::Outline)
+                            .on_press(move || store.new_session())
+                            .into_element()
+                    },
+                )),
         )
 }
 
@@ -600,8 +634,24 @@ fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
         .min_w(px(0.0))
         .flex_col()
         .child(session_header(store, session))
-        .child(chat::messages(store, session))
-        .child(composer::composer(store, session))
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .flex_col()
+                .items_center()
+                .child(
+                    view()
+                        .flex_1()
+                        .w(relative(0.9))
+                        .max_w(px(940.0))
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .child(chat::messages(store, session))
+                        .child(composer::composer(store, session)),
+                ),
+        )
 }
 
 fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
@@ -616,56 +666,185 @@ fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
         }
         count
     });
+    let menu_open = signal(false);
     view()
         .w_full()
-        .h(px(48.0))
+        .h(px(60.0))
         .flex_none()
         .px(px(24.0))
         .flex_row()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(10.0))
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_b_color(move || theme().border.opacity(0.8))
         .window_drag(true)
         .child(
-            text(move || session.meta.with(|meta| meta.title.clone()))
-                .flex_1()
-                .text_size(px(14.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate(),
+            view()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    view()
+                        .flex_none()
+                        .text_color(move || theme().muted_foreground)
+                        .child(controls::control_icon(FOLDER_HEADER_ICON, 18.0)),
+                )
+                .child(
+                    text(move || {
+                        store
+                            .active_workspace()
+                            .map(|ws| sidebar::workspace_display_name(&ws))
+                            .unwrap_or_default()
+                    })
+                    .flex_shrink(1.0)
+                    .text_size(px(14.0))
+                    .text_color(move || theme().muted_foreground)
+                    .truncate(),
+                )
+                .child(
+                    view()
+                        .flex_none()
+                        .text_color(move || theme().muted_foreground.opacity(0.75))
+                        .child(controls::control_icon(CHEVRON_RIGHT_HEADER_ICON, 14.0)),
+                )
+                .child(
+                    text(move || session.meta.with(|meta| meta.title.clone()))
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .text_size(px(15.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground)
+                        .truncate(),
+                ),
         )
+        .child(view().flex_1().min_w(px(8.0)))
         .child(when(
             move || waiting.get() > 0,
             move || {
                 text(move || {
                     format!(
-                        "● {} {}",
+                        "{} {}",
                         waiting.get(),
-                        tr("waiting for you", "等待你处理")
+                        tr("waiting for you", "个会话等待你处理")
                     )
                 })
                 .role(AccessibilityRole::Status)
                 .accessibility_live_region(|| LiveRegion::Polite)
-                .text_size(px(11.5))
-                .text_color(move || theme().primary)
+                .text_size(px(12.0))
+                .text_color(move || theme::accent_ink())
             },
         ))
         .child(
-            text(move || {
-                session
-                    .meta
-                    .with(|meta| meta.provider.display_name().to_owned())
-            })
-            .text_size(px(12.0))
-            .text_color(move || theme().muted_foreground),
+            view()
+                .flex_none()
+                .h(px(26.0))
+                .px(px(10.0))
+                .rounded(px(7.0))
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .bg(move || status_badge_bg(&session.meta.get()))
+                .child(
+                    text(move || {
+                        let meta = session.meta.get();
+                        status_label(&meta)
+                    })
+                    .role(AccessibilityRole::Status)
+                    .accessibility_live_region(|| LiveRegion::Polite)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || status_color(&session.meta.get())),
+                ),
         )
         .child(
-            text(move || {
-                let meta = session.meta.get();
-                status_label(&meta)
-            })
-            .role(AccessibilityRole::Status)
-            .accessibility_live_region(|| LiveRegion::Polite)
-            .text_size(px(12.0))
-            .text_color(move || status_color(&session.meta.get())),
+            view()
+                .w(px(1.0))
+                .h(px(18.0))
+                .mx(px(4.0))
+                .bg(move || theme().border),
+        )
+        .child(header_session_menu(store, session, menu_open))
+}
+
+const FOLDER_HEADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"#;
+const MORE_HEADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>"#;
+const CHEVRON_RIGHT_HEADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+
+fn header_session_menu(
+    store: Store,
+    session: SessionModel,
+    open: Signal<bool>,
+) -> impl IntoElement {
+    use nsh_base::{MenuEvent, menu, menu_item};
+    menu()
+        .open(move || open.get())
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .placement(Placement::Bottom)
+        .align(Align::End)
+        .offset(Points(6.0))
+        .popup_style(|s| {
+            s.w(px(216.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(theme().border.opacity(0.6))
+                .bg(theme().card)
+                .shadow_md()
+                .flex_col()
+                .gap(px(2.0))
+        })
+        .flex_none()
+        .trigger(
+            IconButton::new(
+                "header-session-more",
+                move || tr("Session actions", "会话操作").to_owned(),
+                controls::control_icon(MORE_HEADER_ICON, 18.0),
+            )
+            .size(ControlSize::Md)
+            .tone(IconButtonTone::Default)
+            .selected(move || open.get())
+            .into_element(),
+        )
+        .child(
+            menu_item()
+                .test_id("header-session-rename")
+                .w_full()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(8.0))
+                .text_size(px(13.0))
+                .text_color(move || theme().foreground)
+                .hover(|s| s.bg(theme().accent))
+                .on_select(move || {
+                    open.set(false);
+                    store.request_rename_active_session();
+                })
+                .child(text(move || tr("Rename session", "重命名会话"))),
+        )
+        .child(
+            menu_item()
+                .test_id("header-session-copy-id")
+                .w_full()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(8.0))
+                .text_size(px(13.0))
+                .text_color(move || theme().foreground)
+                .hover(|s| s.bg(theme().accent))
+                .on_select(move || {
+                    open.set(false);
+                    if let Some(id) = session.meta.with_untracked(|m| m.session_id.clone()) {
+                        drop(set_clipboard_text(id));
+                    }
+                })
+                .child(text(move || tr("Copy session ID", "复制会话 ID"))),
         )
 }
 
@@ -683,9 +862,17 @@ fn status_label(meta: &SessionMeta) -> String {
 
 fn status_color(meta: &SessionMeta) -> AdaptiveColor {
     match meta.status {
-        SessionStatus::Idle => theme().muted_foreground,
-        SessionStatus::Running => theme().primary,
-        SessionStatus::WaitingPermission => theme().destructive,
+        SessionStatus::Idle => theme::success_color(),
+        SessionStatus::Running => theme::accent_ink(),
+        SessionStatus::WaitingPermission => theme::warning_color(),
+    }
+}
+
+fn status_badge_bg(meta: &SessionMeta) -> AdaptiveColor {
+    match meta.status {
+        SessionStatus::Idle => theme::success_bg(),
+        SessionStatus::Running => crate::ui::theme::brand_accent().opacity(0.16),
+        SessionStatus::WaitingPermission => theme::warning_bg(),
     }
 }
 

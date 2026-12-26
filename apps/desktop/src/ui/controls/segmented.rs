@@ -54,8 +54,8 @@ pub(crate) fn segmented_control<T: Copy + PartialEq + 'static>(
         .p(px(SEGMENT_PADDING))
         .rounded(px(13.0))
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().muted.opacity(0.55))
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
         .child(
             view()
                 .absolute()
@@ -65,8 +65,8 @@ pub(crate) fn segmented_control<T: Copy + PartialEq + 'static>(
                 .w(move || px(segment_width()))
                 .rounded(px(9.0))
                 .border_1()
-                .border_color(move || theme().border.opacity(0.7))
-                .bg(move || theme().background.opacity(0.92))
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
                 .opacity(move || {
                     if inner_width.get().0 > 0.0 {
                         1.0_f32

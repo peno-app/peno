@@ -9,7 +9,7 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 use super::controls::{
     Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON,
     IconButton, OptionRow, SHIELD_ICON, SegmentedOption, SelectSize, SelectTriggerTone,
-    agent_icon_tile, app_select, control_icon, modal_dialog, modal_header, provider_icon_view,
+    agent_icon_tile, app_select, control_icon, modal_dialog, modal_header,
     segmented_control, select_trigger, switch_control,
 };
 use super::labels::{
@@ -365,8 +365,8 @@ fn list_view(
                             .rounded(px(20.0))
                             .border_curve(BorderCurve::Continuous)
                             .border_1()
-                            .border_color(move || theme().border.opacity(0.35))
-                            .bg(move || theme().card.opacity(0.75))
+                            .border_color(move || theme().border)
+                            .bg(move || theme().card)
                             .items_center()
                             .justify_center()
                             .text_color(move || theme().muted_foreground)
@@ -474,8 +474,8 @@ fn automation_card(
             .rounded(px(16.0))
             .border_curve(BorderCurve::Continuous)
             .border_1()
-            .border_color(move || theme().border.opacity(0.45))
-            .bg(move || theme().card.opacity(0.82))
+            .border_color(move || theme().border)
+            .bg(move || theme().card)
             .p(px(16.0))
             .flex_col()
             .gap(px(10.0))
@@ -624,7 +624,7 @@ fn automation_card(
 
 fn run_row(store: Store, run: AutomationRun) -> impl IntoElement {
     let status_color = match run.status {
-        AutomationRunStatus::Succeeded => theme().primary,
+        AutomationRunStatus::Succeeded => crate::ui::theme::success_color(),
         AutomationRunStatus::Failed | AutomationRunStatus::Cancelled => theme().destructive,
         AutomationRunStatus::Running | AutomationRunStatus::Queued => theme().foreground,
         AutomationRunStatus::Skipped => theme().muted_foreground,
@@ -767,7 +767,7 @@ fn editor_view(
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(FIELD_HEIGHT))
                         .px(px(12.0))
@@ -799,7 +799,7 @@ fn editor_view(
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(104.0))
                         .px(px(12.0))
@@ -1123,7 +1123,7 @@ fn schedule_controls(form: Signal<AutomationForm>, weekday_open: Signal<bool>) -
                             .auto_correct(false)
                             .text_size(px(13.0))
                             .text_color(move || theme().foreground)
-                            .bg(move || theme().background.opacity(0.75))
+                            .bg(move || theme().card)
                             .w_full()
                             .h(px(FIELD_HEIGHT))
                             .px(px(12.0))
@@ -1162,8 +1162,8 @@ fn section_card(title: String, content: impl IntoElement) -> impl IntoElement {
         .rounded(px(16.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .p(px(16.0))
         .flex_col()
         .gap(px(12.0))
@@ -1194,7 +1194,7 @@ fn number_input(
         .auto_correct(false)
         .text_size(px(13.0))
         .text_color(move || theme().foreground)
-        .bg(move || theme().background.opacity(0.75))
+        .bg(move || theme().card)
         .w(px(64.0))
         .h(px(FIELD_HEIGHT))
         .px(px(12.0))
@@ -1352,7 +1352,7 @@ fn agent_select(
                 .flex_none()
                 .text_color(move || theme().foreground)
                 .child(dynamic(move || {
-                    provider_icon_view(form_provider(form), 16.0).into_element()
+                    crate::ui::controls::agent_icon_tile(form_provider(form), 20.0).into_element()
                 }))
                 .into_element(),
         ),

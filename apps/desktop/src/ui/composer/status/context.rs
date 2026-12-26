@@ -111,7 +111,7 @@ fn context_tone(pct: u8) -> AdaptiveColor {
     } else if pct >= 70 {
         theme().chart_2
     } else {
-        theme().primary
+        crate::ui::theme::brand_accent()
     }
 }
 

@@ -71,6 +71,13 @@ pub(super) fn format_relative_message_time(created_at_ms: u64, now_ms: u64) -> S
     }
 }
 
+pub(super) fn format_clock_time(timestamp_ms: u64) -> String {
+    let Some(local) = local_time(timestamp_ms) else {
+        return String::new();
+    };
+    format!("{:02}:{:02}", local.hour(), local.minute())
+}
+
 pub(super) fn format_absolute_message_time(created_at_ms: u64) -> String {
     let Some(local) = local_time(created_at_ms) else {
         return String::new();

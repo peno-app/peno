@@ -155,12 +155,13 @@ impl RowButton {
                 if base_selected() {
                     match tone {
                         RowTone::Default => theme().accent,
-                        RowTone::Sidebar => {
-                            theme().sidebar_foreground.opacity(SIDEBAR_SELECTED_ALPHA)
-                        }
+                        RowTone::Sidebar => super::super::theme::token_color(
+                            "rail-selected",
+                            super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
+                        ),
                     }
                 } else if base_highlighted() {
-                    theme().primary.opacity(0.08)
+                    crate::ui::theme::brand_accent().opacity(0.12)
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
@@ -173,22 +174,41 @@ impl RowButton {
                         if selected {
                             match tone {
                                 RowTone::Default => theme().accent,
-                                RowTone::Sidebar => {
-                                    theme().sidebar_foreground.opacity(SIDEBAR_SELECTED_ALPHA)
-                                }
+                                RowTone::Sidebar => super::super::theme::token_color(
+                                    "rail-selected",
+                                    super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
+                                ),
                             }
                         } else if highlighted {
-                            theme().primary.opacity(0.08)
+                            crate::ui::theme::brand_accent().opacity(0.12)
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }
                     };
-                    if hover_dimmed() || selected || highlighted {
+                    if hover_dimmed() || highlighted {
                         return resting();
                     }
                     match tone {
-                        RowTone::Default => theme().foreground.opacity(SURFACE_HOVER_ALPHA),
-                        RowTone::Sidebar => theme().sidebar_foreground.opacity(SIDEBAR_HOVER_ALPHA),
+                        RowTone::Default => {
+                            if selected {
+                                theme().accent
+                            } else {
+                                theme().foreground.opacity(SURFACE_HOVER_ALPHA)
+                            }
+                        }
+                        RowTone::Sidebar => {
+                            if selected {
+                                super::super::theme::token_color(
+                                    "rail-selected-hover",
+                                    theme().sidebar_accent,
+                                )
+                            } else {
+                                super::super::theme::token_color(
+                                    "rail-hover",
+                                    super::super::theme::rail_foreground().opacity(SIDEBAR_HOVER_ALPHA),
+                                )
+                            }
+                        }
                     }
                 })
             })

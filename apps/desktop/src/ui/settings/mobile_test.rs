@@ -17,7 +17,7 @@ pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl Int
                 .value(move || address.get()).readonly(move || share.busy()).auto_correct(false).auto_capitalize(AutoCapitalize::None)
                 .font_family("monospace").text_size(px(13.0)).text_color(move || theme().foreground)
                 .h(px(38.0)).px(px(12.0)).rounded(px(9.0)).bg(move || theme().background)
-                .border_1().border_color(move || theme().border).focus(|s| s.border_color(move || theme().primary))
+                .border_1().border_color(move || theme().border).focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
                 .on_change(move |s: &str| { address.set(s.to_owned()); }))))
         .child(share.card(store))
         .child(lan_access_card(store))

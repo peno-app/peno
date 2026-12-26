@@ -10,7 +10,7 @@ use super::bot_avatars::avatar_view;
 use super::controls::{
     Button, ButtonTone, ControlSize, FIELD_BORDER_OPACITY, FIELD_HEIGHT, FIELD_RADIUS, FOLDER_ICON,
     IconButton, OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, agent_icon_tile, app_select,
-    control_icon, modal_dialog, modal_header, provider_icon_view, select_trigger, switch_control,
+    control_icon, modal_dialog, modal_header, select_trigger, switch_control,
 };
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
@@ -228,7 +228,7 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(FIELD_HEIGHT))
                         .px(px(12.0))
@@ -258,7 +258,7 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(FIELD_HEIGHT))
                         .px(px(12.0))
@@ -376,7 +376,7 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(140.0))
                         .px(px(12.0))
@@ -422,7 +422,7 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
                         .auto_correct(false)
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
-                        .bg(move || theme().background.opacity(0.75))
+                        .bg(move || theme().card)
                         .w_full()
                         .h(px(140.0))
                         .px(px(12.0))
@@ -617,14 +617,14 @@ fn avatar_option(
         .border_1()
         .border_color(move || {
             if selected() {
-                theme().primary
+                crate::ui::theme::accent_line()
             } else {
                 theme().border.opacity(0.4)
             }
         })
         .bg(move || {
             if selected() {
-                theme().primary.opacity(0.08)
+                crate::ui::theme::brand_accent().opacity(0.10)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
@@ -682,8 +682,8 @@ fn section_card(title: String, content: impl IntoElement) -> impl IntoElement {
         .rounded(px(16.0))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card.opacity(0.82))
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
         .p(px(16.0))
         .flex_col()
         .gap(px(12.0))
@@ -870,7 +870,7 @@ fn agent_select(store: Store, form: Signal<BotForm>, open: Signal<bool>) -> impl
                 .flex_none()
                 .text_color(move || theme().foreground)
                 .child(dynamic(move || {
-                    provider_icon_view(form_provider(form), 16.0).into_element()
+                    crate::ui::controls::agent_icon_tile(form_provider(form), 20.0).into_element()
                 }))
                 .into_element(),
         ),

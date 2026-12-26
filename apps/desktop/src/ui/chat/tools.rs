@@ -1,6 +1,7 @@
 //! Tool call rows: labels, status glyphs, expanded input/output and images.
 
 use super::*;
+use crate::ui::theme as ui_theme;
 
 pub(super) fn tool_row_label(name: &str, input: &serde_json::Value, status: ToolStatus) -> String {
     let action = crate::state::tool_action_text(name, input);
@@ -17,7 +18,25 @@ fn tool_row_color(status: ToolStatus) -> AdaptiveColor {
     match status {
         ToolStatus::Failed | ToolStatus::AwaitingPermission => theme().destructive,
         ToolStatus::Running => theme().foreground,
-        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Interrupted => theme().muted_foreground,
+        ToolStatus::Done => theme().foreground.opacity(0.88),
+        ToolStatus::Denied | ToolStatus::Interrupted => theme().muted_foreground,
+    }
+}
+
+const TOOL_SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>"#;
+const TOOL_READ_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
+const TOOL_EDIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>"#;
+const TOOL_RUN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
+const TOOL_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>"#;
+
+fn tool_kind_icon(name: &str) -> &'static str {
+    use peno_chat_presentation::ToolAction;
+    match peno_chat_presentation::tool_action(name) {
+        ToolAction::Run => TOOL_RUN_ICON,
+        ToolAction::Read | ToolAction::Write => TOOL_READ_ICON,
+        ToolAction::Edit => TOOL_EDIT_ICON,
+        ToolAction::Search | ToolAction::Fetch => TOOL_SEARCH_ICON,
+        _ => TOOL_READ_ICON,
     }
 }
 
@@ -33,138 +52,141 @@ fn tool_has_input(input: &serde_json::Value) -> bool {
 
 fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
-    view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
-        view()
-            .w_full()
-            .border_l_1()
-            .border_l_color(move || theme().border)
-            .pl(px(15.0))
-            .py(px(2.0))
-            .flex_col()
-            .gap(px(8.0))
-            .child(when(
-                move || {
-                    data.with(|item| match item {
-                        ItemData::Tool(tool) => {
-                            tool.result.is_some() || tool_has_input(&tool.input)
-                        }
-                        _ => false,
-                    })
-                },
-                move || {
-                    view()
-                        .w_full()
-                        .rounded(px(10.0))
-                        .bg(move || theme().muted)
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(when(
-                            move || {
-                                data.with(|item| match item {
-                                    ItemData::Tool(tool) => tool.result.is_some(),
-                                    _ => false,
-                                })
-                            },
-                            move || {
-                                view()
-                                    .w_full()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .child(
-                                        text(move || {
-                                            data.with(|item| match item {
-                                                ItemData::Tool(tool) => {
-                                                    tool.result.clone().unwrap_or_default()
-                                                }
-                                                _ => String::new(),
-                                            })
-                                        })
-                                        .font_family("monospace")
-                                        .text_size(px(12.5))
-                                        .line_height(px(19.0))
-                                        .text_color(move || {
-                                            data.with(|item| match item {
-                                                ItemData::Tool(tool) if tool.is_error => {
-                                                    theme().destructive
-                                                }
-                                                _ => theme().foreground,
-                                            })
-                                        })
-                                        .select_text(),
-                                    )
-                                    .child(view().w_full().flex_row().justify_end().child(
-                                        copy_action(
-                                            "Copy tool output",
-                                            "复制工具输出",
-                                            move || {
+    view()
+        .w_full()
+        .pl(px(28.0))
+        .pb(px(8.0))
+        .pt(px(2.0))
+        .pr(px(4.0))
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(8.0))
+                .child(when(
+                    move || {
+                        data.with(|item| match item {
+                            ItemData::Tool(tool) => {
+                                tool.result.is_some() || tool_has_input(&tool.input)
+                            }
+                            _ => false,
+                        })
+                    },
+                    move || {
+                        view()
+                            .w_full()
+                            .rounded(px(10.0))
+                            .bg(move || theme().muted)
+                            .px(px(12.0))
+                            .py(px(10.0))
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(when(
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool.result.is_some(),
+                                        _ => false,
+                                    })
+                                },
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .flex_col()
+                                        .gap(px(6.0))
+                                        .child(
+                                            text(move || {
                                                 data.with(|item| match item {
                                                     ItemData::Tool(tool) => {
                                                         tool.result.clone().unwrap_or_default()
                                                     }
                                                     _ => String::new(),
                                                 })
-                                            },
-                                        ),
-                                    ))
-                            },
-                        ))
-                        .child(when(
-                            move || {
-                                data.with(|item| match item {
-                                    ItemData::Tool(tool) => tool_has_input(&tool.input),
-                                    _ => false,
-                                })
-                            },
-                            move || {
-                                text(move || {
+                                            })
+                                            .font_family("monospace")
+                                            .text_size(px(12.5))
+                                            .line_height(px(19.0))
+                                            .text_color(move || {
+                                                data.with(|item| match item {
+                                                    ItemData::Tool(tool) if tool.is_error => {
+                                                        theme().destructive
+                                                    }
+                                                    _ => theme().foreground,
+                                                })
+                                            })
+                                            .select_text(),
+                                        )
+                                        .child(view().w_full().flex_row().justify_end().child(
+                                            copy_action(
+                                                "Copy tool output",
+                                                "复制工具输出",
+                                                move || {
+                                                    data.with(|item| match item {
+                                                        ItemData::Tool(tool) => {
+                                                            tool.result.clone().unwrap_or_default()
+                                                        }
+                                                        _ => String::new(),
+                                                    })
+                                                },
+                                            ),
+                                        ))
+                                },
+                            ))
+                            .child(when(
+                                move || {
                                     data.with(|item| match item {
-                                        ItemData::Tool(tool) => tool_input_detail(&tool.input),
-                                        _ => String::new(),
+                                        ItemData::Tool(tool) => tool_has_input(&tool.input),
+                                        _ => false,
                                     })
-                                })
-                                .font_family("monospace")
-                                .text_size(px(11.5))
-                                .line_height(px(17.0))
-                                .text_color(move || theme().muted_foreground)
-                                .select_text()
-                            },
-                        ))
-                },
-            ))
-            .child(when(
-                move || {
-                    data.with(|item| match item {
-                        ItemData::Tool(tool) => !tool.images.is_empty(),
-                        _ => false,
-                    })
-                },
-                move || {
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .child(each(
-                            move || {
-                                data.with(|item| match item {
-                                    ItemData::Tool(tool) => tool.images.clone(),
-                                    _ => Vec::new(),
-                                })
-                            },
-                            |image: &crate::agent::events::ToolImage| {
-                                use std::hash::{Hash, Hasher};
-                                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                                image.mime.hash(&mut hasher);
-                                image.data.hash(&mut hasher);
-                                format!("{:x}", hasher.finish())
-                            },
-                            move |image, _| tool_image_view(store, image.get()),
-                        ))
-                },
-            )),
-    )
+                                },
+                                move || {
+                                    text(move || {
+                                        data.with(|item| match item {
+                                            ItemData::Tool(tool) => tool_input_detail(&tool.input),
+                                            _ => String::new(),
+                                        })
+                                    })
+                                    .font_family("monospace")
+                                    .text_size(px(11.5))
+                                    .line_height(px(17.0))
+                                    .text_color(move || theme().muted_foreground)
+                                    .select_text()
+                                },
+                            ))
+                    },
+                ))
+                .child(when(
+                    move || {
+                        data.with(|item| match item {
+                            ItemData::Tool(tool) => !tool.images.is_empty(),
+                            _ => false,
+                        })
+                    },
+                    move || {
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .child(each(
+                                move || {
+                                    data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool.images.clone(),
+                                        _ => Vec::new(),
+                                    })
+                                },
+                                |image: &crate::agent::events::ToolImage| {
+                                    use std::hash::{Hash, Hasher};
+                                    let mut hasher =
+                                        std::collections::hash_map::DefaultHasher::new();
+                                    image.mime.hash(&mut hasher);
+                                    image.data.hash(&mut hasher);
+                                    format!("{:x}", hasher.finish())
+                                },
+                                move |image, _| tool_image_view(store, image.get()),
+                            ))
+                    },
+                )),
+        )
 }
 
 pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
@@ -205,31 +227,17 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                 .child(
                     view()
                         .flex_none()
-                        .w(px(18.0))
-                        .h(px(18.0))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .text_color(move || theme().muted_foreground)
                         .items_center()
                         .justify_center()
-                        .bind_motion(&spin)
                         .child(dynamic(move || {
-                            let status = data.with(|item| match item {
-                                ItemData::Tool(tool) => tool.status,
-                                _ => ToolStatus::Done,
+                            let markup = data.with_untracked(|item| match item {
+                                ItemData::Tool(tool) => tool_kind_icon(&tool.name),
+                                _ => TOOL_READ_ICON,
                             });
-                            let (markup, color) = match status {
-                                ToolStatus::Running => (LOADER_ICON, theme().primary),
-                                ToolStatus::AwaitingPermission => {
-                                    (CIRCLE_ALERT_ICON, theme().destructive)
-                                }
-                                ToolStatus::Denied | ToolStatus::Interrupted => {
-                                    (CIRCLE_SLASH_ICON, theme().muted_foreground)
-                                }
-                                ToolStatus::Done => (CIRCLE_CHECK_ICON, theme().muted_foreground),
-                                ToolStatus::Failed => (CIRCLE_X_ICON, theme().destructive),
-                            };
-                            view()
-                                .text_color(move || color)
-                                .child(stroke_icon(markup, 15.0))
-                                .into_element()
+                            stroke_icon(markup, 15.0).into_element()
                         })),
                 )
                 .child(
@@ -238,7 +246,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                         .min_w(px(0.0))
                         .flex_row()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(8.0))
                         .child(
                             text(move || {
                                 data.with(|item| match item {
@@ -257,6 +265,44 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                                     _ => theme().muted_foreground,
                                 })
                             }),
+                        )
+                        .child(view().flex_1().min_w(px(4.0)))
+                        .child(
+                            view()
+                                .flex_none()
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .items_center()
+                                .justify_center()
+                                .child(dynamic(move || {
+                                    let status = data.with(|item| match item {
+                                        ItemData::Tool(tool) => tool.status,
+                                        _ => ToolStatus::Done,
+                                    });
+                                    match status {
+                                        ToolStatus::Running => view()
+                                            .bind_motion(&spin)
+                                            .text_color(crate::ui::theme::brand_accent())
+                                            .child(stroke_icon(LOADER_ICON, 14.0))
+                                            .into_element(),
+                                        ToolStatus::AwaitingPermission => view()
+                                            .text_color(ui_theme::warning_color())
+                                            .child(stroke_icon(CIRCLE_ALERT_ICON, 14.0))
+                                            .into_element(),
+                                        ToolStatus::Failed => view()
+                                            .text_color(theme().destructive)
+                                            .child(stroke_icon(CIRCLE_X_ICON, 14.0))
+                                            .into_element(),
+                                        ToolStatus::Done => view()
+                                            .text_color(ui_theme::success_color())
+                                            .child(stroke_icon(TOOL_CHECK_ICON, 14.0))
+                                            .into_element(),
+                                        _ => view()
+                                            .text_color(theme().muted_foreground)
+                                            .child(stroke_icon(CIRCLE_SLASH_ICON, 14.0))
+                                            .into_element(),
+                                    }
+                                })),
                         )
                         .child(disclosure_chevron(open)),
                 )

@@ -16,7 +16,7 @@ use speed::speed_chip;
 /// primary, hover brightens to foreground, rest stays muted.
 pub(super) fn status_chip_color(active: bool, hovered: bool, pressed: bool) -> AdaptiveColor {
     if active || pressed {
-        theme().primary
+        crate::ui::theme::accent_ink()
     } else if hovered {
         theme().foreground
     } else {
@@ -33,10 +33,8 @@ pub(super) fn status_strip(
     view()
         .test_id("composer-status-strip")
         .w_full()
-        .px(px(16.0))
-        .py(px(9.0))
-        .border_t_1()
-        .border_t_color(move || theme().border.opacity(0.25))
+        .px(px(4.0))
+        .py(px(8.0))
         .flex_row()
         .items_center()
         .justify_between()
@@ -52,7 +50,8 @@ pub(super) fn status_strip(
                     move || workspace.is_some(),
                     move || workspace_chip(workspace.expect("checked by when")),
                 ))
-                .child(git_chip(store, workspace, git)),
+                .child(git_chip(store, workspace, git))
+                .child(status_divider()),
         )
         .child(
             view()
@@ -60,8 +59,16 @@ pub(super) fn status_strip(
                 .items_center()
                 .gap(px(10.0))
                 .child(speed_chip(session))
+                .child(status_divider())
                 .child(context_chip(session)),
         )
+}
+
+fn status_divider() -> impl IntoElement {
+    view()
+        .w(px(1.0))
+        .h(px(12.0))
+        .bg(move || theme().input.opacity(0.85))
 }
 
 /// Bottom-left workspace chip showing which workspace the session belongs to;

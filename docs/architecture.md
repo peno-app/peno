@@ -387,6 +387,14 @@ border and subtle fill on hover, and the open state keeps the border with an acc
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 
+Brand theme tokens are centralized in `apps/desktop/src/ui/theme.rs` (charcoal `rail-*` main rail
+roles independent of the light/dark `theme().sidebar` used in modal dialogs, warm paper
+`background`/`card`, charcoal `primary` action fills with ivory text, soft orange `secondary` user
+bubbles, pure orange `brand-accent` for small non-text accents, and `success`/`warning` semantic
+roles), registered via `Registry::tokens_from` and `Root::tokens` (with an idempotent `App` fallback
+for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon_tile`. See
+`apps/desktop/DESIGN.md` and `docs/ui-mockups/desktop/` for the visual spec and motion inventory.
+
 ### Process supervision and lifecycle
 
 - The daemon spawns and owns every harness subprocess: stdin writes, line reading, stderr capture,

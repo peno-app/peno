@@ -179,15 +179,22 @@ pub(crate) fn provider_icon_view(kind: ProviderKind, size: f32) -> impl IntoElem
         .h(px(size))
 }
 
+/// Single canonical Agent icon badge across the whole desktop UI: charcoal
+/// rounded tile + logo-orange glyph, scaled proportionally by `size`.
 pub(crate) fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
+    let tile_bg = AdaptiveColor::rgb(0x312F2C, 0x3B3834);
+    let glyph_color = theme()
+        .color("brand-accent")
+        .unwrap_or_else(|| AdaptiveColor::rgb(0xFF8001, 0xFF8001));
     view()
         .flex_none()
         .w(px(size))
         .h(px(size))
         .rounded(px(size * 0.28))
-        .bg(move || theme().muted.opacity(0.8))
+        .border_curve(BorderCurve::Continuous)
+        .bg(tile_bg)
         .items_center()
         .justify_center()
-        .text_color(move || theme().foreground)
-        .child(provider_icon_view(kind, size * 0.66))
+        .text_color(glyph_color)
+        .child(provider_icon_view(kind, size * 0.64))
 }
