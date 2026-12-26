@@ -14,8 +14,8 @@ use crate::api::engine::EngineHandle;
 use crate::link::direct::{DirectHub, configured_port, spawn_lan_manager};
 use crate::link::{Channels, Control};
 use crate::local::{
-    DesktopMessage, DeviceInfo, DeviceState, Endpoint, ServerMessage, endpoint_path, random_token,
-    send_line, write_endpoint,
+    BUILD_ID, DesktopMessage, DeviceInfo, DeviceState, Endpoint, ServerMessage, endpoint_path,
+    random_token, send_line, write_endpoint,
 };
 use crate::state;
 
@@ -180,6 +180,7 @@ async fn handle_connection(
     let saved = state::load_links(&shared.dir).into_iter().last();
     let welcome = ServerMessage::Welcome {
         saved_address: saved.as_ref().map(|saved| saved.credentials.url.clone()),
+        build: Some(BUILD_ID.to_owned()),
     };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
     let _ = out_tx.send(welcome);

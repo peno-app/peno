@@ -42,6 +42,18 @@ fn sample_link() -> LinkRecord {
 }
 
 #[test]
+fn legacy_welcome_without_build_decodes_as_missing_build() {
+    let message: ServerMessage = serde_json::from_str(r#"{"type":"welcome"}"#).unwrap();
+    assert_eq!(
+        message,
+        ServerMessage::Welcome {
+            saved_address: None,
+            build: None,
+        }
+    );
+}
+
+#[test]
 fn host_identity_persists_and_links_round_trip() {
     let dir = temp_dir("state");
     let first = load_identity(&dir).unwrap();
@@ -107,6 +119,7 @@ async fn local_bridge_authenticates_and_reports_saved_address() {
         message,
         ServerMessage::Welcome {
             saved_address: Some("ws://127.0.0.1:1/v2/ws".into()),
+            build: Some(peno_daemon::local::BUILD_ID.into()),
         }
     );
 
@@ -306,8 +319,12 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
     let (shutdown, server) = start_server(dir.clone()).await;
     let (mut desktop, lines, welcome) = connect_desktop(&dir).await;
     match welcome {
-        ServerMessage::Welcome { saved_address } => {
+        ServerMessage::Welcome {
+            saved_address,
+            build,
+        } => {
             assert_eq!(saved_address.as_deref(), Some(relay));
+            assert_eq!(build.as_deref(), Some(peno_daemon::local::BUILD_ID));
         }
         other => panic!("unexpected welcome: {other:?}"),
     }

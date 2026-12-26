@@ -177,6 +177,10 @@ pub enum HostStatus {
     Failed { failure: FailureKind },
 }
 
+/// Fingerprint of the daemon source shared with desktop builds; used to spot
+/// a stale daemon process during the local IPC handshake.
+pub const BUILD_ID: &str = env!("PENO_DAEMON_BUILD_ID");
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopMessage {
@@ -223,6 +227,8 @@ pub enum ServerMessage {
     Welcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<String>,
     },
     Status {
         status: HostStatus,
