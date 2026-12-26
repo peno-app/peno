@@ -1750,3 +1750,83 @@ fn branch_picker_blocks_while_agent_is_running() {
     wait_for_branch_chip(&mut app, "dev");
     assert_eq!(head_branch(&project), "dev");
 }
+
+#[test]
+fn composer_queue_queues_removes_and_resumes_after_stop() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("composer-queue");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-stop").unwrap();
+
+    app.type_text(input_selector(), "queued to remove").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-queue").unwrap();
+    app.wait_for("Queued (1)").unwrap();
+    app.press("id:composer-queue-remove-0").unwrap();
+    app.wait_for_gone("id:composer-queue", std::time::Duration::from_secs(3))
+        .unwrap();
+
+    app.type_text(input_selector(), "queued after stop")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-queue").unwrap();
+    app.press("id:composer-stop").unwrap();
+    app.wait_for("Queue paused after stopping").unwrap();
+    assert_eq!(
+        app.screen()
+            .texts()
+            .iter()
+            .filter(|text| **text == "Queued (1)")
+            .count(),
+        1
+    );
+    app.press("id:composer-queue-resume").unwrap();
+    app.wait_for("Received: queued after stop").unwrap();
+    app.wait_for_gone("id:composer-queue", std::time::Duration::from_secs(3))
+        .unwrap();
+}
+
+#[test]
+fn composer_steer_setting_injects_into_running_turn() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("composer-steer");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:follow-up-steer").unwrap();
+    app.press("id:follow-up-steer").unwrap();
+    app.press_key("escape").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-stop").unwrap();
+    app.wait_until(
+        "send button switches to Steer once the turn can accept steering",
+        std::time::Duration::from_secs(3),
+        |screen| {
+            screen
+                .accessibility(Some("id:composer-send"))
+                .ok()
+                .flatten()
+                .is_some_and(|node| node.name == "Steer")
+        },
+    )
+    .unwrap();
+    app.type_text(input_selector(), "steer now").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("steer now").unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    assert!(!app.screen().texts().contains(&"Queued (1)"));
+    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("priority_user") && log_text.contains("steer now"),
+        "expected a priority user frame in the fake CLI log: {log_text}"
+    );
+}

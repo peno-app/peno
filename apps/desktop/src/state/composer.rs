@@ -61,6 +61,19 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    pub fn from_daemon(attachment: peno_daemon::state::Attachment) -> Self {
+        Attachment {
+            id: next_id(),
+            name: attachment.name,
+            mime: attachment.mime,
+            size: attachment.size,
+            kind: attachment.kind,
+            path: attachment.path,
+            data: attachment.data,
+            preview: attachment.preview,
+        }
+    }
+
     pub fn preview_uri(&self) -> Option<String> {
         self.preview
             .as_ref()

@@ -4,12 +4,14 @@
 
 mod add_menu;
 mod attachments;
+mod queue;
 mod selectors;
 mod status;
 pub(crate) mod voice;
 
 use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
+use queue::{outcome_notice, queue_panel};
 use selectors::{permission_select, session_config_picker};
 use status::status_strip;
 
@@ -42,10 +44,10 @@ use crate::state::workspace_drop::{
     handle_message_box_drop, message_box_drop_label,
 };
 use crate::state::{
-    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
-    GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta, SessionModel,
-    SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus, branch_choices,
-    load_branch_environment, switch_branch,
+    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
+    GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta,
+    SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
+    branch_choices, load_branch_environment, switch_branch,
 };
 use crate::ui::controls::{
     Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
@@ -89,6 +91,7 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
     let permission = session.permission;
     let workspace = store.active_workspace();
     let git = workspace.map(|workspace| workspace.git);
+    let notice = signal(Option::<String>::None);
     view()
         .flex_none()
         .w_full()
@@ -100,7 +103,11 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
             move || permission.get().is_some(),
             move || permission_bar(store, session),
         ))
-        .child(input_card(store, session, workspace, git))
+        .child(when(
+            move || !session.queue.get().is_empty() || session.queue_paused.get(),
+            move || queue_panel(store, session, notice),
+        ))
+        .child(input_card(store, session, workspace, git, notice))
 }
 
 fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
@@ -955,6 +962,7 @@ fn handle_submit(
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
+    notice: Signal<Option<String>>,
 ) {
     let draft = draft_sig.get();
     if draft.is_empty() {
@@ -994,7 +1002,8 @@ fn handle_submit(
                     input_ref.focus();
                     return;
                 }
-                store.send_composer();
+                let outcome = store.send_composer_with(None);
+                notice.set(outcome_notice(&outcome));
                 return;
             }
             apply_selected_suggestion(draft_sig, provider, selected, &trigger, input_ref);
@@ -1020,7 +1029,8 @@ fn handle_submit(
         input_ref.focus();
         return;
     }
-    store.send_composer();
+    let outcome = store.send_composer_with(None);
+    notice.set(outcome_notice(&outcome));
 }
 
 fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
@@ -1041,6 +1051,7 @@ fn input_card(
     session: SessionModel,
     workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
+    notice: Signal<Option<String>>,
 ) -> impl IntoElement {
     let draft_sig = session.draft;
     let height = signal(px(0.0));
@@ -1056,7 +1067,6 @@ fn input_card(
     });
     let highlight = signal(0usize);
     let dismissed = signal(false);
-    let notice = signal(Option::<String>::None);
     let drag_active = signal(false);
     let input_ref = element_ref();
     let last_focus_request = std::rc::Rc::new(std::cell::Cell::new(0_u64));
@@ -1382,6 +1392,7 @@ fn input_card(
                                         highlight,
                                         dismissed,
                                         input_ref,
+                                        notice,
                                     );
                                 }),
                         ),
@@ -1413,13 +1424,21 @@ fn input_card(
                         .gap(px(6.0))
                         .child(voice::voice_controls(store, session, voice, input_ref))
                         .child(session_config_picker(store, session, config_open))
-                        .child(
-                            when(
-                                move || status() == SessionStatus::Idle,
-                                move || send_button(store, session),
-                            )
-                            .otherwise(move || stop_button(store)),
-                        ),
+                        .child(when(
+                            move || status() == SessionStatus::Idle,
+                            move || send_button(store, session, notice),
+                        ))
+                        .child(when(
+                            move || status() != SessionStatus::Idle,
+                            move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(send_button(store, session, notice))
+                                    .child(stop_button(store))
+                            },
+                        )),
                 ),
         )
         // Status strip: workspace and Git branch bottom-left, context usage bottom-right.
@@ -1435,18 +1454,37 @@ fn input_card(
         ))
 }
 
-fn send_button(store: Store, session: SessionModel) -> impl IntoElement {
+fn send_button(
+    store: Store,
+    session: SessionModel,
+    notice: Signal<Option<String>>,
+) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);
     IconButton::new(
         "composer-send",
-        move || tr("Send", "发送").to_owned(),
+        move || send_button_label(store, session),
         control_icon(SEND_ICON, 16.0),
     )
     .size(ControlSize::Lg)
     .tone(IconButtonTone::Primary)
     .disabled(move || !enabled())
-    .on_press(move || store.send_composer())
+    .on_press(move || {
+        let outcome = store.send_composer_with(None);
+        notice.set(outcome_notice(&outcome));
+    })
     .into_element()
+}
+
+fn send_button_label(store: Store, session: SessionModel) -> String {
+    if session.meta.with(|meta| meta.status) == SessionStatus::Idle {
+        return tr("Send", "发送").to_owned();
+    }
+    let behavior = store.follow_up_behavior_signal().get();
+    if behavior == FollowUpBehavior::Steer && session.can_steer.get() {
+        tr("Steer", "插入").to_owned()
+    } else {
+        tr("Queue", "排队").to_owned()
+    }
 }
 
 fn stop_button(store: Store) -> impl IntoElement {

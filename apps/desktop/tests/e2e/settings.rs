@@ -158,6 +158,12 @@ fn with_mobile_session(
             std::env::set_var("NSH_RELAY_URL", "ws://127.0.0.1:1/v2/ws");
         }
     }
+    // The shared daemon must persist state.json for LAN access and link records
+    // regardless of which test ran before this one.
+    let previous_no_state = std::env::var_os("NSH_PENO_NO_STATE");
+    unsafe {
+        std::env::remove_var("NSH_PENO_NO_STATE");
+    }
     let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
     unsafe {
         std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
@@ -253,6 +259,10 @@ fn with_mobile_session(
     drop(daemon);
     unsafe {
         std::env::remove_var("NSH_PENO_DAEMON_DIR");
+        match previous_no_state {
+            Some(value) => std::env::set_var("NSH_PENO_NO_STATE", value),
+            None => std::env::remove_var("NSH_PENO_NO_STATE"),
+        }
         match previous_direct_port {
             Some(value) => std::env::set_var("NSH_PENO_DIRECT_PORT", value),
             None => std::env::remove_var("NSH_PENO_DIRECT_PORT"),

@@ -17,6 +17,7 @@ use peno_daemon::state::snapshot::{
     StateSnapshot as DaemonStateSnapshot, TimelineItemData as DaemonTimelineItemData,
     WorkspaceSnapshot as DaemonWorkspaceSnapshot,
 };
+use peno_daemon::state::{FollowUpBehavior, SendMode, SendOutcome};
 use serde_json::{Value, json};
 
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
@@ -315,6 +316,7 @@ pub(crate) struct StoreInner {
     pub voice_control: Stored<Option<crate::ui::composer::voice::VoiceControl>>,
     pub voice_language: Signal<peno_chat_presentation::speech::SpeechLanguage>,
     pub auto_title_summary: Signal<bool>,
+    pub follow_up_behavior: Signal<FollowUpBehavior>,
     pub prevent_sleep: Signal<bool>,
     pub lan_access: Signal<bool>,
     pub http_proxy: Signal<String>,
@@ -409,6 +411,7 @@ impl Store {
                 voice_control: stored(None),
                 voice_language: signal(super::voice_prefs::load()),
                 auto_title_summary: signal(false),
+                follow_up_behavior: signal(FollowUpBehavior::Queue),
                 prevent_sleep: signal(false),
                 lan_access: signal(false),
                 http_proxy: signal(String::new()),
@@ -562,7 +565,11 @@ impl Store {
                 effort_by_model,
                 title_pending,
                 active_output,
-                queued,
+                queued: _,
+                queue,
+                queue_paused,
+                can_steer,
+                steering_id,
                 history_loading: _,
             } = session;
             let meta = convert_meta(meta);
@@ -609,7 +616,10 @@ impl Store {
                 set_if_changed(existing.effort_by_model, effort_by_model);
                 set_if_changed(existing.title_pending, title_pending);
                 set_if_changed(existing.active_output, active_output);
-                set_if_changed(existing.queued, queued);
+                set_if_changed(existing.queue, queue);
+                set_if_changed(existing.queue_paused, queue_paused);
+                set_if_changed(existing.can_steer, can_steer);
+                set_if_changed(existing.steering_id, steering_id);
                 existing
             } else {
                 self.owner.run(|| SessionModel {
@@ -628,7 +638,10 @@ impl Store {
                     effort_by_model: signal(effort_by_model),
                     title_pending: signal(title_pending),
                     active_output: signal(active_output),
-                    queued: signal(queued),
+                    queue: signal(queue),
+                    queue_paused: signal(queue_paused),
+                    can_steer: signal(can_steer),
+                    steering_id: signal(steering_id),
                 })
             };
             reconcile_items(self.owner, model, items, base);
@@ -761,6 +774,10 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.auto_title_summary),
             snapshot.auto_title_summary,
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.follow_up_behavior),
+            snapshot.follow_up_behavior,
         );
         set_if_changed(
             self.inner.with(|inner| inner.prevent_sleep),
@@ -1544,19 +1561,88 @@ impl Store {
         })
     }
 
-    pub fn send_composer(&self) {
+    pub fn send_composer(&self) -> SendOutcome {
+        self.send_composer_with(None)
+    }
+
+    pub fn send_composer_with(&self, mode: Option<SendMode>) -> SendOutcome {
         let Some(session) = self.active_session() else {
             self.new_session();
-            return;
+            return SendOutcome::Handled;
         };
         let draft = session.draft.get_untracked();
         if draft.is_empty() {
-            return;
+            return SendOutcome::Rejected {
+                reason: "empty".into(),
+            };
         }
-        let consumed = self.call_bool("send_composer", json!({ "draft": draft }));
-        if consumed {
+        let mut args = json!({ "draft": draft });
+        if let Some(mode) = mode {
+            args["mode"] = json!(mode.as_str());
+        }
+        let outcome = self
+            .call_method("send_composer", args)
+            .ok()
+            .and_then(|value| serde_json::from_value::<SendOutcome>(value).ok())
+            .unwrap_or(SendOutcome::Rejected {
+                reason: "not_sent".into(),
+            });
+        if outcome.consumed() {
             session.draft.update(ComposerDraft::clear);
         }
+        outcome
+    }
+
+    pub fn withdraw_queued(&self, session_id: SessionId, id: u64) -> Option<ComposerDraft> {
+        let value = self
+            .call_method(
+                "withdraw_queued",
+                json!({ "session": session_id, "id": id }),
+            )
+            .ok()?;
+        if value.is_null() {
+            return None;
+        }
+        let draft: peno_daemon::state::QueuedDraft = serde_json::from_value(value).ok()?;
+        let caret = draft.text.encode_utf16().count() as u32;
+        Some(ComposerDraft {
+            text: draft.text,
+            caret,
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(composer::Attachment::from_daemon)
+                .collect(),
+            picked_skill: None,
+        })
+    }
+
+    pub fn remove_queued(&self, session_id: SessionId, id: u64) -> bool {
+        self.call_bool("remove_queued", json!({ "session": session_id, "id": id }))
+    }
+
+    pub fn promote_queued(&self, session_id: SessionId, id: u64) -> SendOutcome {
+        self.call_method("promote_queued", json!({ "session": session_id, "id": id }))
+            .ok()
+            .and_then(|value| serde_json::from_value::<SendOutcome>(value).ok())
+            .unwrap_or(SendOutcome::Rejected {
+                reason: "not_sent".into(),
+            })
+    }
+
+    pub fn resume_queue(&self, session_id: SessionId) -> bool {
+        self.call_bool("resume_queue", json!({ "session": session_id }))
+    }
+
+    pub fn follow_up_behavior_signal(&self) -> Signal<FollowUpBehavior> {
+        self.inner.with(|inner| inner.follow_up_behavior)
+    }
+
+    pub fn set_follow_up_behavior(&self, behavior: FollowUpBehavior) {
+        self.call_or_log(
+            "set_follow_up_behavior",
+            json!({ "behavior": behavior.as_str() }),
+        );
     }
 
     pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
@@ -2467,6 +2553,7 @@ mod tests {
             quotas: Vec::new(),
             quota_enabled_providers: Vec::new(),
             sidebar_width: 240.0,
+            follow_up_behavior: FollowUpBehavior::Queue,
         }
     }
 

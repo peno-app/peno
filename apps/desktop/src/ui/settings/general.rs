@@ -1,6 +1,7 @@
 //! Settings General tab: language and title naming.
 
 use super::*;
+use crate::state::FollowUpBehavior;
 
 pub(super) fn general_tab(store: Store) -> impl IntoElement {
     view()
@@ -14,6 +15,62 @@ pub(super) fn general_tab(store: Store) -> impl IntoElement {
         .child(language_card(store))
         .child(speech_language_card(store))
         .child(title_naming_card(store))
+        .child(follow_up_behavior_card(store))
+}
+
+fn follow_up_behavior_card(store: Store) -> impl IntoElement {
+    settings_card(
+        view()
+            .w_full()
+            .flex_col()
+            .gap(px(16.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Follow-ups while working", "运行中继续发送"))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "Choose what happens when you send while the agent is running. Queue holds the message for the next turn; Steer inserts it into the running turn when the agent supports it.",
+                                "选择智能体运行期间发送消息时的处理方式。排队会等待当前回合结束后再发送；插入会尝试直接加入当前回合（仅部分智能体支持）。",
+                            )
+                        })
+                            .text_size(px(12.5))
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(segmented_control(
+                "Follow-ups while working",
+                "运行中继续发送",
+                move || store.follow_up_behavior_signal().get(),
+                move |behavior| store.set_follow_up_behavior(behavior),
+                vec![
+                    SegmentedOption {
+                        value: FollowUpBehavior::Queue,
+                        test_id: "follow-up-queue",
+                        label_en: "Queue",
+                        label_zh: "排队",
+                        icon: None,
+                    },
+                    SegmentedOption {
+                        value: FollowUpBehavior::Steer,
+                        test_id: "follow-up-steer",
+                        label_en: "Steer",
+                        label_zh: "插入",
+                        icon: None,
+                    },
+                ],
+            )),
+    )
 }
 
 fn title_naming_card(store: Store) -> impl IntoElement {

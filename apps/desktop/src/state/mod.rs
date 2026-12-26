@@ -39,6 +39,7 @@ pub use mobile::{
     RelayLine, RelaySelection, RouteInputError, load_mobile_settings, mobile_settings_path,
     next_route_id, normalize_device_name_text, save_mobile_settings, validate_route_input,
 };
+pub use peno_daemon::state::{FallbackReason, FollowUpBehavior, SendMode, SendOutcome};
 pub use types::*;
 
 pub(crate) use helpers::tool_action_text;

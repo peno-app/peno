@@ -358,8 +358,14 @@ pub struct SessionModel {
     /// Whether the timeline currently shows live work (streaming text,
     /// streaming thinking, or a running tool) for the current turn.
     pub active_output: Signal<bool>,
-    /// Phone prompts queued until the active turn finishes.
-    pub queued: Signal<Vec<String>>,
+    /// Prompts queued until the active turn finishes (desktop and phone share the daemon queue).
+    pub queue: Signal<Vec<peno_daemon::state::QueuedPromptSnapshot>>,
+    /// Whether the queue is paused after Stop.
+    pub queue_paused: Signal<bool>,
+    /// Whether a message can be injected into the running turn right now.
+    pub can_steer: Signal<bool>,
+    /// Queue id currently waiting for a steer acknowledgement.
+    pub steering_id: Signal<Option<u64>>,
 }
 
 impl PartialEq for SessionModel {

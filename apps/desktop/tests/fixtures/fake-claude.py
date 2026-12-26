@@ -20,7 +20,9 @@ Environment variables:
 """
 import json
 import os
+import queue
 import sys
+import threading
 import time
 
 SESSION_ID = "11111111-2222-4333-8444-555555555555"
@@ -30,6 +32,53 @@ MODEL = "fake-claude-model"
 def send(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+inbox = queue.Queue()
+deferred = []
+
+
+def start_stdin_reader():
+    def read_stdin():
+        for line in sys.stdin:
+            inbox.put(line)
+        inbox.put(None)
+
+    threading.Thread(target=read_stdin, daemon=True).start()
+
+
+def next_raw_line():
+    if deferred:
+        return deferred.pop(0)
+    return inbox.get()
+
+
+def poll_priority():
+    while True:
+        try:
+            line = inbox.get_nowait()
+        except queue.Empty:
+            return
+        if line is None:
+            deferred.append(None)
+            return
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            msg = json.loads(stripped)
+        except Exception:
+            deferred.append(line)
+            continue
+        if msg.get("type") == "user" and msg.get("priority") in ("now", "next"):
+            log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
+            if log:
+                with open(log, "a") as file:
+                    file.write(
+                        json.dumps({"priority_user": msg.get("message"), "priority": msg.get("priority")}) + "\n"
+                    )
+            continue
+        deferred.append(line)
 
 
 def emit(event):
@@ -52,6 +101,7 @@ def text_turn(text, slow=0.0):
         )
         if slow:
             time.sleep(slow)
+            poll_priority()
     send(
         {
             "type": "assistant",
@@ -210,7 +260,10 @@ def tool_turn(tool_use_id, auto_approved=False):
     )
     # wait for the approval response
     allowed = None
-    for line in sys.stdin:
+    while True:
+        line = next_raw_line()
+        if line is None:
+            break
         line = line.strip()
         if not line:
             continue
@@ -313,7 +366,10 @@ def question_turn(log):
         }
     )
     response = {}
-    for line in sys.stdin:
+    while True:
+        line = next_raw_line()
+        if line is None:
+            break
         line = line.strip()
         if not line:
             continue
@@ -386,9 +442,13 @@ def main():
             sys.exit(2)
         print("Refined fake claude title")
         return
+    start_stdin_reader()
     slow = float(os.environ.get("NSH_FAKE_CLAUDE_SLOW", "0.15") or "0.15")
     model = MODEL
-    for line in sys.stdin:
+    while True:
+        line = next_raw_line()
+        if line is None:
+            break
         line = line.strip()
         if not line:
             continue
