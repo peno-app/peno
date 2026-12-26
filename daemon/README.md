@@ -49,4 +49,4 @@ cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon
 
 `daemon/tests/engine.rs` covers turns completing with no desktop client attached and phone
 commands dispatching directly against the daemon. Provider fixtures live in
-`daemon/tests/fixtures/` for harness contract tests.
+the shared root `tests/fixtures/` directory for harness contract tests.

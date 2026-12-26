@@ -126,8 +126,8 @@ Daemon tests live under `daemon/`:
 cargo test --manifest-path daemon/Cargo.toml
 ```
 
-Tests never invoke real agent CLIs; they use fake CLIs in `apps/desktop/tests/fixtures/` and
-provider contract fixtures in `daemon/tests/fixtures/`. See [docs/development.md](docs/development.md)
+Tests never invoke real agent CLIs; they use fake CLIs from the shared root `tests/fixtures/` directory
+(provider contract fixtures live there too). See [docs/development.md](docs/development.md)
 for fixture overrides, mobile/relay test setup and the full repository layout.
 
 ```

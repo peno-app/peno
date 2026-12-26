@@ -61,7 +61,7 @@ Design principles:
 
 | Component | Choice | Why |
 |---|---|---|
-| Local daemon | **Rust** (not Go) | Reuse `src/agent/` (~10k LOC: 7 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
+| Local daemon | **Rust** (not Go) | Reuse `src/agent/` (10 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
 | Desktop UI | **Keep NSH Rust components** | `src/ui/` is already ~6.1k LOC of Rust nsh components (`App.test.tsx` is only a smoke test for the Rust root). No TSX rewrite. Rust can use Unix domain sockets / Windows named pipes directly; NSH's JS `net` module only supports TCP `connect({host, port})` with string writes, which would constrain a TSX local client. When TSX work is not required, batching is still used for remote/mobile streams. |
 | Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
 | Protocol types | **Shared Rust crate** + hand-synced TS | Daemon, desktop and the NSH mobile test use `protocol/rust` directly. `protocol/ts` mirrors the contract for TypeScript consumers. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
@@ -85,16 +85,16 @@ peno/
     mobile/                 # foreground workspace sessions and diagnostics
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
     peno-link/                   # Link v2 identity, pairing, session primitives and transport codecs
-  daemon/                   # Rust local daemon (extracted from existing src/agent + state)
+  daemon/                   # Rust local daemon (owns agents, sessions and persistence)
     src/
-      agent/                # harness adapters: claude, pi, codex, qoder, codebuddy, antigravity, acp
-      session/              # session state, event normalization, persistence, resync snapshots
-      approval/             # approval policy, permission-gate, pi extension
-      api/                  # transport-agnostic command/event dispatcher
-      local/                # UDS / named-pipe server for the desktop UI
-      link/                 # Link v2 host: relay links, LAN direct listener, pairing, E2EE, device keys
-      workspace/            # workspaces, file index, attachments, git status
-      settings/             # provider detection, enabled/default agents, config
+      agent/                # harness adapters (10 providers), shared acp/, runtime, quota adapters
+      state/                # Store/session runtime, approvals, workspaces/settings, composer, bots,
+                            # automations, git, quotas, mobile views and state.json persistence
+      api/                  # single-thread engine loop and command dispatcher (`api::dispatch`)
+      local/                # daemon endpoint/token file, bounded JSONL helpers, spawn/connect client
+      server.rs             # local loopback TCP IPC server
+      link/                 # Link v2 host: relay links, LAN direct listener, pairing, device keys
+      env_overrides.rs      # per-launch environment overrides passed from local IPC (never global env)
     Cargo.toml
   relay/                    # Go relay, blind forwarder
     cmd/relayd/             # Entrypoint and config loading
@@ -120,15 +120,19 @@ peno/
 
 Rationale:
 
-1. **`apps/` holds only UIs.** Daemon and relay are peers at the root: independent processes,
-   independent builds, independent deploys. Split by process boundary, not by feature.
+1. **`apps/` holds the UIs plus small shared client crates** (`peno-link` for the Link v2 session
+transport and `peno-chat-presentation` for shared presentation/label rules). Daemon and relay are
+peers at the root: independent processes, independent builds, independent deploys. Split by
+process boundary, not by feature.
 2. **Existing tests move with the code.** `tests/e2e.rs` resolves fixtures via
    `CARGO_MANIFEST_DIR/tests/fixtures`, so `e2e.rs` and `fixtures/` must move to
    `apps/desktop/tests/` when `Cargo.toml` moves. Root `tests/` is then free for cross-process
    suites.
-3. **`daemon` has an `api/` layer.** Both `local/` (desktop) and `link/` (phone over relay or
-   LAN direct) are transports that call the same `api` dispatcher. Otherwise desktop and mobile
-   behavior diverge.
+3. **Desktop and phone share the same daemon engine thread.** Desktop local IPC calls go through
+   `api::dispatch` on the single engine thread (`api/engine.rs`); phone Link commands enter through
+   `state::mobile` on the same engine `Store`, so both use the same session/send/approval paths.
+   Both also share model/skill catalogs and pure rules from daemon state or
+   `peno-chat-presentation` rather than maintaining client copies.
 4. **`workspace/` and `settings/` are part of the daemon**, because sessions, file mentions,
    attachments and provider detection must be consistent across clients.
 5. **`protocol/` is split by audience.** Envelope/control messages are shared by daemon, relay and
@@ -171,13 +175,13 @@ turns alive.
 
 1. Create the daemon crate; move `src/agent/` in as the harness layer; extract session,
    approval, persistence and process supervision from `src/state/`.
-2. Add `api/` and `local/` (UDS on macOS/Linux with 0600 permissions and peer-uid checks; named
-   pipe on Windows). Define app frames + envelope in `protocol/rust` and `frames.md`.
+2. Add `api/` and `local/` (local IPC over loopback TCP with token auth in a 0600 endpoint file).
+   Define app frames + envelope in `protocol/rust` and `frames.md`.
 3. Desktop becomes a daemon client: connect/subscribe/command; daemon-owned state; UI-local
    preferences stay in the UI; migrate existing `state.json` (workspaces, sessions, titles,
    agent settings) into daemon persistence.
 4. Adapt e2e tests to run through the daemon; keep provider/golden-JSONL tests as daemon tests.
-5. Exit criteria: all nine providers pass e2e through the daemon; closing and reopening the
+5. Exit criteria: all ten providers pass e2e through the daemon; closing and reopening the
    desktop window does not interrupt a running turn; approvals still work; NSH kill-criteria
    benchmarks still pass. Relay is not involved yet.
 
@@ -431,8 +435,11 @@ unavailable or out of scope in ACP mode).
 
 ### Scheduled automations
 
-Scheduled tasks (desktop stage) live in `apps/desktop/src/state/automations/` and run inside the desktop
-process alongside sessions; they move to the daemon with the Phase 1 session extraction.
+Scheduled tasks run inside the daemon (`daemon/src/state/automations/`), which owns schedule
+evaluation, cron scheduling logic and `automations.json` persistence and keeps running when the
+desktop window is closed. `apps/desktop/src/state/automations/` re-exports the daemon's model and
+schedule types for the UI (so cron previews cannot drift from the scheduler) and talks to the
+daemon through RPC/snapshots.
 `automations.json` in the app data directory stores definitions and up to 20 finished runs per automation
 (atomic writes; missing or corrupt files load as empty). Schedules are canonical 5-field cron expressions
 evaluated in an IANA timezone with `croner` plus `chrono-tz`; presets (hourly, daily, weekdays, weekly)
@@ -503,7 +510,9 @@ for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon
 | Owner | State |
 |---|---|
 | Daemon | Workspaces, sessions, provider session ids, titles, timelines/reducer state, context/token usage, pending approvals, agent settings (detected/disabled/default, launch overrides, HTTP proxy), per-session drafts, attachment metadata and files, workspace file index, git branch, local API state |
-| Client (desktop / mobile) | Theme, language, window geometry, sidebar layout, selected session, scroll position, transient input/menu state |
+| Client (desktop / mobile) | Theme, language, window geometry, sidebar width/layout, scroll position, transient input/menu state, drafts before debounce sync |
+
+On desktop, `theme`, `language` and `sidebar_width` are persisted locally in NSH `Storage` (`state/ui_prefs.rs`); incoming daemon snapshots do not overwrite them. Daemon still accepts these fields in `state.json` for compatibility. Bots and automations create background sessions without mutating the user's currently selected workspace/session (only explicit `open_bot` / session-open navigation changes selection).
 
 UI preferences stay on the device. Anything that must look the same from the phone and the
 desktop lives in the daemon. Existing `state.json` fields are split along these lines; daemon-owned
@@ -549,11 +558,17 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
 
 ### Persistence and resync
 
-- Daemon persistence is the authority for session metadata, timelines and settings. Provider
-  native history files remain the source for past turns and are loaded lazily; the daemon keeps a
-  normalized timeline cache/snapshot so a late-joining phone can reconstruct a session without
-  rereading provider transcripts. The exact store (SQLite recommended; schema and event-log
-  retention to be decided) and the one-time `state.json` migration are defined in Phase 1.
+- Daemon persistence is the authority for session metadata and settings. Provider native history
+  files remain the source for past turns and are loaded lazily via `spawn_blocking` (never on the
+  single-thread engine runtime); timelines are served from the daemon's in-memory normalized
+  store and resync snapshots. The store is compact, atomically renamed `state.json` (mode 0600
+  before writing secrets) plus `automations.json`/`bots.json` in the canonical daemon directory
+  (`NSH_PENO_DAEMON_DIR` or the platform `peno/daemon` dir). Desktop and standalone daemon resolve
+  the same canonical directory; on first run desktop one-time copies a legacy `data_dir()/state.json`
+  when the canonical one does not exist. Corrupt `state.json`/`identity.json` are moved aside to
+  `.corrupt` before defaults/regeneration, `links.json` is mirrored to `links.json.bak` for recovery,
+  and link save/removal failures are reported instead of silently dropped. SQLite remains an option
+  for future long-term event-log/retention storage.
 - Every session has a monotonic sequence number. Clients subscribe with `since_seq`; the daemon
   replies with a snapshot or the missed deltas. On any gap or reconnect the client requests a
   snapshot. Reliable frames are never dropped; droppable deltas may be dropped and recovered this
@@ -571,11 +586,17 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
 
 ### Local IPC and key storage
 
-- Local API listens on a Unix domain socket in the user's runtime/data directory (0600) on
-  macOS/Linux and a named pipe on Windows; peer credentials are checked. Loopback TCP is not used
-  by default. (If a JS/TSX client ever needs the daemon, revisit: NSH JS net only supports TCP
-  host/port and string writes, so that path would need loopback TCP + token + capability allowlist
-  validation or a native host bridge.)
+- Local API listens on `127.0.0.1` with an OS-assigned ephemeral TCP port and newline-delimited
+  JSON frames (16 MiB maximum line length; oversized lines close the connection). The endpoint
+  address and a fresh 32-byte bearer token are written atomically to `endpoint.json` with 0600
+  permissions (`local/mod.rs`); `Hello` must present that token before any RPC or subscription.
+  Desktop reuses one request-id counter per RPC, sends environment overrides only when changed
+  (stored in `env_overrides` for child process spawns, never mutating daemon process `std::env`),
+  reconnects dropped subscriptions with bounded backoff and surfaces `daemon_error` while
+  disconnected. Daemon publishes snapshots only when state is dirty and fans them out over a
+  latest-wins `watch` slot per connection (slow clients coalesce instead of accumulating full
+  snapshots); `CallResult` still carries the current snapshot for compatibility. Moving to UDS +
+  peer credentials later is an optional hardening step.
 - The daemon stores its persistent Link v2 host identity and per-relay bearer tokens in
   `identity.json` and the pairing registry in `links.json` (mode 0600) in its private state
   directory. A relay bearer token is saved to `identity.json` immediately after relay
@@ -617,10 +638,11 @@ Application frames include `device_info`, `attachment_start`, `attachment_chunk`
 
 - **Reliable frames** (commands, approvals, messages, tool results, session state changes) must be
   delivered; if a client's send queue is full the relay disconnects it and the client resyncs.
-- **Droppable frames** (streaming text/thinking/tool-call deltas) are marked in the outer
-  envelope so the relay can coalesce or drop them under backpressure without decrypting. Sequence
-  numbers live inside the encrypted payload for replay/tamper protection; gap detection triggers
-  a snapshot resync.
+- **Noise ciphertext frames are never droppable on the wire.** Noise `TransportState` decrypt
+  nonces increment per message, so dropping or skipping an encrypted frame permanently desyncs
+  the session; envelope `droppable` is ignored for session data frames and coalescing happens
+  before encryption or inside encrypted payloads (see `protocol/frames.md`). A client whose
+  bounded receive queue overflows is closed so it reconnects and requests a fresh snapshot.
 - The daemon batches high-frequency deltas over a 16–50 ms window before pushing (never token by
   token). This protects remote links and any future TSX/QuickJS client bridge.
 - Binary attachments (images/files from phone or desktop) are chunked with size limits and
@@ -1038,9 +1060,8 @@ protocol and relay are unaffected.
 - Push payload policy (content-free wake vs encrypted preview) and whether/when to add an official
   push gateway for self-hosted relays.
 - Mobile runtime: NSH mobile validation outcome vs native client.
-- Daemon store format/schema (SQLite recommended), event-log retention and long-term attachment
-  retention. Link v2 upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
+- Daemon long-term event-log store format/schema (currently compact `state.json` + in-memory timelines), event-log retention and long-term attachment retention. Link v2 upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
-- Local IPC framing (length-prefixed vs JSONL); whether desktop UI ever moves to TSX (not planned).
+- Whether local IPC later migrates from token-authenticated loopback TCP JSONL to UDS + peer-uid credentials; whether desktop UI ever moves to TSX (not planned).
 - Relay scale-out beyond a single SQLite instance if the hosted service grows.

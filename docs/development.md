@@ -27,7 +27,7 @@ cargo build --manifest-path daemon/Cargo.toml --bin peno-daemon
 ```
 
 Tests never invoke real agent CLIs. Desktop e2e tests use the fake CLIs in
-`apps/desktop/tests/fixtures/`; provider/golden fixtures live in `daemon/tests/fixtures/`.
+root `tests/fixtures/` (shared by daemon and desktop tests).
 Executable paths can be overridden with `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_CODEX_BIN`,
 `NSH_QODER_BIN`, `NSH_CODEBUDDY_BIN`, `NSH_ANTIGRAVITY_BIN`, `NSH_COMMAND_CODE_BIN`,
 `NSH_OPENCODE_BIN`, `NSH_DSH_BIN` and `NSH_FX_BIN`.
@@ -180,7 +180,7 @@ discovery, background permissions or remote push delivery.
 apps/desktop/src/lib.rs    Root component App (window, Store context)
 apps/desktop/src/state/    Client mirror of daemon state, drafts/dialogs, and UI-local preferences
 apps/desktop/src/ui/       Title bar, sidebar, chat timeline, composer, approval bar, settings
-apps/desktop/tests/        e2e tests through the daemon using fake CLIs (tests/fixtures/)
+apps/desktop/tests/        e2e tests through the daemon using fake CLIs (../../tests/fixtures/)
 daemon/src/agent/          Provider adapters, reducer, process runtime and detection
                            (claude, pi, codex, qoder, codebuddy, antigravity, commandcode,
                            opencode, dsh, fx) + shared acp/
