@@ -89,6 +89,28 @@ jobs:
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
       - name: Clippy
         run: cargo clippy --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }} --all-targets -- -D warnings
+      - name: Set up Go for daemon relay integration
+        if: matrix.crate == 'daemon'
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: relay/go.sum
+      - name: Run relayd-backed daemon tests
+        if: matrix.crate == 'daemon'
+        run: |
+          set -euo pipefail
+          (cd relay && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/relayd" ./cmd/relayd)
+          work="$RUNNER_TEMP/relayd-e2e"
+          mkdir -p "$work/admin" && chmod 700 "$work/admin"
+          printf '{"listen":"127.0.0.1:8080","database":"%s/relay.db","admin_dir":"%s/admin","limits":{"attempts_per_minute":100000,"connections_per_ip":1024}}\n' "$work" "$work" > "$work/config.json"
+          "$RUNNER_TEMP/relayd" -config "$work/config.json" > "$work/relayd.log" 2>&1 &
+          relay_pid=$!
+          trap 'kill "$relay_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          cargo test --manifest-path daemon/Cargo.toml --locked --test local -- --ignored --test-threads=1 --skip direct_candidate_wins_over_relay_and_cancels_offer
 
   desktop-check:
     name: Desktop type check (Linux)
@@ -169,6 +191,58 @@ jobs:
         run: scripts/desktop cargo nextest run --locked --all-targets --test-threads 3
       - name: Clippy
         run: scripts/desktop cargo clippy --locked --all-targets -- -D warnings
+      - name: Set up Go for relay-backed mobile session tests
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: relay/go.sum
+      - name: Relay-backed mobile session e2e
+        run: |
+          set -euo pipefail
+          (cd relay && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/relayd" ./cmd/relayd)
+          work="$RUNNER_TEMP/relayd-desktop"
+          mkdir -p "$work/admin" && chmod 700 "$work/admin"
+          printf '{"listen":"127.0.0.1:8080","database":"%s/relay.db","admin_dir":"%s/admin","limits":{"attempts_per_minute":100000,"connections_per_ip":1024}}\n' "$work" "$work" > "$work/config.json"
+          "$RUNNER_TEMP/relayd" -config "$work/config.json" > "$work/relayd.log" 2>&1 &
+          relay_pid=$!
+          trap 'kill "$relay_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          scripts/desktop cargo test --locked --test e2e mobile_sessions_share -- --ignored --test-threads=1
+
+  mobile-check:
+    name: Mobile type check (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install GTK 4
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/mobile -> target
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Type check
+        working-directory: apps/mobile
+        run: nsh check
 
   rustfmt:
     name: Rust formatting
@@ -278,7 +352,7 @@ jobs:
 
   check:
     name: CI gate
-    needs: [changes, rust, desktop-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
+    needs: [changes, rust, desktop-check, mobile-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -289,6 +363,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RUST: ${{ needs.rust.result }}
           DESKTOP_CHECK: ${{ needs.desktop-check.result }}
+          MOBILE_CHECK: ${{ needs.mobile-check.result }}
           DESKTOP: ${{ needs.desktop.result }}
           RUSTFMT: ${{ needs.rustfmt.result }}
           RELAY: ${{ needs.relay.result }}
@@ -304,13 +379,14 @@ jobs:
             echo "| \`changes\` | \`$CHANGES\` |"
             echo "| \`rust\` | \`$RUST\` |"
             echo "| \`desktop-check\` | \`$DESKTOP_CHECK\` |"
+            echo "| \`mobile-check\` | \`$MOBILE_CHECK\` |"
             echo "| \`desktop\` | \`$DESKTOP\` |"
             echo "| \`rustfmt\` | \`$RUSTFMT\` |"
             echo "| \`relay\` | \`$RELAY\` |"
             echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
             echo "| \`ci-meta\` | \`$META\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
+          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$MOBILE_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
             echo "::error::One or more CI jobs did not pass."
             exit 1
           fi
