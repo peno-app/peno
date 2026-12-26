@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -20,9 +21,16 @@ import (
 	"github.com/peno-app/peno/relay/internal/store"
 )
 
+var version = "dev"
+
 func main() {
 	path := flag.String("config", "", "path to relay JSON config")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	cfg, err := load(*path)
 	if err != nil {
 		log.Fatal(err)

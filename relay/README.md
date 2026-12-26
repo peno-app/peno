@@ -24,6 +24,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 go run ./cmd/relayd metrics
 go run ./cmd/relayd devices
 go run ./cmd/relayd revoke DEVICE_ID
+go run ./cmd/relayd -version
 ```
 
 For a configured server, use the same `-config FILE` **before** the admin command. Admin
@@ -47,15 +48,34 @@ process with the same SQLite database and verifies admin revocation. The Go test
 WSS, [golden frames](../protocol/fixtures/relay-v2.jsonl), backpressure, timeouts, code expiry
 and APNs using a stub transport. No Apple account or agent CLI is needed.
 
+## Container image
+
+Release images are published to `ghcr.io/peno-app/peno-relay` for `linux/amd64` and
+`linux/arm64`. A stable `relay-vX.Y.Z` tag publishes `X.Y.Z` and updates `latest`; a prerelease
+tag such as `relay-vX.Y.Z-beta.1` publishes only the exact version. Every build also publishes
+a `sha-<12>` tag. `relayd -version` prints the version baked into the image.
+
+For a Docker-only rebuild without pushing an app release tag, dispatch the workflow with an
+explicit version:
+
+```sh
+gh workflow run relay-image.yml --ref main -f version=0.1.0
+# Add -f publish_latest=true to also update :latest.
+```
+
+Run `gh run list --workflow relay-image.yml` to find the resulting run and image.
+
 ## Self-host
 
 Use one instance per database. Restrict access to the state directory, config, backups and
 secrets to the service account. Registration is open, not invite-only. Before public exposure,
 set resource and traffic limits for the deployment and monitor database growth.
 
-- **Compose + Caddy**: point a DNS name at the host and allow TCP 80/443. From `relay/`, run
-  `export RELAY_DOMAIN=relay.example.com` then `docker compose up -d --build` and check
-  `curl -fsS https://$RELAY_DOMAIN/healthz`. Clients dial `wss://$RELAY_DOMAIN/v2/ws`.
+- **Published image + Compose + Caddy**: point a DNS name at the host and allow TCP 80/443.
+  From `relay/`, run `export RELAY_DOMAIN=relay.example.com`, `docker compose pull relay`,
+  `docker compose up -d`, and check `curl -fsS https://$RELAY_DOMAIN/healthz`. Clients dial
+  `wss://$RELAY_DOMAIN/v2/ws`. Set `RELAY_IMAGE=ghcr.io/peno-app/peno-relay:X.Y.Z` to pin a
+  version instead of `latest`. Use `docker compose up -d --build` to build from local source.
   `docker compose exec relay /relayd -config /etc/relay.json metrics` uses the private socket.
   Only Caddy publishes ports; the relay trusts Caddy's fixed IP. If changing the private
   subnet, update both `compose.yaml` and `deploy/container.json`. Preserve the named volumes.

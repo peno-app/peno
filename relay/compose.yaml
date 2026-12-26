@@ -1,5 +1,6 @@
 services:
   relay:
+    image: ${RELAY_IMAGE:-ghcr.io/peno-app/peno-relay:latest}
     build: .
     restart: unless-stopped
     read_only: true
