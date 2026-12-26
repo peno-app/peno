@@ -10,6 +10,7 @@ use crate::ui::controls::IconButton;
 use nsh_base::theme;
 use nsh_core::element::{AdaptiveColor, ImageSrc, input, svg};
 use nsh_core::prelude::*;
+use nsh_core::{DialogButton, DialogButtonStyle};
 use peno_daemon::local::{
     DesktopMessage, DeviceInfo, DevicePhase, DeviceState, HostStatus, ServerMessage,
     connect_or_spawn_in, send_line,
@@ -625,6 +626,39 @@ impl Share {
         });
     }
 
+    fn confirm_disconnect_device(self, link_id: u64, name: String) {
+        spawn(async move {
+            let answer = nsh_core::element::dialog(AlertDialogRequest {
+                id: 0,
+                title: Some(tr("Unpair this phone?", "解除这台手机的配对？")),
+                message: Some(format!(
+                    "{name} — {}",
+                    tr(
+                        "Removes the pairing from this computer and the phone. Desktop sessions are not deleted.",
+                        "将解除电脑端与手机端的配对；电脑端会话不会删除。"
+                    )
+                )),
+                buttons: vec![
+                    DialogButton {
+                        text: tr("Cancel", "取消"),
+                        style: DialogButtonStyle::Cancel,
+                    },
+                    DialogButton {
+                        text: tr("Unpair", "解除配对"),
+                        style: DialogButtonStyle::Destructive,
+                    },
+                ],
+                cancelable: true,
+                sheet: false,
+                input: None,
+            })
+            .await;
+            if answer.index == 1 {
+                self.disconnect_device(link_id);
+            }
+        });
+    }
+
     fn set_alias(self, link_id: u64, raw: &str) {
         let alias = crate::state::normalize_device_name_text(raw);
         let _ = self.bridge.with(|sender| {
@@ -1181,11 +1215,14 @@ impl Share {
                 },
             ))
             .child(
-                Button::tr("Disconnect", "断开")
+                Button::tr("Unpair", "解除配对")
                     .size(ControlSize::Sm)
                     .tone(ButtonTone::Outline)
                     .test_id(&disconnect_id)
-                    .on_press(move || self.disconnect_device(link_id))
+                    .on_press(move || {
+                        let name = phone_display_name(&device.get_untracked(), index);
+                        self.confirm_disconnect_device(link_id, name);
+                    })
                     .into_element(),
             )
     }

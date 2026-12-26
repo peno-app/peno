@@ -294,6 +294,7 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             phone.press("id:chat-send").unwrap();
             desktop.wait_for("Received: /ship staging").unwrap();
             phone.wait_for("Received: /ship staging").unwrap();
+            desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
         },
     );
@@ -340,7 +341,36 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop.press("id:settings-open").unwrap();
             desktop.press("id:settings-nav-mobile").unwrap();
             desktop.wait_for("id:share-device-disconnect-1").unwrap();
+            desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
+        },
+    );
+}
+
+#[test]
+fn mobile_unpair_from_phone_clears_desktop_device() {
+    use std::time::Duration;
+    with_mobile_session(
+        "mobile-phone-unpair",
+        true,
+        |_| {},
+        |desktop, phone| {
+            desktop.wait_for("id:share-devices").unwrap();
+            desktop.wait_for("id:share-device-1").unwrap();
+            desktop
+                .wait_for("id:share-device-status-1 >> text:Connected")
+                .unwrap();
+            phone.press("id:chat-devices").unwrap();
+            phone.wait_for("id:chat-disconnect").unwrap();
+            phone.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
+            phone.press("id:chat-disconnect").unwrap();
+            phone.wait_for("id:chat-invite").unwrap();
+            desktop
+                .wait_for_gone("id:share-device-1", Duration::from_secs(5))
+                .unwrap();
+            desktop
+                .wait_for("Pair once with a private pairing code. The phone reconnects automatically afterwards.")
+                .unwrap();
         },
     );
 }
@@ -520,6 +550,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
     desktop.press("id:share-device-disconnect-1").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
