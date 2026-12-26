@@ -937,3 +937,63 @@ async fn unreachable_direct_candidate_falls_back_to_relay() {
     server.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn lan_direct_falls_back_when_relay_unavailable() {
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let dir = temp_dir("lan-direct-relay-fallback");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    let snapshot = call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    assert!(snapshot.lan_access);
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Begin {
+            address: "ws://127.0.0.1:1/v2/ws".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let invitation = loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Invitation { ticket } => break ticket,
+            ServerMessage::Status { status } => {
+                assert!(
+                    !matches!(status, peno_daemon::local::HostStatus::Failed { .. }),
+                    "unexpected failure while relay is unavailable: {status:?}"
+                );
+            }
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    };
+    let invite = peno_link::invite::parse(&invitation).unwrap();
+    assert!(invite.relay.is_none());
+    assert_eq!(invite.direct.len(), 1);
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        if matches!(
+            read_desktop(&mut lines).await,
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off
+            }
+        ) {
+            break;
+        }
+    }
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

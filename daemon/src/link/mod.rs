@@ -375,22 +375,34 @@ async fn begin(
                 Some(token)
             }
             Ok(Err(error)) => {
-                send_status(
-                    &out,
-                    HostStatus::Failed {
-                        failure: error.into(),
-                    },
+                if direct_urls.is_empty() {
+                    send_status(
+                        &out,
+                        HostStatus::Failed {
+                            failure: error.into(),
+                        },
+                    );
+                    return Flow::Idle;
+                }
+                log::warn!(
+                    "peno-daemon: relay registration failed, continuing with LAN direct only: {error:?}"
                 );
-                return Flow::Idle;
+                None
             }
             Err(_) => {
-                send_status(
-                    &out,
-                    HostStatus::Failed {
-                        failure: Failure::Timeout.into(),
-                    },
+                if direct_urls.is_empty() {
+                    send_status(
+                        &out,
+                        HostStatus::Failed {
+                            failure: Failure::Timeout.into(),
+                        },
+                    );
+                    return Flow::Idle;
+                }
+                log::warn!(
+                    "peno-daemon: relay registration timed out, continuing with LAN direct only"
                 );
-                return Flow::Idle;
+                None
             }
         }
     } else {
