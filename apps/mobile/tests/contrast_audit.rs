@@ -49,16 +49,33 @@ fn audit_screen(app: &Headless, scheme: ColorScheme, page_label: &str) {
         if layout.hidden || layout.clipped || layout.bounds.size.width.0 <= 0.0 { continue; }
         let Ok(style) = screen.span_style(&sel) else { continue };
         let fg = style.color.0;
-        let cx = layout.bounds.origin.x.0 + layout.bounds.size.width.0 / 2.0;
-        let cy = layout.bounds.origin.y.0 + layout.bounds.size.height.0 / 2.0;
-        // Find smallest-area non-hidden view containing center with a background_color
-        let mut candidates: Vec<_> = nodes.iter()
-            .filter(|n| !n.hidden && n.bounds.size.width.0 >= layout.bounds.size.width.0 - 1.0
-                && cx >= n.bounds.origin.x.0 - 0.5 && cx <= n.bounds.origin.x.0 + n.bounds.size.width.0 + 0.5
-                && cy >= n.bounds.origin.y.0 - 1.0 && cy <= n.bounds.origin.y.0 + n.bounds.size.height.0 + 1.0)
-            .collect();
-        candidates.sort_by(|a, b| (a.bounds.size.width.0 * a.bounds.size.height.0)
-            .partial_cmp(&(b.bounds.size.width.0 * b.bounds.size.height.0)).unwrap());
+        // Walk the owning text view's ancestor chain (root → leaf) for backgrounds.
+        // Geometric hit-testing against all nodes can pick sibling/overlay views
+        // (such as a modal's button over the underlying screen's label).
+        let text_view = nodes.iter()
+            .filter(|n| !n.hidden && n.text.is_some()
+                && layout.bounds.origin.x.0 >= n.bounds.origin.x.0 - 1.0
+                && layout.bounds.origin.y.0 >= n.bounds.origin.y.0 - 1.0
+                && layout.bounds.origin.x.0 + layout.bounds.size.width.0 <= n.bounds.origin.x.0 + n.bounds.size.width.0 + 1.0
+                && layout.bounds.origin.y.0 + layout.bounds.size.height.0 <= n.bounds.origin.y.0 + n.bounds.size.height.0 + 1.0)
+            .min_by(|a, b| (a.bounds.size.width.0 * a.bounds.size.height.0)
+                .partial_cmp(&(b.bounds.size.width.0 * b.bounds.size.height.0)).unwrap());
+        let mut by_id = std::collections::HashMap::new();
+        for n in &nodes {
+            by_id.insert(n.id, n);
+        }
+        let mut candidates = Vec::new();
+        let mut cursor = text_view.map(|n| n.id);
+        while let Some(id) = cursor {
+            if let Some(node) = by_id.get(&id) {
+                if !node.hidden {
+                    candidates.push(*node);
+                }
+                cursor = Some(node.parent);
+            } else {
+                break;
+            }
+        }
         let mut bg = base_bg;
         for cand in candidates {
             if let Ok(Some(vs)) = screen.view_style(&format!("view:{}", cand.id)) {

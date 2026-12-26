@@ -1,72 +1,47 @@
 use super::*;
+use crate::ui::{ICON_QR_CODE, paste_inline_button};
 
-fn current_ticket_trimmed(chat: &Chat, in_sheet: bool) -> String {
-    let raw = if in_sheet { chat.add_invitation.get() } else { chat.invitation.get() };
-    raw.trim().to_owned()
+fn current_ticket(chat: &Chat, in_sheet: bool) -> String {
+    if in_sheet {
+        chat.add_invitation.get()
+    } else {
+        chat.invitation.get()
+    }
 }
 
-/// Compact three-step onboarding guide shown above the invitation field.
-fn pairing_steps_card() -> impl IntoElement {
-    let bg_card = PANEL;
-    let text_main = INK;
-    let text_sub = MUTED;
-    let step = move |num: u8, title: &'static str, subtitle: &'static str| {
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                view()
-                    .flex_none()
-                    .size(px(26.))
-                    .rounded_full()
-                    .bg(BRAND_ORANGE.opacity(0.18))
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        text(format!("{num}"))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(BRAND_ORANGE),
-                    ),
-            )
-            .child(
-                view()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        text(title)
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(text_main),
-                    )
-                    .child(text(subtitle).text_xs().text_color(text_sub)),
-            )
-    };
-    view()
+/// Full-width primary Scan action (56 pt charcoal pill-card) above the paste form.
+fn primary_scan_button(
+    id: &'static str,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id(id)
+        .accessibility_label(tr("Scan QR code to connect", "扫码连接电脑"))
         .w_full()
-        .rounded(px(20.))
-        .bg(bg_card)
-        .border_1()
-        .border_color(MUTED.opacity(0.14))
-        .p(px(16.))
-        .gap(px(11.))
-        .child(step(1, i18n::pair_step_1_title(), i18n::pair_step_1_subtitle()))
-        .child(step(2, i18n::pair_step_2_title(), i18n::pair_step_2_subtitle()))
-        .child(step(3, i18n::pair_step_3_title(), i18n::pair_step_3_subtitle()))
+        .h(px(56.))
+        .rounded(px(16.))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(10.))
+        .bg(BLUE_BUTTON)
+        .transition_colors()
+        .duration(120.)
+        .ease_out()
+        .active(|s| s.opacity(0.82))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .on_press(press)
+        .child(icon(ICON_QR_CODE, 22., BUTTON_TEXT))
         .child(
-            text(i18n::pair_sas_note())
-                .text_xs()
-                .line_height(px(17.))
-                .text_color(text_sub)
-                .pt(px(2.)),
+            text(i18n::pair_scan_primary_label)
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(BUTTON_TEXT),
         )
 }
 
-/// Full-width primary connect button. Stays enabled for accessibility and
-/// inline validation, while visually softening until an invitation is present.
+/// Full-width primary Connect button. Stays pressable when the invitation field
+/// is empty so inline validation still fires, while softening visually.
 fn primary_connect_button(
     id: &'static str,
     label: impl Fn() -> &'static str + 'static,
@@ -75,37 +50,99 @@ fn primary_connect_button(
 ) -> impl IntoElement {
     let ready = std::rc::Rc::new(ready);
     let r1 = ready.clone();
-    let r2 = ready.clone();
+    let r2 = ready;
     button()
         .test_id(id)
-        .h(px(50.))
+        .h(px(52.))
         .w_full()
-        .rounded(px(14.))
+        .rounded(px(16.))
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(9.))
         .transition_colors()
         .duration(120.)
         .ease_out()
-        .bg(move || {
-            if ready() { BLUE_BUTTON } else { MUTED.opacity(0.16) }
-        })
+        .bg(move || if r1() { BLUE_BUTTON } else { MUTED.opacity(0.10) })
         .active(|s| s.opacity(0.82))
         .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
         .on_press(press)
         .child(
-            view()
-                .size(px(7.))
-                .rounded_full()
-                .accessibility_elements_hidden(true)
-                .bg(move || if r1() { BRAND_ORANGE } else { MUTED.opacity(0.5) }),
-        )
-        .child(
             text(label)
-                .text_size(px(16.))
-                .text_color(move || if r2() { BUTTON_TEXT } else { INK })
-                .font_weight(FontWeight::BOLD),
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || if r2() { BUTTON_TEXT } else { MUTED }),
+        )
+}
+
+fn divider(label: &'static str) -> impl IntoElement {
+    view()
+        .w_full()
+        .h(px(20.))
+        .flex_row()
+        .items_center()
+        .gap(px(12.))
+        .child(view().flex_1().h(px(0.5)).bg(MUTED.opacity(0.16)))
+        .child(text(label).text_xs().text_color(MUTED))
+        .child(view().flex_1().h(px(0.5)).bg(MUTED.opacity(0.16)))
+}
+
+/// Collapsed-by-default help disclosure for users who need step-by-step guidance.
+fn pairing_guide_disclosure() -> impl IntoElement {
+    let open = signal(false);
+    let trigger = button()
+        .test_id("chat-guide-toggle")
+        .w_full()
+        .min_h(px(44.))
+        .rounded(px(12.))
+        .px(px(4.))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .expanded(move || Some(open.get()))
+        .active(|s| s.opacity(0.65))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .on_press(move || open.update(|o| *o = !*o))
+        .child(
+            text(i18n::pair_guide_help)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(BLUE),
+        )
+        .child(dynamic(move || {
+            icon(
+                if open.get() {
+                    ICON_CHEVRON_DOWN
+                } else {
+                    ICON_CHEVRON_RIGHT
+                },
+                12.0,
+                BLUE,
+            )
+            .into_element()
+        }));
+
+    view()
+        .w_full()
+        .child(
+            collapsible()
+                .w_full()
+                .open(open)
+                .reveal(true)
+                .child(trigger)
+                .content(
+                    view()
+                        .w_full()
+                        .rounded(px(16.))
+                        .bg(PANEL)
+                        .border_1()
+                        .border_color(MUTED.opacity(0.12))
+                        .p(px(14.))
+                        .gap(px(8.))
+                        .child(text(i18n::pair_guide_step_1()).text_xs().line_height(px(18.)).text_color(INK))
+                        .child(text(i18n::pair_guide_step_2()).text_xs().line_height(px(18.)).text_color(INK))
+                        .child(text(i18n::pair_guide_step_3()).text_xs().line_height(px(18.)).text_color(INK)),
+                ),
         )
 }
 
@@ -137,6 +174,41 @@ impl Chat {
                 self.error.get()
             }
         };
+        let paste_handler = move || {
+            let answer = clipboard_text();
+            self.owner.run(|| spawn(async move {
+                let pasted = answer.await;
+                if !idle() {
+                    return;
+                }
+                let trimmed = pasted.trim().to_owned();
+                if in_sheet {
+                    self.add_invitation.set(trimmed);
+                } else {
+                    self.invitation.set(trimmed);
+                }
+                if probe::Invite::parse(&pasted).is_ok() {
+                    self.add_error.set(String::new());
+                    if !in_sheet {
+                        self.error.set(String::new());
+                    }
+                } else {
+                    let message = crate::i18n::invitation_error(&pasted);
+                    if !in_sheet {
+                        self.error.set(message.into());
+                    }
+                    self.add_error.set(message.into());
+                }
+            }));
+        };
+        let scan_press = move || {
+            self.scan.launch(if in_sheet {
+                crate::scan::ScanTarget::AddDesktop
+            } else {
+                crate::scan::ScanTarget::Main
+            });
+        };
+
         scroll()
             .test_id(if in_sheet { "add-pairing-scroll" } else { "chat-pairing-scroll" })
             .flex_1()
@@ -147,22 +219,12 @@ impl Chat {
                 view()
                     .w_full()
                     .px(px(20.))
-                    .pt(px(14.))
+                    .pt(px(12.))
                     .pb_safe_area_plus(px(20.))
-                    .gap(px(16.))
-                    .child(when(move || !in_sheet && self.has_devices(), move || {
-                        self.devices_button()
-                    }))
+                    .gap(px(14.))
                     .child(when(move || idle() && !resuming(), move || {
-                        let current_ticket = move || {
-                            if in_sheet {
-                                self.add_invitation.get()
-                            } else {
-                                self.invitation.get()
-                            }
-                        };
                         let valid_ticket = move || {
-                            let raw = current_ticket();
+                            let raw = current_ticket(&self, in_sheet);
                             !raw.trim().is_empty() && probe::Invite::parse(&raw).is_ok()
                         };
                         let connect_label = move || {
@@ -172,214 +234,184 @@ impl Chat {
                                 tr("Connect", "连接")
                             }
                         };
-                        view().gap(px(14.))
+
+                        view()
+                            .w_full()
+                            .gap(px(12.))
+                            .child(primary_scan_button(
+                                if in_sheet { "add-scan-qr" } else { "chat-scan-qr" },
+                                scan_press,
+                            ))
+                            .child(divider(i18n::pair_or_paste_divider()))
                             .child(
                                 view()
                                     .w_full()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(12.))
+                                    .rounded(px(20.))
+                                    .bg(PANEL)
+                                    .border_1()
+                                    .border_color(move || {
+                                        if form_error().is_empty() {
+                                            MUTED.opacity(0.13)
+                                        } else {
+                                            RED.opacity(0.55)
+                                        }
+                                    })
+                                    .transition_colors()
+                                    .duration(120.)
+                                    .ease_out()
+                                    .px(px(16.))
+                                    .pt(px(6.))
+                                    .pb(px(14.))
+                                    .gap(px(10.))
                                     .child(
-                                        image(asset!("logo.png"))
-                                            .w(px(48.))
-                                            .h(px(48.))
-                                            .rounded(px(13.)),
+                                        view()
+                                            .w_full()
+                                            .h(px(44.))
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                text(|| tr("Session invitation", "会话邀请"))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(MUTED)
+                                                    .flex_none(),
+                                            )
+                                            .child(when(move || valid_ticket(), move || {
+                                                view()
+                                                    .h(px(44.))
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_end()
+                                                    .gap(px(4.))
+                                                    .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                                    .child(icon(crate::ui::ICON_CHECK, 13., GREEN))
+                                                    .child(
+                                                        text(i18n::invite_valid)
+                                                            .test_id(if in_sheet {
+                                                                "add-invite-valid"
+                                                            } else {
+                                                                "chat-invite-valid"
+                                                            })
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(GREEN),
+                                                    )
+                                            }))
+                                            .child(
+                                                view()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .items_end()
+                                                    .child(paste_inline_button(
+                                                        if in_sheet { "add-paste" } else { "chat-paste" },
+                                                        i18n::pair_paste_short(),
+                                                        paste_handler,
+                                                    )),
+                                            ),
                                     )
                                     .child(
                                         view()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(px(4.))
+                                            .w_full()
+                                            .h(px(52.))
+                                            .flex_row()
+                                            .items_center()
+                                            .pl(px(14.))
+                                            .pr(px(4.))
+                                            .rounded(px(14.))
+                                            .bg(PAPER)
+                                            .border_1()
+                                            .border_color(move || {
+                                                if form_error().is_empty() {
+                                                    MUTED.opacity(0.18)
+                                                } else {
+                                                    RED.opacity(0.65)
+                                                }
+                                            })
+                                            .transition_colors()
+                                            .duration(120.)
+                                            .ease_out()
+                                            .focus_within(|s| s.border_color(BLUE).bg(PANEL))
                                             .child(
-                                                text(|| tr("Connect your computer", "连接你的电脑"))
-                                                    .text_size(px(21.))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(INK),
+                                                input()
+                                                    .test_id(if in_sheet { "add-invite" } else { "chat-invite" })
+                                                    .label(|| tr("Session invitation", "会话邀请"))
+                                                    .placeholder(i18n::pair_invite_placeholder())
+                                                    .auto_fill(AutoFill::Off)
+                                                    .auto_correct(false)
+                                                    .auto_capitalize(AutoCapitalize::None)
+                                                    // Invitations exceed 256 chars once direct LAN endpoints are included.
+                                                    .max_length(2048)
+                                                    .value(move || current_ticket(&self, in_sheet))
+                                                    .on_change(move |s: &str| {
+                                                        if in_sheet {
+                                                            self.add_invitation.set(s.into());
+                                                            self.add_error.set(String::new());
+                                                        } else {
+                                                            self.invitation.set(s.into());
+                                                            self.error.set(String::new());
+                                                        }
+                                                    })
+                                                    .on_submit(move |_: &str| {
+                                                        if in_sheet {
+                                                            self.connect_add();
+                                                        } else {
+                                                            self.connect();
+                                                        }
+                                                    })
+                                                    .flex_1()
+                                                    .min_w(px(0.))
+                                                    .h(px(44.))
+                                                    .text_color(INK)
+                                                    .text_size(px(15.)),
                                             )
-                                            .child(
-                                                text(|| tr("Paste an invitation link or scan the QR code", "粘贴会话邀请，或直接扫码连接"))
-                                                    .text_size(px(13.5))
-                                                    .line_height(px(19.))
-                                                    .text_color(MUTED),
-                                            ),
-                                    ),
-                            )
-                            .child(when(
-                                move || current_ticket_trimmed(&self, in_sheet).is_empty(),
-                                move || pairing_steps_card(),
-                            ))
-                            .child(
-                                view()
-                                    .w_full()
-                                    .rounded(px(24.))
-                                    .bg(PANEL)
-                                    .border_1()
-                                    .border_color(MUTED.opacity(0.14))
-                                    .p(px(16.))
-                                    .gap(px(12.))
-                                    .child(
-                                        view()
-                                            .gap(px(6.))
-                                            .child(
-                                                view()
-                                                    .w_full()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .child(label(|| tr("Session invitation", "会话邀请")))
-                                                    .child(when(move || valid_ticket(), move || {
-                                                        view()
-                                                            .flex_row()
-                                                            .items_center()
-                                                            .gap(px(4.))
-                                                            .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
-                                                            .child(icon(crate::ui::ICON_CHECK, 13., GREEN))
-                                                            .child(
-                                                                text(i18n::invite_valid())
-                                                                    .test_id(if in_sheet {
-                                                                        "add-invite-valid"
-                                                                    } else {
-                                                                        "chat-invite-valid"
-                                                                    })
-                                                                    .text_xs()
-                                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                                    .text_color(GREEN),
-                                                            )
-                                                    })),
-                                            )
-                                            .child(
-                                                view()
-                                                    .w_full()
-                                                    .gap(px(8.))
-                                                    .child(
-                                                        view()
-                                                            .w_full()
-                                                            .h(px(52.))
-                                                            .flex_row()
-                                                            .items_center()
-                                                            .pl(px(14.))
-                                                            .pr(px(4.))
-                                                            .rounded_2xl()
-                                                            .bg(PAPER)
-                                                            .border_1()
-                                                            .border_color(MUTED.opacity(0.18))
-                                                            .transition_colors()
-                                                            .duration(120.)
-                                                            .ease_out()
-                                                            .focus_within(|s| s.border_color(BRAND_ORANGE).bg(PANEL))
-                                                            .child(
-                                                                input()
-                                                                    .test_id(if in_sheet { "add-invite" } else { "chat-invite" })
-                                                                    .label(move || tr("Session invitation", "会话邀请"))
-                                                                    .placeholder(move || tr("Paste peno://pair?… from your desktop", "粘贴以 peno://pair? 开头的邀请"))
-                                                                    .auto_fill(AutoFill::Off)
-                                                                    .auto_correct(false)
-                                                                    .auto_capitalize(AutoCapitalize::None)
-                                                                    // Invitations exceed 256 chars once direct LAN endpoints are included.
-                                                                    .max_length(2048)
-                                                                    .value(move || {
-                                                                        if in_sheet {
-                                                                            self.add_invitation.get()
-                                                                        } else {
-                                                                            self.invitation.get()
-                                                                        }
-                                                                    })
-                                                                    .on_change(move |s: &str| {
-                                                                        if in_sheet {
-                                                                            self.add_invitation.set(s.into());
-                                                                        } else {
-                                                                            self.invitation.set(s.into());
-                                                                        }
-                                                                        self.add_error.set(String::new());
-                                                                        if !in_sheet {
-                                                                            self.error.set(String::new());
-                                                                        }
-                                                                    })
-                                                                    .on_submit(move |_: &str| {
-                                                                        if in_sheet {
-                                                                            self.connect_add();
-                                                                        } else {
-                                                                            self.connect();
-                                                                        }
-                                                                    })
-                                                                    .flex_1()
-                                                                    .min_w(px(0.))
-                                                                    .h(px(44.))
-                                                                    .text_color(INK)
-                                                                    .text_size(px(15.)),
-                                                            )
-                                                            .child(when(
-                                                                move || !current_ticket().is_empty(),
-                                                                move || {
-                                                                    crate::ui::field_clear_button(
-                                                                        if in_sheet { "add-clear" } else { "chat-clear" },
-                                                                        tr("Clear invitation", "清空会话邀请"),
-                                                                        move || {
-                                                                            if in_sheet {
-                                                                                self.add_invitation.set(String::new());
-                                                                            } else {
-                                                                                self.invitation.set(String::new());
-                                                                            }
-                                                                            self.add_error.set(String::new());
-                                                                            if !in_sheet {
-                                                                                self.error.set(String::new());
-                                                                            }
-                                                                        },
-                                                                    )
-                                                                },
-                                                            )),
+                                            .child(when(
+                                                move || !current_ticket(&self, in_sheet).is_empty(),
+                                                move || {
+                                                    crate::ui::field_clear_button(
+                                                        if in_sheet { "add-clear" } else { "chat-clear" },
+                                                        tr("Clear invitation", "清空会话邀请"),
+                                                        move || {
+                                                            if in_sheet {
+                                                                self.add_invitation.set(String::new());
+                                                                self.add_error.set(String::new());
+                                                            } else {
+                                                                self.invitation.set(String::new());
+                                                                self.error.set(String::new());
+                                                            }
+                                                        },
                                                     )
-                                                    .child(
-                                                        view()
-                                                            .w_full()
-                                                            .flex_row()
-                                                            .gap(px(8.))
-                                                            .child(crate::ui::field_action_button(
-                                                                crate::ui::FieldAction::Paste,
-                                                                if in_sheet { "add-paste" } else { "chat-paste" },
-                                                                tr("Paste invitation", "粘贴邀请"),
-                                                                move || {
-                                                                    let answer = clipboard_text();
-                                                                    self.owner.run(|| { spawn(async move {
-                                                                        let pasted = answer.await;
-                                                                        if !idle() { return; }
-                                                                        let trimmed = pasted.trim().to_owned();
-                                                                        if in_sheet {
-                                                                            self.add_invitation.set(trimmed);
-                                                                        } else {
-                                                                            self.invitation.set(trimmed);
-                                                                        }
-                                                                        if probe::Invite::parse(&pasted).is_ok() {
-                                                                            self.add_error.set(String::new());
-                                                                            if !in_sheet {
-                                                                                self.error.set(String::new());
-                                                                            }
-                                                                        } else {
-                                                                            let message = crate::i18n::invitation_error(&pasted);
-                                                                            if !in_sheet {
-                                                                                self.error.set(message.into());
-                                                                            }
-                                                                            self.add_error.set(message.into());
-                                                                        }
-                                                                    }); });
-                                                                },
-                                                            ))
-                                                            .child(crate::ui::field_action_button(
-                                                                crate::ui::FieldAction::Scan,
-                                                                if in_sheet { "add-scan-qr" } else { "chat-scan-qr" },
-                                                                tr("Scan QR code", "扫码配对"),
-                                                                move || {
-                                                                    self.scan.launch(if in_sheet {
-                                                                        crate::scan::ScanTarget::AddDesktop
-                                                                    } else {
-                                                                        crate::scan::ScanTarget::Main
-                                                                    });
-                                                                },
-                                                            )),
-                                                    ),
-                                            ),
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        dynamic(move || {
+                                            if valid_ticket() {
+                                                text(i18n::pair_valid_help())
+                                                    .text_xs()
+                                                    .line_height(px(18.))
+                                                    .text_color(MUTED)
+                                                    .into_element()
+                                            } else {
+                                                text(i18n::pair_desktop_hint())
+                                                    .text_xs()
+                                                    .line_height(px(18.))
+                                                    .text_color(MUTED)
+                                                    .into_element()
+                                            }
+                                        }),
                                     ),
                             )
+                            .child(when(move || !form_error().is_empty(), move || {
+                                text(form_error)
+                                    .test_id(if in_sheet { "add-error" } else { "chat-error" })
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(RED)
+                                    .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                            }))
                             .child(primary_connect_button(
                                 if in_sheet { "add-connect" } else { "chat-connect" },
                                 connect_label,
@@ -392,15 +424,18 @@ impl Chat {
                                     }
                                 },
                             ))
-                            .child(when(move || !form_error().is_empty(), move || {
-                                text(form_error)
-                                    .test_id(if in_sheet { "add-error" } else { "chat-error" })
-                                    .text_size(px(14.))
-                                    .line_height(px(20.))
-                                    .text_color(RED)
-                                    .py(px(4.))
+                            .child(when(move || !in_sheet && self.has_devices(), move || {
+                                self.devices_button()
                             }))
-                            .child(crate::ui::trust_note(i18n::pair_trust_note()))
+                            .child(when(move || !in_sheet, pairing_guide_disclosure))
+                            .child(crate::ui::trust_note(if in_sheet {
+                                i18n::pair_trust_note()
+                            } else {
+                                i18n::pair_trust_first_note()
+                            }))
+                    }))
+                    .child(when(move || !in_sheet && resuming() && self.has_devices(), move || {
+                        self.devices_button()
                     }))
                     .child(when(move || !idle() && resuming(), move || {
                         let state = computed(move || {
@@ -614,68 +649,118 @@ impl Chat {
                             )
                     }))
                     .child(when(move || !idle() && !resuming(), move || {
-                        view().gap(px(14.))
+                        view()
+                            .w_full()
+                            .gap(px(14.))
                             .child(
                                 view()
                                     .w_full()
-                                    .rounded(px(22.))
+                                    .rounded(px(20.))
                                     .bg(PANEL)
                                     .border_1()
-                                    .border_color(MUTED.opacity(0.14))
+                                    .border_color(MUTED.opacity(0.13))
                                     .p(px(20.))
                                     .gap(px(16.))
                                     .child(
-                                        text(move || match current_phase() {
-                                            Phase::Verify(_) => tr("Compare this code with your desktop. Confirm on both devices only if they match.", "请与桌面核对验证码，仅在一致时于两端确认。"),
-                                            Phase::Waiting => tr("Waiting for desktop confirmation…", "等待桌面端确认…"),
-                                            _ => tr("Connecting…", "正在连接…"),
-                                        })
-                                        .text_size(px(15.))
-                                        .line_height(px(22.))
-                                        .text_color(MUTED),
+                                        view()
+                                            .w_full()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                text(move || match current_phase() {
+                                                    Phase::Verify(_) => i18n::pair_sas_title(),
+                                                    Phase::Waiting => tr("Waiting for desktop confirmation", "等待桌面端确认"),
+                                                    _ => tr("Connecting", "正在连接"),
+                                                })
+                                                .text_size(px(20.))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(INK)
+                                                .text_center(),
+                                            )
+                                            .child(
+                                                text(move || match current_phase() {
+                                                    Phase::Verify(_) => i18n::pair_sas_compare(),
+                                                    Phase::Waiting => tr("Confirm the matching code on your computer.", "请在电脑端确认一致的验证码。"),
+                                                    _ => tr("Establishing an encrypted link…", "正在建立加密连接…"),
+                                                })
+                                                .text_size(px(14.))
+                                                .line_height(px(20.))
+                                                .text_center()
+                                                .text_color(MUTED),
+                                            ),
                                     )
                                     .child(when(move || matches!(current_phase(), Phase::Verify(_)), move || {
-                                        view().gap(px(4.))
+                                        view()
+                                            .w_full()
+                                            .rounded(px(16.))
+                                            .bg(PAPER)
+                                            .border_1()
+                                            .border_color(MUTED.opacity(0.12))
+                                            .py(px(22.))
+                                            .px(px(12.))
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(10.))
                                             .child(
-                                                view()
-                                                    .w_full()
-                                                    .rounded(px(16.))
-                                                    .bg(PAPER)
-                                                    .py(px(22.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(
-                                                        text(move || match current_phase() {
-                                                            Phase::Verify(code) => code,
-                                                            _ => String::new(),
-                                                        })
-                                                        .test_id(if in_sheet { "add-chat-code" } else { "chat-code" })
-                                                        .font_family("monospace")
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .letter_spacing(px(2.))
-                                                        .text_size(px(30.))
-                                                        .text_color(INK),
-                                                    ),
+                                                text(move || match current_phase() {
+                                                    Phase::Verify(code) => code,
+                                                    _ => String::new(),
+                                                })
+                                                .test_id(if in_sheet { "add-chat-code" } else { "chat-code" })
+                                                .font_family("monospace")
+                                                .font_weight(FontWeight::BOLD)
+                                                .letter_spacing(px(3.))
+                                                .text_size(px(32.))
+                                                .text_color(INK)
+                                                .text_center(),
                                             )
                                             .child(
-                                                view().pt(px(8.)).child(action(
-                                                    if in_sheet { "add-chat-confirm" } else { "chat-confirm" },
-                                                    || tr("Codes match", "验证码一致，确认连接"),
-                                                    move || {
-                                                        let approval = if in_sheet { self.add_approval.replace(None) } else { self.approval.replace(None) };
-                                                        if let Some(tx) = approval {
-                                                            if in_sheet { self.add_phase.set(Phase::Waiting); } else { self.phase.set(Phase::Waiting); }
-                                                            let _ = tx.send(());
-                                                        }
-                                                    },
-                                                )),
+                                                text(i18n::pair_sas_only_if_match())
+                                                    .text_xs()
+                                                    .text_center()
+                                                    .text_color(MUTED),
                                             )
-                                    })),
+                                    }))
+                                    .child(when(move || matches!(current_phase(), Phase::Verify(_)), move || {
+                                        button()
+                                            .test_id(if in_sheet { "add-chat-confirm" } else { "chat-confirm" })
+                                            .accessibility_label(tr("Codes match, confirm connection", "验证码一致，确认连接"))
+                                            .w_full()
+                                            .h(px(52.))
+                                            .rounded(px(16.))
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(8.))
+                                            .bg(BLUE_BUTTON)
+                                            .transition_colors()
+                                            .duration(120.)
+                                            .ease_out()
+                                            .active(|s| s.opacity(0.82))
+                                            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+                                            .on_press(move || {
+                                                let approval = if in_sheet { self.add_approval.replace(None) } else { self.approval.replace(None) };
+                                                if let Some(tx) = approval {
+                                                    if in_sheet { self.add_phase.set(Phase::Waiting); } else { self.phase.set(Phase::Waiting); }
+                                                    let _ = tx.send(());
+                                                }
+                                            })
+                                            .child(icon(crate::ui::ICON_CHECK, 18., BUTTON_TEXT))
+                                            .child(
+                                                text(i18n::pair_sas_confirm)
+                                                    .text_size(px(16.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(BUTTON_TEXT),
+                                            )
+                                    }))
                             )
                             .child(
                                 view().w_full().items_center().child(link(
                                     if in_sheet { "add-chat-cancel" } else { "chat-cancel" },
-                                    || tr("Cancel", "取消"),
+                                    move || match current_phase() {
+                                        Phase::Verify(_) => i18n::pair_sas_mismatch(),
+                                        _ => tr("Cancel", "取消"),
+                                    },
                                     move || {
                                         if in_sheet { self.stop_add_attempt(); } else { self.disconnect(); }
                                     },

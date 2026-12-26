@@ -36,12 +36,6 @@ pub(crate) fn icon(
         .text_color(color)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FieldAction {
-    Scan,
-    Paste,
-}
-
 /// Quiet 44×44pt touch target holding a small circular clear badge at the
 /// trailing edge of the invitation input. Shown only when the field has text.
 pub(crate) fn trust_note(label: &'static str) -> impl IntoElement {
@@ -88,9 +82,9 @@ pub(crate) fn field_clear_button(
         )
 }
 
-/// Labeled secondary action (Paste / Scan) placed below the invitation input.
-pub(crate) fn field_action_button(
-    variant: FieldAction,
+/// Quiet text + icon Paste button in the invitation field's trailing label row.
+/// Keeps a 44×44pt touch target and BLUE text contrast without a filled box.
+pub(crate) fn paste_inline_button(
     id: &'static str,
     label_text: &'static str,
     press: impl Fn() + 'static,
@@ -99,33 +93,24 @@ pub(crate) fn field_action_button(
         .test_id(id)
         .accessibility_label(label_text)
         .h(px(44.))
-        .flex_1()
-        .min_w(px(0.))
-        .rounded_xl()
+        .px(px(8.))
+        .rounded(px(10.))
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .transition_colors()
         .duration(120.)
         .ease_out()
-        .bg(BLUE.opacity(0.08))
-        .hover(|s| s.bg(BLUE.opacity(0.14)))
-        .active(|s| s.bg(BLUE.opacity(0.20)))
+        .hover(|s| s.bg(BLUE.opacity(0.08)))
+        .active(|s| s.bg(BLUE.opacity(0.14)))
         .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
         .on_press(press)
-        .child(icon(
-            match variant {
-                FieldAction::Scan => ICON_QR_CODE,
-                FieldAction::Paste => ICON_CLIPBOARD,
-            },
-            16.,
-            BLUE,
-        ))
+        .child(icon(ICON_CLIPBOARD, 15., BLUE))
         .child(
             text(label_text)
                 .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(BLUE),
         )
 }

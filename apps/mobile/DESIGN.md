@@ -15,11 +15,11 @@ The mobile theme maps the Peno logo (charcoal `#312F2C`, ivory `#FFF9EF`, warm o
 | `BUTTON_TEXT` | `#FFF9EF` (ivory) | `#312F2C` (charcoal) | Text drawn on `BLUE_BUTTON` (12.7:1 contrast) |
 | `BRAND_ORANGE` | `#FF8001` | `#FF8001` | Non-text accents only: status dots, active markers, progress bars, scanner corners and scan line |
 | `ACCENT_TINT` | `#FFEBD5` | `#514033` | Soft orange-tint badge/tile background (user bubble, agent monogram tile, plan badge) |
-| `HERO_DARK` / `HERO_RAISED` | `#312F2C` / `#3C3935` | same | Fixed dark brand hero canvas and step card on the unpaired pairing page |
+| `HERO_DARK` / `VIEWER` | `#312F2C` / `#23211E` | same | Fixed dark surfaces for the QR scanner viewfinder frame and camera contrast |
 
 Rules:
 - Never place semi-transparent `BRAND_ORANGE` under text (it turns muddy brown on charcoal). Disabled buttons on dark surfaces use `IVORY.opacity(0.13)` with `IVORY.opacity(0.85)` text (5.2:1); on light surfaces use `MUTED.opacity(0.16)` with `MUTED` text.
-- The pairing screen loads the real app icon via `image(asset!("logo.png"))` from `apps/mobile/assets/logo.png` (registered with `registry.assets(assets!())`). Unpaired Home uses the dark charcoal brand hero with an ivory form card; the Add-desktop sheet keeps the light surface.
+- The pairing screen keeps a quiet light-surface layout on `PAPER` (no duplicate logo/title block below the system `连接桌面` header) so the full-width **扫码连接 / Scan to connect** button is the single focal point. The Add-desktop sheet uses the same pairing form (`in_sheet = true`) over `PAPER`.
 - Solid primary buttons may include a 7 pt `BRAND_ORANGE` dot marker next to `BUTTON_TEXT` labels.
 
 ## Secondary screens in the unified card language
@@ -81,13 +81,30 @@ share the same `button()` / `input()` controls (`chat-invite`, `chat-paste`, `ch
 `chat-devices`, `chat-open-*`, `workspace-*`, `chat-new`, `chat-new-empty`). All colors come from the existing
 semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN`, `RED`, `WHITE`); icons are SVG via `ui::icon`.
 
-- **Connect desktop (Offline):** a compact pairing hero (computer–shield–phone SVG illustration + title + subtitle)
-  leads a 3-step guide card (open project → Settings → Mobile test → scan/paste). The invitation card keeps the
-  existing 52 pt input, clear badge and side-by-side Paste/Scan row, and adds a live validation hint
-  (`邀请链接有效 / Valid invitation link`) when `peno://pair` parses. `chat-connect` stays pressable when empty so
-  validation feedback still reaches the inline error text (`aria-invalid` on input and focus ring on keyboard focus);
-  it visually softens to `BLUE_BUTTON.opacity(0.45)` while empty and undimmed when a valid invite is present or typed.
-  When desktops are already paired, a My desktops card sits above the form for quick switching.
+- **Connect desktop (Offline, scan-primary hierarchy):**
+  1. Full-width 56 pt `BLUE_BUTTON` **扫码连接 / Scan to connect** primary action (`chat-scan-qr` on Home,
+     `add-scan-qr` in the Add-desktop sheet, icon + 17 pt `BUTTON_TEXT` label, `rounded(16)`). QR scanning from the
+     desktop screen is the shortest, lowest-error path so it leads the screen.
+  2. A quiet `MUTED` hairline divider labeled `或粘贴邀请链接 / or paste an invitation` separates primary and fallback paths.
+  3. One clean 20 pt `PANEL` invitation card (`MUTED.opacity(0.13)` border, 16 pt horizontal padding, 14 pt bottom):
+     a 44 pt header row with `会话邀请` on the left, the live green validity label (`链接有效 / Link valid`, 13 pt `GREEN`
+     icon + text with `LiveRegion::Polite`) and the inline `粘贴 / Paste` text button (`chat-paste` / `add-paste`, `BLUE`
+     icon + label on a transparent background, 44 pt height) on the right. The 52 pt input sits directly on the card's
+     14 pt `PAPER` inset field (concentric with 20 pt outer radius), showing only the input and the 44 pt clear button
+     (`chat-clear` / `add-clear`). Below it a single 12 pt helper line shows `在电脑「设置 → 手机联测」中点击「生成会话邀请」`
+     when empty and `已识别加密邀请，点击连接后核对两端验证码` once `peno://pair` parses. The card border turns `RED.opacity(0.55)` on error.
+  4. Full-width 52 pt `chat-connect` (`add-connect` in the sheet): softens to `MUTED.opacity(0.10)` fill with `MUTED`
+     text (4.58:1 light / 6.55:1 dark contrast) while no valid link is present, and fills with `BLUE_BUTTON` + `BUTTON_TEXT`
+     once valid. It stays pressable when empty so `connect()` / `connect_add()` inline validation still fires.
+  5. Below Connect: a compact 56 pt single-row My desktops entry (`chat-devices`: 32 pt monitor tile + `我的电脑` + `已保存 N 台` + chevron),
+     only when saved desktops exist; a collapsed-by-default `Collapsible` guide disclosure (`chat-guide-toggle`) with
+     the three numbered steps for first-time users who need detail; and the centered `ui::trust_note`
+     (`Noise 端到端加密 · 首次连接需核对验证码`). The 3-step card is no longer shown permanently, and the logo/title block is removed.
+  6. **Pairing progress / `Phase::Verify`:** a single 20 pt `PANEL` card with a 20 pt centered title (`核对验证码`),
+     14 pt `MUTED` instruction, an inset 16 pt `PAPER` code box (`chat-code`, 32 pt monospace bold, `LiveRegion`-free stable text)
+     with a short `仅在两端验证码完全一致时确认` caption, a full-width 52 pt `BLUE_BUTTON` confirm button
+     (`chat-confirm`, label `验证码一致，连接`, accessibility label `验证码一致，确认连接`) and a bottom inline link
+     (`chat-cancel`, label `验证码不一致` during `Verify`, `取消` otherwise).
 - **Online status card & full workspace cards:** at the top of the shared scroll view, a white rounded 16 pt status
   card (`chat-online-status`) shows a 38 pt blue-tinted monitor tile, the active computer's label, a green dot +
   `在线 · 官方` / `在线 · 自定义` / `在线 · 局域网直连` (from the active pairing's invitation relay URL), and a blue `切换 ›` trailing cue
@@ -111,8 +128,10 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
 
 | Change | Motion | Reduced motion |
 |---|---|---|
-| Pairing hero / guide / form appear on Offline entry | Native page state; no custom entry choreography. Existing `NavStack` transition only. | Same immediate appearance. |
-| Input focus (`chat-invite`) | Border color transitions to `BLUE` over 120 ms ease-out via `transition_colors()` + `focus_within`. | Same 120 ms color swap. |
+| Pairing scan button / paste form / guide appear on Offline entry | Native page state; no custom entry choreography. Existing `NavStack` transition only. | Same immediate appearance. |
+| Input focus (`chat-invite`) | Input row border color transitions to `BLUE` over 120 ms ease-out via `transition_colors()` + `focus_within`; invalid input border uses `RED.opacity(0.65)`. | Same 120 ms color swap. |
+| Pairing guide disclosure (`chat-guide-toggle`) | `Collapsible` native reveal (`reveal(true)`) toggled by pressing the 44 pt row; chevron swaps right/down in place; `expanded` state exposed to screen readers. | Native reduced-motion reveal. |
+| Pairing Verify card (`Phase::Verify`) | In place mount on `PAPER`; pressing `chat-confirm` sets `Phase::Waiting` and swaps card content in place without entry bounce. | Same immediate in-place swap. |
 | Invitation validity hint / clear badge toggle | Mounted/unmounted in place via `when` (`LiveRegion::Polite` on the validity label so VoiceOver announces validity); no layout bounce on surrounding fields. | Same immediate swap. |
 | Primary Connect press / state change | 120 ms color/opacity feedback (`active: opacity 0.82`); fill cross-fades between softened and full `BLUE_BUTTON` over 120 ms. | Same 120 ms non-spatial swap. |
 | Online status card appear (Offline → Online) | In place mount on `PAPER` background; green status dot and subtitle update in place via signals without row reflow. | Immediate update. |
@@ -125,7 +144,7 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
 **Primary task:** scan the desktop's **session invitation QR code** (Settings → Mobile test) into a pairing flow — by pointing the phone's camera at it inside Peno, or by scanning from a QR screenshot in Photos. Label copy: EN `Scan session invitation QR code`, ZH `扫描会话邀请二维码` (never says "添加电脑"). The desktop QR payload stays `peno://pair?v=2&…`; no new URL format or QR payload is introduced.
 
 - **Two ways to scan:**
-  - **In-app scanner** (`ScanSheet` in `src/scan.rs`): launched by the **扫码 / Scan QR code** secondary action button (`chat-scan-qr` on Home, `add-scan-qr` in the Add-desktop sheet) on the action row directly below the **会话邀请** input field, next to **粘贴邀请 / Paste invitation** (`chat-paste` / `add-paste`). Keeping Paste and Scan below the field (icon + text label, 44 pt touch height, 8 pt gap) avoids crowding the input. The 52 pt input row itself stays clean: it shows only the input plus a circular `×` clear button (`chat-clear` / `add-clear`, 44 pt touch target around a 22 pt `MUTED` badge) when its text is non-empty. The clear button clears the invitation and its inline error. The input's `max_length` is 2048 so full invitations with direct endpoints never truncate. Uses `nsh-scanner` (`ScannerView` / `ScanArea`; AVFoundation on iOS, Camera2 on Android; QR-only decoding, tap-to-focus, torch). NSH core and `nsh-extra` have no barcode scanner component (`nsh-extra/camera` is only a photo-capture `UIImagePickerController` / `ACTION_IMAGE_CAPTURE` flow), so `nsh-scanner` is the live camera provider.
+  - **In-app scanner** (`ScanSheet` in `src/scan.rs`): launched by the full-width **扫码连接 / Scan to connect** primary button (`chat-scan-qr` on Home, `add-scan-qr` in the Add-desktop sheet) above the paste divider. Its accessible label is `扫码连接电脑 / Scan QR code to connect`. The invitation card itself keeps only the 52 pt input, the 44 pt clear badge (`chat-clear` / `add-clear`) when non-empty, and the 44 pt inline Paste button (`chat-paste` / `add-paste`) in the card's label row. The input's `max_length` is 2048 so full invitations with direct endpoints never truncate. Uses `nsh-scanner` (`ScannerView` / `ScanArea`; AVFoundation on iOS, Camera2 on Android; QR-only decoding, tap-to-focus, torch). NSH core and `nsh-extra` have no barcode scanner component (`nsh-extra/camera` is only a photo-capture `UIImagePickerController` / `ACTION_IMAGE_CAPTURE` flow), so `nsh-scanner` is the live camera provider.
   - **External scanners** (iOS Camera, Android Camera, WeChat, etc.): `nsh.json` keeps `"schemes": ["peno"]` so the QR encodes `peno://pair?v=2…` directly and the OS opens Peno via `CFBundleURLTypes` on iOS / `ACTION_VIEW` intent filter on Android. `Model::listen` (`lib.rs`) receives `next_url_scheme_open()`, ignores non-invite links, closes any open scan sheet and Add sheet, and runs `Chat::accept_invitation`. If another desktop is already connected, `offer_pairing` asks for confirmation first; otherwise pairing goes straight into connection and SAS verification.
 - **Simulator and photo-library fallback:** the simulator has no camera (`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`). The viewfinder stays framed on the `VIEWER` token background and the guide card explains that a QR screenshot can be imported with **从相册选择二维码…** (`Import QR from Photos…`). Photo import uses `pick_images` (1800 px cap, high JPEG quality) and decodes offline with `nsh_scanner::Decoder` (`Effort::Thorough`) on a blocking worker.
 - **Validation and accessibility:** scanned or picked strings are parsed by `peno_link::Invite::parse`. Only valid `peno://pair` URLs start pairing. Invalid `peno://` URLs and non-Peno QR codes never connect — the guide card shows a localized message for 3 s, `announce_for_accessibility` speaks it immediately to VoiceOver/TalkBack, and a per-string cooldown prevents repeated hits from a QR held in view. Camera permission denial offers **打开系统设置** (`open_app_settings`) alongside the Photos import button.
@@ -136,7 +155,7 @@ semantic tokens (`PAPER`, `PANEL`, `INK`, `MUTED`, `BLUE`, `BLUE_BUTTON`, `GREEN
 | Change | Motion | Reduced motion |
 |---|---|---|
 | Scanner sheet open / close | Native `dialog()` `FullScreen` slide (`ModalAnimation::Slide`), swipe-to-dismiss, system `HeaderSystemItem::Close` bar button (`header_left_system_item`, UIKit's native close item with no custom background fill, backed by a borderless `close_icon_button` target for `id:scan-cancel` and other platforms) or Escape (`close_on_escape`); internal `NavStack` keeps system header/back layout. | `ModalAnimation::None`, immediate open/dismiss. |
-| Paste / Scan action row press (`field_action_button`) | Quiet `BLUE.opacity(0.08)` `rounded_xl` button (44 pt high, `flex_1` equal halves, 8 pt gap) deepens to `0.14` on hover and `0.20` on press, 120 ms ease-out color transition, `BLUE` focus-visible outline, icon + 14 pt label. Accessible names: `扫码`/`Scan QR code` and `粘贴邀请`/`Paste invitation` (`tr` EN/ZH). | Same 120 ms color swap. |
+| Inline Paste button (`paste_inline_button`) / primary Scan button (`chat-scan-qr`) | Paste: transparent `rounded(10)` 44 pt button with `BLUE` 14 pt semibold label + 15 pt clipboard icon, 120 ms `BLUE.opacity(0.08)` hover / `0.14` press wash and `BLUE` focus ring. Primary Scan: 56 pt `BLUE_BUTTON` `rounded(16)` with `BUTTON_TEXT` QR icon + label and 120 ms `active: opacity 0.82`. | Same 120 ms non-spatial color/opacity swap. |
 | Invitation clear badge (`field_clear_button`) | Mounted/unmounted by `when` as the input becomes non-empty/empty; 44×44 pt hit target with a 22 pt `MUTED.opacity(0.14)` circular badge that deepens to `0.22` hover / `0.30` press over 120 ms ease-out and a `BLUE` focus ring. Clears text and inline error in place. | Same 120 ms color swap. |
 | Viewfinder brackets, line, torch visibility | Static geometry in place (no entry bounce); scan line uses `motion().play(MotionSpec)` with `TranslateY` 8 → 224 pt, 2400 ms ease-in-out, alternate direction, looping. Paused/reset while an invalid-QR notice is shown. | Scan line motion is stopped and reset (`reduce_motion()` guard). |
 | Torch / Photos / Settings / Cancel press | `transition_colors()` 120 ms ease-out wash (`BLUE` opacity or `WHITE.opacity(0.18)`); buttons press-scale to `0.97` (torch icon `0.95`); keyboard focus shows a 2 pt `BLUE` (`WHITE` on viewfinder) outline. | 120 ms state change is instant enough and non-spatial; scale press feedback stays small, or disabled on reduce-motion surfaces. |
@@ -175,7 +194,7 @@ Use independent disclosures in one scrolling list in desktop order. At startup o
 **Primary task:** recognize, switch and label the paired computers this phone connects to. Aliases live in the phone's `Devices` store (`devices_v2` entries, `#[serde(default)] alias`), never on the relay or desktop. Workspace names are synced metadata for context; a non-empty alias is the primary label on Home and in My desktops.
 
 - My desktops uses iOS grouped surfaces on `PAPER`: a Paired computers card (monitor badge, name, workspace subtitle when aliased, status dot + connection type (`官方` / `自定义` / `局域网直连` from the pairing's relay URL) and connection status (`已连接` / `正在重连…` / `未连接`), with no extra `中继` transport suffix and the relay URL itself hidden, trailing check or chevron cue, and a 44 pt Set alias pill), a Paired card footer row for Add desktop, and an Approval notifications card with icon, permission and push detail plus Open system settings row. Those groups scroll above a **pinned bottom footer**: a hairline, the Unpair current desktop destructive button and a muted footnote explaining only local pairing and drafts are removed (bottom safe area respected), so Unpair stays reachable without scrolling when many computers are paired.
-- Tapping an active row returns Home; tapping another row switches to it. Add desktop **presents a native modal sheet** (`dialog()` with `ModalPresentation::PageSheet` on iOS, `FullScreen` elsewhere, over `PAPER`) with its own `NavStack` and an Add desktop page with system title and leading Cancel (`HeaderSystemItem::Cancel`). It never pops My desktops or disconnects the active desktop. The Add page reuses the pairing form (`peno://pair?…` invitation with clear badge and Paste/Scan row, Connect; the relay address is read internally from the invitation and never shown) with its own `add_phase` / `add_invitation` / `add_error` / `add_cancel` signals. Cancelling, Android back or swiping down dismisses the sheet and cancels only an in-flight Add pairing attempt; success switches `Devices.active` to the new computer and dismisses the sheet, while errors show inline inside the sheet. External `peno://pair` links close an open Add sheet first and run the normal invitation flow.
+- Tapping an active row returns Home; tapping another row switches to it. Add desktop **presents a native modal sheet** (`dialog()` with `ModalPresentation::PageSheet` on iOS, `FullScreen` elsewhere, over `PAPER`) with its own `NavStack` and an Add desktop page with system title and leading Cancel (`HeaderSystemItem::Cancel`). It never pops My desktops or disconnects the active desktop. The Add page reuses the scan-primary pairing form (`add-scan-qr` primary Scan button, `peno://pair?…` invitation card with `add-paste` inline button and clear badge, `add-connect` button; no My desktops row or guide disclosure; the relay address is read internally from the invitation and never shown) with its own `add_phase` / `add_invitation` / `add_error` / `add_cancel` signals. Cancelling, Android back or swiping down dismisses the sheet and cancels only an in-flight Add pairing attempt; success switches `Devices.active` to the new computer and dismisses the sheet, while errors show inline inside the sheet. External `peno://pair` links close an open Add sheet first and run the normal invitation flow.
 - Set alias opens the native `alert_dialog` with input (`select_text_on_focus`, non-required so blank clears the alias) and persists immediately.
 - When the active desktop has an alias and Home is online and not searching, the Home navigation title becomes a tappable alias + monitor + chevron title view that opens My desktops; `header_back_title` stays "Sessions" / "会话". Without an alias the default `Sessions` title is unchanged.
 

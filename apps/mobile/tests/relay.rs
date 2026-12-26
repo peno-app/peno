@@ -541,3 +541,65 @@ fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
     app.wait_for_gone("id:chat-invite-valid", Duration::from_secs(2))
         .unwrap();
 }
+
+#[test]
+fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
+    config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
+    config.viewport = nsh_core::geometry::Size::new(
+        nsh_core::element::px(390.),
+        nsh_core::element::px(844.),
+    );
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-scan-qr").unwrap();
+
+    let scan = app.screen().layout("id:chat-scan-qr").unwrap().unwrap();
+    let invite = app.screen().layout("id:chat-invite").unwrap().unwrap();
+    let connect = app.screen().layout("id:chat-connect").unwrap().unwrap();
+    assert_eq!(scan.bounds.size.height, nsh_core::element::px(56.));
+    assert!(scan.bounds.origin.y < invite.bounds.origin.y);
+    assert!(invite.bounds.origin.y < connect.bounds.origin.y);
+    assert_eq!(connect.bounds.size.height, nsh_core::element::px(52.));
+    assert!(!app.shows("连接你的电脑"));
+    assert!(!app.shows("1. 在电脑端打开 Peno 并打开任意项目文件夹"));
+
+    app.press("id:chat-guide-toggle").unwrap();
+    app.wait_for("1. 在电脑端打开 Peno 并打开任意项目文件夹")
+        .unwrap();
+    assert_eq!(
+        app.screen().accessibility_state("id:chat-guide-toggle").unwrap().expanded,
+        Some(true)
+    );
+    app.press("id:chat-guide-toggle").unwrap();
+    app.wait_for_gone(
+        "1. 在电脑端打开 Peno 并打开任意项目文件夹",
+        Duration::from_secs(2),
+    )
+    .unwrap();
+
+    // Saved desktops appear below the form when devices exist.
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let mut cfg2 = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    cfg2.storage = Some(storage);
+    cfg2.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    cfg2.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(cfg2.environment.locale);
+    cfg2.viewport = nsh_core::geometry::Size::new(
+        nsh_core::element::px(390.),
+        nsh_core::element::px(844.),
+    );
+    let mut app2 = Headless::start(cfg2).unwrap();
+    app2.wait_for("id:chat-devices").unwrap();
+    assert_eq!(
+        app2.screen().layout("id:chat-devices").unwrap().unwrap().bounds.size.height,
+        nsh_core::element::px(56.)
+    );
+}

@@ -378,7 +378,7 @@ fi
 xcrun simctl launch "$device" app.peno.mobile
 printf '\nDesktop and iOS app processes are running.\n'
 printf 'Desktop: open a project → Settings → Mobile test → Create invitation → show the QR code or copy the invitation.\n'
-printf 'Phone: tap the QR icon inside Session invitation to scan (choose a QR screenshot from Photos on the simulator, since it has no camera), scan with the iOS Camera app, or paste the invitation, then compare the codes on both devices.\n'
+printf 'Phone: tap the Scan to connect button to scan (choose a QR screenshot from Photos on the simulator, since it has no camera), scan with the iOS Camera app, or tap Paste to paste the invitation, then compare the codes on both devices.\n'
 printf 'The pairing is saved; network drops reconnect automatically. Open a session or start a new one.\n'
 printf 'Keep the desktop app running for replies and approvals. Disconnect removes the pairing.\n'
 printf 'Keep this terminal open. Press Ctrl+C to stop both NSH run commands.\n'

@@ -467,21 +467,25 @@ impl Chat {
         });
     }
 
+    /// Compact single-line entry to My desktops on the offline pairing page.
     pub(super) fn devices_button(self) -> impl IntoElement {
         button()
             .test_id("chat-devices")
-            .accessibility_label(i18n::my_desktops())
+            .accessibility_label(format!(
+                "{}, {}",
+                i18n::my_desktops(),
+                i18n::saved_desktops_hint(self.device_count())
+            ))
             .w_full()
-            .min_h_12()
+            .h(px(56.))
             .flex_row()
             .items_center()
-            .gap(px(12.))
+            .gap(px(11.))
             .px(px(14.))
-            .py(px(12.))
-            .rounded(px(18.))
+            .rounded(px(16.))
             .bg(PANEL)
             .border_1()
-            .border_color(MUTED.opacity(0.13))
+            .border_color(MUTED.opacity(0.12))
             .transition_colors()
             .duration(120.)
             .ease_out()
@@ -492,33 +496,30 @@ impl Chat {
             .child(
                 view()
                     .flex_none()
-                    .size(px(38.))
-                    .rounded(px(11.))
-                    .bg(BLUE.opacity(0.10))
+                    .size(px(32.))
+                    .rounded(px(9.))
+                    .bg(BLUE.opacity(0.09))
                     .items_center()
                     .justify_center()
                     .accessibility_elements_hidden(true)
-                    .child(icon(crate::ui::ICON_MONITOR, 20., BLUE)),
+                    .child(icon(crate::ui::ICON_MONITOR, 18., BLUE)),
             )
             .child(
-                view()
+                text(i18n::my_desktops)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK),
+            )
+            .child(
+                text(move || i18n::saved_desktops_short_hint(self.device_count()))
+                    .text_xs()
+                    .text_color(MUTED)
+                    .truncate()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
-                    .child(
-                        text(i18n::my_desktops)
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(INK),
-                    )
-                    .child(
-                        text(move || i18n::saved_desktops_hint(self.device_count()))
-                            .text_sm()
-                            .text_color(MUTED)
-                            .truncate(),
-                    ),
+                    .text_right(),
             )
-            .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
+            .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED))
     }
 
     pub(super) fn has_active_device(self) -> bool {

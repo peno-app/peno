@@ -315,32 +315,8 @@ pub fn empty_folders_title() -> &'static str {
     tr("No workspaces yet", "还没有工作区")
 }
 
-pub fn pair_step_1_title() -> &'static str {
-    tr("Open Peno on your computer", "在电脑端打开 Peno")
-}
-
-pub fn pair_step_1_subtitle() -> &'static str {
-    tr("Open any project folder", "打开任意项目文件夹")
-}
-
-pub fn pair_step_2_title() -> &'static str {
-    tr("Go to Settings → Mobile test", "进入「设置 → 手机联测」")
-}
-
-pub fn pair_step_2_subtitle() -> &'static str {
-    tr("Create a one-time session invitation", "生成一次性会话邀请")
-}
-
-pub fn pair_step_3_title() -> &'static str {
-    tr("Scan or paste the invitation", "扫码或粘贴邀请链接")
-}
-
-pub fn pair_step_3_subtitle() -> &'static str {
-    tr("Paste the link below, or scan with camera", "粘贴链接到下方，或直接扫码")
-}
-
 pub fn invite_valid() -> &'static str {
-    tr("Valid invitation link", "邀请链接有效")
+    tr("Link valid", "链接有效")
 }
 
 pub fn connect_desktop() -> &'static str {
@@ -354,11 +330,94 @@ pub fn pair_trust_note() -> &'static str {
     )
 }
 
-pub fn pair_sas_note() -> &'static str {
+pub fn pair_trust_first_note() -> &'static str {
     tr(
-        "On first pairing, both devices show the same verification code. Confirm only if they match.",
-        "首次配对时，手机与电脑会显示同一个 8 位验证码，核对一致后即可安全连接。",
+        "Noise end-to-end encryption · Confirm code on first pairing",
+        "Noise 端到端加密 · 首次连接需核对验证码",
     )
+}
+
+pub fn pair_scan_primary_label() -> &'static str {
+    tr("Scan to connect", "扫码连接")
+}
+
+pub fn pair_or_paste_divider() -> &'static str {
+    tr("or paste an invitation", "或粘贴邀请链接")
+}
+
+pub fn pair_paste_short() -> &'static str {
+    tr("Paste", "粘贴")
+}
+
+pub fn pair_invite_placeholder() -> &'static str {
+    tr("Paste a link starting with peno://pair?", "粘贴以 peno://pair? 开头的链接")
+}
+
+pub fn pair_desktop_hint() -> &'static str {
+    tr(
+        "On your computer, go to Settings → Mobile test and click \"Create invitation\"",
+        "在电脑「设置 → 手机联测」中点击「生成会话邀请」",
+    )
+}
+
+pub fn pair_valid_help() -> &'static str {
+    tr(
+        "Encrypted invitation recognized. Confirm the code on both devices after connecting.",
+        "已识别加密邀请，点击连接后核对两端验证码",
+    )
+}
+
+pub fn pair_guide_step_1() -> &'static str {
+    tr("Open Peno on your computer and open a project folder.", "1. 在电脑端打开 Peno 并打开任意项目文件夹")
+}
+
+pub fn pair_guide_step_2() -> &'static str {
+    tr("Go to Settings → Mobile test and click \"Create invitation\".", "2. 进入「设置 → 手机联测」，点击「生成会话邀请」")
+}
+
+pub fn pair_guide_step_3() -> &'static str {
+    tr("Scan the QR code above, or copy and paste the link here.", "3. 用手机扫码上方二维码，或复制邀请链接粘贴到下方")
+}
+
+pub fn pair_guide_help() -> &'static str {
+    tr("How to find the invitation", "查看如何获取邀请")
+}
+
+pub fn pair_sas_title() -> &'static str {
+    tr("Verify security code", "核对验证码")
+}
+
+pub fn pair_sas_compare() -> &'static str {
+    tr(
+        "Make sure the 8-digit code on your computer matches this one",
+        "请确认电脑屏幕上显示的 8 位验证码与下方一致",
+    )
+}
+
+pub fn pair_sas_only_if_match() -> &'static str {
+    tr(
+        "Only confirm if the codes match on both devices",
+        "仅在两端验证码完全一致时确认",
+    )
+}
+
+pub fn pair_sas_confirm() -> &'static str {
+    tr("Codes match, connect", "验证码一致，连接")
+}
+
+pub fn pair_sas_mismatch() -> &'static str {
+    tr("Codes don't match", "验证码不一致")
+}
+
+pub fn saved_desktops_short_hint(count: usize) -> String {
+    if chinese() {
+        format!("已保存 {count} 台")
+    } else {
+        match count {
+            1 => "1 saved".into(),
+            n => format!("{n} saved"),
+        }
+    }
 }
 
 pub fn saved_desktops_hint(count: usize) -> String {
