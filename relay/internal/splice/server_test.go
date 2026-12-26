@@ -345,6 +345,47 @@ func TestBackpressure(t *testing.T) {
 	}
 }
 
+func TestForwardNeverSilentlyDropsDroppableData(t *testing.T) {
+	newClient := func(capacity int) *client {
+		ctx, cancel := context.WithCancel(context.Background())
+		return &client{ctx: ctx, cancel: cancel, out: make(chan []byte, capacity), bound: map[string]string{}}
+	}
+	h := hub{clients: map[string]*client{}}
+	sender := newClient(4)
+	peer := newClient(1)
+	sender.device.ID, peer.device.ID = "host_1", "mobile_1"
+	sender.bound["pair_1"] = "mobile_1"
+	peer.bound["pair_1"] = "host_1"
+	h.clients["host_1"] = sender
+	h.clients["mobile_1"] = peer
+	peer.out <- []byte("queued")
+
+	raw := []byte(`{"v":2,"type":"data","pairing_id":"pair_1","payload":"YQ","droppable":true}`)
+	err := h.forward(sender, control.Request{Type: "data", PairingID: "pair_1", Droppable: true}, raw)
+	if err == nil || peer.ctx.Err() == nil {
+		t.Fatalf("droppable data overflow must disconnect slow peer instead of silently dropping ciphertext: err=%v peerCtxErr=%v", err, peer.ctx.Err())
+	}
+	if h.dropped.Load() != 0 {
+		t.Fatalf("session data frame counted as silently dropped: %d", h.dropped.Load())
+	}
+	if string(<-peer.out) != "queued" {
+		t.Fatal("already queued frame was disturbed")
+	}
+
+	// When the peer queue has room, forwarding delivers the payload unchanged and keeps the link open.
+	peer2 := newClient(4)
+	peer2.device.ID = "mobile_2"
+	sender.bound["pair_2"] = "mobile_2"
+	peer2.bound["pair_2"] = "host_1"
+	h.clients["mobile_2"] = peer2
+	if err := h.forward(sender, control.Request{Type: "data", PairingID: "pair_2", Droppable: true}, raw); err != nil {
+		t.Fatalf("healthy peer forward failed: %v", err)
+	}
+	if string(<-peer2.out) != string(raw) || peer2.ctx.Err() != nil {
+		t.Fatal("forwarded frame was not delivered intact")
+	}
+}
+
 func TestOversizeAndMalformed(t *testing.T) {
 	s := setup(t, nil)
 	p := s.register("mobile")

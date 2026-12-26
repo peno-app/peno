@@ -93,7 +93,8 @@ set resource and traffic limits for the deployment and monitor database growth.
 
 Configuration is strict JSON. The example shows default limits. The per-IP minute budget
 counts upgrades and control requests (not data). Each device has one live socket. Slow peers
-lose only explicitly droppable deltas; reliable queue overflow closes the peer for resync.
+never silently lose spliced `data` ciphertext: `droppable` is ignored on the data path and queue
+overflow closes the slow peer for reconnect and resync.
 There is no offline delivery guarantee: clients must re-splice and resync on reconnect.
 
 Optional `apns` config: `team_id`, `key_id`, `topic` (bundle id), `key_file` (absolute path to

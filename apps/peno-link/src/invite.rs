@@ -52,7 +52,10 @@ mod tests {
                 .collect(),
         };
         let encoded = encode(&invite).unwrap();
-        assert!(encoded.len() > 256, "invitation unexpectedly short: {encoded}");
+        assert!(
+            encoded.len() > 256,
+            "invitation unexpectedly short: {encoded}"
+        );
         assert_eq!(parse(&encoded).unwrap(), invite);
     }
 }

@@ -39,6 +39,8 @@ const RESUME: Duration = Duration::from_secs(6);
 const DIRECT_TOTAL: Duration = Duration::from_millis(600);
 const DIRECT_ATTEMPT: Duration = Duration::from_millis(300);
 const DIRECT_DISCOVER: Duration = Duration::from_millis(300);
+const OUTBOUND_QUEUE_CAPACITY: usize = 256;
+const ROUTE_QUEUE_CAPACITY: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
@@ -215,11 +217,15 @@ impl<Out, In> Channel<Out, In> {
                     )
                     .await
                 }
-                Wire::SharedRelay { relay, .. } => relay.send_frame(Request::Data(Data {
-                    pairing_id: self.pairing_id.clone(),
-                    payload,
-                    droppable: None,
-                })),
+                Wire::SharedRelay { relay, .. } => {
+                    relay
+                        .send_frame(Request::Data(Data {
+                            pairing_id: self.pairing_id.clone(),
+                            payload,
+                            droppable: None,
+                        }))
+                        .await
+                }
                 Wire::Direct {
                     conn,
                     role: Role::Host,
@@ -238,10 +244,7 @@ impl<Out, In> Channel<Out, In> {
         loop {
             match &mut self.wire {
                 Wire::Relay(socket) => match relay::read(socket).await? {
-                    Response::Data(data)
-                        if data.pairing_id == self.pairing_id
-                            && !data.droppable.unwrap_or(false) =>
-                    {
+                    Response::Data(data) if data.pairing_id == self.pairing_id => {
                         return Ok(data.payload);
                     }
                     Response::Data(_) => continue,
@@ -257,10 +260,7 @@ impl<Out, In> Channel<Out, In> {
                     _ => return Err(Failure::Protocol),
                 },
                 Wire::SharedRelay { route, .. } => match route.recv().await? {
-                    Response::Data(data)
-                        if data.pairing_id == self.pairing_id
-                            && !data.droppable.unwrap_or(false) =>
-                    {
+                    Response::Data(data) if data.pairing_id == self.pairing_id => {
                         return Ok(data.payload);
                     }
                     Response::Data(_) => continue,
@@ -387,10 +387,7 @@ impl<Out, In: DeserializeOwned> Channel<Out, In> {
                     return Err(Failure::Protocol);
                 };
                 match relay::read(socket).await? {
-                    Response::Data(data)
-                        if data.pairing_id == self.pairing_id
-                            && !data.droppable.unwrap_or(false) =>
-                    {
+                    Response::Data(data) if data.pairing_id == self.pairing_id => {
                         Some(data.payload)
                     }
                     Response::SpliceStatus { pairing_id, online }
@@ -477,13 +474,13 @@ struct Waiter {
     reply: oneshot::Sender<Result<Response, Failure>>,
 }
 
-type RouteSender = mpsc::UnboundedSender<Result<Response, Failure>>;
+type RouteSender = mpsc::Sender<Result<Response, Failure>>;
 
 struct SharedRelayInner {
     url: String,
     token: String,
     push: bool,
-    out: mpsc::UnboundedSender<Request>,
+    out: mpsc::Sender<Request>,
     revocations: broadcast::Sender<String>,
     routes: StdMutex<HashMap<String, (u64, RouteSender)>>,
     waiter: StdMutex<Option<Waiter>>,
@@ -502,7 +499,7 @@ pub struct RelayRoute {
     relay: SharedRelay,
     pairing_id: String,
     id: u64,
-    rx: mpsc::UnboundedReceiver<Result<Response, Failure>>,
+    rx: mpsc::Receiver<Result<Response, Failure>>,
 }
 
 impl Drop for RelayRoute {
@@ -556,7 +553,7 @@ impl SharedRelay {
     }
 
     fn route(&self, pairing_id: &str) -> RelayRoute {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(ROUTE_QUEUE_CAPACITY);
         let id = self.inner.next_route.fetch_add(1, Ordering::SeqCst);
         self.inner
             .routes
@@ -571,11 +568,14 @@ impl SharedRelay {
         }
     }
 
-    fn send_frame(&self, frame: Request) -> Result<(), Failure> {
+    async fn send_frame(&self, frame: Request) -> Result<(), Failure> {
         if !self.is_alive() {
             return Err(Failure::Transport);
         }
-        self.inner.out.send(frame).map_err(|_| Failure::Transport)
+        timeout(SETUP, self.inner.out.send(frame))
+            .await
+            .map_err(|_| Failure::Timeout)?
+            .map_err(|_| Failure::Transport)
     }
 
     async fn request(
@@ -598,13 +598,18 @@ impl SharedRelay {
             kind,
             reply: tx,
         });
-        if self.inner.out.send(frame).is_err() {
+        let sent = timeout(SETUP, self.inner.out.send(frame)).await;
+        if !matches!(sent, Ok(Ok(()))) {
             *self
                 .inner
                 .waiter
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = None;
-            return Err(Failure::Transport);
+            return Err(match sent {
+                Ok(Err(_)) => Failure::Transport,
+                Err(_) => Failure::Timeout,
+                Ok(Ok(())) => unreachable!(),
+            });
         }
         rx.await.map_err(|_| Failure::Transport)?
     }
@@ -686,13 +691,21 @@ fn dispatch_relay_response(inner: &SharedRelayInner, response: Response) {
         }
     }
     let send = |pairing_id: &str, response: Result<Response, Failure>| {
-        if let Some((_, tx)) = inner
+        let mut routes = inner
             .routes
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(pairing_id)
-        {
-            let _ = tx.send(response);
+            .unwrap_or_else(|error| error.into_inner());
+        let Some((_, tx)) = routes.get(pairing_id) else {
+            return;
+        };
+        match tx.try_send(response) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                // Never drop one Noise ciphertext and continue the stream: close
+                // only the overflowing route so its owner reconnects and resyncs.
+                routes.remove(pairing_id);
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
         }
     };
     match response {
@@ -727,7 +740,7 @@ fn dispatch_relay_response(inner: &SharedRelayInner, response: Response) {
 async fn run_shared_relay(
     mut socket: Socket,
     weak: Weak<SharedRelayInner>,
-    mut out: mpsc::UnboundedReceiver<Request>,
+    mut out: mpsc::Receiver<Request>,
 ) {
     let mut failure = Failure::Transport;
     loop {
@@ -770,7 +783,7 @@ async fn run_shared_relay(
 }
 
 fn start_shared_relay(url: String, token: String, push: bool, socket: Socket) -> SharedRelay {
-    let (out, out_rx) = mpsc::unbounded_channel();
+    let (out, out_rx) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     let (revocations, _) = broadcast::channel(64);
     let inner = Arc::new(SharedRelayInner {
         url,
@@ -1180,141 +1193,6 @@ fn invite_failure(error: InviteError) -> Failure {
     }
 }
 
-async fn run_relay_pair_steps(
-    socket: &mut Socket,
-    identity: &Identity,
-    offer: &Offer,
-    verify: impl FnOnce(String, oneshot::Sender<()>),
-) -> Result<(HandshakeState, String, String), Failure> {
-    let pending = timeout(PAIR, wait_pending(socket, &offer.pairing_id))
-        .await
-        .map_err(|_| Failure::Timeout)??;
-    let context = prologue(
-        Transport::Relay,
-        &identity.device_id,
-        &pending.peer_id,
-        &offer.pairing_id,
-    );
-    let mut noise = noise_state(
-        &identity.private_key,
-        &pending.public_key,
-        &offer.secret,
-        &context,
-        false,
-    )?;
-    timeout(SETUP, handshake(socket, &offer.pairing_id, &mut noise))
-        .await
-        .map_err(|_| Failure::Timeout)??;
-    let code = sas(noise.get_handshake_hash()).ok_or(Failure::Protocol)?;
-    let (tx, rx) = oneshot::channel();
-    verify(code, tx);
-    timeout(PAIR, confirm_pair(socket, &offer.pairing_id, rx))
-        .await
-        .map_err(|_| Failure::Timeout)??;
-    timeout(SETUP, splice(socket, &offer.pairing_id))
-        .await
-        .map_err(|_| Failure::Timeout)??;
-    Ok((noise, pending.peer_id, pending.public_key))
-}
-
-/// First pairing on the host relay path. The caller supplies a pre-registered
-/// offer and bearer token, and may cancel with a best-effort relay unpair.
-#[allow(clippy::too_many_arguments)]
-pub async fn host_pair_relay(
-    relay: &str,
-    identity: &Identity,
-    token: &str,
-    offer: &Offer,
-    direct: &[String],
-    publish: impl FnOnce(String),
-    verify: impl FnOnce(String, oneshot::Sender<()>),
-    mut cancel: oneshot::Receiver<()>,
-) -> Result<(Host, Credentials), Failure> {
-    identity.validate().map_err(|_| Failure::Invitation)?;
-    let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
-    let mut auth = authenticate(&relay_url, identity, Role::Host, Some(token), "Peno host").await?;
-    timeout(SETUP, async {
-        relay::send_request(
-            &mut auth.socket,
-            Request::OfferRegister {
-                pairing_id: offer.pairing_id.clone(),
-                code: offer.code.clone(),
-                expires_at: offer.expires_at,
-            },
-        )
-        .await?;
-        match relay::read(&mut auth.socket).await? {
-            Response::OfferRegistered {
-                pairing_id: got,
-                expires_at: got_expires,
-            } if got == offer.pairing_id && got_expires == offer.expires_at => Ok(()),
-            _ => Err(Failure::Protocol),
-        }
-    })
-    .await
-    .map_err(|_| Failure::Timeout)??;
-    let invite = Invite {
-        host: identity.device_id.clone(),
-        key: identity.public_key.clone(),
-        pairing: offer.pairing_id.clone(),
-        code: offer.code.clone(),
-        secret: offer.secret.clone(),
-        relay: Some(relay_url.clone()),
-        direct: direct.to_vec(),
-    };
-    publish(invite::encode(&invite).map_err(invite_failure)?);
-    let outcome = {
-        let steps = run_relay_pair_steps(&mut auth.socket, identity, offer, verify);
-        tokio::pin!(steps);
-        tokio::select! {
-            _ = &mut cancel => None,
-            result = &mut steps => Some(result),
-        }
-    };
-    let (noise, peer_id, peer_key) = match outcome {
-        Some(result) => result?,
-        None => {
-            let _ = timeout(
-                SETUP,
-                relay::send_request(
-                    &mut auth.socket,
-                    Request::Unpair {
-                        pairing_id: offer.pairing_id.clone(),
-                    },
-                ),
-            )
-            .await;
-            let _ = timeout(SETUP, relay::read(&mut auth.socket)).await;
-            return Err(Failure::Cancelled);
-        }
-    };
-    let host = timeout(
-        SETUP,
-        finish_transport::<app::Update, app::HostFrame>(
-            auth.socket,
-            offer.pairing_id.clone(),
-            noise,
-            auth.push,
-        ),
-    )
-    .await
-    .map_err(|_| Failure::Timeout)??;
-    let credentials = Credentials {
-        url: relay_url,
-        device_id: identity.device_id.clone(),
-        token: auth.token,
-        private_key: identity.private_key.clone(),
-        public_key: identity.public_key.clone(),
-        pairing_id: offer.pairing_id.clone(),
-        peer_id,
-        peer_key,
-        secret: offer.secret.clone(),
-        direct: direct.to_vec(),
-        last_direct: None,
-    };
-    Ok((host, credentials))
-}
-
 async fn finish_shared_channel<Out, In>(
     relay: SharedRelay,
     route: RelayRoute,
@@ -1365,10 +1243,12 @@ async fn shared_handshake(
             let n = noise
                 .write_message(&[], &mut buf)
                 .map_err(|_| Failure::Mismatch)?;
-            relay.send_frame(Request::PairHandshake(PairHandshake {
-                pairing_id: pairing_id.into(),
-                payload: encode_payload(&buf[..n]),
-            }))?;
+            relay
+                .send_frame(Request::PairHandshake(PairHandshake {
+                    pairing_id: pairing_id.into(),
+                    payload: encode_payload(&buf[..n]),
+                }))
+                .await?;
         } else {
             match route.recv().await? {
                 Response::PairHandshake(msg) if msg.pairing_id == pairing_id => {
@@ -1405,7 +1285,11 @@ async fn shared_confirm_pair(
             approved = &mut approval, if !confirmed => {
                 approved.map_err(|_| Failure::Cancelled)?;
                 confirmed = true;
-                relay.send_frame(Request::PairConfirm { pairing_id: pairing_id.into() })?;
+                relay
+                    .send_frame(Request::PairConfirm {
+                        pairing_id: pairing_id.into(),
+                    })
+                    .await?;
             }
             result = route.recv() => match result? {
                 Response::PairStatus(p) if p.pairing_id == pairing_id => {
@@ -1425,9 +1309,11 @@ async fn shared_splice(
     relay: &SharedRelay,
     pairing_id: &str,
 ) -> Result<(), Failure> {
-    relay.send_frame(Request::Splice {
-        pairing_id: pairing_id.into(),
-    })?;
+    relay
+        .send_frame(Request::Splice {
+            pairing_id: pairing_id.into(),
+        })
+        .await?;
     loop {
         match route.recv().await? {
             Response::SpliceStatus {
@@ -1527,9 +1413,11 @@ pub async fn host_pair_relay_shared(
     let (noise, peer_id, peer_key) = match outcome {
         Some(result) => result?,
         None => {
-            let _ = relay.send_frame(Request::Unpair {
-                pairing_id: offer.pairing_id.clone(),
-            });
+            let _ = relay
+                .send_frame(Request::Unpair {
+                    pairing_id: offer.pairing_id.clone(),
+                })
+                .await;
             return Err(Failure::Cancelled);
         }
     };
@@ -1955,14 +1843,6 @@ fn credential_identity(credentials: &Credentials) -> Result<Identity, Failure> {
     Ok(identity)
 }
 
-pub async fn host_resume(credentials: &Credentials) -> Result<Host, Failure> {
-    if credentials.url.is_empty() || credentials.token.is_empty() {
-        return Err(Failure::Address);
-    }
-    let identity = credential_identity(credentials)?;
-    resume_relay(credentials, &identity, Role::Host).await
-}
-
 pub async fn phone_resume(credentials: &Credentials) -> Result<Phone, Failure> {
     let identity = credential_identity(credentials)?;
     let has_direct = credentials.last_direct.is_some() || !credentials.direct.is_empty();
@@ -1975,7 +1855,7 @@ pub async fn phone_resume(credentials: &Credentials) -> Result<Phone, Failure> {
         None
     };
     if !credentials.url.is_empty() && !credentials.token.is_empty() {
-        return resume_relay(credentials, &identity, Role::Mobile).await;
+        return phone_resume_relay(credentials, &identity).await;
     }
     Err(direct_error.unwrap_or(Failure::Address))
 }
@@ -2097,31 +1977,31 @@ async fn prepare_direct_resume_candidates(
     Err(last)
 }
 
-async fn resume_relay<Out, In>(
+async fn phone_resume_relay(
     credentials: &Credentials,
     identity: &Identity,
-    role: Role,
-) -> Result<Channel<Out, In>, Failure> {
+) -> Result<Phone, Failure> {
     let relay_url = endpoint::normalize_relay(&credentials.url).map_err(|_| Failure::Address)?;
     let mut auth = authenticate(
         &relay_url,
         identity,
-        role,
+        Role::Mobile,
         Some(&credentials.token),
-        "Peno link",
+        "Peno phone",
     )
     .await?;
-    let (host, phone) = match role {
-        Role::Host => (&credentials.device_id, &credentials.peer_id),
-        Role::Mobile => (&credentials.peer_id, &credentials.device_id),
-    };
-    let context = prologue(Transport::Relay, host, phone, &credentials.pairing_id);
+    let context = prologue(
+        Transport::Relay,
+        &credentials.peer_id,
+        &credentials.device_id,
+        &credentials.pairing_id,
+    );
     let mut noise = noise_state(
         &credentials.private_key,
         &credentials.peer_key,
         &credentials.secret,
         &context,
-        role == Role::Mobile,
+        true,
     )?;
     timeout(RESUME, async {
         splice(&mut auth.socket, &credentials.pairing_id).await?;
@@ -2139,39 +2019,6 @@ async fn resume_relay<Out, In>(
             None,
         ),
     )
-    .await
-    .map_err(|_| Failure::Timeout)?
-}
-
-pub async fn host_push(credentials: &Credentials) -> Result<bool, Failure> {
-    if credentials.url.is_empty() || credentials.token.is_empty() {
-        return Ok(false);
-    }
-    let identity = credential_identity(credentials)?;
-    let relay_url = endpoint::normalize_relay(&credentials.url).map_err(|_| Failure::Address)?;
-    let mut auth = authenticate(
-        &relay_url,
-        &identity,
-        Role::Host,
-        Some(&credentials.token),
-        "Peno host",
-    )
-    .await?;
-    timeout(SETUP, async {
-        relay::send_request(
-            &mut auth.socket,
-            Request::PushRequest {
-                pairing_id: credentials.pairing_id.clone(),
-            },
-        )
-        .await?;
-        match relay::read(&mut auth.socket).await? {
-            Response::PushResult { pairing_id, sent } if pairing_id == credentials.pairing_id => {
-                Ok(sent)
-            }
-            _ => Err(Failure::Protocol),
-        }
-    })
     .await
     .map_err(|_| Failure::Timeout)?
 }
@@ -2210,6 +2057,257 @@ pub async fn unpair(credentials: &Credentials, role: Role) -> Result<(), Failure
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shared_relay_route_overflow_closes_route_instead_of_growing_unbounded() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let socket = relay::connect(&url).await.unwrap();
+        let relay = start_shared_relay(url, "token".into(), false, socket);
+        let mut route = relay.route("pair_1");
+        for i in 0..10_000 {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: format!("payload-{i}"),
+                    droppable: None,
+                }),
+            );
+        }
+        let overflow_result = tokio::time::timeout(Duration::from_millis(500), async {
+            let mut received = 0usize;
+            loop {
+                match route.recv().await {
+                    Ok(_) => {
+                        received += 1;
+                        assert!(
+                            received <= 1024,
+                            "route queue is unbounded: delivered {received} frames"
+                        );
+                    }
+                    Err(error) => return (received, error),
+                }
+            }
+        })
+        .await
+        .expect("overflowed route must terminate instead of hanging");
+        assert!(matches!(overflow_result.1, Failure::Transport));
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shared_relay_outbound_and_routes_are_bounded_and_isolated() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let socket = relay::connect(&url).await.unwrap();
+        let relay = start_shared_relay(url, "token".into(), false, socket);
+        assert_eq!(relay.inner.out.max_capacity(), OUTBOUND_QUEUE_CAPACITY);
+        let mut overflowed = relay.route("pair_1");
+        let mut healthy = relay.route("pair_2");
+        assert_eq!(overflowed.rx.max_capacity(), ROUTE_QUEUE_CAPACITY);
+        for _ in 0..(ROUTE_QUEUE_CAPACITY * 4) {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: "aGVsbG8".into(),
+                    droppable: None,
+                }),
+            );
+        }
+        assert!(relay.is_alive());
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Data(Data {
+                pairing_id: "pair_2".into(),
+                payload: "c2Vjb25k".into(),
+                droppable: None,
+            }),
+        );
+        match tokio::time::timeout(Duration::from_secs(1), healthy.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Response::Data(data) => assert_eq!(data.payload, "c2Vjb25k"),
+            other => panic!("unexpected response: {other:?}"),
+        }
+        let drained = tokio::time::timeout(Duration::from_secs(1), async {
+            let mut count = 0;
+            loop {
+                match overflowed.recv().await {
+                    Ok(_) => count += 1,
+                    Err(error) => return (count, error),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(drained.0 <= ROUTE_QUEUE_CAPACITY);
+        assert_eq!(drained.1, Failure::Transport);
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shared_route_droppable_data_still_decrypts_in_order() {
+        let (sender, receiver) = noise_pair();
+        let first = seal_messages(sender, &["one", "two"]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let socket = relay::connect(&url).await.unwrap();
+        let relay = start_shared_relay(url, "token".into(), false, socket);
+        let route = relay.route("pair_1");
+        for payload in &first {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: payload.clone(),
+                    droppable: Some(true),
+                }),
+            );
+        }
+        let mut channel = Channel::<(), Vec<u8>>::from_parts(
+            Wire::SharedRelay {
+                relay: relay.clone(),
+                route,
+            },
+            "pair_1".into(),
+            receiver,
+            false,
+            None,
+        );
+        assert_eq!(channel.receive_bytes().await.unwrap(), b"one");
+        assert_eq!(channel.receive_bytes().await.unwrap(), b"two");
+        server.abort();
+    }
+
+    fn noise_pair() -> (TransportState, TransportState) {
+        let mut send_noise =
+            snow::Builder::new("Noise_NN_25519_ChaChaPoly_SHA256".parse().unwrap())
+                .build_initiator()
+                .unwrap();
+        let mut recv_noise =
+            snow::Builder::new("Noise_NN_25519_ChaChaPoly_SHA256".parse().unwrap())
+                .build_responder()
+                .unwrap();
+        let mut buf = [0u8; 256];
+        let n = send_noise.write_message(&[], &mut buf).unwrap();
+        recv_noise.read_message(&buf[..n], &mut [0u8; 256]).unwrap();
+        let n = recv_noise.write_message(&[], &mut buf).unwrap();
+        send_noise.read_message(&buf[..n], &mut [0u8; 256]).unwrap();
+        (
+            send_noise.into_transport_mode().unwrap(),
+            recv_noise.into_transport_mode().unwrap(),
+        )
+    }
+
+    fn seal_messages(mut sender: TransportState, texts: &[&str]) -> Vec<String> {
+        texts
+            .iter()
+            .map(|text| {
+                let mut sealed = vec![0u8; text.len() + 16];
+                let len = sender.write_message(text.as_bytes(), &mut sealed).unwrap();
+                encode_payload(&sealed[..len])
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn session_droppable_data_still_decrypts_in_order() {
+        use futures_util::SinkExt;
+        use peno_protocol::link::{Data, RelayResponse};
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let mut send_noise =
+            snow::Builder::new("Noise_NN_25519_ChaChaPoly_SHA256".parse().unwrap())
+                .build_initiator()
+                .unwrap();
+        let mut recv_noise =
+            snow::Builder::new("Noise_NN_25519_ChaChaPoly_SHA256".parse().unwrap())
+                .build_responder()
+                .unwrap();
+        let mut buf = [0u8; 256];
+        let n = send_noise.write_message(&[], &mut buf).unwrap();
+        recv_noise.read_message(&buf[..n], &mut [0u8; 256]).unwrap();
+        let n = recv_noise.write_message(&[], &mut buf).unwrap();
+        send_noise.read_message(&buf[..n], &mut [0u8; 256]).unwrap();
+        let mut sender = send_noise.into_transport_mode().unwrap();
+        let receiver = recv_noise.into_transport_mode().unwrap();
+
+        let mut seal = |text: &str| {
+            let mut sealed = vec![0u8; text.len() + 16];
+            let len = sender.write_message(text.as_bytes(), &mut sealed).unwrap();
+            encode_payload(&sealed[..len])
+        };
+        let first = seal("first");
+        let second = seal("second");
+        let third = seal("third");
+        let other_pairing = first.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for frame in [
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: first,
+                    droppable: Some(true),
+                }),
+                Response::Data(Data {
+                    pairing_id: "pair_other".into(),
+                    payload: other_pairing,
+                    droppable: Some(true),
+                }),
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: second,
+                    droppable: Some(true),
+                }),
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload: third,
+                    droppable: None,
+                }),
+            ] {
+                let text = serde_json::to_string(&RelayResponse::new(frame)).unwrap();
+                ws.send(Message::Text(text.into())).await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+
+        let socket = relay::connect(&url).await.unwrap();
+        let mut channel = Channel::<(), Vec<u8>>::from_parts(
+            Wire::Relay(socket),
+            "pair_1".into(),
+            receiver,
+            false,
+            None,
+        );
+        assert_eq!(channel.receive_bytes().await.unwrap(), b"first");
+        assert_eq!(channel.receive_bytes().await.unwrap(), b"second");
+        assert_eq!(channel.receive_bytes().await.unwrap(), b"third");
+        server.abort();
+    }
 
     #[test]
     fn prologue_golden_vectors_bind_transport_and_pairing() {

@@ -111,7 +111,9 @@ func (h *hub) forward(c *client, r control.Request, raw []byte) error {
 		return pairing.ErrPair
 	}
 	peer := h.clients[peerID]
-	if peer == nil || peer.bound[r.PairingID] != id || !h.enqueue(peer, raw, r.Droppable) {
+	// `data` frames carry Noise transport ciphertext. Dropping one frame breaks the
+	// stream nonce for every later frame, so ignore `droppable` and force resync on overflow.
+	if peer == nil || peer.bound[r.PairingID] != id || !h.enqueue(peer, raw, false) {
 		return control.ErrOffline
 	}
 	return nil
