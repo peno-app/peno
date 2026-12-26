@@ -4,8 +4,6 @@ use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use qrcode::{EcLevel, QrCode, render::svg as qr_svg};
 
-use super::super::tr;
-
 fn markup(link: &str) -> Option<String> {
     peno_link::Invite::parse(link).ok()?;
     let code = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::M).ok()?;
@@ -17,41 +15,28 @@ fn markup(link: &str) -> Option<String> {
     Some(rendered[start..].to_owned())
 }
 
-pub(super) fn panel(
-    invitation: &str,
-    test_id: &'static str,
-    hint_en: &'static str,
-    hint_zh: &'static str,
-) -> impl IntoElement + use<> {
+pub(super) fn panel(invitation: &str, test_id: &'static str) -> impl IntoElement + use<> {
     let markup = markup(invitation);
     let has_qr = markup.is_some();
-    view()
-        .test_id(test_id)
-        .flex_row()
-        .items_center()
-        .gap(px(16.0))
-        .child(when(
-            move || has_qr,
-            move || {
-                let markup = markup.clone().unwrap_or_default();
-                view()
-                    .p(px(10.0))
-                    .rounded(px(14.0))
-                    .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                    .child(
-                        svg(ImageSrc::svg_markup(&markup))
-                            .flex_none()
-                            .w(px(224.0))
-                            .h(px(224.0)),
-                    )
-            },
-        ))
-        .child(
-            text(move || tr(hint_en, hint_zh))
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(move || theme().muted_foreground),
-        )
+    view().test_id(test_id).flex_none().child(when(
+        move || has_qr,
+        move || {
+            let markup = markup.clone().unwrap_or_default();
+            view()
+                .p(px(12.0))
+                .rounded(px(16.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || theme().border)
+                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
+                .child(
+                    svg(ImageSrc::svg_markup(&markup))
+                        .flex_none()
+                        .w(px(208.0))
+                        .h(px(208.0)),
+                )
+        },
+    ))
 }
 
 #[cfg(test)]

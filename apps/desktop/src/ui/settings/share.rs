@@ -611,11 +611,130 @@ impl Share {
         )
     }
 
+    fn scan_phase(self) -> bool {
+        matches!(
+            self.phase.get(),
+            Phase::Invite | Phase::Copied | Phase::CopyFailed
+        )
+    }
+
+    fn copy_invitation(self) {
+        let ticket = self.ticket.get();
+        if ticket.is_empty() {
+            return;
+        }
+        self.phase.set(Phase::Copied);
+        let owner = self.owner;
+        owner.run(|| {
+            spawn(async move {
+                let outcome = set_clipboard_text(ticket).await;
+                self.phase.set(if outcome == ClipboardWrite::Failed {
+                    Phase::CopyFailed
+                } else {
+                    Phase::Copied
+                });
+            });
+        });
+    }
+
+    fn scan_panel(self) -> impl IntoElement {
+        let scan_label = move || match self.phase.get() {
+            Phase::Copied => tr("Invitation copied", "邀请已复制"),
+            Phase::CopyFailed => tr("Copy blocked", "复制被拦截"),
+            _ => tr("Waiting for scan", "等待手机扫码"),
+        };
+        let scan_color = move || match self.phase.get() {
+            Phase::Copied => crate::ui::theme::success_color(),
+            Phase::CopyFailed => theme().destructive,
+            _ => crate::ui::theme::brand_accent(),
+        };
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(24.0))
+            .p(px(18.0))
+            .rounded(px(14.0))
+            .border_curve(BorderCurve::Continuous)
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(move || theme().background)
+            .child(qr::panel(&self.ticket.get(), "share-qr"))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(move || scan_color()),
+                            )
+                            .child(
+                                text(scan_label)
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || scan_color()),
+                            ),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "The phone opens the app and connects automatically after scanning.",
+                                "扫码后手机会自动打开 App 并连接。",
+                            )
+                        })
+                        .text_size(px(12.5))
+                        .line_height(px(19.0))
+                        .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                Button::new(move || {
+                                    if self.phase.get() == Phase::Copied {
+                                        tr("Copied", "已复制").to_owned()
+                                    } else {
+                                        tr("Copy session invitation", "复制会话邀请").to_owned()
+                                    }
+                                })
+                                .size(ControlSize::Md)
+                                .tone(ButtonTone::Primary)
+                                .test_id("share-copy")
+                                .on_press(move || self.copy_invitation())
+                                .into_element(),
+                            )
+                            .child(
+                                Button::tr("Stop sharing", "停止共享")
+                                    .size(ControlSize::Md)
+                                    .test_id("share-stop")
+                                    .on_press(move || self.stop())
+                                    .into_element(),
+                            ),
+                    ),
+            )
+    }
+
     pub(super) fn card(self, store: Store) -> impl IntoElement {
+        let scan_phase = move || self.scan_phase();
         settings_card(
             view()
-                .p(px(18.))
-                .gap(px(12.))
+                .w_full()
+                .p(px(20.0))
+                .flex_col()
+                .gap(px(14.0))
                 .child(
                     text(move || tr("Share sessions", "共享会话"))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -624,106 +743,84 @@ impl Share {
                 .child(
                     text(move || self.status())
                         .test_id("share-status")
-                        .text_size(px(13.))
+                        .text_size(px(13.0))
+                        .line_height(px(20.0))
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(when(
-                    move || matches!(
-                        self.phase.get(),
-                        Phase::Invite | Phase::Copied | Phase::CopyFailed
-                    ),
-                    move || qr::panel(
-                        &self.ticket.get(),
-                        "share-qr",
-                        "Scan with your iPhone Camera. The phone opens the app and connects automatically.",
-                        "用 iPhone 相机扫码，手机会自动打开 App 并连接。",
-                    ),
-                ))
+                .child(when(scan_phase, move || self.scan_panel()))
                 .child(when(
                     move || matches!(self.phase.get(), Phase::Verify(_)),
                     move || {
-                        text(move || match self.phase.get() {
-                            Phase::Verify(code) => code,
-                            _ => String::new(),
-                        })
-                        .test_id("share-code")
-                        .font_family("monospace")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(24.))
+                        view()
+                            .w_full()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(20.0))
+                            .py(px(18.0))
+                            .rounded(px(14.0))
+                            .border_curve(BorderCurve::Continuous)
+                            .border_1()
+                            .border_color(move || theme().border)
+                            .bg(move || theme().background)
+                            .child(
+                                text(move || tr("Verification code", "验证码"))
+                                    .text_size(px(12.0))
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .child(
+                                text(move || match self.phase.get() {
+                                    Phase::Verify(code) => code,
+                                    _ => String::new(),
+                                })
+                                .test_id("share-code")
+                                .font_family("monospace")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(26.0))
+                                .text_color(move || theme().foreground),
+                            )
                     },
                 ))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(10.))
-                        .child(when(
-                            move || !self.busy(),
-                            move || {
-                                Button::tr("Create invitation", "生成会话邀请")
-                                    .size(ControlSize::Md)
-                                    .tone(ButtonTone::Primary)
-                                    .test_id("share-start")
-                                    .on_press(move || self.start(store))
-                                    .into_element()
-                            },
-                        ))
-                        .child(when(
-                            move || {
-                                matches!(
-                                    self.phase.get(),
-                                    Phase::Invite | Phase::Copied | Phase::CopyFailed
-                                )
-                            },
-                            move || {
-                                Button::tr("Copy session invitation", "复制会话邀请")
-                                    .size(ControlSize::Md)
-                                    .tone(ButtonTone::Primary)
-                                    .test_id("share-copy")
-                                    .on_press(move || {
-                                        let ticket = self.ticket.get();
-                                        if ticket.is_empty() {
-                                            return;
-                                        }
-                                        self.phase.set(Phase::Copied);
-                                        let owner = self.owner;
-                                        owner.run(|| {
-                                            spawn(async move {
-                                                let outcome = set_clipboard_text(ticket).await;
-                                                self.phase.set(
-                                                    if outcome == ClipboardWrite::Failed {
-                                                        Phase::CopyFailed
-                                                    } else {
-                                                        Phase::Copied
-                                                    },
-                                                );
-                                            });
-                                        });
-                                    })
-                                    .into_element()
-                            },
-                        ))
-                        .child(when(
-                            move || matches!(self.phase.get(), Phase::Verify(_)),
-                            move || {
-                                Button::tr("Codes match · Allow", "验证码一致，允许访问")
-                                    .size(ControlSize::Md)
-                                    .tone(ButtonTone::Primary)
-                                    .test_id("share-allow")
-                                    .on_press(move || self.confirm())
-                                    .into_element()
-                            },
-                        ))
-                        .child(when(
-                            move || self.busy(),
-                            move || {
-                                Button::tr("Stop sharing", "停止共享")
-                                    .size(ControlSize::Md)
-                                    .test_id("share-stop")
-                                    .on_press(move || self.stop())
-                                    .into_element()
-                            },
-                        )),
-                ),
+                .child(when(
+                    move || !scan_phase(),
+                    move || {
+                        view()
+                            .flex_row()
+                            .gap(px(10.0))
+                            .child(when(
+                                move || !self.busy(),
+                                move || {
+                                    Button::tr("Create invitation", "生成会话邀请")
+                                        .size(ControlSize::Md)
+                                        .tone(ButtonTone::Primary)
+                                        .test_id("share-start")
+                                        .on_press(move || self.start(store))
+                                        .into_element()
+                                },
+                            ))
+                            .child(when(
+                                move || matches!(self.phase.get(), Phase::Verify(_)),
+                                move || {
+                                    Button::tr("Codes match · Allow", "验证码一致，允许访问")
+                                        .size(ControlSize::Md)
+                                        .tone(ButtonTone::Primary)
+                                        .test_id("share-allow")
+                                        .on_press(move || self.confirm())
+                                        .into_element()
+                                },
+                            ))
+                            .child(when(
+                                move || self.busy(),
+                                move || {
+                                    Button::tr("Stop sharing", "停止共享")
+                                        .size(ControlSize::Md)
+                                        .test_id("share-stop")
+                                        .on_press(move || self.stop())
+                                        .into_element()
+                                },
+                            ))
+                    },
+                )),
         )
     }
 }
