@@ -18,8 +18,7 @@ pub(super) struct GitOutput {
 
 /// Program used for Git commands; `NSH_GIT_BIN` overrides it in tests.
 fn git_program() -> String {
-    std::env::var("NSH_GIT_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_GIT_BIN")
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "git".to_owned())
@@ -32,6 +31,7 @@ pub(super) fn run_git(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
     let mut child = Command::new(&program)
         .args(args)
         .current_dir(dir)
+        .envs(crate::env_overrides::snapshot())
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -276,6 +276,17 @@ impl Store {
         SessionEntry { id, model }
     }
 
+    /// Register a session created for a background bot or automation run in its
+    /// workspace without changing global workspace/session selection or
+    /// discarding drafts.
+    pub(super) fn register_background_session_in(
+        &self,
+        workspace: WorkspaceModel,
+        entry: SessionEntry,
+    ) {
+        workspace.sessions.update(|list| list.push(entry));
+    }
+
     /// Remove one session entry and its runtime from a workspace.
     pub(super) fn remove_session_entry(&self, workspace: WorkspaceModel, id: SessionId) {
         self.finish_automation_run_for_session(
@@ -448,14 +459,17 @@ impl Store {
                     rt.history_loaded = true;
                 }
             });
+            crate::compat::mark_dirty();
             return;
         };
+        crate::compat::mark_dirty();
         let store = *self;
+        let id_for_load = stored_id.clone();
         spawn(async move {
-            let cwd_for_load = cwd;
-            let id_for_load = stored_id.clone();
-            let handle = background(async move { prov.load_history(&cwd_for_load, &id_for_load) });
-            let loaded = handle.await.ok().flatten();
+            let loaded = blocking(move || prov.load_history(&cwd, &id_for_load))
+                .await
+                .ok()
+                .flatten();
             store.apply_loaded_history(id, stored_id, loaded);
         });
     }
@@ -478,6 +492,7 @@ impl Store {
         if !exists {
             return;
         }
+        crate::compat::mark_dirty();
         let Some(LoadedHistory {
             reducer: replayed,
             items,
@@ -636,7 +651,7 @@ impl Store {
         };
         let store = *self;
         spawn(async move {
-            let handle = background(async move { prov.session_usage(&cwd, &stored_id) });
+            let handle = blocking(move || prov.session_usage(&cwd, &stored_id));
             if let Ok(Some(usage)) = handle.await {
                 store.apply_history_usage(id, usage);
             }
@@ -830,4 +845,298 @@ fn draft_preview_title(draft: &ComposerDraft) -> String {
         })
     };
     title.unwrap_or_else(|| tr("New Session", "新建会话").to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::events::{AgentEvent, PermissionMode};
+    use crate::agent::provider::{HistoryUsage, SessionAdapter};
+    use serde_json::Value;
+    use std::time::Duration;
+
+    struct NullAdapter;
+
+    impl SessionAdapter for NullAdapter {
+        fn parse_line(&mut self, _line: &str) -> Vec<AgentEvent> {
+            Vec::new()
+        }
+    }
+
+    struct SlowHistoryProvider;
+
+    impl Provider for SlowHistoryProvider {
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Claude
+        }
+        fn program(&self) -> String {
+            "slow-stub".to_owned()
+        }
+        fn launch_args(
+            &self,
+            _resume: Option<&str>,
+            _effort: Option<&str>,
+            _permission_mode: PermissionMode,
+        ) -> Vec<String> {
+            Vec::new()
+        }
+        fn permission_modes(&self) -> &'static [PermissionMode] {
+            &[]
+        }
+        fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
+            Box::new(NullAdapter)
+        }
+        fn user_message_line(
+            &self,
+            _text: &str,
+            _session_id: Option<&str>,
+            _model: Option<&ModelInfo>,
+            _effort: Option<&str>,
+        ) -> Option<String> {
+            None
+        }
+        fn allow_line(
+            &self,
+            _request_id: &str,
+            _raw_id: Option<&Value>,
+            _input: &Value,
+        ) -> Option<String> {
+            None
+        }
+        fn deny_line(
+            &self,
+            _request_id: &str,
+            _raw_id: Option<&Value>,
+            _message: &str,
+        ) -> Option<String> {
+            None
+        }
+        fn interrupt_line(
+            &self,
+            _session_id: Option<&str>,
+            _turn_id: Option<&str>,
+        ) -> Option<String> {
+            None
+        }
+        fn models_request_line(&self) -> String {
+            String::new()
+        }
+        fn set_model_line(&self, _session_id: Option<&str>, _model: &ModelInfo) -> Option<String> {
+            None
+        }
+        fn list_sessions(&self, _cwd: &Path) -> Vec<String> {
+            Vec::new()
+        }
+        fn load_history(&self, _cwd: &Path, _session_id: &str) -> Option<LoadedHistory> {
+            std::thread::sleep(Duration::from_millis(300));
+            None
+        }
+        fn session_usage(&self, _cwd: &Path, _session_id: &str) -> Option<HistoryUsage> {
+            std::thread::sleep(Duration::from_millis(250));
+            None
+        }
+    }
+
+    static SLOW_PROVIDER: SlowHistoryProvider = SlowHistoryProvider;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocking_load_history_and_usage_do_not_stall_engine_thread() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                crate::compat::set_data_dir(None);
+                let store = Store::new();
+                let entry = store.create_session_entry(
+                    dir.path(),
+                    Some("stored-slow-1".to_owned()),
+                    false,
+                    ProviderKind::Claude,
+                    None,
+                    TitleSource::Default,
+                    TitleStage::Seed,
+                    now_unix_millis(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    false,
+                    false,
+                );
+                store.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get_mut(&entry.id) {
+                        rt.provider = &SLOW_PROVIDER;
+                    }
+                });
+
+                let start = std::time::Instant::now();
+                store.ensure_history_loaded(entry.id);
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                let elapsed = start.elapsed();
+                assert!(
+                    elapsed < Duration::from_millis(200),
+                    "history load stalled single-thread engine for {elapsed:?}"
+                );
+
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                while store.history_loading(entry.id) && std::time::Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert!(!store.history_loading(entry.id), "history load finished");
+
+                // session_usage also runs synchronously and must stay off the runtime.
+                store.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get_mut(&entry.id) {
+                        rt.history_loaded = true;
+                    }
+                });
+                let usage_start = std::time::Instant::now();
+                store.refresh_history_usage(entry.id);
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                assert!(
+                    usage_start.elapsed() < Duration::from_millis(200),
+                    "session_usage stalled single-thread engine for {:?}",
+                    usage_start.elapsed()
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bot_and_automation_runs_keep_selection_and_drafts_unchanged() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                crate::compat::set_data_dir(None);
+                let store = Store::new();
+                // Never treat installed real CLIs as selectable; use the fixture script.
+                let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../tests/fixtures/fake-claude.py")
+                    .to_string_lossy()
+                    .into_owned();
+                store.agent_launch_signal().update(|map| {
+                    map.insert(
+                        ProviderKind::Claude,
+                        crate::agent::provider::LaunchConfig {
+                            command: fixture,
+                            arguments: String::new(),
+                            env: String::new(),
+                            effort: String::new(),
+                        },
+                    );
+                });
+
+                let dir_a = tempfile::tempdir().unwrap();
+                let dir_b = tempfile::tempdir().unwrap();
+                store.push_workspace(
+                    dir_a.path().to_path_buf(),
+                    Vec::new(),
+                    false,
+                    WorkspaceIcon::None,
+                    None,
+                    false,
+                    None,
+                );
+                store.push_workspace(
+                    dir_b.path().to_path_buf(),
+                    Vec::new(),
+                    false,
+                    WorkspaceIcon::None,
+                    None,
+                    false,
+                    None,
+                );
+                let ws_a = store.workspaces_signal().get_untracked()[0];
+                let ws_b = store.workspaces_signal().get_untracked()[1];
+                store.active_workspace_signal().set(Some(0));
+
+                let make_started = |ws_path: &Path, title: &str| {
+                    store.create_session_entry(
+                        ws_path,
+                        Some(format!("sess-{title}")),
+                        true,
+                        ProviderKind::Claude,
+                        Some(title.to_owned()),
+                        TitleSource::User,
+                        TitleStage::Refined,
+                        now_unix_millis(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        false,
+                    )
+                };
+                let selected_a = make_started(dir_a.path(), "a-selected");
+                ws_a.sessions.update(|list| list.push(selected_a));
+                ws_a.active.set(Some(selected_a.id));
+                let draft_a = store.new_session_in(ws_a, ProviderKind::Claude);
+                let selected_b = make_started(dir_b.path(), "b-selected");
+                ws_b.sessions.update(|list| list.push(selected_b));
+                ws_b.active.set(Some(selected_b.id));
+
+                // Background session registration helper never touches selection.
+                let bg_entry = make_started(dir_b.path(), "b-background");
+                store.register_background_session_in(ws_b, bg_entry);
+                assert_eq!(store.active_workspace_index(), Some(0));
+                assert_eq!(ws_a.active.get_untracked(), Some(selected_a.id));
+                assert_eq!(ws_b.active.get_untracked(), Some(selected_b.id));
+
+                // Creating a bot home session and running an automation must leave
+                // global selection and existing drafts untouched.
+                let bot_id = store
+                    .save_bot(
+                        None,
+                        &crate::state::BotInput {
+                            name: "Scout".into(),
+                            summary: "Tests bots".into(),
+                            avatar: String::new(),
+                            workspace_path: dir_b.path().to_string_lossy().into_owned(),
+                            provider: "claude".into(),
+                            model: None,
+                            effort: None,
+                            permission_mode: "ask".into(),
+                            enabled: true,
+                            soul: String::new(),
+                            memory: String::new(),
+                        },
+                    )
+                    .expect("bot created");
+                let bot_session = store.ensure_bot_home_session(bot_id).expect("bot home");
+                assert!(bot_session > 0);
+
+                let automation_id = store
+                    .create_automation(crate::state::AutomationInput {
+                        name: "Nightly".into(),
+                        prompt: "Say hi".into(),
+                        workspace_path: dir_b.path().to_string_lossy().into_owned(),
+                        provider: "claude".into(),
+                        model: None,
+                        effort: None,
+                        permission_mode: "ask".into(),
+                        cron: "0 9 * * *".into(),
+                        enabled: false,
+                    })
+                    .expect("automation created");
+                let _run_id = store
+                    .run_automation_now(automation_id)
+                    .expect("run started");
+
+                assert_eq!(store.active_workspace_index(), Some(0));
+                assert_eq!(ws_a.active.get_untracked(), Some(selected_a.id));
+                assert_eq!(ws_b.active.get_untracked(), Some(selected_b.id));
+                let remaining_ids: Vec<u64> = ws_a
+                    .sessions
+                    .with_untracked(|list| list.iter().map(|e| e.id).collect());
+                assert!(
+                    remaining_ids.contains(&draft_a.id),
+                    "draft session not wiped"
+                );
+                assert!(remaining_ids.contains(&selected_a.id));
+            })
+            .await;
+    }
 }

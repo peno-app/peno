@@ -74,6 +74,7 @@ fn read_to_string(mut reader: impl Read) -> String {
 
 fn probe_help(path: &Path) -> Option<String> {
     let mut child = Command::new(path)
+        .envs(crate::env_overrides::snapshot())
         .arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -144,6 +145,7 @@ pub fn is_executable(path: &Path) -> bool {
 /// times out, or prints nothing usable.
 pub fn probe_version(path: &Path) -> Option<String> {
     let mut child = Command::new(path)
+        .envs(crate::env_overrides::snapshot())
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -187,7 +189,7 @@ pub fn parse_version_output(output: &str) -> Option<String> {
 
 /// Directories searched for bare provider commands.
 pub fn search_paths() -> Vec<PathBuf> {
-    let base: Vec<PathBuf> = std::env::var_os("PATH")
+    let base: Vec<PathBuf> = crate::env_overrides::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
     search_paths_with(&base)
@@ -241,7 +243,7 @@ pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
 /// GUI app with a minimal PATH.
 pub fn child_path() -> std::ffi::OsString {
     std::env::join_paths(search_paths())
-        .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+        .unwrap_or_else(|_| crate::env_overrides::var_os("PATH").unwrap_or_default())
 }
 
 /// `PATH` built from explicit base entries plus the search directories.

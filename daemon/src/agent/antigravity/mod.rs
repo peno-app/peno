@@ -50,8 +50,7 @@ pub(crate) fn permission_mode_to_agent(mode: PermissionMode) -> Option<&'static 
 
 /// Executable: `agy` from PATH by default; tests override with `NSH_ANTIGRAVITY_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_ANTIGRAVITY_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_ANTIGRAVITY_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "agy".to_owned())
 }

@@ -192,14 +192,13 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
+    crate::env_overrides::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
 pub(crate) fn env_string(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
+    crate::env_overrides::var(name)
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
 }
@@ -355,6 +354,7 @@ pub(crate) fn run_process_with_env(
 
     let mut child = match Command::new(program)
         .args(args)
+        .envs(crate::env_overrides::snapshot())
         .envs(
             env.iter()
                 .map(|(key, value)| (key.as_str(), value.as_str())),

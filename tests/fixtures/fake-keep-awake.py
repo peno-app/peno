@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fake keep-awake helper for tests.
 
-The daemon points NSH_KEEP_AWAKE_BIN here when prevent-sleep is enabled.
+The daemon or app points NSH_KEEP_AWAKE_BIN here when prevent-sleep is enabled.
 Each invocation appends its arguments and pid to NSH_FAKE_KEEP_AWAKE_LOG and
 stays alive until the daemon stops it.
 """

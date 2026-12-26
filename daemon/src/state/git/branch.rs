@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use super::exec::{failure_detail, run_git};
 use super::{GitCheckout, find_git_dir, read_checkout};
 
@@ -13,7 +15,8 @@ const BRANCH_LIST_LIMIT: usize = 50;
 const MAX_BRANCH_NAME_BYTES: usize = 200;
 
 /// A Git operation that must finish or abort before switching branches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum GitOperation {
     Merge,
     Rebase,
@@ -22,14 +25,17 @@ pub enum GitOperation {
 }
 
 /// Working tree conditions that affect whether a switch is safe.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WorktreeStatus {
+    #[serde(default)]
     pub dirty_files: usize,
+    #[serde(default)]
     pub operation: Option<GitOperation>,
 }
 
 /// One selectable row in the branch picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BranchRow {
     Local(String),
     Create(String),
@@ -44,21 +50,25 @@ impl BranchRow {
 }
 
 /// Current branch pinned above the filtered, selectable rows.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BranchChoices {
+    #[serde(default)]
     pub current: Option<String>,
+    #[serde(default)]
     pub options: Vec<BranchRow>,
 }
 
 /// What a branch pick performs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BranchTarget {
     Existing(String),
     Create(String),
 }
 
 /// Why switching is currently refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BranchBlocker {
     AgentRunning,
     Operation(GitOperation),
@@ -68,7 +78,8 @@ pub enum BranchBlocker {
 
 /// Failure of a switch attempt; `Blocked` carries conditions found by the
 /// guard right before touching the checkout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BranchSwitchError {
     Blocked(BranchBlocker),
     AlreadyCurrent,
@@ -77,7 +88,7 @@ pub enum BranchSwitchError {
 }
 
 /// Branch list plus preconditions, read when the picker opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchEnvironment {
     pub branches: Vec<String>,
     pub status: WorktreeStatus,

@@ -17,6 +17,13 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+// Tests in this file run on current-thread tokio runtimes and may hold this
+// std mutex guard across `.await` points to serialize process env access.
+async fn env_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    ENV_LOCK.lock().await
+}
+
 fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
@@ -404,6 +411,7 @@ async fn call_desktop(
 
 #[tokio::test]
 async fn lan_direct_pair_resume_and_revoke() {
+    let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
@@ -689,6 +697,7 @@ async fn lan_direct_pair_resume_and_revoke() {
 
 #[tokio::test]
 async fn lan_direct_phone_unpair_removes_desktop_link() {
+    let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
@@ -733,9 +742,12 @@ async fn lan_direct_phone_unpair_removes_desktop_link() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match timeout(deadline.saturating_duration_since(Instant::now()), read_desktop(&mut lines))
-            .await
-            .unwrap_or_else(|_| panic!("desktop did not report unpair"))
+        match timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            read_desktop(&mut lines),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("desktop did not report unpair"))
         {
             ServerMessage::Devices { devices } if devices.is_empty() => break,
             ServerMessage::Status {
@@ -972,6 +984,7 @@ async fn wait_verify_and_confirm(desktop: &mut OwnedWriteHalf, lines: &mut Deskt
 #[tokio::test]
 #[ignore = "requires local relayd on 127.0.0.1:8080"]
 async fn direct_candidate_wins_over_relay_and_cancels_offer() {
+    let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
@@ -1068,6 +1081,7 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
 #[tokio::test]
 #[ignore = "requires local relayd on 127.0.0.1:8080"]
 async fn unreachable_direct_candidate_falls_back_to_relay() {
+    let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
@@ -1147,6 +1161,7 @@ async fn unreachable_direct_candidate_falls_back_to_relay() {
 
 #[tokio::test]
 async fn lan_direct_falls_back_when_relay_unavailable() {
+    let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
@@ -1258,8 +1273,8 @@ async fn pair_phone(
         os: None,
         os_version: None,
     })
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     (link, credentials)
 }
 
@@ -1317,9 +1332,12 @@ async fn relay_phone_unpair_removes_desktop_link() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match timeout(deadline.saturating_duration_since(Instant::now()), read_desktop(&mut lines))
-            .await
-            .unwrap_or_else(|_| panic!("desktop did not report unpair"))
+        match timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            read_desktop(&mut lines),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("desktop did not report unpair"))
         {
             ServerMessage::Devices { devices } if devices.is_empty() => break,
             ServerMessage::Status {
@@ -1470,5 +1488,176 @@ async fn multiple_relay_phones_connect_concurrently_and_disconnect_individually(
     let _ = desktop.shutdown().await;
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn environment_ipc_does_not_mutate_daemon_process_env() {
+    use std::collections::HashMap;
+
+    let _env = env_lock().await;
+    let original_path = std::env::var("PATH").ok();
+    let original_claude_bin = std::env::var_os("NSH_CLAUDE_BIN");
+    let probe_key = format!("PENO_IPC_ONLY_ENV_{}", std::process::id());
+    assert!(std::env::var(&probe_key).is_err());
+
+    struct RestoreEnv {
+        path: Option<String>,
+        claude_bin: Option<std::ffi::OsString>,
+        key: String,
+    }
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.path {
+                    Some(path) => std::env::set_var("PATH", path),
+                    None => std::env::remove_var("PATH"),
+                }
+                match &self.claude_bin {
+                    Some(bin) => std::env::set_var("NSH_CLAUDE_BIN", bin),
+                    None => std::env::remove_var("NSH_CLAUDE_BIN"),
+                }
+                std::env::remove_var(&self.key);
+            }
+            peno_daemon::env_overrides::replace(std::collections::HashMap::new());
+        }
+    }
+    let _restore = RestoreEnv {
+        path: original_path.clone(),
+        claude_bin: original_claude_bin.clone(),
+        key: probe_key.clone(),
+    };
+
+    let dir = temp_dir("env-ipc");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+
+    let mut vars: HashMap<String, String> = std::env::vars().collect();
+    vars.insert(probe_key.clone(), "child-only-value".into());
+    vars.insert("PATH".into(), "/usr/bin:/bin".into());
+    vars.insert("NSH_CLAUDE_BIN".into(), "/tmp/fake-claude-via-ipc".into());
+    send_line(&mut desktop, &DesktopMessage::Environment { vars })
+        .await
+        .unwrap();
+    send_line(
+        &mut desktop,
+        &DesktopMessage::Call {
+            id: 77,
+            method: "set_sidebar_width".into(),
+            args: serde_json::json!({ "width": 321.0 }),
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        if let ServerMessage::CallResult { id: 77, .. } = read_desktop(&mut lines).await {
+            break;
+        }
+    }
+
+    assert_eq!(
+        std::env::var(&probe_key),
+        Err(std::env::VarError::NotPresent),
+        "Environment IPC must not leak vars into daemon process env"
+    );
+    assert_eq!(
+        std::env::var("PATH").ok(),
+        original_path,
+        "daemon PATH unchanged"
+    );
+    assert_eq!(
+        std::env::var_os("NSH_CLAUDE_BIN"),
+        original_claude_bin,
+        "daemon NSH_CLAUDE_BIN unchanged"
+    );
+    assert_eq!(
+        peno_daemon::agent::claude::program(),
+        "/tmp/fake-claude-via-ipc",
+        "provider binary resolution must still honor Environment overrides"
+    );
+
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    let _ = server.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn local_tcp_disconnects_oversized_lines_before_and_after_auth() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let dir = temp_dir("oversized-line");
+    let (shutdown, server) = start_server(dir.clone()).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let endpoint = loop {
+        if let Some(endpoint) = read_endpoint(&dir) {
+            break endpoint;
+        }
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(20)).await;
+    };
+    let addr = ("127.0.0.1", endpoint.port);
+
+    // Before authentication: a 17 MiB line without newline must be rejected.
+    {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (mut reader, mut writer) = stream.into_split();
+        let junk = vec![b'a'; 17 * 1024 * 1024];
+        writer.write_all(&junk).await.unwrap();
+        writer.flush().await.unwrap();
+        let mut sink = [0u8; 64];
+        let closed = timeout(Duration::from_secs(5), reader.read(&mut sink)).await;
+        assert!(
+            matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
+            "daemon must close pre-auth connection on oversized line: {closed:?}"
+        );
+    }
+
+    // After authentication: an oversized frame must also disconnect cleanly.
+    {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (reader, mut writer) = stream.into_split();
+        let mut lines = BufReader::new(reader).lines();
+        send_line(
+            &mut writer,
+            &DesktopMessage::Hello {
+                token: endpoint.token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let welcome = timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("welcome timed out")
+            .unwrap()
+            .unwrap();
+        assert!(welcome.contains("welcome"));
+        let pad = vec![b' '; 17 * 1024 * 1024];
+        writer.write_all(&pad).await.unwrap();
+        writer.flush().await.unwrap();
+        // Drain any already-buffered Devices frame; the connection must close.
+        let closed = timeout(Duration::from_secs(5), async {
+            loop {
+                match lines.next_line().await {
+                    Ok(None) | Err(_) => return true,
+                    Ok(Some(_)) => continue,
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            closed,
+            Ok(true),
+            "post-auth oversized line must close connection"
+        );
+        drop((writer, lines));
+    }
+
+    // Daemon itself survives and still accepts a normal authenticated client.
+    let (mut desktop, _lines, welcome) = connect_desktop(&dir).await;
+    assert!(matches!(welcome, ServerMessage::Welcome { .. }));
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    let _ = server.await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

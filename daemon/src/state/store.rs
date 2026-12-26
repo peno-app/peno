@@ -364,6 +364,9 @@ impl Store {
             .as_deref()
             .and_then(LanguagePreference::from_name)
             .unwrap_or(LanguagePreference::Auto);
+        if persisted.language.is_some() {
+            crate::i18n::apply_language(language);
+        }
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
         let follow_up_behavior = persisted
             .follow_up_behavior
@@ -439,7 +442,9 @@ impl Store {
                 next_queued_id: 1,
             }),
         };
-        set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));
+        set_interval(Duration::from_secs(1), move || {
+            clock.set_silent(Instant::now())
+        });
         set_interval(Duration::from_secs(30), move || {
             store.evaluate_due_automations();
         });
@@ -661,7 +666,7 @@ impl Store {
     /// Show an image large in the full-window viewer.
     pub fn open_image_preview(&self, src: impl Into<String>, alt: impl Into<String>) {
         self.inner.with(|i| {
-            i.image_preview.set(Some(ImagePreview {
+            i.image_preview.set_silent(Some(ImagePreview {
                 src: src.into(),
                 alt: alt.into(),
             }))
@@ -670,7 +675,7 @@ impl Store {
 
     /// Close the full-window image viewer.
     pub fn close_image_preview(&self) {
-        self.inner.with(|i| i.image_preview.set(None));
+        self.inner.with(|i| i.image_preview.set_silent(None));
     }
 
     pub fn session_model(&self, id: SessionId) -> Option<SessionModel> {

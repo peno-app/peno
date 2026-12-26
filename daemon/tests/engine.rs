@@ -20,7 +20,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
+        .join("../tests/fixtures")
         .join(name)
 }
 
@@ -656,7 +656,11 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     let state = std::fs::read_to_string(dir.join("state.json")).expect("state.json persisted");
-    assert!(state.contains("\"title\": \"Hello\""), "{state}");
+    let parsed: serde_json::Value = serde_json::from_str(&state).expect("state.json is valid JSON");
+    assert_eq!(
+        parsed["workspaces"][0]["sessions"][0]["title"], "Hello",
+        "{state}"
+    );
 
     let restarted = EngineHandle::spawn(dir.clone()).unwrap();
     let snapshot = restarted.latest().await.expect("restarted snapshot");

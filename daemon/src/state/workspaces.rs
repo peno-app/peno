@@ -331,12 +331,13 @@ impl Store {
 
     /// Open the standalone workspace settings window for `id`.
     pub fn open_workspace_settings(&self, id: WorkspaceId) {
-        self.inner.with(|i| i.workspace_settings.set(Some(id)));
+        self.inner
+            .with(|i| i.workspace_settings.set_silent(Some(id)));
     }
 
     /// Close the standalone workspace settings window.
     pub fn close_workspace_settings(&self) {
-        self.inner.with(|i| i.workspace_settings.set(None));
+        self.inner.with(|i| i.workspace_settings.set_silent(None));
     }
 
     /// Set a workspace's icon (built-in, local image, or repository avatar)
@@ -566,6 +567,32 @@ impl Store {
         if workspace.git.with_untracked(|current| current != &next) {
             workspace.git.set(next);
         }
+    }
+
+    /// Local branches and working tree conditions for `workspace`.
+    pub fn branch_environment(
+        &self,
+        workspace: WorkspaceModel,
+    ) -> Result<BranchEnvironment, String> {
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        git::load_branch_environment(&path)
+    }
+
+    /// Switch `workspace` in place on the daemon and refresh its cached
+    /// checkout immediately so snapshots carry the new branch without racing
+    /// client-initiated refreshes.
+    pub fn switch_git_branch(
+        &self,
+        workspace: WorkspaceModel,
+        target: &BranchTarget,
+    ) -> Result<(), BranchSwitchError> {
+        if self.workspace_has_running_agent(workspace) {
+            return Err(BranchSwitchError::Blocked(BranchBlocker::AgentRunning));
+        }
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let result = git::switch_branch(&path, target);
+        self.refresh_git_checkout(workspace);
+        result
     }
 }
 

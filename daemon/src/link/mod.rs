@@ -47,9 +47,11 @@ pub struct Channels {
     pub devices: watch::Sender<Vec<DeviceInfo>>,
 }
 
+type DirectRoutes = Arc<Mutex<HashMap<String, (u64, mpsc::UnboundedSender<DirectEvent>)>>>;
+
 #[derive(Clone)]
 struct DirectBus {
-    routes: Arc<Mutex<HashMap<String, (u64, mpsc::UnboundedSender<DirectEvent>)>>>,
+    routes: DirectRoutes,
     next: Arc<AtomicU64>,
 }
 
@@ -154,9 +156,11 @@ impl Drop for DirectSubscription {
     }
 }
 
+type SharedRelayMap = Arc<tokio::sync::Mutex<HashMap<(String, String, String), SharedRelay>>>;
+
 #[derive(Clone)]
 struct RelayPool {
-    inner: Arc<tokio::sync::Mutex<HashMap<(String, String, String), SharedRelay>>>,
+    inner: SharedRelayMap,
     revocations: broadcast::Sender<String>,
 }
 
@@ -247,11 +251,13 @@ enum PairCommand {
     Cancel,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum TaskEvent {
     Pair { task_id: u64, event: PairTaskEvent },
     Link(LinkEvent),
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PairTaskEvent {
     Invitation { ticket: String },
     Verify { code: String },
@@ -305,6 +311,7 @@ struct PendingPair {
     commands: mpsc::UnboundedSender<PairCommand>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Attempt {
     Resumed(Result<Host, Failure>),
     Direct(Option<DirectEvent>),
@@ -345,6 +352,54 @@ struct DeviceRuntime {
     last_connected_at_ms: Option<i64>,
     last_failure: Option<FailureKind>,
     transport: Option<String>,
+}
+
+fn save_links_checked(dir: &std::path::Path, links: &[LinkRecord]) -> std::io::Result<()> {
+    match state::save_links(dir, links) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            log::warn!("peno-daemon: failed to save links.json, retrying: {first}");
+            if let Err(second) = state::save_links(dir, links) {
+                log::error!("peno-daemon: failed to persist links.json: {second}");
+                return Err(second);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn save_identity_checked(
+    dir: &std::path::Path,
+    host: &state::HostIdentityState,
+) -> std::io::Result<()> {
+    match state::save_identity(dir, host) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            log::warn!("peno-daemon: failed to save identity.json, retrying: {first}");
+            if let Err(second) = state::save_identity(dir, host) {
+                log::error!("peno-daemon: failed to persist identity.json: {second}");
+                return Err(second);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn persist_link_removal(
+    dir: &std::path::Path,
+    links: &[LinkRecord],
+    link_id: u64,
+) -> std::io::Result<Option<Vec<LinkRecord>>> {
+    if !links.iter().any(|link| link.link_id == link_id) {
+        return Ok(None);
+    }
+    let next: Vec<LinkRecord> = links
+        .iter()
+        .filter(|link| link.link_id != link_id)
+        .cloned()
+        .collect();
+    save_links_checked(dir, &next)?;
+    Ok(Some(next))
 }
 
 fn now_ms() -> i64 {
@@ -482,7 +537,14 @@ fn phone_name_specificity(name: &str) -> u8 {
     let lower = trimmed.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
-        "手机" | "phone" | "iphone" | "ipad" | "ipod" | "android" | "mobile" | "mobile device"
+        "手机"
+            | "phone"
+            | "iphone"
+            | "ipad"
+            | "ipod"
+            | "android"
+            | "mobile"
+            | "mobile device"
             | "unknown"
     ) {
         return 1;
@@ -500,8 +562,7 @@ fn phone_name_specificity(name: &str) -> u8 {
 }
 
 fn upgrade_device_name(current: Option<&str>, incoming: &str) -> Option<String> {
-    let specific =
-        phone_name_specificity(incoming) > current.map_or(0, phone_name_specificity);
+    let specific = phone_name_specificity(incoming) > current.map_or(0, phone_name_specificity);
     specific.then(|| incoming.to_owned())
 }
 
@@ -531,7 +592,9 @@ async fn obtain_shared_relay(
     host.relay_tokens
         .insert(relay_url.to_owned(), token.clone());
     direct.set_identity(identity.clone());
-    let _ = state::save_identity(dir, host);
+    if let Err(error) = save_identity_checked(dir, host) {
+        log::error!("peno-daemon: relay token identity save failed: {error}");
+    }
     timeout(
         Duration::from_secs(15),
         pool.connect(relay_url, &identity, &token),
@@ -620,16 +683,26 @@ impl Runtime {
         let Some(index) = self.links.iter().position(|link| link.link_id == link_id) else {
             return false;
         };
+        let next_links = match persist_link_removal(&self.dir, &self.links, link_id) {
+            Ok(Some(next)) => next,
+            Ok(None) => return false,
+            Err(error) => {
+                log::error!(
+                    "peno-daemon: keeping device {link_id} because unpair failed to save links.json: {error}"
+                );
+                return false;
+            }
+        };
         let info = self.links.remove(index);
+        self.links = next_links;
         self.device_states.remove(&link_id);
         self.direct.remove_pairing(&info.credentials.pairing_id);
         self.engine.clear_mobile(link_id);
-        if let Some(commands) = self.link_commands.remove(&link_id) {
-            if notify_task {
-                let _ = commands.send(LinkCommand::Forget);
-            }
+        if let Some(commands) = self.link_commands.remove(&link_id)
+            && notify_task
+        {
+            let _ = commands.send(LinkCommand::Forget);
         }
-        let _ = state::save_links(&self.dir, &self.links);
         self.publish_devices();
         true
     }
@@ -689,14 +762,19 @@ impl Runtime {
             }
             Control::SetAlias { link_id, alias } => {
                 let alias = alias.as_deref().and_then(sanitize_phone_name);
-                if let Some(link) = self
-                    .links
-                    .iter_mut()
-                    .find(|link| link.link_id == link_id)
+                if let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id)
                     && link.alias != alias
                 {
+                    let previous_alias = link.alias.clone();
                     link.alias = alias;
-                    let _ = state::save_links(&self.dir, &self.links);
+                    if let Err(error) = save_links_checked(&self.dir, &self.links) {
+                        log::error!("peno-daemon: reverting alias because save failed: {error}");
+                        if let Some(link) =
+                            self.links.iter_mut().find(|link| link.link_id == link_id)
+                        {
+                            link.alias = previous_alias;
+                        }
+                    }
                     self.publish_devices();
                 }
             }
@@ -752,7 +830,22 @@ impl Runtime {
                                 ..Default::default()
                             },
                         );
-                        let _ = state::save_links(&self.dir, &self.links);
+                        if save_links_checked(&self.dir, &self.links).is_err() {
+                            log::error!(
+                                "peno-daemon: pairing for device {link_id} was not persisted; rolling back"
+                            );
+                            self.links.retain(|entry| entry.link_id != link_id);
+                            self.device_states.remove(&link_id);
+                            self.direct.remove_pairing(&info.credentials.pairing_id);
+                            self.publish_devices();
+                            send_status(
+                                &self.out,
+                                HostStatus::Failed {
+                                    failure: crate::local::FailureKind::Protocol,
+                                },
+                            );
+                            return;
+                        }
                         self.publish_devices();
                         self.spawn_link(info, Some(link));
                         send_status(&self.out, HostStatus::Online);
@@ -827,7 +920,9 @@ impl Runtime {
                 os_version,
             } => {
                 let name = sanitize_phone_name(&name);
-                let model = model.as_deref().and_then(|raw| sanitize_phone_text(raw, 64));
+                let model = model
+                    .as_deref()
+                    .and_then(|raw| sanitize_phone_text(raw, 64));
                 let os = os.as_deref().and_then(|raw| sanitize_phone_text(raw, 32));
                 let os_version = os_version
                     .as_deref()
@@ -856,7 +951,7 @@ impl Runtime {
                     changed = true;
                 }
                 if changed {
-                    let _ = state::save_links(&self.dir, &self.links);
+                    let _ = save_links_checked(&self.dir, &self.links);
                     self.publish_devices();
                 }
             }
@@ -883,6 +978,7 @@ impl Runtime {
         for info in initial_links {
             self.spawn_link(info, None);
         }
+        #[allow(clippy::large_enum_variant)]
         enum LoopEvent {
             Control(Option<Control>),
             Task(Option<TaskEvent>),
@@ -958,6 +1054,7 @@ async fn drive_host(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn pair_task(
     dir: PathBuf,
     address: String,
@@ -1230,7 +1327,9 @@ async fn pair_task(
             if !credentials.token.is_empty() {
                 host.relay_tokens
                     .insert(credentials.url.clone(), credentials.token.clone());
-                let _ = state::save_identity(&dir, &host);
+                if let Err(error) = save_identity_checked(&dir, &host) {
+                    log::error!("peno-daemon: pair token identity save failed: {error}");
+                }
             }
             emit(PairTaskEvent::Completed {
                 outcome: PairOutcome::Paired { link, credentials },
@@ -1785,7 +1884,10 @@ mod tests {
 
     #[test]
     fn device_name_only_upgrades_and_never_downgrades() {
-        assert_eq!(upgrade_device_name(None, "iPhone").as_deref(), Some("iPhone"));
+        assert_eq!(
+            upgrade_device_name(None, "iPhone").as_deref(),
+            Some("iPhone")
+        );
         assert_eq!(
             upgrade_device_name(Some("iPhone"), "Work iPhone").as_deref(),
             Some("Work iPhone")
@@ -1800,7 +1902,10 @@ mod tests {
 
     #[test]
     fn sanitize_phone_text_trims_limits_and_drops_controls() {
-        assert_eq!(sanitize_phone_name("  Work iPhone  "), Some("Work iPhone".into()));
+        assert_eq!(
+            sanitize_phone_name("  Work iPhone  "),
+            Some("Work iPhone".into())
+        );
         assert_eq!(sanitize_phone_name("bad\nname"), Some("badname".into()));
         assert_eq!(sanitize_phone_name("   "), None);
         assert_eq!(sanitize_phone_text("iOS", 32), Some("iOS".into()));
@@ -1808,5 +1913,47 @@ mod tests {
             sanitize_phone_text(&"x".repeat(40), 32),
             Some("x".repeat(32))
         );
+    }
+
+    #[test]
+    fn link_removal_does_not_report_success_when_disk_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = LinkRecord {
+            link_id: 3,
+            credentials: peno_link::Credentials {
+                url: "ws://127.0.0.1:1/v2/ws".into(),
+                device_id: "host_01".into(),
+                token: "token".into(),
+                private_key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+                public_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+                pairing_id: "pair_01".into(),
+                peer_id: "mobile_01".into(),
+                peer_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+                secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+                direct: Vec::new(),
+                last_direct: None,
+            },
+            device_name: None,
+            device_model: None,
+            os_name: None,
+            os_version: None,
+            alias: None,
+        };
+        state::save_links(dir.path(), std::slice::from_ref(&record)).unwrap();
+        // Block the atomic temp file so save_links must fail twice.
+        let temp_blocker = dir.path().join("links.json.tmp");
+        std::fs::create_dir(&temp_blocker).unwrap();
+
+        let result = persist_link_removal(dir.path(), std::slice::from_ref(&record), 3);
+        assert!(result.is_err(), "failed disk write must surface as Err");
+        assert_eq!(state::load_links(dir.path()), vec![record.clone()]);
+        // Original in-memory list must be left untouched by the caller on Err.
+
+        std::fs::remove_dir(&temp_blocker).unwrap();
+        let removed = persist_link_removal(dir.path(), &[record], 3)
+            .unwrap()
+            .expect("link exists");
+        assert!(removed.is_empty());
+        assert!(state::load_links(dir.path()).is_empty());
     }
 }

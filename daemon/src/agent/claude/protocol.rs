@@ -574,7 +574,7 @@ mod tests {
 
     fn fixture(name: &str) -> Vec<Event> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
+            .join("../tests/fixtures")
             .join(name);
         let text = fs::read_to_string(&path).expect("fixture");
         text.lines()

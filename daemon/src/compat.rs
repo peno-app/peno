@@ -189,12 +189,17 @@ impl<T: 'static> Signal<T> {
     }
 
     pub fn set(&self, value: T) {
+        self.set_silent(value);
+        mark_dirty();
+    }
+
+    /// Update the cell without marking snapshots dirty (UI-only signals such as
+    /// the live clock or dialog visibility).
+    pub fn set_silent(&self, value: T) {
         let cell = get_cell(self.index);
         let mut borrow = cell.borrow_mut();
         let slot = borrow.downcast_mut::<T>().expect("a signal holds its type");
         *slot = value;
-        drop(borrow);
-        mark_dirty();
     }
 
     pub fn try_set(&self, value: T) -> bool {
@@ -340,4 +345,22 @@ pub mod prelude {
         Owner, SharedString, Signal, SignalEquals, Spawned, Stored, background, blocking, data_dir,
         set_interval, set_timeout, signal, signal_with, spawn, stored,
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_silent_updates_value_without_marking_dirty() {
+        let sig = signal(1_u32);
+        take_dirty();
+        sig.set_silent(2);
+        assert_eq!(sig.get_untracked(), 2);
+        assert!(!take_dirty());
+
+        sig.set(3);
+        assert_eq!(sig.get_untracked(), 3);
+        assert!(take_dirty());
+    }
 }

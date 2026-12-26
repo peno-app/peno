@@ -2,8 +2,8 @@
 
 mod due;
 mod file;
-mod model;
-mod schedule;
+pub mod model;
+pub mod schedule;
 
 pub use due::DueDecision;
 pub use file::AUTOMATIONS_FILE;
@@ -11,7 +11,7 @@ pub(super) use file::{load_from as load_automations_file, prune_runs};
 pub use model::*;
 pub use schedule::{
     SchedulePreset, classify_cron, local_timezone, next_occurrence_ms, normalize_timezone,
-    validate_cron,
+    previous_occurrence_ms, validate_cron,
 };
 
 use super::*;
@@ -38,16 +38,16 @@ impl Store {
     }
 
     pub fn open_automations(&self) {
-        self.automations_open_signal().set(true);
+        self.automations_open_signal().set_silent(true);
     }
 
     pub fn close_automations(&self) {
-        self.automations_open_signal().set(false);
+        self.automations_open_signal().set_silent(false);
     }
 
     pub fn toggle_automations(&self) {
         let open = self.automations_open_signal().with_untracked(|open| *open);
-        self.automations_open_signal().set(!open);
+        self.automations_open_signal().set_silent(!open);
     }
 
     /// Wraps an automation's run lookup; newest runs are returned first.
@@ -542,7 +542,7 @@ impl Store {
         entry.model.meta.update(|meta| {
             meta.automation_id = Some(automation.id);
         });
-        workspace.sessions.update(|list| list.push(entry));
+        self.register_background_session_in(workspace, entry);
         if !self.send_message_with_attachments(entry.id, &automation.prompt, Vec::new()) {
             fail(tr(
                 "Could not start the agent for this run.",

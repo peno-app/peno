@@ -1,7 +1,7 @@
 //! Bots: local agent identities, their home files and per-bot chats.
 
 mod file;
-mod model;
+pub mod model;
 mod prompt;
 
 use std::path::Path;
@@ -51,19 +51,19 @@ impl Store {
 
     pub fn open_new_bot(&self) {
         let settings = self.bot_settings_signal();
-        settings.set(Some(BotSettingsTarget::New));
+        settings.set_silent(Some(BotSettingsTarget::New));
     }
 
     pub fn open_bot_settings(&self, id: BotId) {
         if self.bot(id).is_some() {
             let settings = self.bot_settings_signal();
-            settings.set(Some(BotSettingsTarget::Bot(id)));
+            settings.set_silent(Some(BotSettingsTarget::Bot(id)));
         }
     }
 
     pub fn close_bot_settings(&self) {
         let settings = self.bot_settings_signal();
-        settings.set(None);
+        settings.set_silent(None);
     }
 
     /// The bot's `SOUL.md` and `MEMORY.md` contents (empty when unreadable).
@@ -679,7 +679,7 @@ impl Store {
             meta.bot_id = Some(bot_id);
             meta.bot_home = true;
         });
-        workspace.sessions.update(|list| list.push(entry));
+        self.register_background_session_in(workspace, entry);
         Some(entry.id)
     }
 

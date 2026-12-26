@@ -15,6 +15,8 @@ Environment variables:
   NSH_FAKE_CLAUDE_LOG   if set, append argv and cwd to this file (tests --resume)
   NSH_FAKE_CLAUDE_SLOW  sleep between text deltas (default 0.15s, tests the stop button)
   NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
+  NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY  seconds between a tool call and its image result
+  NSH_FAKE_CLAUDE_OUTPUT_TOKENS  reported output tokens for a completed turn (default 500)
 """
 import json
 import os
@@ -145,6 +147,9 @@ def tool_image_turn(tool_use_id):
     )
     emit({"type": "content_block_stop", "index": 0})
     emit({"type": "message_stop"})
+    result_delay = float(os.environ.get("NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY", "0") or "0")
+    if result_delay > 0:
+        time.sleep(result_delay)
     send(
         {
             "type": "user",
@@ -296,6 +301,118 @@ def tool_turn(tool_use_id, auto_approved=False):
         text_turn("Created note.txt.")
     else:
         text_turn("Okay, cancelled the write.")
+
+
+def question_turn(log):
+    message_id = "msg_fake_question"
+    tool_use_id = "toolu_fake_question_1"
+    questions = [
+        {
+            "question": "Which framework?",
+            "header": "Framework",
+            "options": [
+                {"label": "React", "description": "UI library"},
+                {"label": "Vue", "description": "UI library"},
+            ],
+            "multiSelect": False,
+        }
+    ]
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "AskUserQuestion",
+                "input": {},
+            },
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "AskUserQuestion",
+                        "input": {"questions": questions},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    request_id = "req-fake-question-1"
+    send(
+        {
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "AskUserQuestion",
+                "display_name": "AskUserQuestion",
+                "input": {"questions": questions},
+                "description": "Which framework?",
+                "tool_use_id": tool_use_id,
+            },
+        }
+    )
+    response = {}
+    while True:
+        line = next_raw_line()
+        if line is None:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == request_id:
+            response = msg["response"].get("response", {})
+            break
+    if log:
+        with open(log, "a") as file:
+            file.write(json.dumps({"control": "ask_user_question", "response": response}) + "\n")
+    allowed = response.get("behavior") == "allow"
+    answers = (response.get("updatedInput") or {}).get("answers") or {}
+    answer = answers.get("Which framework?") if isinstance(answers, dict) else None
+    if allowed and answer:
+        result_text = f"User answered: {answer}"
+        is_error = False
+        reply = f"Question answered: {answer}"
+    else:
+        result_text = "User declined to answer questions."
+        is_error = True
+        reply = "Question declined."
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": result_text,
+                        "is_error": is_error,
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    text_turn(reply)
+    return reply
 
 
 def permission_mode_from_argv(argv):
@@ -451,7 +568,9 @@ def main():
         )
         send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
         reply = "Done"
-        if "write" in text.lower() and "noperm" not in text.lower():
+        if "ask a question" in text.lower():
+            reply = question_turn(log)
+        elif "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
         elif "screenshot" in text.lower():
             tool_image_turn("toolu_fake_image_1")
@@ -465,6 +584,7 @@ def main():
             else:
                 reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
             text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
+        output_tokens = int(os.environ.get("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "500") or "500")
         send(
             {
                 "type": "result",
@@ -477,14 +597,14 @@ def main():
                 "duration_ms": 250,
                 "usage": {
                     "input_tokens": 12000,
-                    "output_tokens": 500,
+                    "output_tokens": output_tokens,
                     "cache_read_input_tokens": 0,
                     "cache_creation_input_tokens": 0,
                 },
                 "modelUsage": {
                     model: {
                         "inputTokens": 12000,
-                        "outputTokens": 500,
+                        "outputTokens": output_tokens,
                         "contextWindow": 200000,
                     }
                 },

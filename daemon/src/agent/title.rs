@@ -463,6 +463,7 @@ pub async fn generate_title_once(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    command.envs(crate::env_overrides::snapshot());
     if let Some(proxy) = proxy {
         command.envs(proxy.env_pairs());
     }

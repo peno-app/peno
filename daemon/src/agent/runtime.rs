@@ -92,12 +92,23 @@ async fn supervise(
         env_unset,
         cwd,
     } = spec;
-    let child_path = child_path_env(&env, &env_unset);
+    // Merge client-synced environment overrides under explicit launch env so
+    // child processes see desktop/test vars without mutating daemon `std::env`.
+    let mut merged_env: Vec<(String, String)> =
+        crate::env_overrides::snapshot().into_iter().collect();
+    for (key, value) in &env {
+        if let Some(slot) = merged_env.iter_mut().find(|(existing, _)| existing == key) {
+            slot.1 = value.clone();
+        } else {
+            merged_env.push((key.clone(), value.clone()));
+        }
+    }
+    let child_path = child_path_env(&merged_env, &env_unset);
     log::info!("spawning {program} {args:?} in {}", cwd.display());
     let mut command = Command::new(&program);
     command
         .args(&args)
-        .envs(env)
+        .envs(merged_env)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -221,5 +232,93 @@ mod tests {
         assert!(child_path_env(&[], &[]).is_some());
         assert!(child_path_env(&[("PATH".to_owned(), "/custom/bin".to_owned())], &[]).is_none());
         assert!(child_path_env(&[], &["PATH".to_owned()]).is_none());
+    }
+
+    struct SilentAdapter;
+
+    impl super::SessionAdapter for SilentAdapter {
+        fn parse_line(&mut self, _line: &str) -> Vec<AgentEvent> {
+            Vec::new()
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_process_passes_env_overrides_with_launch_precedence() {
+        async fn run_case(script: &str, env: Vec<(String, String)>, unset: Vec<String>) -> String {
+            let cwd = std::env::temp_dir();
+            let (handle, mut events) = spawn_process(
+                "/bin/sh".to_owned(),
+                vec!["-c".to_owned(), script.to_owned()],
+                env,
+                unset,
+                cwd,
+                Box::new(SilentAdapter),
+            );
+            let mut stderr = String::new();
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), events.recv()).await {
+                    Ok(Some(RuntimeEvent::Stderr(line))) => {
+                        if !stderr.is_empty() {
+                            stderr.push('\n');
+                        }
+                        stderr.push_str(&line);
+                    }
+                    Ok(Some(RuntimeEvent::Exited(_) | RuntimeEvent::SpawnFailed(_))) | Ok(None) => {
+                        break;
+                    }
+                    Ok(Some(RuntimeEvent::Agent(_))) => {}
+                    Err(_) => panic!("child process timed out"),
+                }
+            }
+            drop(handle);
+            stderr
+        }
+
+        struct ResetOverrides;
+        impl Drop for ResetOverrides {
+            fn drop(&mut self) {
+                crate::env_overrides::replace(std::collections::HashMap::new());
+            }
+        }
+        let _guard = crate::env_overrides::test_lock().await;
+        let _reset = ResetOverrides;
+        crate::env_overrides::replace(std::collections::HashMap::from([
+            (
+                "PENO_RUNTIME_CHILD_VAR".to_owned(),
+                "from-override".to_owned(),
+            ),
+            (
+                "PENO_RUNTIME_UNSET_VAR".to_owned(),
+                "must-remove".to_owned(),
+            ),
+        ]));
+
+        let first = run_case(
+            "printf '%s' \"$PENO_RUNTIME_CHILD_VAR\" >&2",
+            Vec::new(),
+            Vec::new(),
+        )
+        .await;
+        let second = run_case(
+            "printf '%s' \"$PENO_RUNTIME_CHILD_VAR\" >&2",
+            vec![(
+                "PENO_RUNTIME_CHILD_VAR".to_owned(),
+                "launch-wins".to_owned(),
+            )],
+            Vec::new(),
+        )
+        .await;
+        let third = run_case(
+            "printf '[%s]' \"$PENO_RUNTIME_UNSET_VAR\" >&2",
+            Vec::new(),
+            vec!["PENO_RUNTIME_UNSET_VAR".to_owned()],
+        )
+        .await;
+        crate::env_overrides::replace(std::collections::HashMap::new());
+
+        assert_eq!(first, "from-override");
+        assert_eq!(second, "launch-wins");
+        assert_eq!(third, "[]");
     }
 }

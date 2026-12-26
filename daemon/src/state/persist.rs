@@ -520,21 +520,49 @@ pub fn state_file(dir: &Path) -> PathBuf {
 }
 
 /// Load state; returns the default when the file is missing or corrupt.
+/// Corrupt files are moved aside to `state.json.corrupt` first so a later save
+/// never silently overwrites them.
 pub fn load_from(dir: &Path) -> PersistedState {
-    let Ok(text) = std::fs::read_to_string(state_file(dir)) else {
+    let path = state_file(dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
         return PersistedState::default();
     };
-    serde_json::from_str(&text).unwrap_or_default()
+    match serde_json::from_str(&text) {
+        Ok(state) => state,
+        Err(error) => {
+            log::warn!("Failed to parse {}: {error}", path.display());
+            if let Err(backup_error) = crate::link_state::backup_corrupt_file(&path) {
+                log::warn!(
+                    "Failed to back up corrupt {}: {backup_error}",
+                    path.display()
+                );
+            }
+            PersistedState::default()
+        }
+    }
 }
 
-/// Save state (atomic replace: write a temp file, then rename).
+/// Save state (atomic replace: private temp file written 0600, then rename).
 pub fn save_to(dir: &Path, state: &PersistedState) -> std::io::Result<()> {
+    use std::io::Write as _;
+
     std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(state)
+    let bytes = serde_json::to_vec(state)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let target = state_file(dir);
     let temp = dir.join("state.json.tmp");
-    std::fs::write(&temp, text)?;
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
+        crate::link_state::set_private(&temp)?;
+        file.write_all(&bytes)?;
+    }
     std::fs::rename(&temp, &target)?;
     Ok(())
 }
@@ -874,5 +902,55 @@ mod tests {
         std::fs::write(state_file(&dir), "{not json").unwrap();
         assert_eq!(load_from(&dir), PersistedState::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_state_is_0600_even_over_preexisting_temp_and_compact() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let temp = dir.path().join("state.json.tmp");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .open(&temp)
+            .unwrap();
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let state = PersistedState {
+            language: Some("zh".into()),
+            ..PersistedState::default()
+        };
+        save_to(dir.path(), &state).unwrap();
+        let mode = std::fs::metadata(state_file(dir.path()))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "state.json must be private before rename");
+        let text = std::fs::read_to_string(state_file(dir.path())).unwrap();
+        assert!(!text.contains('\n'), "state.json should use compact JSON");
+        assert_eq!(load_from(dir.path()), state);
+    }
+
+    #[test]
+    fn corrupt_state_is_backed_up_before_default_return() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let corrupt = "{corrupt state json";
+        std::fs::write(state_file(dir.path()), corrupt).unwrap();
+
+        assert_eq!(load_from(dir.path()), PersistedState::default());
+        let backup = dir.path().join("state.json.corrupt");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), corrupt);
+
+        // A later fresh save must succeed and never overwrite the corrupt backup.
+        save_to(dir.path(), &PersistedState::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), corrupt);
+        assert_eq!(load_from(dir.path()), PersistedState::default());
     }
 }

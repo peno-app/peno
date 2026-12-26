@@ -27,7 +27,7 @@ impl Drop for HelperEnv {
 }
 
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-keep-awake.py")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/fake-keep-awake.py")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -143,7 +143,8 @@ async fn prevent_sleep_toggles_helper_and_persists() {
     reply.result.expect("enable prevent_sleep");
     assert_eq!(prevent_sleep_value(&reply.snapshot), json!(true));
     let state = std::fs::read_to_string(dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"prevent_sleep\": true"), "{state}");
+    let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(parsed["prevent_sleep"], json!(true), "{state}");
 
     let starts = wait_for_helpers(&log, 1).await;
     let (first_pid, first_args) = starts[0].clone();
@@ -158,7 +159,8 @@ async fn prevent_sleep_toggles_helper_and_persists() {
     assert_eq!(prevent_sleep_value(&reply.snapshot), json!(false));
     wait_for_exit(first_pid).await;
     let state = std::fs::read_to_string(dir.join("state.json")).expect("state.json saved");
-    assert!(state.contains("\"prevent_sleep\": false"), "{state}");
+    let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(parsed["prevent_sleep"], json!(false), "{state}");
 
     let reply = engine
         .call("set_prevent_sleep".into(), json!({ "enabled": true }))

@@ -47,8 +47,7 @@ pub(crate) fn permission_mode_to_agent(mode: PermissionMode) -> Option<&'static 
 
 /// Executable: `fx` from PATH by default; tests override with `NSH_FX_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_FX_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_FX_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "fx".to_owned())
 }

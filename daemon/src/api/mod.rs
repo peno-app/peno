@@ -12,8 +12,8 @@ use crate::i18n::LanguagePreference;
 use crate::state::ThemePreference;
 use crate::state::composer::ComposerDraft;
 use crate::state::{
-    AutomationInput, BotInput, FollowUpBehavior, PermissionDecision, SendMode, SessionId,
-    SessionModel, Store, WorkspaceId, WorkspaceModel,
+    AutomationInput, BotInput, BranchTarget, FollowUpBehavior, PermissionDecision, SendMode,
+    SessionId, SessionModel, Store, WorkspaceId, WorkspaceModel,
 };
 
 fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -111,6 +111,18 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             let workspace = workspace(store, &args)?;
             store.refresh_git_checkout(workspace);
             ok()
+        }
+        "load_branch_environment" => {
+            let workspace = workspace(store, &args)?;
+            to_value(store.branch_environment(workspace)?)
+        }
+        "switch_branch" => {
+            let workspace = workspace(store, &args)?;
+            let target: BranchTarget = arg(&args, "target")?;
+            match store.switch_git_branch(workspace, &target) {
+                Ok(()) => ok(),
+                Err(error) => to_value(error),
+            }
         }
         "refresh_workspace_icon_from_github" => {
             let workspace = workspace(store, &args)?;
@@ -536,4 +548,169 @@ fn send_composer(store: &Store, draft: ComposerDraft, mode: SendMode) -> crate::
     let _ = workspace;
     session.draft.set(draft);
     store.send_composer_with(mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{BranchBlocker, BranchEnvironment, BranchSwitchError, GitCheckout};
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("spawn git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn temp_git_repo(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("peno-api-git-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-b", "main"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Peno Test"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "hello\n").unwrap();
+        git(&dir, &["add", "README.md"]);
+        git(&dir, &["commit", "-m", "init"]);
+        dir
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn switch_branch_and_load_environment_rpc() {
+        let _env_guard = crate::env_overrides::test_lock().await;
+        crate::env_overrides::replace(std::collections::HashMap::from([(
+            "NSH_CLAUDE_BIN".to_owned(),
+            "/nonexistent-peno-test/claude".to_owned(),
+        )]));
+        let repo = temp_git_repo("switch");
+        let data_dir = repo.parent().unwrap().join(format!(
+            "{}-state",
+            repo.file_name().unwrap().to_string_lossy()
+        ));
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                crate::compat::set_data_dir(Some(data_dir.clone()));
+                let store = Store::new();
+                assert!(store.add_workspace(repo.clone()));
+                let ws = store
+                    .workspaces_signal()
+                    .get_untracked()
+                    .into_iter()
+                    .next()
+                    .expect("workspace added");
+                crate::compat::take_dirty();
+
+                let switched = dispatch(
+                    &store,
+                    "switch_branch",
+                    json!({
+                        "workspace": ws.id,
+                        "target": { "type": "create", "value": "feature/rpc" }
+                    }),
+                )
+                .unwrap();
+                assert_eq!(switched, Value::Null);
+                assert_eq!(
+                    ws.git.get_untracked(),
+                    Some(GitCheckout::Branch("feature/rpc".to_owned()))
+                );
+                assert!(
+                    crate::compat::take_dirty(),
+                    "checkout update must dirty snapshots"
+                );
+
+                let environment_value = dispatch(
+                    &store,
+                    "load_branch_environment",
+                    json!({ "workspace": ws.id }),
+                )
+                .unwrap();
+                let environment: BranchEnvironment =
+                    serde_json::from_value(environment_value).unwrap();
+                assert!(environment.branches.contains(&"main".to_owned()));
+                assert!(environment.branches.contains(&"feature/rpc".to_owned()));
+                assert_eq!(environment.status.dirty_files, 0);
+
+                // Switching to the current branch is a structured AlreadyCurrent result.
+                let already = dispatch(
+                    &store,
+                    "switch_branch",
+                    json!({
+                        "workspace": ws.id,
+                        "target": { "type": "existing", "value": "feature/rpc" }
+                    }),
+                )
+                .unwrap();
+                assert_eq!(
+                    serde_json::from_value::<BranchSwitchError>(already).unwrap(),
+                    BranchSwitchError::AlreadyCurrent
+                );
+
+                // Invalid branch names are refused with InvalidName.
+                let invalid = dispatch(
+                    &store,
+                    "switch_branch",
+                    json!({
+                        "workspace": ws.id,
+                        "target": { "type": "create", "value": "bad name" }
+                    }),
+                )
+                .unwrap();
+                assert_eq!(
+                    serde_json::from_value::<BranchSwitchError>(invalid).unwrap(),
+                    BranchSwitchError::InvalidName
+                );
+
+                // Dirty worktrees are refused with the dirty blocker.
+                std::fs::write(repo.join("scratch.txt"), "dirty\n").unwrap();
+                let blocked = dispatch(
+                    &store,
+                    "switch_branch",
+                    json!({
+                        "workspace": ws.id,
+                        "target": { "type": "existing", "value": "main" }
+                    }),
+                )
+                .unwrap();
+                assert_eq!(
+                    serde_json::from_value::<BranchSwitchError>(blocked).unwrap(),
+                    BranchSwitchError::Blocked(BranchBlocker::Dirty(1))
+                );
+
+                // Malformed arguments and unknown workspaces return dispatch errors.
+                assert!(dispatch(&store, "switch_branch", json!({ "workspace": ws.id }),).is_err());
+                assert!(
+                    dispatch(
+                        &store,
+                        "switch_branch",
+                        json!({
+                            "workspace": 999_999,
+                            "target": { "type": "create", "value": "x" }
+                        }),
+                    )
+                    .is_err()
+                );
+            })
+            .await;
+
+        crate::compat::set_data_dir(None);
+        crate::env_overrides::replace(std::collections::HashMap::new());
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
 }

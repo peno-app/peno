@@ -15,8 +15,8 @@ pub use crate::link_state::{
     identity_path, links_path, load_identity, load_links, save_identity, save_links, set_private,
 };
 
-mod automations;
-mod bots;
+pub mod automations;
+pub mod bots;
 mod chat;
 mod events;
 mod helpers;
@@ -30,7 +30,7 @@ mod titles;
 mod workspaces;
 
 pub mod composer;
-mod git;
+pub mod git;
 pub(crate) mod mobile;
 pub mod skills;
 
@@ -40,7 +40,7 @@ mod types;
 pub use automations::{
     AUTOMATIONS_FILE, Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId,
     AutomationRunStatus, AutomationRunTrigger, DueDecision, SchedulePreset, classify_cron,
-    local_timezone, next_occurrence_ms, normalize_timezone, validate_cron,
+    local_timezone, next_occurrence_ms, normalize_timezone, previous_occurrence_ms, validate_cron,
 };
 pub use bots::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
@@ -49,8 +49,8 @@ pub use bots::{
 pub use composer::{Attachment, ComposerDraft};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
-    GitCheckout, GitOperation, WorktreeStatus, branch_choices, load_branch_environment,
-    switch_branch,
+    GitCheckout, GitOperation, WorktreeStatus, branch_choices, is_valid_branch_name,
+    load_branch_environment, switch_branch,
 };
 pub use helpers::{permission_summary, tool_input_summary};
 pub use store::*;

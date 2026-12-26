@@ -25,8 +25,7 @@ const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMod
 
 /// Executable: `dsh` from PATH by default; tests override with `NSH_DSH_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_DSH_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_DSH_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "dsh".to_owned())
 }

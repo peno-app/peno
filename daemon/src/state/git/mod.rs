@@ -7,12 +7,13 @@
 //! on workspace switches, window focus and turn completion rather than every
 //! frame. Branch operations live in `branch.rs`; process execution in `exec.rs`.
 
-mod branch;
+pub mod branch;
 mod exec;
 
 pub use branch::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
-    GitOperation, WorktreeStatus, branch_choices, load_branch_environment, switch_branch,
+    GitOperation, WorktreeStatus, branch_choices, is_valid_branch_name, load_branch_environment,
+    switch_branch,
 };
 
 use crate::i18n::tr;

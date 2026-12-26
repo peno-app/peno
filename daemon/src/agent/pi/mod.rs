@@ -29,8 +29,7 @@ pub const BASE_ARGS: &[&str] = &["--mode", "rpc"];
 
 /// Executable: `pi` from PATH by default; tests override it with `NSH_PI_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_PI_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_PI_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "pi".to_owned())
 }

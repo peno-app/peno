@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn folds_codex_rollout_rows_into_the_timeline() {
         let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex-session.jsonl");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/codex-session.jsonl");
         let text = std::fs::read_to_string(path).expect("fixture");
         let items = parse_transcript(&text);
         assert_eq!(items.len(), 4, "{items:#?}");

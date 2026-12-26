@@ -384,6 +384,47 @@ pub async fn send_line<W: AsyncWriteExt + Unpin, T: Serialize>(
     writer.flush().await
 }
 
+pub const MAX_IPC_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Read one newline-delimited line with a hard byte cap so a client cannot OOM
+/// the daemon before authentication or later. Rejects oversized lines with an
+/// `InvalidData` error instead of buffering them unboundedly.
+pub async fn read_bounded_line<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        let buf = reader.fill_buf().await?;
+        if buf.is_empty() {
+            break;
+        }
+        let newline_pos = buf.iter().position(|&b| b == b'\n');
+        let content_len = newline_pos.unwrap_or(buf.len());
+        if bytes.len().saturating_add(content_len) > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("IPC line exceeds {max_bytes} byte limit"),
+            ));
+        }
+        let consume_len = newline_pos.map_or(buf.len(), |pos| pos + 1);
+        bytes.extend_from_slice(&buf[..consume_len]);
+        reader.consume(consume_len);
+        if newline_pos.is_some() {
+            break;
+        }
+    }
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    while matches!(bytes.last(), Some(b'\n' | b'\r')) {
+        bytes.pop();
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 pub async fn read_line<R: tokio::io::AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
     reader: &mut BufReader<R>,
 ) -> std::io::Result<Option<T>> {
@@ -431,6 +472,7 @@ fn spawn_daemon_process(dir: &Path) -> Result<std::process::Child, String> {
     let binary = daemon_binary().ok_or_else(|| "peno-daemon binary not found".to_owned())?;
     let mut command = Command::new(&binary);
     command.arg("--dir").arg(dir);
+    command.env("NSH_PENO_DAEMON_DIR", dir);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -628,5 +670,32 @@ mod tests {
         assert!(info.os.is_none());
         assert!(info.os_version.is_none());
         assert!(info.last_connected_at_ms.is_none());
+    }
+
+    #[tokio::test]
+    async fn read_bounded_line_enforces_cap_and_parses_lines() {
+        let raw = b"first\r\nsecond\n";
+        let mut reader = BufReader::new(&raw[..]);
+        assert_eq!(
+            read_bounded_line(&mut reader, 32).await.unwrap(),
+            Some("first".to_owned())
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, 32).await.unwrap(),
+            Some("second".to_owned())
+        );
+        assert_eq!(read_bounded_line(&mut reader, 32).await.unwrap(), None);
+
+        let mut oversized = BufReader::new(&b"1234567890abcdef\nshort\n"[..]);
+        let err = read_bounded_line(&mut oversized, 8).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        // Boundary exact-length line without newline at EOF still succeeds.
+        let exact = b"12345678";
+        let mut exact_reader = BufReader::new(&exact[..]);
+        assert_eq!(
+            read_bounded_line(&mut exact_reader, 8).await.unwrap(),
+            Some("12345678".to_owned())
+        );
     }
 }

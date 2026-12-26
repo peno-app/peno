@@ -26,6 +26,7 @@ fn run_json(program: &str, args: &[&str], cwd: &Path, timeout: Duration) -> Opti
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .envs(crate::env_overrides::snapshot())
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;

@@ -30,8 +30,7 @@ const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMod
 /// Executable: `opencode` from PATH by default; tests override with
 /// `NSH_OPENCODE_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_OPENCODE_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_OPENCODE_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "opencode".to_owned())
 }

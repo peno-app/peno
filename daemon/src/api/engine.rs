@@ -95,6 +95,7 @@ impl EngineHandle {
                     quota.start(&store);
                     let initial = Arc::new(store.snapshot());
                     let _ = snap_tx.send(Some(initial));
+                    crate::compat::take_dirty();
                     let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
                     let mut ticker = tokio::time::interval(Duration::from_millis(16));
                     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -116,16 +117,13 @@ impl EngineHandle {
                                 if let Some(results) = results {
                                     quota.finish(&store, results);
                                     quota.tick(&store);
-                                    let _ = publish(&store, &snap_tx);
+                                    publish_if_dirty(&store, &snap_tx);
                                 }
                             }
                             _ = keep_awake_tick.tick() => keep_awake.tick(),
                             _ = quota_tick.tick() => quota.tick(&store),
                             _ = ticker.tick() => {
-                                if crate::compat::take_dirty() {
-                                    let snapshot = Arc::new(store.snapshot());
-                                    let _ = snap_tx.send(Some(snapshot));
-                                }
+                                publish_if_dirty(&store, &snap_tx);
                             }
                         }
                     }
@@ -223,11 +221,18 @@ impl EngineHandle {
     }
 }
 
-fn publish(
+fn publish_if_dirty(
     store: &Store,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
 ) -> Arc<StateSnapshot> {
-    crate::compat::mark_dirty();
+    if crate::compat::take_dirty() {
+        let snapshot = Arc::new(store.snapshot());
+        let _ = snap_tx.send(Some(snapshot.clone()));
+        return snapshot;
+    }
+    if let Some(existing) = snap_tx.borrow().as_ref().cloned() {
+        return existing;
+    }
     let snapshot = Arc::new(store.snapshot());
     let _ = snap_tx.send(Some(snapshot.clone()));
     snapshot
@@ -385,11 +390,11 @@ fn handle_command(
             let result = api::dispatch(store, &method, args);
             quota.pump(store);
             keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
-            let snapshot = publish(store, snap_tx);
+            let snapshot = publish_if_dirty(store, snap_tx);
             let _ = reply.send(CallReply { result, snapshot });
         }
         EngineCommand::Snapshot { reply } => {
-            let _ = reply.send(Arc::new(store.snapshot()));
+            let _ = reply.send(publish_if_dirty(store, snap_tx));
         }
         EngineCommand::MobileCommand {
             link,
@@ -407,7 +412,7 @@ fn handle_command(
                 .or_insert_with(|| SharedWorkspace::new(0));
             let view = entry.dispatch(*store, command);
             if !matches!(view, View::Error { .. }) {
-                publish(store, snap_tx);
+                publish_if_dirty(store, snap_tx);
             }
             let _ = reply.send(MobileReply { view });
         }
@@ -511,6 +516,75 @@ mod tests {
                     vec![ProviderKind::Codex]
                 );
                 assert!(quota.try_start(&store));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rpc_call_publishes_once_and_reuses_snapshot_when_clean() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Store::new();
+                crate::compat::take_dirty();
+                let initial = Arc::new(store.snapshot());
+                let (snap_tx, mut snap_rx) = watch::channel(Some(initial.clone()));
+                let mut keep_awake = crate::power::KeepAwake::new();
+                let (done, _done_rx) = mpsc::unbounded_channel();
+                let mut quota = QuotaRuntime::new(done);
+                quota.next_refresh = Instant::now() + Duration::from_secs(3600);
+                let mut mobile = HashMap::new();
+
+                // One mutating RPC: publishes one new snapshot, clears dirty flag,
+                // and CallReply shares that exact Arc.
+                let (reply_tx, mut reply_rx) = oneshot::channel();
+                handle_command(
+                    &store,
+                    &mut mobile,
+                    &mut keep_awake,
+                    &mut quota,
+                    EngineCommand::Call {
+                        method: "set_sidebar_width".to_owned(),
+                        args: serde_json::json!({ "width": 333.0 }),
+                        reply: reply_tx,
+                    },
+                    &snap_tx,
+                );
+                assert!(!crate::compat::take_dirty(), "dirty flag consumed by RPC");
+                let first = reply_rx.try_recv().expect("reply ready").snapshot;
+                assert_eq!(store.sidebar_width_signal().get_untracked(), 333.0);
+                assert!(snap_rx.has_changed().unwrap(), "watch notified once");
+                let broadcast = snap_rx.borrow_and_update().clone().unwrap();
+                assert!(Arc::ptr_eq(&first, &broadcast));
+                assert!(!Arc::ptr_eq(&first, &initial));
+
+                // Repeating the same setting is a no-op: no new snapshot Arc and
+                // no watch broadcast, while CallResult still gets a snapshot.
+                let (reply_tx2, mut reply_rx2) = oneshot::channel();
+                handle_command(
+                    &store,
+                    &mut mobile,
+                    &mut keep_awake,
+                    &mut quota,
+                    EngineCommand::Call {
+                        method: "set_sidebar_width".to_owned(),
+                        args: serde_json::json!({ "width": 333.0 }),
+                        reply: reply_tx2,
+                    },
+                    &snap_tx,
+                );
+                assert!(!crate::compat::take_dirty());
+                let second = reply_rx2.try_recv().expect("reply ready").snapshot;
+                assert!(Arc::ptr_eq(&first, &second));
+                assert!(!snap_rx.has_changed().unwrap());
+
+                // Pure UI-panel toggles are not part of StateSnapshot.
+                crate::compat::take_dirty();
+                store.open_settings();
+                store.close_settings();
+                assert!(
+                    !crate::compat::take_dirty(),
+                    "settings_open must not dirty snapshot"
+                );
             })
             .await;
     }

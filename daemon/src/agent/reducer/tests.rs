@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 fn fixture_events(name: &str) -> Vec<Event> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
+        .join("../tests/fixtures")
         .join(name);
     fs::read_to_string(path)
         .expect("fixture")

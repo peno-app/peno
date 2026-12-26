@@ -40,8 +40,7 @@ pub const BASE_ARGS: &[&str] = &[
 
 /// Executable: `claude` from PATH by default; tests override it with `NSH_CLAUDE_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_CLAUDE_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_CLAUDE_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "claude".to_owned())
 }

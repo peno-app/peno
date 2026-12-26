@@ -29,8 +29,7 @@ pub const BASE_ARGS: &[&str] = &["app-server"];
 
 /// Executable: `codex` from PATH by default; tests override it with `NSH_CODEX_BIN`.
 pub fn program() -> String {
-    std::env::var("NSH_CODEX_BIN")
-        .ok()
+    crate::env_overrides::var("NSH_CODEX_BIN")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "codex".to_owned())
 }

@@ -334,6 +334,7 @@ impl Store {
 
     /// Set the interface language (Auto / English / Chinese), apply it and save it.
     pub fn set_language(&self, language: LanguagePreference) {
+        crate::i18n::apply_language(language);
         if self.language_signal().with_untracked(|current| *current) == language {
             return;
         }
@@ -430,25 +431,25 @@ impl Store {
 
     /// Select a tab in the Settings window.
     pub fn set_settings_tab(&self, tab: SettingsTab) {
-        self.settings_tab_signal().set(tab);
+        self.settings_tab_signal().set_silent(tab);
     }
 
     pub fn open_settings(&self) {
         self.set_settings_tab(SettingsTab::General);
-        self.settings_open_signal().set(true);
+        self.settings_open_signal().set_silent(true);
     }
 
     /// Open the Settings window on `tab`.
     pub fn open_settings_at(&self, tab: SettingsTab) {
         self.set_settings_tab(tab);
-        self.settings_open_signal().set(true);
+        self.settings_open_signal().set_silent(true);
     }
 
     pub fn close_settings(&self) {
-        self.settings_open_signal().set(false);
+        self.settings_open_signal().set_silent(false);
         // Reopening from the sidebar starts on General, as before the tab
         // moved into Store state; the menu selects its tab explicitly.
-        self.settings_tab_signal().set(SettingsTab::General);
+        self.settings_tab_signal().set_silent(SettingsTab::General);
     }
 
     /// Reactive one-shot request to start renaming a session inline.
@@ -467,12 +468,13 @@ impl Store {
         if workspace.collapsed.get_untracked() {
             self.set_workspace_collapsed(workspace.id, false);
         }
-        self.session_rename_request_signal().set(Some(session.id));
+        self.session_rename_request_signal()
+            .set_silent(Some(session.id));
     }
 
     /// Clear a pending inline-rename request once the row handled it.
     pub fn clear_session_rename_request(&self) {
-        self.session_rename_request_signal().set(None);
+        self.session_rename_request_signal().set_silent(None);
     }
 
     /// Reactive one-shot request to focus the sidebar search input.
@@ -482,12 +484,12 @@ impl Store {
 
     /// Ask the sidebar to focus its search input.
     pub fn request_sidebar_search_focus(&self) {
-        self.sidebar_search_focus_request_signal().set(true);
+        self.sidebar_search_focus_request_signal().set_silent(true);
     }
 
     /// Clear a pending search focus request once the sidebar handled it.
     pub fn clear_sidebar_search_focus_request(&self) {
-        self.sidebar_search_focus_request_signal().set(false);
+        self.sidebar_search_focus_request_signal().set_silent(false);
     }
 
     pub fn toggle_settings(&self) {

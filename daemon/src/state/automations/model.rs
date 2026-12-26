@@ -119,3 +119,49 @@ pub struct AutomationInput {
     pub cron: String,
     pub enabled: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::events::PermissionMode;
+    use crate::agent::provider::ProviderKind;
+
+    #[test]
+    fn automation_helpers_and_defaults_are_consistent() {
+        let automation: Automation = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "name": "Morning check",
+            "prompt": "Check CI",
+            "workspace_path": "/tmp/project",
+            "provider": "claude",
+            "permission_mode": "unknown-mode",
+            "cron": "0 9 * * *",
+            "timezone": "UTC",
+            "enabled": true,
+            "next_run_at": 0,
+            "created_at": 1,
+            "updated_at": 1
+        }))
+        .unwrap();
+        assert_eq!(
+            automation.missed_run_grace_minutes,
+            DEFAULT_MISSED_RUN_GRACE_MINUTES
+        );
+        assert_eq!(automation.provider_kind(), Some(ProviderKind::Claude));
+        assert_eq!(automation.permission(), PermissionMode::Ask);
+
+        let active = [AutomationRunStatus::Queued, AutomationRunStatus::Running];
+        let finished = [
+            AutomationRunStatus::Succeeded,
+            AutomationRunStatus::Failed,
+            AutomationRunStatus::Skipped,
+            AutomationRunStatus::Cancelled,
+        ];
+        for status in active {
+            assert!(status.is_active() && !status.is_final());
+        }
+        for status in finished {
+            assert!(!status.is_active() && status.is_final());
+        }
+    }
+}

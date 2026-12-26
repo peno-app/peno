@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use peno_protocol::app::View;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -14,8 +14,8 @@ use crate::api::engine::EngineHandle;
 use crate::link::direct::{DirectHub, configured_port, spawn_lan_manager};
 use crate::link::{Channels, Control};
 use crate::local::{
-    BUILD_ID, DesktopMessage, DeviceInfo, DeviceState, Endpoint, ServerMessage, endpoint_path,
-    random_token, send_line, write_endpoint,
+    BUILD_ID, DesktopMessage, DeviceInfo, DeviceState, Endpoint, MAX_IPC_LINE_BYTES, ServerMessage,
+    endpoint_path, random_token, read_bounded_line, send_line, write_endpoint,
 };
 use crate::state;
 
@@ -38,6 +38,7 @@ pub async fn serve(dir: PathBuf) -> std::io::Result<()> {
 }
 
 pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> std::io::Result<()> {
+    crate::env_overrides::clear();
     std::fs::create_dir_all(&dir)?;
     let Some(_instance_lock) = acquire_instance_lock(&dir).await? else {
         return Ok(());
@@ -165,11 +166,14 @@ async fn handle_connection(
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
     let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
-    let first = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
-        .await
-        .map_err(|_| "hello timed out".to_owned())?
-        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(reader);
+    let first = tokio::time::timeout(
+        Duration::from_secs(5),
+        read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES),
+    )
+    .await
+    .map_err(|_| "hello timed out".to_owned())?
+    .map_err(|error| error.to_string())?;
     let Some(line) = first else {
         return Err("connection closed".to_owned());
     };
@@ -182,17 +186,53 @@ async fn handle_connection(
         saved_address: saved.as_ref().map(|saved| saved.credentials.url.clone()),
         build: Some(BUILD_ID.to_owned()),
     };
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
-    let _ = out_tx.send(welcome);
+    // Non-snapshot messages use a bounded channel and are never silently dropped.
+    // Snapshots go through a watch slot so pending State frames coalesce to the
+    // newest snapshot instead of queueing unboundedly for a slow client.
+    let (out_tx, mut out_rx) = mpsc::channel::<ServerMessage>(64);
+    let (state_out_tx, mut state_out_rx) =
+        watch::channel::<Option<Arc<crate::state::snapshot::StateSnapshot>>>(None);
+    out_tx
+        .send(welcome)
+        .await
+        .map_err(|_| "writer closed".to_owned())?;
     let mut devices_rx = shared.devices.clone();
-    let _ = out_tx.send(ServerMessage::Devices {
-        devices: devices_rx.borrow_and_update().clone(),
-    });
+    let initial_devices = devices_rx.borrow_and_update().clone();
+    out_tx
+        .send(ServerMessage::Devices {
+            devices: initial_devices,
+        })
+        .await
+        .map_err(|_| "writer closed".to_owned())?;
     let write_task = tokio::spawn(async move {
-        while let Some(message) = out_rx.recv().await {
-            if let Err(error) = send_line(&mut writer, &message).await {
-                eprintln!("peno-daemon: failed to write local frame: {error}");
-                break;
+        let mut state_open = true;
+        loop {
+            tokio::select! {
+                biased;
+                message = out_rx.recv() => {
+                    let Some(message) = message else { break; };
+                    if let Err(error) = send_line(&mut writer, &message).await {
+                        eprintln!("peno-daemon: failed to write local frame: {error}");
+                        break;
+                    }
+                }
+                changed = state_out_rx.changed(), if state_open => {
+                    if changed.is_err() {
+                        state_open = false;
+                        continue;
+                    }
+                    let snapshot = state_out_rx.borrow_and_update().clone();
+                    if let Some(snapshot) = snapshot
+                        && let Err(error) = send_line(
+                            &mut writer,
+                            &ServerMessage::State { snapshot: (*snapshot).clone() },
+                        )
+                        .await
+                    {
+                        eprintln!("peno-daemon: failed to write local frame: {error}");
+                        break;
+                    }
+                }
             }
         }
     });
@@ -205,31 +245,21 @@ async fn handle_connection(
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() { break; }
             }
-            next = lines.next_line() => match next {
+            next = read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES) => match next {
                 Ok(Some(line)) => match serde_json::from_str::<DesktopMessage>(&line) {
                     Ok(DesktopMessage::Subscribe) => {
                         subscribed = true;
-                        if let Some(snapshot) = snaps.borrow().clone() {
-                            let _ = out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() });
+                        if let Some(snapshot) = snaps.borrow_and_update().clone()
+                            && state_out_tx.send(Some(snapshot)).is_err()
+                        {
+                            break;
                         }
                     }
                     Ok(DesktopMessage::Environment { mut vars }) => {
-                        // Keep the daemon's child-process environment aligned with
-                        // the desktop (launch overrides and test fixtures can
-                        // change after the daemon starts).
+                        // Store child-process environment overrides in shared
+                        // memory only; never mutate the daemon's own process env.
                         sync_environment_path(&mut vars);
-                        unsafe {
-                            for (key, value) in &vars {
-                                std::env::set_var(key, value);
-                            }
-                            let stale: Vec<String> = std::env::vars()
-                                .map(|(key, _)| key)
-                                .filter(|key| !vars.contains_key(key))
-                                .collect();
-                            for key in stale {
-                                std::env::remove_var(key);
-                            }
-                        }
+                        crate::env_overrides::replace(vars);
                     }
                     Ok(DesktopMessage::Shutdown) => {
                         let _ = shared.shutdown.send(true);
@@ -239,9 +269,33 @@ async fn handle_connection(
                         let Some(reply) = shared.engine.call(method, args).await else {
                             break;
                         };
+                        // Mark the watch update as seen so this connection does
+                        // not also receive the same snapshot as a State frame.
+                        let same_broadcast = {
+                            let latest_watch = snaps.borrow();
+                            latest_watch
+                                .as_ref()
+                                .is_some_and(|cur| Arc::ptr_eq(cur, &reply.snapshot))
+                        };
+                        if same_broadcast
+                            && let Some(current) = snaps.borrow_and_update().clone()
+                        {
+                            state_out_tx.send_if_modified(|slot| {
+                                if slot.is_some() {
+                                    *slot = Some(current);
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                        }
                         let result = reply.result;
                         let snapshot = (*reply.snapshot).clone();
-                        if out_tx.send(ServerMessage::CallResult { id, result, snapshot }).is_err() {
+                        if out_tx
+                            .send(ServerMessage::CallResult { id, result, snapshot })
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -272,20 +326,19 @@ async fn handle_connection(
             changed = devices_rx.changed() => {
                 if changed.is_err() { continue; }
                 let devices = devices_rx.borrow_and_update().clone();
-                if out_tx.send(ServerMessage::Devices { devices }).is_err() { break; }
+                if out_tx.send(ServerMessage::Devices { devices }).await.is_err() { break; }
             }
             changed = snaps.changed(), if subscribed => {
                 if changed.is_err() { continue; }
-                let snapshot = snaps.borrow_and_update().clone();
-                if let Some(snapshot) = snapshot
-                    && out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() }).is_err()
+                if let Some(snapshot) = snaps.borrow_and_update().clone()
+                    && state_out_tx.send(Some(snapshot)).is_err()
                 {
                     break;
                 }
             }
             event = link_rx.recv() => match event {
                 Ok(message) => {
-                    if out_tx.send(message).is_err() { break; }
+                    if out_tx.send(message).await.is_err() { break; }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
@@ -293,7 +346,14 @@ async fn handle_connection(
         }
     }
     drop(out_tx);
-    let _ = write_task.await;
+    drop(state_out_tx);
+    let mut writer_handle = write_task;
+    if tokio::time::timeout(Duration::from_secs(2), &mut writer_handle)
+        .await
+        .is_err()
+    {
+        writer_handle.abort();
+    }
     Ok(())
 }
 
