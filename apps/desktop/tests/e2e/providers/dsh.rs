@@ -58,8 +58,7 @@ fn dsh_provider_chats_switches_models_effort_and_probes_isolated() {
     .unwrap();
 
     open_session_picker(&mut app);
-    app.wait_for("Off").unwrap();
-    app.press("id:effort-option-max").unwrap();
+    choose_model_effort_by_click(&mut app, DSH_MODEL_TWO, "max");
     wait_for_picker(&mut app, "Thinking: Max");
     app.wait_until(
         "dsh effort config write",

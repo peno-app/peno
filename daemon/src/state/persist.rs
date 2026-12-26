@@ -1,6 +1,6 @@
 //! `state.json`: persists workspaces and their sessions (Claude Code session ids).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -161,6 +161,10 @@ pub enum PersistedSession {
         /// Selected reasoning/thinking effort id (e.g. "high"), restored after restart.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// Last effective reasoning effort per model in this session, keyed by
+        /// `<provider>:<model key>`; `null` records the model's default effort.
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        effort_by_model: HashMap<String, Option<String>>,
         /// Selected permission mode (`"ask"` or `"full-access"`), restored after restart.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission_mode: Option<String>,
@@ -199,6 +203,7 @@ impl PersistedSession {
             updated_at: 0,
             model: None,
             effort: None,
+            effort_by_model: HashMap::new(),
             permission_mode: None,
             context_tokens: None,
             context_window: None,
@@ -316,6 +321,31 @@ impl PersistedSession {
         match self {
             PersistedSession::Legacy(_) => None,
             PersistedSession::Detailed { effort, .. } => effort.as_deref(),
+        }
+    }
+
+    /// Set the saved per-model reasoning effort map.
+    pub fn with_effort_by_model(
+        mut self,
+        effort_by_model: HashMap<String, Option<String>>,
+    ) -> Self {
+        if let PersistedSession::Detailed {
+            effort_by_model: current,
+            ..
+        } = &mut self
+        {
+            *current = effort_by_model;
+        }
+        self
+    }
+
+    /// The saved per-model reasoning effort map.
+    pub fn effort_by_model(&self) -> HashMap<String, Option<String>> {
+        match self {
+            PersistedSession::Legacy(_) => HashMap::new(),
+            PersistedSession::Detailed {
+                effort_by_model, ..
+            } => effort_by_model.clone(),
         }
     }
 
@@ -524,6 +554,10 @@ impl Store {
                                             .model
                                             .effort
                                             .with_untracked(|state| state.selected.clone());
+                                        let effort_by_model = entry
+                                            .model
+                                            .effort_by_model
+                                            .with_untracked(|efforts| efforts.clone());
                                         entry.model.meta.with_untracked(|meta| {
                                             if meta.draft {
                                                 return None;
@@ -542,6 +576,7 @@ impl Store {
                                                     .with_updated_at(meta.updated_at)
                                                     .with_model(meta.model.clone())
                                                     .with_effort(effort)
+                                                    .with_effort_by_model(effort_by_model)
                                                     .with_permission_mode(Some(
                                                         meta.permission_mode.as_str().to_owned(),
                                                     ))
@@ -703,6 +738,10 @@ mod tests {
                             is_default: false,
                         }))
                         .with_effort(Some("high".into()))
+                        .with_effort_by_model(HashMap::from([
+                            ("claude:sonnet".into(), Some("high".into())),
+                            ("claude:haiku".into(), None),
+                        ]))
                         .with_permission_mode(Some("full-access".into()))
                         .with_context_usage(Some(12_500), Some(200_000)),
                     PersistedSession::new("pi", "s2"),
@@ -797,6 +836,11 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].title_source(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].model(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].effort(), None);
+        assert!(
+            legacy.workspaces[0].sessions[0]
+                .effort_by_model()
+                .is_empty()
+        );
         assert_eq!(legacy.workspaces[0].sessions[0].permission_mode(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].context_tokens(), None);
         assert_eq!(legacy.workspaces[0].sessions[0].context_window(), None);

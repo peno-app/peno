@@ -160,6 +160,38 @@ pub(super) fn open_session_picker(app: &mut Headless) {
     app.press("id:session-config-picker").unwrap();
 }
 
+/// Hover a model row and wait for its thinking-level flyout to open.
+pub(super) fn open_model_effort_menu(app: &mut Headless, model_key: &str) {
+    app.hover(&format!("id:model-option-{model_key}")).unwrap();
+    app.wait_for(&format!("id:model-effort-menu-{model_key}"))
+        .unwrap();
+}
+
+/// Hover a model row, then choose one of its thinking levels.
+pub(super) fn choose_model_effort(app: &mut Headless, model_key: &str, effort_id: &str) {
+    open_model_effort_menu(app, model_key);
+    let option = format!("id:effort-option-{effort_id}");
+    app.wait_for(&option).unwrap();
+    app.press(&option).unwrap();
+}
+
+/// Open a model row's thinking-level flyout through its trailing affordance,
+/// for touch and keyboard paths where hover is unavailable.
+pub(super) fn open_model_effort_menu_by_click(app: &mut Headless, model_key: &str) {
+    app.press(&format!("id:model-effort-trigger-{model_key}"))
+        .unwrap();
+    app.wait_for(&format!("id:model-effort-menu-{model_key}"))
+        .unwrap();
+}
+
+/// Open a model row's thinking-level flyout by click, then choose a level.
+pub(super) fn choose_model_effort_by_click(app: &mut Headless, model_key: &str, effort_id: &str) {
+    open_model_effort_menu_by_click(app, model_key);
+    let option = format!("id:effort-option-{effort_id}");
+    app.wait_for(&option).unwrap();
+    app.press(&option).unwrap();
+}
+
 pub(super) fn wait_for_picker(app: &mut Headless, needle: &str) {
     let needle = needle.to_owned();
     app.wait_until(

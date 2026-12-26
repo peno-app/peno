@@ -32,8 +32,7 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     wait_for_picker(&mut app, "Model: Fake CC Two");
     wait_for_picker(&mut app, "Thinking: Default");
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake-cc-two", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     // A non-reasoning model drops the effort option; switching back restores it.
@@ -42,8 +41,11 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     app.press("model-option-fake-cc-one").unwrap();
     wait_for_picker(&mut app, "Model: Fake CC One");
     open_session_picker(&mut app);
-    app.wait_for_gone("id:effort-section", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:model-effort-trigger-fake-cc-one",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();

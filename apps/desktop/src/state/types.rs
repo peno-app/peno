@@ -326,6 +326,9 @@ pub struct SessionModel {
     pub stats: Signal<SessionStats>,
     /// Reasoning/thinking effort choices and the active selection.
     pub effort: Signal<EffortState>,
+    /// Last effective reasoning effort per model in this session, keyed by
+    /// `<provider>:<model key>`; a missing entry means no choice recorded yet.
+    pub effort_by_model: Signal<HashMap<String, Option<String>>>,
     /// Whether a manual title regeneration is in flight.
     pub title_pending: Signal<bool>,
     /// Whether the timeline currently shows live work (streaming text,

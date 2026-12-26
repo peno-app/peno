@@ -559,6 +559,7 @@ impl Store {
                 slash_commands,
                 stats,
                 effort,
+                effort_by_model,
                 title_pending,
                 active_output,
                 queued,
@@ -597,6 +598,7 @@ impl Store {
                 set_if_changed(existing.slash_commands, slash_commands);
                 set_if_changed(existing.stats, convert_stats(stats));
                 set_if_changed(existing.effort, effort);
+                set_if_changed(existing.effort_by_model, effort_by_model);
                 set_if_changed(existing.title_pending, title_pending);
                 set_if_changed(existing.active_output, active_output);
                 set_if_changed(existing.queued, queued);
@@ -615,6 +617,7 @@ impl Store {
                     slash_commands: signal(slash_commands),
                     stats: signal(convert_stats(stats)),
                     effort: signal(effort),
+                    effort_by_model: signal(effort_by_model),
                     title_pending: signal(title_pending),
                     active_output: signal(active_output),
                     queued: signal(queued),
@@ -1641,6 +1644,18 @@ impl Store {
         self.call_or_log(
             "set_session_model",
             json!({ "session": session_id, "model": chosen }),
+        );
+    }
+
+    pub fn set_session_model_effort(
+        &self,
+        session_id: SessionId,
+        chosen: ModelInfo,
+        effort: Option<String>,
+    ) {
+        self.call_or_log(
+            "set_session_model_effort",
+            json!({ "session": session_id, "model": chosen, "effort": effort }),
         );
     }
 

@@ -79,8 +79,7 @@ fn claude_effort_selection_launches_with_effort() {
     app.wait_for("New Session").unwrap();
     wait_for_picker(&mut app, "Thinking: Default");
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "sonnet", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     app.type_text(input_selector(), "hello").unwrap();

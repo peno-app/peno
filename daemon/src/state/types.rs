@@ -365,6 +365,10 @@ pub struct SessionModel {
     pub stats: Signal<SessionStats>,
     /// Reasoning/thinking effort choices and the active selection.
     pub effort: Signal<EffortState>,
+    /// Last effective reasoning effort per model in this session, keyed by
+    /// [`effort_map_key`]. Absent: no choice recorded yet; `Some(None)`: the
+    /// model's default effort.
+    pub effort_by_model: Signal<HashMap<String, Option<String>>>,
     /// Whether a manual title regeneration is in flight.
     pub title_pending: Signal<bool>,
     /// Whether the timeline currently shows live work (streaming text,
@@ -378,6 +382,12 @@ impl PartialEq for SessionModel {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }
+}
+
+/// Key for a model within a session's per-model effort map. The provider keeps
+/// models with the same id (for example Pi `provider/model`) distinct.
+pub fn effort_map_key(kind: ProviderKind, model: &ModelInfo) -> String {
+    format!("{}:{}", kind.as_str(), model.key())
 }
 
 #[derive(Clone, Copy)]
@@ -397,6 +407,7 @@ pub(crate) struct RestoredSession {
     pub(super) updated_at: u64,
     pub(super) model: Option<ModelInfo>,
     pub(super) effort: Option<String>,
+    pub(super) efforts_by_model: HashMap<String, Option<String>>,
     pub(super) permission_mode: Option<String>,
     pub(super) context_tokens: Option<u64>,
     pub(super) context_window: Option<u64>,

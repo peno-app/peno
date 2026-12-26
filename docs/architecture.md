@@ -286,6 +286,16 @@ background re-validation; `refresh_agents` clears failure holds and re-validates
 listed models. A probe that lists nothing keeps the previous listing on display and holds off
 retries for 30 seconds.
 
+The composer's combined picker lists agents and models together; each model row's trailing
+affordance and hover flyout choose that model's thinking level. A level applies model and effort
+together through `set_session_model_effort` (or updates effort alone when the model is already
+active). Effort levels are remembered per model in the session (`effort_by_model`, keyed by
+`<provider>:<model key>`, with `null` recording an explicit Default), persisted with the
+non-draft session in `state.json` and restored across restarts. Models whose effort configuration
+follows the active model (Qoder, Command Code, OpenCode, DeepSeek Harness, fx) are probed lazily
+when their flyout opens; an empty probe hides the affordance. Unavailable remembered ids fall back
+to the agent default or the model/provider default instead of being sent.
+
 ### Session permission modes
 
 Every session carries a provider-neutral permission mode (`ask`, `accept-edits`, `auto`, or

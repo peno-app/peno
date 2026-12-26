@@ -18,6 +18,7 @@ pub(crate) struct OptionRow {
     description: Option<String>,
     badge: Option<(Option<String>, String)>,
     title_color: Option<Rc<dyn Fn() -> AdaptiveColor>>,
+    trailing: Option<Rc<dyn Fn() -> Option<AnyElement>>>,
     on_press: Option<Rc<dyn Fn()>>,
 }
 
@@ -31,6 +32,7 @@ impl OptionRow {
             description: None,
             badge: None,
             title_color: None,
+            trailing: None,
             on_press: None,
         }
     }
@@ -61,6 +63,13 @@ impl OptionRow {
 
     pub(crate) fn title_color(mut self, color: impl Fn() -> AdaptiveColor + 'static) -> Self {
         self.title_color = Some(Rc::new(color));
+        self
+    }
+
+    /// Optional trailing content rendered before the check mark while the
+    /// builder returns `Some`; returning `None` hides it without reserving room.
+    pub(crate) fn trailing(mut self, trailing: impl Fn() -> Option<AnyElement> + 'static) -> Self {
+        self.trailing = Some(Rc::new(trailing));
         self
     }
 
@@ -151,6 +160,13 @@ impl OptionRow {
             );
         }
         row = row.child(content);
+        if let Some(trailing) = self.trailing {
+            let condition = trailing.clone();
+            row = row.child(when(
+                move || condition().is_some(),
+                move || trailing().unwrap_or_else(|| view().into_element()),
+            ));
+        }
         row.child(
             text(move || if selected_check() { "✓" } else { "" })
                 .flex_none()

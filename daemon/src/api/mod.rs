@@ -271,6 +271,13 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.set_session_model(session.id, chosen);
             ok()
         }
+        "set_session_model_effort" => {
+            let session = session(store, &args)?;
+            let chosen: ModelInfo = arg(&args, "model")?;
+            let effort: Option<String> = opt_arg(&args, "effort")?;
+            store.set_session_model_effort(session.id, chosen, effort);
+            ok()
+        }
         "set_session_effort" => {
             let session = session(store, &args)?;
             let effort: Option<String> = opt_arg(&args, "effort")?;

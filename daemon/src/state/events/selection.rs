@@ -83,7 +83,7 @@ impl Store {
         let mut persisted = false;
         let existing = model.effort.with_untracked(|state| state.selected.clone());
         let selected = if options.is_empty() {
-            existing.clone()
+            None
         } else {
             match &existing {
                 Some(current) if options.iter().any(|option| option.id == *current) => {
@@ -95,11 +95,28 @@ impl Store {
         if existing != selected {
             persisted = true;
         }
+        if let Some(key) = session_effort_key(model) {
+            let previous = model
+                .effort_by_model
+                .with_untracked(|efforts| efforts.get(&key).cloned());
+            if previous != Some(selected.clone()) {
+                model.effort_by_model.update(|efforts| {
+                    efforts.insert(key, selected.clone());
+                });
+                persisted = true;
+            }
+        }
         let should_apply = !options.is_empty()
             && selected
                 .as_deref()
                 .is_some_and(|id| options.iter().any(|option| option.id == id))
             && selected != server_selected;
+        if let Some(kind) = session_kind
+            && provider::provider(kind).effort_tracks_model_config()
+            && let Some(current) = model.meta.with_untracked(|meta| meta.model.clone())
+        {
+            self.record_live_model_efforts(kind, current.key(), options.clone());
+        }
         model.effort.set(EffortState {
             options,
             selected: selected.clone(),
@@ -147,8 +164,21 @@ impl Store {
         selected: Option<String>,
     ) -> bool {
         let previous = model.effort.with_untracked(|state| state.selected.clone());
-        let persisted = previous != selected;
-        model.effort.update(|state| state.selected = selected);
+        let mut persisted = previous != selected;
+        model
+            .effort
+            .update(|state| state.selected = selected.clone());
+        if let Some(key) = session_effort_key(model) {
+            let changed = model
+                .effort_by_model
+                .with_untracked(|efforts| efforts.get(&key).cloned() != Some(selected.clone()));
+            if changed {
+                model.effort_by_model.update(|efforts| {
+                    efforts.insert(key, selected);
+                });
+                persisted = true;
+            }
+        }
         persisted
     }
 
@@ -259,4 +289,12 @@ impl Store {
             false
         }
     }
+}
+
+fn session_effort_key(model: SessionModel) -> Option<String> {
+    model.meta.with_untracked(|meta| {
+        meta.model
+            .as_ref()
+            .map(|current| effort_map_key(meta.provider, current))
+    })
 }

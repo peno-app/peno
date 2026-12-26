@@ -210,6 +210,7 @@ fn restored_session(session: persist::PersistedSession) -> RestoredSession {
         updated_at: session.updated_at(),
         model: session.model().cloned(),
         effort: session.effort().map(str::to_owned),
+        efforts_by_model: session.effort_by_model(),
         permission_mode: session.permission_mode().map(str::to_owned),
         context_tokens: session.context_tokens(),
         context_window: session.context_window(),

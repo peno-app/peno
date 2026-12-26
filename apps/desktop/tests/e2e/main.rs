@@ -301,8 +301,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.press("id:model-option-sonnet").unwrap();
         wait_for_picker(&mut app, "Model: Sonnet");
         open_session_picker(&mut app);
-        app.wait_for("High").unwrap();
-        app.press("id:effort-option-high").unwrap();
+        choose_model_effort_by_click(&mut app, "sonnet", "high");
         wait_for_picker(&mut app, "Thinking: High");
         app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
         app.press("id:permission-select").unwrap();

@@ -225,8 +225,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         wait_for_picker(&mut app, "Model: Fake Pi Two");
         wait_for_picker(&mut app, "Thinking: Medium");
         open_session_picker(&mut app);
-        app.wait_for("High").unwrap();
-        app.press("id:effort-option-high").unwrap();
+        choose_model_effort_by_click(&mut app, "fake/fake-pi-two", "high");
         wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
@@ -286,8 +285,7 @@ fn pi_thinking_level_switches_live() {
     wait_for_picker(&mut app, "Thinking: Medium");
 
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake/fake-pi-model", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();

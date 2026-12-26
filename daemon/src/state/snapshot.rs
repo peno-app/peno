@@ -1,5 +1,6 @@
 //! Serializable snapshots of authoritative daemon state for local clients.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,10 @@ pub struct SessionSnapshot {
     pub slash_commands: Vec<SlashCommand>,
     pub stats: SessionStats,
     pub effort: EffortState,
+    /// Last effective reasoning effort per model in this session, keyed by
+    /// `<provider>:<model key>`.
+    #[serde(default)]
+    pub effort_by_model: HashMap<String, Option<String>>,
     pub title_pending: bool,
     pub active_output: bool,
     pub queued: Vec<String>,
@@ -186,6 +191,7 @@ fn session_snapshot(store: &Store, model: SessionModel) -> SessionSnapshot {
         slash_commands: model.slash_commands.get_untracked(),
         stats: model.stats.get_untracked(),
         effort: model.effort.get_untracked(),
+        effort_by_model: model.effort_by_model.get_untracked(),
         title_pending: model.title_pending.get_untracked(),
         active_output: model.active_output.get_untracked(),
         queued: model.queued.get_untracked(),

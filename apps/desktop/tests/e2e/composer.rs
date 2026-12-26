@@ -1,7 +1,11 @@
 //! Composer, attachments, timeline rendering and image viewer end-to-end tests.
 
+use std::path::PathBuf;
+
 use super::support::*;
+use nsh_app_peno::App;
 use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 #[test]
@@ -797,7 +801,8 @@ fn composer_provider_slash_commands_come_from_claude_init() {
 #[test]
 fn composer_combines_agent_model_and_thinking_into_one_picker() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, _log) = start_app("combined-config");
+    let (mut app, _project, _log) =
+        start_app_with_os("combined-config", Some(nsh_core::platform::Os::MacOs));
 
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -811,27 +816,26 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
     app.wait_for_gone("id:effort-select", std::time::Duration::from_secs(2))
         .unwrap();
 
-    // One popover holds agent, model and thinking sections together.
+    // One popover holds agent and model rows; thinking levels live in each
+    // model row's hover flyout.
     app.press("id:session-config-picker").unwrap();
     app.wait_for("id:session-config-panel").unwrap();
     app.wait_for("id:agent-section").unwrap();
     app.wait_for("id:agent-option-pi").unwrap();
     app.wait_for("id:model-option-sonnet").unwrap();
+    app.press("id:model-effort-trigger-sonnet").unwrap();
+    app.wait_for("id:model-effort-menu-sonnet").unwrap();
     app.wait_for("id:effort-option-high").unwrap();
 
     app.press("id:agent-option-pi").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
 
-    app.press("id:session-config-picker").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
-    app.press("id:model-option-fake/fake-pi-two").unwrap();
-    app.wait_for("Fake Pi Two · Medium").unwrap();
-
-    app.press("id:session-config-picker").unwrap();
-    app.wait_for("id:effort-option-high").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort(&mut app, "fake/fake-pi-two", "high");
     app.wait_for("Fake Pi Two · High").unwrap();
+
     let node = app
         .screen()
         .accessibility(Some("id:session-config-picker"))
@@ -850,15 +854,270 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
 
     // Once the session starts the agent section is hidden while model and
     // thinking remain available in the same picker.
-    app.press("id:session-config-picker").unwrap();
+    open_session_picker(&mut app);
     app.wait_for("id:session-config-panel").unwrap();
     app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
+    open_model_effort_menu(&mut app, "fake/fake-pi-two");
     app.wait_for("id:effort-option-high").unwrap();
     app.wait_for_gone("id:agent-section", std::time::Duration::from_secs(2))
         .unwrap();
     app.press_key("escape").unwrap();
+    app.wait_for_gone(
+        "id:model-effort-menu-fake/fake-pi-two",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
+}
+
+#[test]
+fn model_effort_flyout_follows_hover_and_closes_after_leaving() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("effort-hover", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-sonnet").unwrap();
+    app.wait_for("id:model-option-haiku").unwrap();
+
+    // Resting on a model row opens its thinking-level flyout; moving into the
+    // flyout keeps it open past the close delay.
+    app.hover("id:model-option-sonnet").unwrap();
+    app.wait_for("id:model-effort-menu-sonnet").unwrap();
+    app.wait_for("id:effort-option-default").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.hover("id:effort-option-high").unwrap();
+    app.wait(std::time::Duration::from_millis(400)).unwrap();
+    assert!(
+        app.screen()
+            .accessibility(Some("id:model-effort-menu-sonnet"))
+            .unwrap()
+            .is_some(),
+        "moving the pointer into the flyout must keep it open"
+    );
+
+    // Moving to another row swaps the flyout.
+    app.hover("id:model-option-haiku").unwrap();
+    app.wait_for("id:model-effort-menu-haiku").unwrap();
+    app.wait_for_gone(
+        "id:model-effort-menu-sonnet",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+
+    // Leaving both the row and its flyout closes it after the grace delay
+    // without closing the surrounding model picker.
+    app.hover(input_selector()).unwrap();
+    app.wait(std::time::Duration::from_millis(400)).unwrap();
+    app.wait_for_gone(
+        "id:model-effort-menu-haiku",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.wait_for("id:session-config-panel").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn model_effort_click_fallback_picks_model_and_level_together() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("effort-click");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-haiku").unwrap();
+
+    // The trailing affordance opens the flyout without selecting the model.
+    app.press("id:model-effort-trigger-haiku").unwrap();
+    app.wait_for("id:model-effort-menu-haiku").unwrap();
+    app.wait_for("id:effort-option-low").unwrap();
+    app.wait_for("id:session-config-panel").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
+
+    // Choosing a level applies model and effort in one step and closes picker.
+    app.press("id:effort-option-low").unwrap();
+    wait_for_picker(&mut app, "Model: Haiku");
+    wait_for_picker(&mut app, "Thinking: Low");
+    app.wait_for("Haiku · Low").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn model_effort_levels_are_remembered_per_model_across_restarts() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir =
+        std::env::temp_dir().join(format!("nsh-peno-effort-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log1 = std::env::temp_dir().join(format!("nsh-peno-effort-r1-{}.log", std::process::id()));
+    let log2 = std::env::temp_dir().join(format!("nsh-peno-effort-r2-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log1);
+    let _ = std::fs::remove_file(&log2);
+    // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
+    unsafe {
+        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
+    }
+    let start = |log: &PathBuf| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_open_dialog(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        wait_for_picker(&mut app, "Agent: Claude Code");
+        // Start the session so it is persisted rather than a draft.
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+        app.wait_for("Idle · $0.001").unwrap();
+
+        open_session_picker(&mut app);
+        choose_model_effort_by_click(&mut app, "sonnet", "high");
+        wait_for_picker(&mut app, "Thinking: High");
+
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-haiku").unwrap();
+        app.press("id:model-option-haiku").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
+        wait_for_picker(&mut app, "Thinking: High");
+        open_session_picker(&mut app);
+        choose_model_effort_by_click(&mut app, "haiku", "low");
+        wait_for_picker(&mut app, "Thinking: Low");
+
+        // Switching back restores each model's own level.
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press("id:model-option-sonnet").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
+        wait_for_picker(&mut app, "Thinking: High");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-haiku").unwrap();
+        app.press("id:model-option-haiku").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
+        wait_for_picker(&mut app, "Thinking: Low");
+    }
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    assert!(
+        state.contains("\"claude:sonnet\": \"high\""),
+        "sonnet effort should persist per model: {state}"
+    );
+    assert!(
+        state.contains("\"claude:haiku\": \"low\""),
+        "haiku effort should persist per model: {state}"
+    );
+
+    peno_daemon::local::shutdown_blocking(&data_dir);
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
+        wait_for_picker(&mut app, "Thinking: Low");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        app.press("id:model-option-sonnet").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
+        wait_for_picker(&mut app, "Thinking: High");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-haiku").unwrap();
+        app.press("id:model-option-haiku").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
+        wait_for_picker(&mut app, "Thinking: Low");
+    }
+
+    // A remembered level the model no longer offers falls back to Default
+    // instead of being sent.
+    peno_daemon::local::shutdown_blocking(&data_dir);
+    let state = std::fs::read_to_string(data_dir.join("state.json")).expect("state.json saved");
+    let invalid = state.replace(
+        "\"claude:sonnet\": \"high\"",
+        "\"claude:sonnet\": \"ultra\"",
+    );
+    assert_ne!(
+        invalid, state,
+        "state should contain the sonnet entry: {state}"
+    );
+    std::fs::write(data_dir.join("state.json"), invalid).unwrap();
+    {
+        let mut app = start(&log2);
+        app.wait_for("Hello").unwrap();
+        wait_for_picker(&mut app, "Model: Haiku");
+        wait_for_picker(&mut app, "Thinking: Low");
+        open_session_picker(&mut app);
+        app.wait_for("id:model-option-sonnet").unwrap();
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .all(|text| !text.eq_ignore_ascii_case("ultra")),
+            "stale effort should not show on the sonnet row: {:?}",
+            app.screen().texts()
+        );
+        app.press("id:model-option-sonnet").unwrap();
+        wait_for_picker(&mut app, "Model: Sonnet");
+        wait_for_picker(&mut app, "Thinking: Default");
+    }
+    peno_daemon::local::shutdown_blocking(&data_dir);
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn model_effort_menu_probes_tracking_provider_levels_on_demand() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("qoder-effort-probe");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-qoder").unwrap();
+    wait_for_picker(&mut app, "Agent: Qoder");
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-fake-qoder-two").unwrap();
+    app.wait_for("id:model-option-fake-qoder-one").unwrap();
+
+    // The non-reasoning model has no cached choices; opening its flyout
+    // triggers a one-off probe and drops the affordance once it reports none.
+    app.wait_for("id:model-effort-trigger-fake-qoder-one")
+        .unwrap();
+    app.press("id:model-effort-trigger-fake-qoder-one").unwrap();
+    app.wait_for_gone(
+        "id:model-effort-trigger-fake-qoder-one",
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+
+    // The default reasoning model keeps its reported choices.
+    app.wait_for("id:model-effort-trigger-fake-qoder-two")
+        .unwrap();
+    choose_model_effort_by_click(&mut app, "fake-qoder-two", "high");
+    wait_for_picker(&mut app, "Thinking: High");
 }
 
 #[test]

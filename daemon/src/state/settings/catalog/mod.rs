@@ -370,6 +370,27 @@ impl Store {
         self.save_state();
     }
 
+    /// A live session reported the effort choices of its active model; cache
+    /// them per model (including an empty list) so hover menus know whether the
+    /// model has choices before probing it again.
+    pub(in crate::state) fn record_live_model_efforts(
+        &self,
+        kind: ProviderKind,
+        model_key: String,
+        options: Vec<EffortOption>,
+    ) {
+        if !provider::provider(kind).effort_tracks_model_config() {
+            return;
+        }
+        self.agent_models_signal().update(|catalogs| {
+            catalogs
+                .entry(kind)
+                .or_default()
+                .model_efforts
+                .insert(model_key, Some(options));
+        });
+    }
+
     /// Refresh catalogs invalidated by new CLI versions, launch overrides or
     /// TTL expiry; a version observed after a listing fills the stamp without
     /// re-probing when the rest of the fingerprint matches.

@@ -222,6 +222,7 @@ impl Store {
             slash_commands: signal(Vec::new()),
             stats: signal(SessionStats::default()),
             effort: signal(effort_state),
+            effort_by_model: signal(HashMap::new()),
             title_pending: signal(false),
             active_output: signal(false),
             queued: signal(Vec::new()),

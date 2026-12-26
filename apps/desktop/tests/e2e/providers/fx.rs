@@ -73,8 +73,11 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
     )
     .unwrap();
     open_session_picker(&mut app);
-    app.wait_for_gone("id:effort-section", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        &format!("id:model-effort-trigger-{FX_MODEL_ONE}"),
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
@@ -95,8 +98,7 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
     )
     .unwrap();
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, FX_MODEL_TWO, "high");
     wait_for_picker(&mut app, "Thinking: High");
     app.wait_until(
         "fx effort config write",

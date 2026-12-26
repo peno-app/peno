@@ -27,8 +27,7 @@ fn qoder_effort_uses_set_config_option() {
     wait_for_picker(&mut app, "Thinking: Medium");
 
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake-qoder-two", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
@@ -56,8 +55,7 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
     app.wait_for("Hello, I'm fake qoder.").unwrap();
     wait_for_picker(&mut app, "Thinking: Medium");
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake-qoder-two", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     // Switching to a non-reasoning model removes reasoning_effort from configOptions:
@@ -70,8 +68,11 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
     open_session_picker(&mut app);
     app.wait_for("id:session-config-panel").unwrap();
     app.wait_for("id:model-option-fake-qoder-two").unwrap();
-    app.wait_for_gone("id:effort-section", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for_gone(
+        "id:model-effort-trigger-fake-qoder-one",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
@@ -398,8 +399,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
         wait_for_picker(&mut app, "Thinking: Medium");
         open_session_picker(&mut app);
-        app.wait_for("High").unwrap();
-        app.press("id:effort-option-high").unwrap();
+        choose_model_effort_by_click(&mut app, "fake-qoder-two", "high");
         wait_for_picker(&mut app, "Thinking: High");
         app.press("id:permission-select").unwrap();
         app.wait_for("id:permission-option-accept-edits").unwrap();

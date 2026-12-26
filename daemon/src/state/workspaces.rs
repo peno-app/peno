@@ -115,6 +115,9 @@ impl Store {
         let sessions: Vec<SessionEntry> = session_ids
             .into_iter()
             .map(|session| {
+                let saved_model = session.model.clone();
+                let saved_effort = session.effort.clone();
+                let mut effort_by_model = session.efforts_by_model;
                 let entry = self.create_session_entry(
                     &path,
                     Some(session.id),
@@ -133,6 +136,13 @@ impl Store {
                     session.archived,
                     false,
                 );
+                if let (Some(model), Some(effort)) = (&saved_model, &saved_effort) {
+                    let key = effort_map_key(session.kind, model);
+                    effort_by_model
+                        .entry(key)
+                        .or_insert_with(|| Some(effort.clone()));
+                }
+                entry.model.effort_by_model.set(effort_by_model);
                 if let Some(automation_id) = session.automation_id {
                     entry
                         .model

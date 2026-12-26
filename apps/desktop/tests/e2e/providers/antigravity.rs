@@ -116,8 +116,7 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     wait_for_picker(&mut app, "Model: Fake Agy Two");
     wait_for_picker(&mut app, "Thinking: Medium");
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake-agy-two", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     app.type_text(input_selector(), "hello").unwrap();
@@ -265,8 +264,7 @@ fn antigravity_session_resumes_with_acp_session_load() {
         wait_for_picker(&mut app, "Model: Fake Agy Two");
         wait_for_picker(&mut app, "Thinking: Medium");
         open_session_picker(&mut app);
-        app.wait_for("High").unwrap();
-        app.press("id:effort-option-high").unwrap();
+        choose_model_effort_by_click(&mut app, "fake-agy-two", "high");
         wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();

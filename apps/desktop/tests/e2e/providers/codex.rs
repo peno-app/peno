@@ -250,8 +250,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         wait_for_picker(&mut app, "Model: Fake Codex Two");
         wait_for_picker(&mut app, "Thinking: Default");
         open_session_picker(&mut app);
-        app.wait_for("High").unwrap();
-        app.press("id:effort-option-high").unwrap();
+        choose_model_effort_by_click(&mut app, "fake-codex-two", "high");
         wait_for_picker(&mut app, "Thinking: High");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
@@ -310,8 +309,7 @@ fn codex_effort_is_sent_with_turn_start() {
     wait_for_picker(&mut app, "Model: Fake Codex Two");
     wait_for_picker(&mut app, "Thinking: Default");
     open_session_picker(&mut app);
-    app.wait_for("High").unwrap();
-    app.press("id:effort-option-high").unwrap();
+    choose_model_effort_by_click(&mut app, "fake-codex-two", "high");
     wait_for_picker(&mut app, "Thinking: High");
 
     app.type_text(input_selector(), "hello").unwrap();
