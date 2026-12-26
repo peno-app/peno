@@ -2,6 +2,7 @@
 //! and `cargo run` mount.
 
 pub use peno_daemon::agent;
+pub mod host_info;
 pub mod i18n;
 pub mod state;
 pub mod ui;

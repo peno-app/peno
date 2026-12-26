@@ -123,20 +123,23 @@ For manual startup, build the background daemon with
 The desktop spawns `daemon/target/debug/peno-daemon` on startup (or uses `NSH_DAEMON_BIN`); the
 daemon owns the agent processes, session state and persistence, persistent Link v2 host identity,
 pairing registry and reconnect loop, while the desktop window connects to it over local loopback
-IPC. Desktop and phone apps default to the official relay
-(`wss://relay.peno.app/v2/ws`); override it on the desktop in the Relay address field or with
-`NSH_RELAY_URL`. The desktop embeds that relay in the invitation link / QR code, and the phone reads it
-from the invitation internally (the phone UI does not display or edit the relay address). For optional
-local development, run `go run ./cmd/relayd` from `relay/` and set `ws://127.0.0.1:8080/v2/ws` as the
-Relay address on the Mac before creating the invitation. A physical phone needs a reachable
-`wss://host/v2/ws` address with a valid certificate.
+IPC. Desktop and phone apps default to the official route (**Peno official relay**,
+`wss://relay.peno.app/v2/ws`) in desktop **Settings → Remote connection → Connection route**. Add a custom
+route (name and `wss://host/v2/ws` address) to override it, or use `NSH_RELAY_URL`. Routes are
+persisted locally by the desktop. The desktop embeds the selected route in the invitation link / QR
+code, and the phone reads it from the invitation internally (the phone UI does not display or edit
+the relay address). For optional local development, run `go run ./cmd/relayd` from `relay/` and add
+`ws://127.0.0.1:8080/v2/ws` as a route on the Mac before creating the invitation. A physical phone
+needs a reachable `wss://host/v2/ws` address with a valid certificate.
 
-LAN direct is off by default. Turn on **LAN access** in desktop Settings → Mobile test to start
+LAN direct is off by default. Turn on **LAN access** in desktop Settings → Remote connection to start
 the daemon listener on TCP 6769 (set `NSH_PENO_DIRECT_PORT` to override it; `0` selects an
 ephemeral port for tests) and advertise `_peno._tcp` over mDNS while enabled. Invitations include
-the host's private direct endpoints while LAN access is on; clear the desktop Relay address to create a
-direct-only invitation. The phone tries direct endpoints before the relay. Direct-only pairings
-have no relay fallback or background push until paired again through a relay. The packaged apps
+the host's private direct endpoints in addition to the selected connection route while LAN access is
+on. The phone tries direct endpoints before the relay. If relay registration fails while LAN access
+is on, the daemon still creates a direct-only invitation so LAN pairing does not depend on the relay
+being reachable; direct-only pairings have no relay fallback or background push until paired again
+through a relay. The packaged apps
 declare the local-network usage description and `_peno._tcp` Bonjour service, so iOS and macOS ask
 for local-network permission when LAN direct or discovery is first used; Android targets API 36,
 where `INTERNET` already grants local-network access.

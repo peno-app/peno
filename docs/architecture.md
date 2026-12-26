@@ -47,7 +47,7 @@ Design principles:
   same persistent host/phone identities, Noise KKpsk0 session and application frames; the relay
   only splices and forwards opaque ciphertext, so it sees minimal routing metadata.
 - **LAN direct is opt-in and private-only.** The daemon starts its direct listener only when LAN
-  access is enabled in desktop **Settings → Mobile test** (TCP 6769 unless
+  access is enabled in desktop **Settings → Remote connection** (TCP 6769 unless
   `NSH_PENO_DIRECT_PORT` configures another port), accepts private/CGNAT addresses only, and still
   encrypts and mutually authenticates every connection with Noise. mDNS discovery only supplies
   candidates; it never authenticates a host.
@@ -412,7 +412,7 @@ for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon
 - **Host availability:** remote control works only while the host machine is awake and online.
   An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
   enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop
-  exposes it as **Keep computer awake** in Settings → Mobile test.
+  exposes it as **Keep computer awake** in Settings → Remote connection.
 
 ### State ownership
 
@@ -685,8 +685,11 @@ device socket. Direct-only pairings have no relay rows.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
   suggested default). The official URL (`wss://relay.peno.app/v2/ws`) is built in as the
-  default address for desktop and mobile, including the iOS simulator, overridable in settings
-  or with `NSH_RELAY_URL`.
+  default address for desktop and mobile, including the iOS simulator. Desktop **Settings → Mobile
+  test → Connection route** lists the built-in official route and desktop-persisted custom routes
+  (with `NSH_RELAY_URL` still overriding the official URL for development); the selected route is
+  embedded in new invitations. When relay registration fails while LAN access is enabled, the
+  daemon still creates a direct-only invitation so LAN pairing remains independent of the relay.
 - **Version skew:** there is one Link v2 control protocol. Relay, daemon and clients must speak
   `v: 2`; incompatible versions return an explicit error instead of hanging. Self-hosters
   upgrade the relay together with clients.

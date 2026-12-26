@@ -132,7 +132,7 @@ fn settings_tab_title(tab: SettingsTab) -> String {
         SettingsTab::General => tr("General", "通用"),
         SettingsTab::Appearance => tr("Appearance", "外观"),
         SettingsTab::Agents => tr("Agents", "智能体"),
-        SettingsTab::MobileTest => tr("Mobile test", "手机联测"),
+        SettingsTab::MobileTest => tr("Remote connection", "远程连接"),
         SettingsTab::Advanced => tr("Advanced", "高级"),
         SettingsTab::About => tr("About", "关于"),
     }
@@ -204,8 +204,8 @@ fn settings_nav(tab: Signal<SettingsTab>) -> impl IntoElement {
                 .child(nav_item(
                     tab,
                     SettingsTab::MobileTest,
-                    "Mobile test",
-                    "手机联测",
+                    "Remote connection",
+                    "远程连接",
                     "settings-nav-mobile",
                     MONITOR_ICON,
                 ))

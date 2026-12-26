@@ -11,6 +11,7 @@ mod client;
 pub mod composer;
 mod git;
 mod helpers;
+mod mobile;
 pub mod skills;
 mod types;
 pub(crate) mod workspace_drop;
@@ -32,6 +33,11 @@ pub use git::{
     switch_branch,
 };
 pub use helpers::{permission_summary, tool_input_summary};
+pub use mobile::{
+    DEVICE_NAME_MAX_CHARS, MOBILE_SETTINGS_FILE, MobileSettingsFile, ROUTE_NAME_MAX_CHARS,
+    RelayLine, RelaySelection, RouteInputError, load_mobile_settings, mobile_settings_path,
+    next_route_id, normalize_device_name_text, save_mobile_settings, validate_route_input,
+};
 pub use types::*;
 
 pub(crate) use helpers::tool_action_text;

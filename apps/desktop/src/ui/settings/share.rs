@@ -3,7 +3,9 @@
 //! status updates.
 
 use super::{Button, ButtonTone, ControlSize, qr, settings_card};
-use crate::{i18n::tr, state::Store};
+use crate::host_info::HostInfo;
+use crate::i18n::tr;
+use crate::state::{MobileSettingsFile, RelayLine, RelaySelection, RouteInputError, Store};
 use nsh_base::theme;
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
@@ -11,6 +13,7 @@ use peno_daemon::local::{
     DesktopMessage, HostStatus, ServerMessage, connect_or_spawn_in, send_line,
 };
 use peno_link::Failure;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::tcp::OwnedWriteHalf;
@@ -44,21 +47,176 @@ async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> s
 pub(crate) struct Share {
     owner: Owner,
     phase: Signal<Phase>,
-    pub(super) address: Signal<String>,
+    pub(super) relay_lines: Signal<Vec<RelayLine>>,
+    pub(super) selected_relay: Signal<RelaySelection>,
+    pub(super) device_name: Signal<Option<String>>,
+    pub(super) host_info: Signal<HostInfo>,
+    settings_dir: Stored<PathBuf>,
     ticket: Stored<String>,
     bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
     started: Stored<bool>,
 }
 
 impl Share {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(store: Store) -> Self {
+        let dir = store.daemon_dir();
+        let settings = crate::state::load_mobile_settings(&dir);
         Self {
             owner: Owner::current(),
             phase: signal(Phase::Off),
-            address: signal(peno_link::default_relay_url()),
+            relay_lines: signal(settings.relay_lines),
+            selected_relay: signal(settings.selected_relay),
+            device_name: signal(settings.device_name),
+            host_info: signal(crate::host_info::detect()),
+            settings_dir: stored(dir),
             ticket: stored(String::new()),
             bridge: stored(None),
             started: stored(false),
+        }
+    }
+
+    fn persist_settings(self) {
+        let file = MobileSettingsFile {
+            relay_lines: self.relay_lines.with_untracked(|lines| lines.clone()),
+            selected_relay: self
+                .selected_relay
+                .with_untracked(|selection| selection.clone()),
+            device_name: self.device_name.with_untracked(|name| name.clone()),
+        };
+        self.settings_dir.with(|dir| {
+            if let Err(error) = crate::state::save_mobile_settings(dir, &file) {
+                eprintln!("peno-desktop: failed to save mobile settings: {error}");
+            }
+        });
+    }
+
+    pub(super) fn selected_address(self) -> String {
+        match self
+            .selected_relay
+            .with_untracked(|selection| selection.clone())
+        {
+            RelaySelection::Official => peno_link::default_relay_url(),
+            RelaySelection::Custom { id } => self
+                .relay_lines
+                .with_untracked(|lines| {
+                    lines
+                        .iter()
+                        .find(|line| line.id == id)
+                        .map(|line| line.url.clone())
+                })
+                .unwrap_or_else(peno_link::default_relay_url),
+        }
+    }
+
+    pub(super) fn select_relay(self, selection: RelaySelection) {
+        if self.busy() {
+            return;
+        }
+        if let RelaySelection::Custom { id } = &selection
+            && !self
+                .relay_lines
+                .with_untracked(|lines| lines.iter().any(|line| &line.id == id))
+        {
+            return;
+        }
+        if self
+            .selected_relay
+            .with_untracked(|current| current == &selection)
+        {
+            return;
+        }
+        self.selected_relay.set(selection);
+        self.persist_settings();
+    }
+
+    pub(super) fn save_relay_line(
+        self,
+        editing_id: Option<String>,
+        name: &str,
+        address: &str,
+    ) -> Result<String, RouteInputError> {
+        let lines = self.relay_lines.with_untracked(|lines| lines.clone());
+        let (name, url) =
+            crate::state::validate_route_input(editing_id.as_deref(), name, address, &lines)?;
+        let id = match editing_id {
+            Some(id) => {
+                self.relay_lines.update(|lines| {
+                    if let Some(line) = lines.iter_mut().find(|line| line.id == id) {
+                        line.name = name;
+                        line.url = url;
+                    }
+                });
+                id
+            }
+            None => {
+                let id = crate::state::next_route_id(&lines);
+                self.relay_lines.update(|lines| {
+                    lines.push(RelayLine {
+                        id: id.clone(),
+                        name,
+                        url,
+                    });
+                });
+                self.selected_relay
+                    .set(RelaySelection::Custom { id: id.clone() });
+                id
+            }
+        };
+        self.persist_settings();
+        Ok(id)
+    }
+
+    pub(super) fn remove_relay_line(self, id: &str) {
+        if self.busy() {
+            return;
+        }
+        self.relay_lines
+            .update(|lines| lines.retain(|line| line.id != id));
+        if self.selected_relay.with_untracked(|selection| {
+            matches!(selection, RelaySelection::Custom { id: selected } if selected == id)
+        }) {
+            self.selected_relay.set(RelaySelection::Official);
+        }
+        self.persist_settings();
+    }
+
+    pub(super) fn default_device_name(self) -> String {
+        self.host_info
+            .with(|info| info.computer_name.clone())
+            .unwrap_or_else(|| tr("This computer", "这台电脑"))
+    }
+
+    pub(super) fn display_device_name(self) -> String {
+        self.device_name
+            .with(|name| name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| self.default_device_name())
+    }
+
+    pub(super) fn set_device_name(self, raw: &str) {
+        let default_name = self
+            .host_info
+            .with_untracked(|info| info.computer_name.clone());
+        let next = crate::state::normalize_device_name_text(raw)
+            .filter(|name| default_name.as_deref() != Some(name.as_str()));
+        if self.device_name.with_untracked(|current| current != &next) {
+            self.device_name.set(next);
+            self.persist_settings();
+        }
+    }
+
+    pub(super) fn device_status_label(self) -> String {
+        match self.phase.with(|phase| phase.clone()) {
+            Phase::Online => tr("Connected", "已连接"),
+            Phase::Reconnecting => tr("Reconnecting", "重连中"),
+            Phase::Connecting => tr("Connecting", "连接中"),
+            Phase::Invite
+            | Phase::Verify(_)
+            | Phase::Confirmed
+            | Phase::Copied
+            | Phase::CopyFailed => tr("Waiting for phone", "等待手机"),
+            Phase::Failed(_) => tr("Connection failed", "连接失败"),
+            Phase::Off => tr("Not connected", "未连接"),
         }
     }
 
@@ -92,7 +250,7 @@ impl Share {
         }
         self.ticket.replace(String::new());
         self.ensure_bridge(store);
-        let address = self.address.get_untracked();
+        let address = self.selected_address();
         let sent = self.bridge.with(|sender| {
             sender
                 .as_ref()
@@ -174,8 +332,7 @@ impl Share {
             self.bridge_failed();
             return;
         };
-        if let Some(address) = saved_address {
-            self.address.set(address);
+        if saved_address.is_some() {
             self.phase.set(Phase::Reconnecting);
         }
         loop {
@@ -270,8 +427,8 @@ impl Share {
                 "手机已配对。可以关闭设置，请保持桌面应用运行。",
             ),
             Phase::Failed(Failure::Address) => tr(
-                "Enter a wss://host/v2/ws relay address, or turn on LAN access and leave it blank for LAN-only pairing.",
-                "请填写 wss://主机/v2/ws 中继地址，或开启局域网访问后将地址留空以仅局域网配对。",
+                "Choose a valid wss://host/v2/ws relay route in Connection route, or enable LAN access.",
+                "请在「连接线路」中选择有效的 wss://主机/v2/ws 中继线路，或开启局域网访问。",
             ),
             Phase::Failed(Failure::Timeout | Failure::Invitation) => tr(
                 "Invitation expired or pairing was removed. Create another invitation.",
@@ -310,11 +467,14 @@ impl Share {
         let label_breath = motion();
         effect(move || {
             if reconnecting() && !reduce_motion() {
-                dot_breath.entering(MotionSpec::new(
-                    KeyframeTiming::new(1200.0)
-                        .easing(Easing::EaseInOut)
-                        .infinite(),
-                ).values(MotionChannel::Opacity, [1.0, 0.3, 1.0]));
+                dot_breath.entering(
+                    MotionSpec::new(
+                        KeyframeTiming::new(1200.0)
+                            .easing(Easing::EaseInOut)
+                            .infinite(),
+                    )
+                    .values(MotionChannel::Opacity, [1.0, 0.3, 1.0]),
+                );
                 ring_pulse.entering(
                     MotionSpec::new(
                         KeyframeTiming::new(1600.0)
@@ -324,11 +484,14 @@ impl Share {
                     .values(MotionChannel::Scale, [1.0, 2.3])
                     .values(MotionChannel::Opacity, [0.45, 0.0]),
                 );
-                label_breath.entering(MotionSpec::new(
-                    KeyframeTiming::new(1600.0)
-                        .easing(Easing::EaseInOut)
-                        .infinite(),
-                ).values(MotionChannel::Opacity, [1.0, 0.55, 1.0]));
+                label_breath.entering(
+                    MotionSpec::new(
+                        KeyframeTiming::new(1600.0)
+                            .easing(Easing::EaseInOut)
+                            .infinite(),
+                    )
+                    .values(MotionChannel::Opacity, [1.0, 0.55, 1.0]),
+                );
             } else {
                 dot_breath.reset();
                 ring_pulse.reset();
@@ -412,21 +575,18 @@ impl Share {
                                     ),
                             )
                             .child(
-                                view()
-                                    .flex_none()
-                                    .bind_motion(&label_breath)
-                                    .child(
-                                        text(move || {
-                                            if self.phase.get() == Phase::Online {
-                                                tr("Sharing with phone", "正与手机共享")
-                                            } else {
-                                                tr("Reconnecting phone", "正在重连手机")
-                                            }
-                                        })
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground),
-                                    ),
+                                view().flex_none().bind_motion(&label_breath).child(
+                                    text(move || {
+                                        if self.phase.get() == Phase::Online {
+                                            tr("Sharing with phone", "正与手机共享")
+                                        } else {
+                                            tr("Reconnecting phone", "正在重连手机")
+                                        }
+                                    })
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().foreground),
+                                ),
                             )
                             .child(when(
                                 move || self.phase.get() == Phase::Online,

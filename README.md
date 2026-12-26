@@ -67,7 +67,7 @@ so closing the desktop window does not stop running turns.
 
 ## Mobile remote control
 
-Pair once from desktop **Settings → Mobile test**:
+Pair once from desktop **Settings → Remote connection**:
 
 1. Select the workspace to share, click **Create invitation** (or keep sharing active to show its
    QR code). Keep the invitation private.
@@ -81,15 +81,16 @@ To add a second computer later, open **My desktops → Add desktop → Scan sess
 has no camera, so use **Choose from Photos** with a screenshot of the desktop QR code on it.
 
 The desktop can then be closed; `peno-daemon` keeps the sessions and link alive as long as the
-daemon and computer stay awake. Enable **Keep computer awake** in Settings → Mobile test to
+daemon and computer stay awake. Enable **Keep computer awake** in Settings → Remote connection to
 prevent idle sleep while remote control is enabled (the screen can still turn off; closing a
 laptop lid still sleeps). Network drops reconnect automatically without a new invitation.
 
-**LAN direct:** turn on **LAN access** in Settings → Mobile test to start the daemon's private
-network listener (TCP 6769) and include local endpoints in new invitations. Clear the Relay
-address before creating an invitation for a LAN-only pairing with no relay fallback or background
-push; keeping a relay address lets the phone try LAN first and fall back to the relay. Direct
-connections still use the same Noise end-to-end encryption and SAS verification.
+**LAN direct:** turn on **LAN access** in Settings → Remote connection to start the daemon's private
+network listener (TCP 6769) and include local endpoints in new invitations alongside the selected
+connection route. The phone tries LAN first and falls back to the route; if the route is
+unreachable while LAN access is on, the daemon still creates a direct-only invitation so LAN pairing
+does not depend on the relay. Direct connections still use the same Noise end-to-end encryption and
+SAS verification.
 
 From the phone you can:
 

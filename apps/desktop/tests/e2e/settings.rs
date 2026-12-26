@@ -49,16 +49,94 @@ fn mobile_test_has_no_self_test_and_reports_an_invalid_address() {
     app.wait_for("New Session").unwrap();
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-mobile").unwrap();
-    app.wait_for("id:desktop-relay-url").unwrap();
+    app.wait_for("id:route-official").unwrap();
+    app.wait_for("id:mobile-device-name").unwrap();
+    assert!(
+        !app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("wss://relay.peno.app")),
+        "official relay URL should not be shown"
+    );
     assert!(!app.screen().matches("id:desktop-probe-start").unwrap());
     assert!(!app.screen().matches("id:desktop-diagnostics").unwrap());
-    app.clear("id:desktop-relay-url").unwrap();
-    app.type_text("id:desktop-relay-url", "http://localhost")
+    app.press("id:route-add").unwrap();
+    app.wait_for("id:route-dialog").unwrap();
+    app.type_text("id:route-name-input", "Local route").unwrap();
+    app.type_text("id:route-address-input", "http://localhost")
         .unwrap();
-    app.press("id:share-start").unwrap();
-    app.wait_for("Enter a wss://host/v2/ws relay address, or turn on LAN access and leave it blank for LAN-only pairing.")
+    app.press("id:route-save").unwrap();
+    app.wait_for("Enter a valid wss://host/v2/ws relay address.")
         .unwrap();
-    app.wait_for("id:share-start").unwrap();
+    app.press("id:route-cancel").unwrap();
+    app.wait_for_gone("id:route-dialog", std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn mobile_settings_edit_device_name_and_manage_routes() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app("mobile-routes");
+    app.wait_for("Open Folder").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-mobile").unwrap();
+    app.wait_for("id:mobile-device-name").unwrap();
+    app.wait_for("id:route-official").unwrap();
+    app.press("id:mobile-device-name-edit").unwrap();
+    app.wait_for("id:mobile-device-name-input").unwrap();
+    app.clear("id:mobile-device-name-input").unwrap();
+    app.type_text("id:mobile-device-name-input", "My Desk")
+        .unwrap();
+    app.press("id:mobile-device-name-save").unwrap();
+    app.wait_for("My Desk").unwrap();
+    app.press("id:route-add").unwrap();
+    app.wait_for("id:route-dialog").unwrap();
+    app.type_text("id:route-name-input", "Home relay").unwrap();
+    app.type_text("id:route-address-input", "wss://relay.example.com")
+        .unwrap();
+    app.press("id:route-save").unwrap();
+    app.wait_for_gone("id:route-dialog", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:route-item-1").unwrap();
+    app.wait_for("Home relay").unwrap();
+    app.wait_for("text:wss://relay.example.com/v2/ws").unwrap();
+    app.press("id:route-edit-1").unwrap();
+    app.wait_for("id:route-dialog").unwrap();
+    app.clear("id:route-name-input").unwrap();
+    app.type_text("id:route-name-input", "Home relay 2")
+        .unwrap();
+    app.clear("id:route-address-input").unwrap();
+    app.type_text("id:route-address-input", "wss://relay2.example.com")
+        .unwrap();
+    app.press("id:route-save").unwrap();
+    app.wait_for_gone("id:route-dialog", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:route-item-1").unwrap();
+    app.wait_for("Home relay 2").unwrap();
+    app.wait_for("text:wss://relay2.example.com/v2/ws").unwrap();
+    app.press("id:route-delete-1").unwrap();
+    app.wait_for_gone("id:route-item-1", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:route-official").unwrap();
+    app.press("id:mobile-device-name-edit").unwrap();
+    app.wait_for("id:mobile-device-name-input").unwrap();
+    app.clear("id:mobile-device-name-input").unwrap();
+    app.press("id:mobile-device-name-save").unwrap();
+    app.wait_for_gone("My Desk", std::time::Duration::from_secs(2))
+        .unwrap();
+}
+
+fn add_route(desktop: &mut Headless, name: &str, address: &str) {
+    desktop.press("id:route-add").unwrap();
+    desktop.wait_for("id:route-dialog").unwrap();
+    desktop.type_text("id:route-name-input", name).unwrap();
+    desktop
+        .type_text("id:route-address-input", address)
+        .unwrap();
+    desktop.press("id:route-save").unwrap();
+    desktop
+        .wait_for_gone("id:route-dialog", std::time::Duration::from_secs(2))
+        .unwrap();
 }
 
 fn with_mobile_session(
@@ -73,9 +151,11 @@ fn with_mobile_session(
         std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&daemon_dir);
     let previous_direct_port = std::env::var_os("NSH_PENO_DIRECT_PORT");
+    let previous_relay_url = std::env::var_os("NSH_RELAY_URL");
     if direct {
         unsafe {
             std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+            std::env::set_var("NSH_RELAY_URL", "ws://127.0.0.1:1/v2/ws");
         }
     }
     let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
@@ -109,12 +189,8 @@ fn with_mobile_session(
             );
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
-        desktop.clear("id:desktop-relay-url").unwrap();
     } else {
-        desktop.clear("id:desktop-relay-url").unwrap();
-        desktop
-            .type_text("id:desktop-relay-url", "ws://127.0.0.1:8080/v2/ws")
-            .unwrap();
+        add_route(&mut desktop, "Local route", "ws://127.0.0.1:8080/v2/ws");
     }
     desktop.press("id:share-start").unwrap();
     desktop.wait_for("id:share-copy").unwrap();
@@ -180,6 +256,10 @@ fn with_mobile_session(
         match previous_direct_port {
             Some(value) => std::env::set_var("NSH_PENO_DIRECT_PORT", value),
             None => std::env::remove_var("NSH_PENO_DIRECT_PORT"),
+        }
+        match previous_relay_url {
+            Some(value) => std::env::set_var("NSH_RELAY_URL", value),
+            None => std::env::remove_var("NSH_RELAY_URL"),
         }
     }
     let _ = std::fs::remove_dir_all(&daemon_dir);
