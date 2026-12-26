@@ -229,6 +229,7 @@ impl PiAdapter {
                 multi_select: false,
             }],
             via_permission: false,
+            answer_as_message: false,
         }]
     }
 

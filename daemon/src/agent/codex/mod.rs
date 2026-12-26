@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use super::events::{ModelInfo, PermissionMode};
 use super::provider::{
-    LaunchConfig, LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+    LaunchConfig, LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    TitleInvocation,
 };
 use adapter::CodexAdapter;
 
@@ -63,7 +64,7 @@ fn initialize_lines() -> Vec<String> {
                 "version": env!("CARGO_PKG_VERSION"),
             },
             "capabilities": {
-                "experimentalApi": false,
+                "experimentalApi": true,
                 "requestAttestation": false,
             },
         },
@@ -248,6 +249,33 @@ impl Provider for CodexProvider {
         })))
     }
 
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        let mut answers = serde_json::Map::new();
+        if let Some(entries) = answer.answers {
+            for (key, value) in entries {
+                let values: Vec<Value> = match value {
+                    Value::String(text) if !text.is_empty() => vec![json!(text)],
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|item| !item.is_empty())
+                        .map(|item| json!(item))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if !values.is_empty() {
+                    answers.insert(key.clone(), json!({ "answers": values }));
+                }
+            }
+        }
+        Some(encode(&json!({
+            "jsonrpc": "2.0",
+            "id": raw_id,
+            "result": { "answers": Value::Object(answers) },
+        })))
+    }
+
     fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String> {
         let (thread_id, turn_id) = (session_id?, turn_id?);
         Some(encode(&json!({
@@ -348,6 +376,10 @@ mod tests {
         let initialize = parse(&lines[0]);
         assert_eq!(initialize["method"], "initialize");
         assert_eq!(initialize["params"]["clientInfo"]["name"], "peno");
+        assert_eq!(
+            initialize["params"]["capabilities"]["experimentalApi"],
+            true
+        );
         let initialized = parse(&lines[1]);
         assert_eq!(initialized["method"], "initialized");
         let start = parse(&lines[2]);
@@ -381,6 +413,51 @@ mod tests {
         assert_eq!(resume["params"]["approvalPolicy"], "never");
         assert_eq!(resume["params"]["sandbox"], "danger-full-access");
         assert!(resume["params"].get("approvalsReviewer").is_none());
+    }
+
+    #[test]
+    fn request_user_input_answers_nest_as_answer_arrays() {
+        let raw_id = json!(42);
+        let input = json!({"questions": [{"id": "framework"}]});
+        let answers = [
+            ("framework".to_owned(), json!("Vue")),
+            ("features".to_owned(), json!(["TypeScript", "Rust"])),
+        ];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "42",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: Some(&answers),
+                session_id: None,
+                tool_use_id: Some("call-1"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value = parse(&line);
+        assert_eq!(value["id"], 42);
+        assert_eq!(
+            value["result"]["answers"]["framework"]["answers"],
+            json!(["Vue"])
+        );
+        assert_eq!(
+            value["result"]["answers"]["features"]["answers"],
+            json!(["TypeScript", "Rust"])
+        );
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "42",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: None,
+                session_id: None,
+                tool_use_id: Some("call-1"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value = parse(&declined);
+        assert_eq!(value["id"], 42);
+        assert_eq!(value["result"]["answers"], json!({}));
     }
 
     #[test]

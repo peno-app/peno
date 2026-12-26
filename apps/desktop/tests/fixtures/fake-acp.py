@@ -1240,6 +1240,81 @@ class Agent:
             "kind": "qoder",
         }
 
+    def start_elicitation_question_turn(self, prompt_id):
+        tool_use_id = "call_fake_elicitation_question_1"
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_use_id,
+                "title": "AskUserQuestion",
+                "kind": "other",
+                "status": "pending",
+                "rawInput": {"questions": [{"question": "Which framework?"}]},
+            },
+        )
+        if FLAVOR == "antigravity":
+            properties = {
+                "q1": {
+                    "type": "string",
+                    "title": "Which framework?",
+                    "oneOf": [
+                        {"const": "1", "title": "(Recommended) React"},
+                        {"const": "2", "title": "Vue"},
+                    ],
+                },
+                "q1_other": {
+                    "type": "string",
+                    "title": "Other",
+                    "description": "Optional free-form answer to: Which framework?",
+                },
+            }
+            message = "The agent has 1 question."
+        else:
+            properties = {
+                "q0": {
+                    "type": "string",
+                    "title": "Framework",
+                    "description": "Which framework?",
+                    "oneOf": [
+                        {"const": "react", "title": "React", "description": "UI library"},
+                        {"const": "vue", "title": "Vue", "description": "UI library"},
+                    ],
+                },
+                "q0_custom": {
+                    "type": "string",
+                    "title": "Framework (other)",
+                    "description": "Type your own answer",
+                },
+            }
+            message = "Which framework?"
+        request_id = f"elicit-{self.next_request_id}"
+        self.next_request_id += 1
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "sessionId": self.session_id,
+                    "toolCallId": tool_use_id,
+                    "message": message,
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": properties,
+                        "required": ["q1" if FLAVOR == "antigravity" else "q0"],
+                    },
+                },
+            }
+        )
+        self.pending_question = {
+            "request_id": request_id,
+            "prompt_id": prompt_id,
+            "tool_use_id": tool_use_id,
+            "kind": "elicitation",
+        }
+
     def start_codebuddy_question_turn(self, prompt_id, multiple=False):
         tool_use_id = "call_fake_question_1"
         questions = [
@@ -1319,7 +1394,7 @@ class Agent:
         self.pending_question = None
         result = msg.get("result", {})
         log({"question_response": result})
-        if state["kind"] == "qoder":
+        if state["kind"] in ("qoder", "elicitation"):
             action = result.get("action")
             content = result.get("content") or {}
             answered = action == "accept"
@@ -1540,6 +1615,8 @@ class Agent:
         if "ask a question" in lower or "ask multiple questions" in lower:
             if FLAVOR == "qoder":
                 self.start_qoder_question_turn(prompt_id)
+            elif FLAVOR in ("antigravity", "opencode"):
+                self.start_elicitation_question_turn(prompt_id)
             elif FLAVOR == "codebuddy":
                 self.start_codebuddy_question_turn(prompt_id)
             else:

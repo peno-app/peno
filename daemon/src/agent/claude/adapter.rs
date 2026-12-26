@@ -12,7 +12,10 @@ use serde_json::Value;
 use super::protocol::{
     self, ContentBlock, Delta, Event, PermissionRequest, StreamEvent, TurnResult,
 };
-use crate::agent::events::{AgentEvent, ModelInfo, SlashCommand, SlashCommandKind, TurnFinished};
+use crate::agent::events::{
+    AgentEvent, ModelInfo, PermissionOption, QuestionPrompt, SlashCommand, SlashCommandKind,
+    TurnFinished,
+};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -38,6 +41,67 @@ pub struct ClaudeAdapter {
     blocks: HashMap<usize, BlockRef>,
     open_text: Option<OpenBlock>,
     open_thinking: Option<OpenBlock>,
+}
+
+fn claude_question_prompts(input: &Value) -> Vec<QuestionPrompt> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|item| {
+            let question = item
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|question| !question.is_empty())?
+                .to_owned();
+            let header = item
+                .get("header")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|header| !header.is_empty())
+                .map(str::to_owned);
+            let options = item
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| {
+                            let label = option
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|label| !label.is_empty())?
+                                .to_owned();
+                            Some(PermissionOption {
+                                option_id: label.clone(),
+                                name: label,
+                                kind: "allow_once".to_owned(),
+                                description: option
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .filter(|description| !description.is_empty())
+                                    .map(str::to_owned),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let multi_select = item
+                .get("multiSelect")
+                .or_else(|| item.get("multi_select"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(QuestionPrompt {
+                key: question.clone(),
+                question,
+                header,
+                options,
+                multi_select,
+            })
+        })
+        .collect()
 }
 
 impl ClaudeAdapter {
@@ -118,7 +182,7 @@ impl ClaudeAdapter {
                 images,
                 is_error,
             }],
-            Event::CanUseTool(request) => vec![self.permission_event(request)],
+            Event::CanUseTool(request) => self.can_use_tool_events(request),
             Event::ControlResponse {
                 success, response, ..
             } => models_from_control_response(success, &response),
@@ -259,6 +323,27 @@ impl ClaudeAdapter {
             }
             _ => None,
         }
+    }
+
+    fn can_use_tool_events(&mut self, request: PermissionRequest) -> Vec<AgentEvent> {
+        if request.tool_name == "AskUserQuestion" {
+            let questions = claude_question_prompts(&request.input);
+            if !questions.is_empty() {
+                let description = questions.first().map(|question| question.question.clone());
+                return vec![AgentEvent::QuestionRequest {
+                    request_id: request.request_id,
+                    raw_id: None,
+                    tool_name: request.tool_name,
+                    input: request.input,
+                    description,
+                    tool_use_id: request.tool_use_id,
+                    questions,
+                    via_permission: false,
+                    answer_as_message: false,
+                }];
+            }
+        }
+        vec![self.permission_event(request)]
     }
 
     fn permission_event(&self, request: PermissionRequest) -> AgentEvent {
@@ -408,6 +493,50 @@ mod tests {
             e,
             AgentEvent::TextComplete { key: Some(key), text } if key == starts[0] && text == "Hello!"
         )));
+    }
+
+    #[test]
+    fn ask_user_question_permission_becomes_question_request() {
+        let mut adapter = ClaudeAdapter::new();
+        let events = adapter.parse_line(
+            r#"{"type":"control_request","request_id":"req-q","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which framework?","header":"Framework","options":[{"label":"React","description":"UI library"},{"label":"Vue","description":"UI library"}],"multiSelect":true}]},"description":"Which framework?","tool_use_id":"toolu_q"}}"#,
+        );
+        let Some(AgentEvent::QuestionRequest {
+            request_id,
+            raw_id,
+            tool_name,
+            tool_use_id,
+            description,
+            questions,
+            via_permission,
+            ..
+        }) = events.first()
+        else {
+            panic!("expected question request: {events:#?}");
+        };
+        assert_eq!(request_id, "req-q");
+        assert!(raw_id.is_none());
+        assert_eq!(tool_name, "AskUserQuestion");
+        assert_eq!(tool_use_id.as_deref(), Some("toolu_q"));
+        assert_eq!(description.as_deref(), Some("Which framework?"));
+        assert!(!*via_permission);
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].key, "Which framework?");
+        assert_eq!(questions[0].question, "Which framework?");
+        assert_eq!(questions[0].header.as_deref(), Some("Framework"));
+        assert!(questions[0].multi_select);
+        assert_eq!(
+            questions[0]
+                .options
+                .iter()
+                .map(|option| (option.option_id.as_str(), option.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("React", "React"), ("Vue", "Vue")]
+        );
+        assert_eq!(
+            questions[0].options[0].description.as_deref(),
+            Some("UI library")
+        );
     }
 
     #[test]

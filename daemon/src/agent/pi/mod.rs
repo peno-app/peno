@@ -351,6 +351,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "ext-1",
                 raw_id: Some(&select_id),
+                input: &json!({}),
                 answers: Some(&[("value".to_owned(), json!("Allow once"))]),
                 session_id: None,
                 tool_use_id: None,
@@ -366,6 +367,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "ext-1",
                 raw_id: Some(&select_id),
+                input: &json!({}),
                 answers: None,
                 session_id: None,
                 tool_use_id: None,
@@ -381,6 +383,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "ext-2",
                 raw_id: Some(&confirm_id),
+                input: &json!({}),
                 answers: Some(&[("confirm".to_owned(), json!("true"))]),
                 session_id: None,
                 tool_use_id: None,

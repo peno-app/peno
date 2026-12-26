@@ -449,6 +449,9 @@ pub enum AgentEvent {
         /// Whether the questions arrived inside a `session/request_permission`
         /// prompt (CodeBuddy's AskUserQuestion).
         via_permission: bool,
+        /// Fire-and-forget question message (Codex request_user_input_async):
+        /// answers go back as a new user message, not a provider response.
+        answer_as_message: bool,
     },
     /// A tool finished with a result.
     ToolResult {

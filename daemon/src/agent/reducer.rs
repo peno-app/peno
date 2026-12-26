@@ -467,6 +467,7 @@ impl Reducer {
                 tool_use_id,
                 questions: _,
                 via_permission: _,
+                answer_as_message: _,
             } => self.permission_request(request_id, tool_name, input, tool_use_id),
             AgentEvent::ToolResult {
                 tool_use_id,

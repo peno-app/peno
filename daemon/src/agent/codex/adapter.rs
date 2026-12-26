@@ -10,7 +10,10 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::agent::events::{AgentEvent, ModelInfo, ToolImage, TurnFinished, Usage, tool_images_of};
+use crate::agent::events::{
+    AgentEvent, ModelInfo, PermissionOption, QuestionPrompt, ToolImage, TurnFinished, Usage,
+    tool_images_of,
+};
 use crate::agent::provider::SessionAdapter;
 use crate::agent::reducer::NoticeTone;
 
@@ -18,8 +21,123 @@ use crate::agent::reducer::NoticeTone;
 pub struct CodexAdapter {
     started_text: HashSet<String>,
     started_thinking: HashSet<String>,
+    /// Agent messages carrying async `request_user_input_async` questions.
+    async_questions: HashSet<String>,
     /// Current turn id, when a turn is running.
     turn_id: Option<String>,
+}
+
+fn codex_question_prompts(params: &Value) -> Vec<QuestionPrompt> {
+    let Some(list) = params.get("questions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let question = item
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|question| !question.is_empty())?
+                .to_owned();
+            let key = item
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| index.to_string());
+            let header = item
+                .get("header")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|header| !header.is_empty())
+                .map(str::to_owned);
+            let options = item
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| {
+                            let label = option
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|label| !label.is_empty())?
+                                .to_owned();
+                            Some(PermissionOption {
+                                option_id: label.clone(),
+                                name: label,
+                                kind: "allow_once".to_owned(),
+                                description: option
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .filter(|description| !description.is_empty())
+                                    .map(str::to_owned),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let multi_select = item
+                .get("multiSelect")
+                .or_else(|| item.get("multi_select"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(QuestionPrompt {
+                key,
+                question,
+                header,
+                options,
+                multi_select,
+            })
+        })
+        .collect()
+}
+
+fn codex_async_question_prompts(item: &Value) -> Vec<QuestionPrompt> {
+    let Some(list) = item.get("questions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|entry| {
+            let title = entry
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())?
+                .to_owned();
+            let options: Vec<PermissionOption> = entry
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| {
+                            let label = option.as_str()?.trim();
+                            (!label.is_empty()).then(|| PermissionOption {
+                                option_id: label.to_owned(),
+                                name: label.to_owned(),
+                                kind: "allow_once".to_owned(),
+                                description: None,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if options.is_empty() {
+                return None;
+            }
+            Some(QuestionPrompt {
+                key: title.clone(),
+                question: title,
+                header: None,
+                options,
+                multi_select: false,
+            })
+        })
+        .collect()
 }
 
 impl CodexAdapter {
@@ -143,6 +261,24 @@ impl CodexAdapter {
                     options: Vec::new(),
                 }]
             }
+            "item/tool/requestUserInput" | "tool/requestUserInput" => {
+                let questions = codex_question_prompts(params);
+                if questions.is_empty() {
+                    return Vec::new();
+                }
+                let description = questions.first().map(|question| question.question.clone());
+                vec![AgentEvent::QuestionRequest {
+                    request_id,
+                    raw_id: Some(raw_id),
+                    tool_name: "request_user_input".to_owned(),
+                    input: params.clone(),
+                    description,
+                    tool_use_id,
+                    questions,
+                    via_permission: false,
+                    answer_as_message: false,
+                }]
+            }
             _ => Vec::new(),
         }
     }
@@ -165,6 +301,9 @@ impl CodexAdapter {
                 let Some(item_id) = params.get("itemId").and_then(Value::as_str) else {
                     return Vec::new();
                 };
+                if self.async_questions.contains(item_id) {
+                    return Vec::new();
+                }
                 let delta = params.get("delta").and_then(Value::as_str).unwrap_or("");
                 if delta.is_empty() {
                     return Vec::new();
@@ -221,6 +360,7 @@ impl CodexAdapter {
                 self.turn_id = None;
                 self.started_text.clear();
                 self.started_thinking.clear();
+                self.async_questions.clear();
                 vec![AgentEvent::TurnFinished(turn_finished(turn))]
             }
             _ => Vec::new(),
@@ -234,6 +374,10 @@ impl CodexAdapter {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         match kind {
             "agentMessage" => {
+                if !codex_async_question_prompts(item).is_empty() {
+                    self.async_questions.insert(id.to_owned());
+                    return Vec::new();
+                }
                 if self.started_text.insert(id.to_owned()) {
                     vec![AgentEvent::TextStart { key: text_key(id) }]
                 } else {
@@ -306,6 +450,23 @@ impl CodexAdapter {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         match kind {
             "agentMessage" => {
+                let questions = codex_async_question_prompts(item);
+                if !questions.is_empty() {
+                    self.async_questions.remove(id);
+                    self.started_text.remove(id);
+                    let description = questions.first().map(|question| question.question.clone());
+                    return vec![AgentEvent::QuestionRequest {
+                        request_id: format!("async:{id}"),
+                        raw_id: None,
+                        tool_name: "request_user_input".to_owned(),
+                        input: item.clone(),
+                        description,
+                        tool_use_id: (!id.is_empty()).then(|| id.to_owned()),
+                        questions,
+                        via_permission: false,
+                        answer_as_message: true,
+                    }];
+                }
                 let text = item
                     .get("text")
                     .and_then(Value::as_str)
@@ -733,6 +894,134 @@ mod tests {
             AgentEvent::ToolResult { tool_use_id, content, images, is_error }
                 if tool_use_id == "call_1" && content == "hi\n" && !is_error
         )));
+    }
+
+    #[test]
+    fn request_user_input_becomes_question_request() {
+        let mut adapter = CodexAdapter::new();
+        let events = feed(
+            &mut adapter,
+            &[
+                json!({"jsonrpc":"2.0","id":42,"method":"item/tool/requestUserInput","params":{"threadId":"th-1","turnId":"tu-1","itemId":"call_q","isBlocking":true,"questions":[{"id":"framework","header":"Framework","question":"Which framework?","isOther":false,"isSecret":false,"options":[{"label":"React","description":"UI library"},{"label":"Vue"}]}]}}),
+                json!({"jsonrpc":"2.0","id":43,"method":"tool/requestUserInput","params":{"threadId":"th-1","turnId":"tu-1","itemId":"call_legacy","isBlocking":true,"questions":[{"id":"notes","header":"Notes","question":"Anything else?","isOther":true,"isSecret":false,"options":null}]}}),
+            ],
+        );
+        let first = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::QuestionRequest {
+                    request_id,
+                    raw_id,
+                    tool_name,
+                    tool_use_id,
+                    description,
+                    questions,
+                    ..
+                } if request_id == "42" => Some((
+                    raw_id.clone(),
+                    tool_name.clone(),
+                    tool_use_id.clone(),
+                    description.clone(),
+                    questions.clone(),
+                )),
+                _ => None,
+            })
+            .expect("question request");
+        assert_eq!(first.0, Some(json!(42)));
+        assert_eq!(first.1, "request_user_input");
+        assert_eq!(first.2.as_deref(), Some("call_q"));
+        assert_eq!(first.3.as_deref(), Some("Which framework?"));
+        assert_eq!(first.4.len(), 1);
+        assert_eq!(first.4[0].key, "framework");
+        assert_eq!(first.4[0].question, "Which framework?");
+        assert_eq!(first.4[0].header.as_deref(), Some("Framework"));
+        assert!(!first.4[0].multi_select);
+        assert_eq!(
+            first.4[0]
+                .options
+                .iter()
+                .map(|option| (option.option_id.as_str(), option.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("React", "React"), ("Vue", "Vue")]
+        );
+        assert_eq!(
+            first.4[0].options[0].description.as_deref(),
+            Some("UI library")
+        );
+        let legacy = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::QuestionRequest {
+                    request_id,
+                    questions,
+                    ..
+                } if request_id == "43" => Some(questions),
+                _ => None,
+            })
+            .expect("legacy question request");
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].key, "notes");
+        assert!(legacy[0].options.is_empty());
+    }
+
+    #[test]
+    fn async_agent_message_questions_become_message_answers() {
+        let mut adapter = CodexAdapter::new();
+        let item = json!({
+            "type": "agentMessage",
+            "id": "call_async_q",
+            "text": "Which framework?\n- React\n- Vue",
+            "phase": "final_answer",
+            "delivery": "async",
+            "questions": [{
+                "title": "Which framework?",
+                "options": ["React", "Vue"]
+            }]
+        });
+        let events = feed(
+            &mut adapter,
+            &[
+                json!({"jsonrpc":"2.0","method":"item/started","params":{"item":item.clone(),"threadId":"th-1","turnId":"tu-1"}}),
+                json!({"jsonrpc":"2.0","method":"item/completed","params":{"item":item.clone(),"threadId":"th-1","turnId":"tu-1"}}),
+            ],
+        );
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                AgentEvent::TextStart { .. } | AgentEvent::TextComplete { .. }
+            )),
+            "async question item should not also render as plain text: {events:#?}"
+        );
+        let Some(AgentEvent::QuestionRequest {
+            request_id,
+            raw_id,
+            tool_name,
+            tool_use_id,
+            questions,
+            answer_as_message,
+            ..
+        }) = events
+            .iter()
+            .find(|event| matches!(event, AgentEvent::QuestionRequest { .. }))
+        else {
+            panic!("expected async question request: {events:#?}");
+        };
+        assert_eq!(request_id, "async:call_async_q");
+        assert!(raw_id.is_none());
+        assert_eq!(tool_name, "request_user_input");
+        assert_eq!(tool_use_id.as_deref(), Some("call_async_q"));
+        assert!(*answer_as_message);
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].key, "Which framework?");
+        assert_eq!(questions[0].question, "Which framework?");
+        assert_eq!(
+            questions[0]
+                .options
+                .iter()
+                .map(|option| option.option_id.as_str())
+                .collect::<Vec<_>>(),
+            ["React", "Vue"]
+        );
     }
 
     #[test]

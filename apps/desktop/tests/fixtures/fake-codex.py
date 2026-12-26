@@ -115,6 +115,73 @@ def tool_turn(turn_id, cwd):
     return stream_text("Okay, cancelled.", turn_id)
 
 
+def question_turn(turn_id):
+    item_id = "call_codex_question_1"
+    request_id = 42
+    questions = [
+        {
+            "id": "framework",
+            "header": "Framework",
+            "question": "Which framework?",
+            "isOther": False,
+            "isSecret": False,
+            "options": [
+                {"label": "React", "description": "UI library"},
+                {"label": "Vue", "description": "UI library"},
+            ],
+        }
+    ]
+    send({
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "item/tool/requestUserInput",
+        "params": {
+            "threadId": THREAD_ID,
+            "turnId": turn_id,
+            "itemId": item_id,
+            "isBlocking": True,
+            "questions": questions,
+        },
+    })
+    response = {}
+    while True:
+        msg = commands.get()
+        if msg is None:
+            return "interrupted"
+        log({"inbound": msg})
+        if msg.get("id") == request_id and "result" in msg:
+            response = msg.get("result") or {}
+            break
+    answers = response.get("answers") or {}
+    answer = None
+    framework = answers.get("framework")
+    if isinstance(framework, dict):
+        values = framework.get("answers") or []
+        if values:
+            answer = ", ".join(str(value) for value in values)
+    if answer:
+        return stream_text(f"Question answered: {answer}", turn_id)
+    return stream_text("Question declined.", turn_id)
+
+
+def async_question_turn(turn_id):
+    item_id = "call_codex_async_question_1"
+    title = "Which framework (async)?"
+    options = ["React", "Vue"]
+    text = title + "\n" + "\n".join(f"- {option}" for option in options)
+    item = {
+        "type": "agentMessage",
+        "id": item_id,
+        "text": text,
+        "phase": "final_answer",
+        "delivery": "async",
+        "questions": [{"title": title, "options": options}],
+    }
+    notify("item/started", {"item": item, "threadId": THREAD_ID, "turnId": turn_id, "startedAtMs": now_ms()})
+    notify("item/completed", {"item": item, "threadId": THREAD_ID, "turnId": turn_id, "completedAtMs": now_ms()})
+    return "completed"
+
+
 def tool_turn_auto(turn_id, cwd):
     item_id = "call_codex_auto_1"
     command = "touch note.txt"
@@ -126,7 +193,13 @@ def tool_turn_auto(turn_id, cwd):
 def run_turn(turn_id, text, cwd, auto_review=False):
     notify("turn/started", {"threadId": THREAD_ID, "turn": {"id": turn_id, "status": "inProgress"}})
     lower = text.lower()
-    if "write" in lower:
+    if "async question" in lower:
+        status = async_question_turn(turn_id)
+    elif lower.strip() == "vue":
+        status = stream_text("Async question answered: Vue", turn_id)
+    elif "ask a question" in lower:
+        status = question_turn(turn_id)
+    elif "write" in lower:
         if auto_review:
             status = tool_turn_auto(turn_id, cwd)
         else:

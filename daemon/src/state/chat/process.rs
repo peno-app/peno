@@ -274,6 +274,7 @@ impl Store {
                         for line in rt.provider.question_lines(&provider::QuestionAnswer {
                             request_id: &pending.request_id,
                             raw_id: pending.raw_id.as_ref(),
+                            input: &pending.input,
                             answers: None,
                             session_id: thread_id.as_deref(),
                             tool_use_id: pending.tool_use_id.as_deref(),

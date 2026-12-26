@@ -11,7 +11,8 @@ use serde_json::Value;
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    TitleInvocation,
 };
 
 pub static INSTANCE: OpenCodeProvider = OpenCodeProvider;
@@ -79,6 +80,8 @@ impl Provider for OpenCodeProvider {
     }
 
     fn launch_env(&self) -> Vec<(String, String)> {
+        // 1.x cannot answer the question tool over ACP; 2.x negotiates form
+        // elicitation from client capabilities instead of this guard.
         vec![
             ("OPENCODE_CLIENT".to_owned(), "acp".to_owned()),
             (
@@ -113,7 +116,7 @@ impl Provider for OpenCodeProvider {
         _permission_mode: PermissionMode,
     ) -> Vec<String> {
         let _ = (cwd, resume);
-        vec![protocol::initialize_line()]
+        vec![protocol::initialize_line_with_elicitation()]
     }
 
     fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
@@ -174,6 +177,11 @@ impl Provider for OpenCodeProvider {
             raw_id,
             option_id.as_deref(),
         ))
+    }
+
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        Some(protocol::elicitation_response_line(raw_id, answer.answers))
     }
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
@@ -278,6 +286,47 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn handshake_advertises_elicitation_form_and_answers_questions() {
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None, PermissionMode::Ask);
+        let value: Value = serde_json::from_str(&initial[0]).unwrap();
+        assert_eq!(
+            value["params"]["clientCapabilities"]["elicitation"]["form"],
+            serde_json::json!({})
+        );
+        let raw_id = serde_json::json!("elic-oc");
+        let input = serde_json::json!({});
+        let answers = [("q0".to_owned(), serde_json::json!("vue"))];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-oc",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: Some(&answers),
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], "elic-oc");
+        assert_eq!(value["result"]["action"], "accept");
+        assert_eq!(value["result"]["content"]["q0"], "vue");
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-oc",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: None,
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&declined).unwrap();
+        assert_eq!(value["result"]["action"], "decline");
     }
 
     #[test]

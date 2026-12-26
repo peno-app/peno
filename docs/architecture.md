@@ -227,14 +227,14 @@ the Link v2 contract.
 
 | Provider | Launch | Transport | Session topology | Approvals | History / resume |
 |---|---|---|---|---|---|
-| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio --permission-mode default|acceptEdits|auto|bypassPermissions` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)` | `~/.claude`, `--resume <id>` |
+| Claude Code | `claude --print --verbose --input-format stream-json --output-format stream-json --include-partial-messages --permission-prompt-tool stdio --permission-mode default|acceptEdits|auto|bypassPermissions` | stdin/stdout JSONL | One process per session | `control_request(can_use_tool)`; `AskUserQuestion` answered through `updatedInput.answers` keyed by question text | `~/.claude`, `--resume <id>` |
 | Pi | `pi --mode rpc --extension <permission-gate.ts>` | stdin/stdout JSONL commands + events | One process per session; needs a process pool and reaping | Injected permission-gate extension intercepts `tool_call`, prompts via `ctx.ui.select`, and blocks on `extension_ui_request` / `extension_ui_response` | `~/.pi/agent/sessions/...`, `--session <id>` |
-| Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Auto = `on-request` + `workspace-write` + `approvalsReviewer: auto_review`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel | `~/.codex/sessions/...`, `thread/resume` |
+| Codex | `codex app-server` (thread policy: Ask = `on-request` + `read-only` + `approvalsReviewer: user`; Auto = `on-request` + `workspace-write` + `approvalsReviewer: auto_review`; Full access = `never` + `danger-full-access`) | JSON-RPC 2.0 over JSONL | One process, many threads; list/resume supported | Native server-initiated requests: accept / acceptForSession / decline / cancel; blocking `item/tool/requestUserInput` (and legacy `tool/requestUserInput`) questions with `experimentalApi: true`, answered as `{answers: {id: {answers: [...]}}}`; async `request_user_input_async` question metadata on `agentMessage` items | `~/.codex/sessions/...`, `thread/resume` |
 | Qoder | `qodercli --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission`; questions via `elicitation/create` form (advertised `elicitation.form` capability) | `~/.qoder/projects/...` |
 | CodeBuddy | `codebuddy --acp --permission-mode default` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (normalized options); `AskUserQuestion` arrives as a permission request with `rawInput.questions` (advertised `_meta["codebuddy.ai"].question`), answered via permission response plus `_codebuddy.ai/resolveInterruption` (also supports the legacy `_codebuddy.ai/question` extension request) | `~/.codebuddy/projects/...` |
-| Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
+| Antigravity | `agy acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission`; questions via `elicitation/create` form (advertised `elicitation.form` capability, option `const` values returned) | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript*.jsonl` (indexed by `cache/conversation_metadata.json`) |
 | Command Code | `command-code acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `~/.commandcode/projects/<slug>/<id>.jsonl` |
-| OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
+| OpenCode | `opencode acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission`; questions via `elicitation/create` form in 2.x (advertised `elicitation.form` capability) | `$XDG_DATA_HOME/opencode/opencode.db` (`session`/`message`/`part` or `session_v2`/`session_message`/`session_part`), legacy `storage/` JSON |
 | DeepSeek Harness | `dsh --profile acp` | ACP JSON-RPC over stdio | ACP `session/new` or `session/resume` (no `session/load`) | ACP `session/request_permission` (no native modes; Ask + host-enforced Full access) | `$DSH_HOME/sessions/<encoded-cwd>/<id>/session.vN.jsonl(.zstd)` (v0–v4; subagent sessions skipped) |
 | fx | `fx acp --permission-mode ask|auto|full-access` | ACP JSON-RPC over stdio | ACP `session/new` or `session/load` | ACP `session/request_permission` (native `ask`/`auto`/`full-access` modes through the `mode` config option) | `fx sessions --json` / `fx session <id> --json` (covers v1/v2 storage formats); resume via `session/load` |
 
@@ -360,16 +360,25 @@ its selector stays hidden; the injected permission-gate extension asks before ea
 through `ctx.ui.select`, which the app shows as dynamic approval options (including a
 session-scoped tool allow-list inside the extension).
 
-Multiple-choice prompts (Command Code `ask_user_question`, Qoder form elicitation, CodeBuddy
-`AskUserQuestion` permission requests and Pi extension UI selects) use the same pending bar as
-approvals but carry `kind: "question"` with `multi_select` and the provider's options. The
-desktop renders one button per option (multi-select prompts toggle choices and submit); the
-local IPC `respond_permission` call accepts `{ "decision": "select", "options": [...] }` in
-addition to `allow_once` / `allow_always` / `deny`. Multi-question batches are asked one at a
-time and the daemon accumulates answers until the provider's response is sent. CodeBuddy's
-permission-wrapped questions answer the original `session/request_permission` and, when
-answered, also send `_codebuddy.ai/resolveInterruption` with the selected answers. Questions
-are never auto-answered by Full access or the tool allow-list.
+Multiple-choice prompts (Command Code `ask_user_question`, Qoder/Antigravity/OpenCode form
+elicitation, CodeBuddy `AskUserQuestion` permission requests, Claude `AskUserQuestion`, Codex
+`item/tool/requestUserInput` / `request_user_input_async` and Pi extension UI selects) use the
+same pending bar as approvals but carry `kind: "question"` with `multi_select` and the
+provider's options. The desktop renders one button per option (multi-select prompts toggle
+choices and submit); the local IPC `respond_permission` call accepts
+`{ "decision": "select", "options": [...] }` in addition to `allow_once` / `allow_always` /
+`deny`. Multi-question batches are asked one at a time and the daemon accumulates answers until
+the provider's response is sent. CodeBuddy's permission-wrapped questions answer the original
+`session/request_permission` and, when answered, also send
+`_codebuddy.ai/resolveInterruption` with the selected answers. Claude answers through
+`control_response` with `updatedInput.answers` keyed by question text; Codex blocking questions
+answer with per-question `{answers: [...]}` arrays, while Codex's async
+`request_user_input_async` emits an `agentMessage` with `questions` metadata and its selected
+answer is sent back as a new user message. ACP form elicitations return option `const` values
+and skip free-text companion fields (`_other` / `_custom`), declining forms with no
+choice-backed fields. Questions are never auto-answered by Full access or the tool allow-list;
+DeepSeek Harness and fx expose no ACP question protocol (their `ask_user_question` is
+unavailable or out of scope in ACP mode).
 
 ### Scheduled automations
 

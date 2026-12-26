@@ -10,7 +10,8 @@ use serde_json::Value;
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LaunchConfig, LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter,
+    LaunchConfig, LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer,
+    SessionAdapter,
 };
 
 pub static INSTANCE: AntigravityProvider = AntigravityProvider;
@@ -131,7 +132,7 @@ impl Provider for AntigravityProvider {
         launch: &LaunchConfig,
     ) -> Vec<String> {
         let _ = (cwd, resume);
-        let mut lines = vec![protocol::initialize_line()];
+        let mut lines = vec![protocol::initialize_line_with_elicitation()];
         if let Some(method) = auth_method_for(launch) {
             lines.push(protocol::authenticate_line(method));
         }
@@ -196,6 +197,11 @@ impl Provider for AntigravityProvider {
             raw_id,
             option_id.as_deref(),
         ))
+    }
+
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        Some(protocol::elicitation_response_line(raw_id, answer.answers))
     }
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
@@ -318,6 +324,47 @@ mod tests {
         assert_eq!(spec.program, "/tmp/wrapper");
         assert_eq!(spec.args, vec!["--profile", "work", "acp"]);
         assert!(spec.env.is_empty());
+    }
+
+    #[test]
+    fn handshake_advertises_elicitation_form_and_answers_questions() {
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None, PermissionMode::Ask);
+        let value: Value = serde_json::from_str(&initial[0]).unwrap();
+        assert_eq!(
+            value["params"]["clientCapabilities"]["elicitation"]["form"],
+            serde_json::json!({})
+        );
+        let raw_id = serde_json::json!("elic-agy");
+        let input = serde_json::json!({});
+        let answers = [("q1".to_owned(), serde_json::json!("1"))];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-agy",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: Some(&answers),
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], "elic-agy");
+        assert_eq!(value["result"]["action"], "accept");
+        assert_eq!(value["result"]["content"]["q1"], "1");
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-agy",
+                raw_id: Some(&raw_id),
+                input: &input,
+                answers: None,
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&declined).unwrap();
+        assert_eq!(value["result"]["action"], "decline");
     }
 
     #[test]

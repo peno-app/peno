@@ -198,6 +198,45 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 }
 
 #[test]
+fn codex_async_questions_render_options_and_reply_as_message() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codex-async-questions");
+    let log = codex_log("codex-async-questions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codex").unwrap();
+    wait_for_picker(&mut app, "Agent: Codex");
+
+    app.type_text(input_selector(), "ask async question")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework (async)?").unwrap();
+    app.wait_for("React").unwrap();
+    app.press("Vue").unwrap();
+    app.wait_for("Async question answered: Vue").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .filter(|line| line.contains("\"turn/start\""))
+            .count()
+            >= 2,
+        "async answer starts a new turn: {logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"turn/start\"") && line.contains("\"text\": \"Vue\"")),
+        "async answer sent as a user message: {logged}"
+    );
+}
+
+#[test]
 fn codex_session_persists_and_resumes_with_thread_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!("nsh-peno-codex-data-{}", std::process::id()));
@@ -322,5 +361,52 @@ fn codex_effort_is_sent_with_turn_start() {
             && line.contains("\"effort\"")
             && line.contains("\"high\"")),
         "codex turn/start effort: {logged}"
+    );
+}
+
+#[test]
+fn codex_questions_render_options_and_return_answer_arrays() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codex-questions");
+    let log = codex_log("codex-questions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codex").unwrap();
+    wait_for_picker(&mut app, "Agent: Codex");
+
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.wait_for("UI library").unwrap();
+    app.press("Vue").unwrap();
+    app.wait_for("Question answered: Vue").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"request\": \"initialize\"")
+                && line.contains("\"experimentalApi\": true")),
+        "codex opts into experimental API: {logged}"
+    );
+    assert!(
+        logged.contains("\"framework\": {\"answers\": [\"Vue\"]}"),
+        "question answer log: {logged}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Question declined.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"answers\": {}"),
+        "declined question log: {after}"
     );
 }

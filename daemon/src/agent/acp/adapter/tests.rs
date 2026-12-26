@@ -1236,6 +1236,105 @@ fn qoder_elicitation_form_becomes_question_request() {
 }
 
 #[test]
+fn antigravity_elicitation_form_uses_option_consts_and_skips_other() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Antigravity, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"elic-agy","method":"elicitation/create","params":{"mode":"form","sessionId":"sid","toolCallId":"q1","message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Which framework?","oneOf":[{"const":"1","title":"(Recommended) React"},{"const":"2","title":"Vue"}]},"q1_other":{"type":"string","title":"Other","description":"Optional free-form answer to: Which framework?"}},"required":["q1"]}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest {
+        request_id,
+        tool_name,
+        questions,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(request_id, "elic-agy");
+    assert_eq!(tool_name, "AskUserQuestion");
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].key, "q1");
+    assert_eq!(questions[0].question, "Which framework?");
+    assert!(questions[0].header.is_none());
+    assert!(!questions[0].multi_select);
+    assert_eq!(
+        questions[0]
+            .options
+            .iter()
+            .map(|option| (option.option_id.as_str(), option.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("1", "(Recommended) React"), ("2", "Vue")]
+    );
+}
+
+#[test]
+fn opencode_elicitation_form_parses_multi_select_and_skips_custom() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"elic-oc","method":"elicitation/create","params":{"mode":"form","sessionId":"sid","toolCallId":"q1","message":"Questions","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"Framework","description":"Which framework?","oneOf":[{"const":"react","title":"React","description":"UI library"},{"const":"vue","title":"Vue"}]},"q0_custom":{"type":"string","title":"Framework (other)","description":"Type your own answer"},"q1":{"type":"array","title":"Languages","description":"Which languages?","items":{"anyOf":[{"const":"ts","title":"TypeScript"},{"const":"rs","title":"Rust"}]}},"q1_custom":{"type":"string","title":"Languages (other)","description":"Add your own answer"}},"required":["q0","q1"]}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest { questions, .. }) = events.first() else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0].key, "q0");
+    assert_eq!(questions[0].question, "Which framework?");
+    assert_eq!(questions[0].header.as_deref(), Some("Framework"));
+    assert!(!questions[0].multi_select);
+    assert_eq!(
+        questions[0]
+            .options
+            .iter()
+            .map(|option| (option.option_id.as_str(), option.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("react", "React"), ("vue", "Vue")]
+    );
+    assert_eq!(
+        questions[0].options[0].description.as_deref(),
+        Some("UI library")
+    );
+    assert_eq!(questions[1].key, "q1");
+    assert_eq!(questions[1].question, "Which languages?");
+    assert_eq!(questions[1].header.as_deref(), Some("Languages"));
+    assert!(questions[1].multi_select);
+    assert_eq!(
+        questions[1]
+            .options
+            .iter()
+            .map(|option| option.option_id.as_str())
+            .collect::<Vec<_>>(),
+        ["ts", "rs"]
+    );
+}
+
+#[test]
+fn choice_less_elicitation_form_is_declined_instead_of_dropped() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::OpenCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"elic-free","method":"elicitation/create","params":{"mode":"form","sessionId":"sid","message":"Questions","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"Notes","description":"Anything else?"}}}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest {
+        request_id,
+        questions,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(request_id, "elic-free");
+    assert!(questions.is_empty());
+}
+
+#[test]
 fn codebuddy_question_request_becomes_question_prompt() {
     let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
     let events = parse_all(

@@ -250,6 +250,115 @@ def tool_turn(tool_use_id, auto_approved=False):
         text_turn("Okay, cancelled the write.")
 
 
+def question_turn(log):
+    message_id = "msg_fake_question"
+    tool_use_id = "toolu_fake_question_1"
+    questions = [
+        {
+            "question": "Which framework?",
+            "header": "Framework",
+            "options": [
+                {"label": "React", "description": "UI library"},
+                {"label": "Vue", "description": "UI library"},
+            ],
+            "multiSelect": False,
+        }
+    ]
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "AskUserQuestion",
+                "input": {},
+            },
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "AskUserQuestion",
+                        "input": {"questions": questions},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    request_id = "req-fake-question-1"
+    send(
+        {
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "AskUserQuestion",
+                "display_name": "AskUserQuestion",
+                "input": {"questions": questions},
+                "description": "Which framework?",
+                "tool_use_id": tool_use_id,
+            },
+        }
+    )
+    response = {}
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == request_id:
+            response = msg["response"].get("response", {})
+            break
+    if log:
+        with open(log, "a") as file:
+            file.write(json.dumps({"control": "ask_user_question", "response": response}) + "\n")
+    allowed = response.get("behavior") == "allow"
+    answers = (response.get("updatedInput") or {}).get("answers") or {}
+    answer = answers.get("Which framework?") if isinstance(answers, dict) else None
+    if allowed and answer:
+        result_text = f"User answered: {answer}"
+        is_error = False
+        reply = f"Question answered: {answer}"
+    else:
+        result_text = "User declined to answer questions."
+        is_error = True
+        reply = "Question declined."
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": result_text,
+                        "is_error": is_error,
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    text_turn(reply)
+    return reply
+
+
 def permission_mode_from_argv(argv):
     mode = "default"
     for index, arg in enumerate(argv):
@@ -399,7 +508,9 @@ def main():
         )
         send({"type": "system", "subtype": "status", "status": "requesting", "session_id": SESSION_ID})
         reply = "Done"
-        if "write" in text.lower() and "noperm" not in text.lower():
+        if "ask a question" in text.lower():
+            reply = question_turn(log)
+        elif "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
         elif "screenshot" in text.lower():
             tool_image_turn("toolu_fake_image_1")

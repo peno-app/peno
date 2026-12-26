@@ -306,3 +306,55 @@ fn antigravity_session_resumes_with_acp_session_load() {
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn antigravity_questions_use_elicitation_form_const_values() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("antigravity-questions");
+    let log = acp_log("antigravity-questions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-antigravity").unwrap();
+    wait_for_picker(&mut app, "Agent: Antigravity");
+
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.wait_for("(Recommended) React").unwrap();
+    app.press("(Recommended) React").unwrap();
+    app.wait_for("Question answered: 1").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"elicitation\": {\"form\": {}}"),
+        "antigravity advertises form elicitation capability: {logged}"
+    );
+    let response = logged
+        .lines()
+        .find(|line| line.contains("\"question_response\""))
+        .unwrap_or_else(|| panic!("missing question response: {logged}"));
+    assert!(
+        response.contains("\"action\": \"accept\"") && response.contains("\"q1\": \"1\""),
+        "antigravity answer uses option const: {response}"
+    );
+    assert!(
+        !response.contains("q1_other"),
+        "free-text companion must not be answered: {response}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Question declined.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"action\": \"decline\""),
+        "antigravity declined question log: {after}"
+    );
+}

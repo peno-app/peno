@@ -37,6 +37,8 @@ pub(crate) struct PendingQuestion {
     pub answers: Vec<(String, serde_json::Value)>,
     /// The questions arrived through a permission request (CodeBuddy).
     pub via_permission: bool,
+    /// Answer by sending a new user message (Codex async questions).
+    pub answer_as_message: bool,
 }
 
 /// Non-reactive session runtime data.

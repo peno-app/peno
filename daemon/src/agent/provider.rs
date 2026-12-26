@@ -374,6 +374,8 @@ pub struct PermissionAnswer<'a> {
 pub struct QuestionAnswer<'a> {
     pub request_id: &'a str,
     pub raw_id: Option<&'a Value>,
+    /// Original request input, for providers that echo it back with the answers.
+    pub input: &'a Value,
     /// `None` means the user cancelled/declined; otherwise `(question key, value)`
     /// where the value is a string or a string array for multi-select prompts.
     pub answers: Option<&'a [(String, Value)]>,

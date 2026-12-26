@@ -119,6 +119,41 @@ pub(super) fn reset_permission_runtime(rt: &mut SessionRuntime) {
     rt.pending_question = None;
 }
 
+fn async_question_reply(answers: &[(String, serde_json::Value)]) -> String {
+    let rendered: Vec<(String, String)> = answers
+        .iter()
+        .filter_map(|(question, value)| {
+            let text = match value {
+                serde_json::Value::String(text) if !text.trim().is_empty() => {
+                    text.trim().to_owned()
+                }
+                serde_json::Value::Array(items) => {
+                    let values: Vec<&str> = items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .collect();
+                    if values.is_empty() {
+                        return None;
+                    }
+                    values.join(", ")
+                }
+                _ => return None,
+            };
+            Some((question.clone(), text))
+        })
+        .collect();
+    match rendered.as_slice() {
+        [(_, answer)] => answer.clone(),
+        _ => rendered
+            .into_iter()
+            .map(|(question, answer)| format!("{question}: {answer}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
 impl Store {
     /// Sends a permission-mode switch to an ACP agent when the desired mode
     /// differs from the reported one and the agent advertises it natively.
@@ -282,6 +317,7 @@ impl Store {
         }
         let mut next_pending: Option<PendingPermission> = None;
         let mut done = false;
+        let mut async_reply: Option<String> = None;
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
@@ -297,6 +333,10 @@ impl Store {
                 .pending_question
                 .as_ref()
                 .is_some_and(|batch| batch.via_permission);
+            let answer_as_message = rt
+                .pending_question
+                .as_ref()
+                .is_some_and(|batch| batch.answer_as_message);
             let has_batch = rt
                 .pending_question
                 .as_ref()
@@ -324,10 +364,11 @@ impl Store {
             }
             if cancelled {
                 rt.pending_question = None;
-                if let Some(process) = &process {
+                if !answer_as_message && let Some(process) = &process {
                     for line in provider.question_lines(&provider::QuestionAnswer {
                         request_id: &pending.request_id,
                         raw_id: pending.raw_id.as_ref(),
+                        input: &pending.input,
                         answers: None,
                         session_id: thread_id.as_deref(),
                         tool_use_id: pending.tool_use_id.as_deref(),
@@ -337,6 +378,9 @@ impl Store {
                     }
                 }
                 done = true;
+                if answer_as_message {
+                    return Vec::new();
+                }
                 return rt.reducer.permission_decision(&pending.request_id, false);
             }
             let allow = pending
@@ -392,10 +436,16 @@ impl Store {
                 .map(|batch| std::mem::take(&mut batch.answers))
                 .unwrap_or_default();
             rt.pending_question = None;
+            if answer_as_message {
+                async_reply = Some(async_question_reply(&answers));
+                done = true;
+                return Vec::new();
+            }
             if let Some(process) = &process {
                 for line in provider.question_lines(&provider::QuestionAnswer {
                     request_id: &pending.request_id,
                     raw_id: pending.raw_id.as_ref(),
+                    input: &pending.input,
                     answers: Some(&answers),
                     session_id: thread_id.as_deref(),
                     tool_use_id: pending.tool_use_id.as_deref(),
@@ -419,6 +469,15 @@ impl Store {
                     m.status = SessionStatus::Running;
                 }
             });
+        }
+        if let Some(reply) = async_reply
+            && !reply.trim().is_empty()
+        {
+            if model.meta.get_untracked().status == SessionStatus::Idle {
+                self.send_message(session_id, &reply);
+            } else {
+                self.queue_message(session_id, &reply);
+            }
         }
     }
 
@@ -612,6 +671,7 @@ impl Store {
             tool_use_id,
             questions,
             via_permission,
+            answer_as_message,
         } = event
         else {
             return;
@@ -627,6 +687,7 @@ impl Store {
                 Some(rt.provider.question_lines(&provider::QuestionAnswer {
                     request_id,
                     raw_id: raw_id.as_ref(),
+                    input,
                     answers: None,
                     session_id: thread_id.as_deref(),
                     tool_use_id: tool_use_id.as_deref(),
@@ -669,15 +730,31 @@ impl Store {
                     index: 0,
                     answers: Vec::new(),
                     via_permission: *via_permission,
+                    answer_as_message: *answer_as_message,
                 });
             }
         });
-        let changes = self.apply_to_reducer(session_id, event.clone());
-        self.apply_changes(model, changes);
+        if *answer_as_message {
+            // Async questions are assistant messages, not a blocking tool call.
+            let changes = self.apply_to_reducer(
+                session_id,
+                AgentEvent::TextComplete {
+                    key: None,
+                    text: pending.summary.clone(),
+                },
+            );
+            self.apply_changes(model, changes);
+        } else {
+            let changes = self.apply_to_reducer(session_id, event.clone());
+            self.apply_changes(model, changes);
+        }
         model.permission.set(Some(pending));
-        model
-            .meta
-            .update(|m| m.status = SessionStatus::WaitingPermission);
+        let affects_status = !*answer_as_message;
+        if affects_status {
+            model
+                .meta
+                .update(|m| m.status = SessionStatus::WaitingPermission);
+        }
         model.attention.set(true);
         self.maybe_notify(
             session_id,

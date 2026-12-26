@@ -51,6 +51,14 @@ pub fn initialize_line_with_capabilities(client_capabilities: Value) -> String {
     }))
 }
 
+/// `initialize` advertising ACP form elicitation (Qoder, Antigravity, OpenCode).
+pub fn initialize_line_with_elicitation() -> String {
+    initialize_line_with_capabilities(json!({
+        "fs": { "readTextFile": false, "writeTextFile": false },
+        "elicitation": { "form": {} }
+    }))
+}
+
 pub fn authenticate_line(method_id: &str) -> String {
     encode(&json!({
         "jsonrpc": "2.0",

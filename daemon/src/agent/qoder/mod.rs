@@ -330,6 +330,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "elic-1",
                 raw_id: Some(&raw_id),
+                input: &json!({}),
                 answers: Some(&answers),
                 session_id: None,
                 tool_use_id: None,
@@ -344,6 +345,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "elic-1",
                 raw_id: Some(&raw_id),
+                input: &json!({}),
                 answers: None,
                 session_id: None,
                 tool_use_id: None,

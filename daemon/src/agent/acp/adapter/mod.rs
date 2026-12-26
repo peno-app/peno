@@ -206,7 +206,12 @@ impl SessionAdapter for AcpAdapter {
             return match method {
                 "session/update" => self.handle_update(value.get("params").unwrap_or(&Value::Null)),
                 "session/request_permission" => self.handle_permission_request(&value),
-                "elicitation/create" if self.flavor == AcpFlavor::Qoder => {
+                "elicitation/create"
+                    if matches!(
+                        self.flavor,
+                        AcpFlavor::Qoder | AcpFlavor::Antigravity | AcpFlavor::OpenCode
+                    ) =>
+                {
                     self.handle_elicitation_create(&value)
                 }
                 "_codebuddy.ai/question" if self.flavor == AcpFlavor::CodeBuddy => {

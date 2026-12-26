@@ -312,6 +312,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "cbq-1",
                 raw_id: Some(&raw_id),
+                input: &json!({}),
                 answers: Some(&answers),
                 session_id: Some("sid-1"),
                 tool_use_id: Some("call-1"),
@@ -333,6 +334,7 @@ mod tests {
             .question_line(&QuestionAnswer {
                 request_id: "cbq-1",
                 raw_id: Some(&raw_id),
+                input: &json!({}),
                 answers: None,
                 session_id: Some("sid-1"),
                 tool_use_id: Some("call-1"),
@@ -346,6 +348,7 @@ mod tests {
         let lines = INSTANCE.question_lines(&QuestionAnswer {
             request_id: "0",
             raw_id: Some(&permission_id),
+            input: &json!({}),
             answers: Some(&answers),
             session_id: Some("sid-1"),
             tool_use_id: Some("call-1"),
@@ -368,6 +371,7 @@ mod tests {
         let rejected = INSTANCE.question_lines(&QuestionAnswer {
             request_id: "0",
             raw_id: Some(&permission_id),
+            input: &json!({}),
             answers: None,
             session_id: Some("sid-1"),
             tool_use_id: Some("call-1"),

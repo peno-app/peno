@@ -13,7 +13,9 @@ use serde_json::Value;
 use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
-use super::provider::{LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation};
+use super::provider::{
+    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, TitleInvocation,
+};
 use adapter::ClaudeAdapter;
 
 /// The single Claude Code provider instance.
@@ -178,6 +180,47 @@ impl Provider for ClaudeProvider {
         Some(encode(&protocol::deny_response(request_id, message)))
     }
 
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let Some(entries) = answer.answers else {
+            return Some(encode(&protocol::deny_response(
+                answer.request_id,
+                "User declined to answer questions.",
+            )));
+        };
+        let mut mapped = serde_json::Map::new();
+        for (key, value) in entries {
+            let text = match value {
+                Value::String(text) => text.trim().to_owned(),
+                Value::Array(items) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                _ => String::new(),
+            };
+            if !text.is_empty() {
+                mapped.insert(key.clone(), Value::String(text));
+            }
+        }
+        if mapped.is_empty() {
+            return Some(encode(&protocol::deny_response(
+                answer.request_id,
+                "User declined to answer questions.",
+            )));
+        }
+        let mut updated = match answer.input {
+            Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        updated.insert("answers".to_owned(), Value::Object(mapped));
+        Some(encode(&protocol::allow_response(
+            answer.request_id,
+            &Value::Object(updated),
+        )))
+    }
+
     fn interrupt_line(&self, _session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
         Some(encode(&protocol::interrupt_request(
             &protocol::new_request_id(),
@@ -264,6 +307,65 @@ impl Provider for ClaudeProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn question_line_merges_answers_into_updated_input() {
+        let input = serde_json::json!({
+            "questions": [{
+                "question": "Which framework?",
+                "header": "Framework",
+                "options": [{"label": "React"}, {"label": "Vue"}],
+                "multiSelect": false
+            }]
+        });
+        let answers = [
+            ("Which framework?".to_owned(), serde_json::json!("Vue")),
+            (
+                "Which languages?".to_owned(),
+                serde_json::json!(["TypeScript", "Rust"]),
+            ),
+        ];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "req-q",
+                raw_id: None,
+                input: &input,
+                answers: Some(&answers),
+                session_id: None,
+                tool_use_id: Some("toolu-q"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["type"], "control_response");
+        assert_eq!(value["response"]["request_id"], "req-q");
+        assert_eq!(value["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            value["response"]["response"]["updatedInput"]["questions"][0]["question"],
+            "Which framework?"
+        );
+        assert_eq!(
+            value["response"]["response"]["updatedInput"]["answers"]["Which framework?"],
+            "Vue"
+        );
+        assert_eq!(
+            value["response"]["response"]["updatedInput"]["answers"]["Which languages?"],
+            "TypeScript, Rust"
+        );
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "req-q",
+                raw_id: None,
+                input: &input,
+                answers: None,
+                session_id: None,
+                tool_use_id: Some("toolu-q"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&declined).unwrap();
+        assert_eq!(value["response"]["response"]["behavior"], "deny");
+    }
 
     #[test]
     fn permission_modes_and_launch_args_cover_all_four_modes() {

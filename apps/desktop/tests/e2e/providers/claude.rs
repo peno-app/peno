@@ -94,3 +94,48 @@ fn claude_effort_selection_launches_with_effort() {
         "claude effort argv: {logged}"
     );
 }
+
+#[test]
+fn claude_questions_render_options_and_answer_through_updated_input() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("claude-questions");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.wait_for("UI library").unwrap();
+    app.press("Vue").unwrap();
+    app.wait_for("Question answered: Vue").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"control\": \"ask_user_question\""),
+        "question response log: {logged}"
+    );
+    assert!(
+        logged.contains("\"answers\": {\"Which framework?\": \"Vue\"}"),
+        "answers keyed by question text: {logged}"
+    );
+    assert!(
+        logged.contains("\"updatedInput\": {")
+            && logged.contains("\"question\": \"Which framework?\""),
+        "original questions echoed in updatedInput: {logged}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Question declined.").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"behavior\": \"deny\""),
+        "declined question log: {after}"
+    );
+}
