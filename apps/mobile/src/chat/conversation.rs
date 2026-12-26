@@ -394,6 +394,10 @@ impl Chat {
     }
 
     fn queued_panel(self) -> impl IntoElement {
+        let indexed = computed(move || {
+            self.queued
+                .with(|queue| queue.iter().cloned().enumerate().collect::<Vec<_>>())
+        });
         when(
             move || !self.queued.get().is_empty(),
             move || {
@@ -406,20 +410,60 @@ impl Chat {
                         .border_color(BLUE.opacity(0.16))
                         .px(px(14.))
                         .py(px(10.))
-                        .gap(px(3.))
+                        .gap(px(6.))
                         .child(
-                            text(|| tr("Queued for next turn", "排队等待发送"))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(BLUE),
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    text(|| tr("Queued for next turn", "排队等待发送"))
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(BLUE),
+                                )
+                                .child(
+                                    text(move || format!("· {}", self.queued.with(Vec::len)))
+                                        .text_size(px(12.))
+                                        .text_color(MUTED),
+                                ),
                         )
                         .child(
-                            text(move || self.queued.with(|queue| queue.join("\n")))
-                                .selectable(true)
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .text_color(INK),
-                        ),
+                            text(|| tr("Won't interrupt the current reply", "不会打断当前回复"))
+                                .text_size(px(11.5))
+                                .text_color(MUTED),
+                        )
+                        .child(view().w_full().flex_col().gap(px(6.)).child(each(
+                            indexed,
+                            |entry: &(usize, String)| entry.0,
+                            move |entry, _| {
+                                dynamic(move || {
+                                    let (_, body) = entry.get();
+                                    view()
+                                        .w_full()
+                                        .flex_row()
+                                        .gap(px(8.))
+                                        .child(
+                                            view()
+                                                .w(px(4.))
+                                                .h(px(4.))
+                                                .rounded_full()
+                                                .bg(BLUE.opacity(0.55))
+                                                .mt(px(8.)),
+                                        )
+                                        .child(
+                                            view().flex_1().child(
+                                                text(move || body.clone())
+                                                    .selectable(true)
+                                                    .text_size(px(14.))
+                                                    .line_height(px(20.))
+                                                    .text_color(INK),
+                                            ),
+                                        )
+                                })
+                            },
+                        ))),
                 )
             },
         )
@@ -452,6 +496,7 @@ impl Chat {
             })
         };
         let stoppable = move || self.capabilities.with(|c| c.stop) && running();
+        let queue_mode = move || running() && self.capabilities.with(|c| c.queue);
         let draft_empty = move || {
             self.draft.with(|s| s.trim().is_empty()) && self.attachments.with(Vec::is_empty)
         };
@@ -1075,12 +1120,37 @@ impl Chat {
                                                 })
                                                 .active(|s| s.opacity(0.75))
                                                 .accessibility_label(move || {
-                                                    Some(SharedString::from(tr("Send", "发送")))
+                                                    Some(SharedString::from(if queue_mode() {
+                                                        tr("Queue", "排队")
+                                                    } else {
+                                                        tr("Send", "发送")
+                                                    }))
                                                 })
                                                 .on_press(move || self.send())
-                                                .child(icon(ICON_ARROW_UP, 20.0, move || {
-                                                    if send_enabled() { BUTTON_TEXT } else { MUTED }
-                                                }))
+                                                .child(when(
+                                                    queue_mode,
+                                                    move || {
+                                                        icon(ICON_LIST_PLUS, 20.0, move || {
+                                                            if send_enabled() {
+                                                                BUTTON_TEXT
+                                                            } else {
+                                                                MUTED
+                                                            }
+                                                        })
+                                                    },
+                                                ))
+                                                .child(when(
+                                                    move || !queue_mode(),
+                                                    move || {
+                                                        icon(ICON_ARROW_UP, 20.0, move || {
+                                                            if send_enabled() {
+                                                                BUTTON_TEXT
+                                                            } else {
+                                                                MUTED
+                                                            }
+                                                        })
+                                                    },
+                                                ))
                                         },
                                     )),
                             )
