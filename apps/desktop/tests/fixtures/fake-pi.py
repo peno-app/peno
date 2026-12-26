@@ -28,6 +28,67 @@ COST_PER_MESSAGE = 0.001
 commands = queue.Queue()
 THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"]
 thinking_level = "medium"
+allowed_tools = set()
+extension_request_seq = 0
+
+
+def write_log(entry):
+    log_path = os.environ.get("NSH_FAKE_PI_LOG")
+    if log_path:
+        with open(log_path, "a") as file:
+            file.write(json.dumps(entry) + "\n")
+
+
+def has_permission_gate():
+    return "--extension" in sys.argv[1:] or "-e" in sys.argv[1:]
+
+
+def wait_tool_permission(tool_name):
+    """Mirror the injected permission-gate extension for a tool call."""
+    global extension_request_seq
+    if tool_name in allowed_tools:
+        return "allow"
+    extension_request_seq += 1
+    request_id = f"ext-ui-{extension_request_seq}"
+    send(
+        {
+            "type": "extension_ui_request",
+            "id": request_id,
+            "method": "select",
+            "title": f"Allow {tool_name}?",
+            "options": ["Allow once", "Always allow for this session", "Deny"],
+        }
+    )
+    while True:
+        cmd = commands.get()
+        if cmd is None:
+            return "aborted"
+        kind = cmd.get("type")
+        if kind == "extension_ui_response" and cmd.get("id") == request_id:
+            write_log({"extension_response": cmd})
+            value = cmd.get("value")
+            if value == "Allow once":
+                return "allow"
+            if value == "Always allow for this session":
+                allowed_tools.add(tool_name)
+                return "allow"
+            return "deny"
+        if kind == "abort":
+            respond(cmd)
+            send({"type": "agent_end", "messages": [], "willRetry": False})
+            send({"type": "agent_settled", "aborted": True})
+            return "aborted"
+        if kind == "get_state":
+            respond(
+                cmd,
+                data={
+                    "model": {"id": MODEL, "name": "Fake Pi One", "provider": "fake"},
+                    "sessionId": SESSION_ID,
+                    "isStreaming": False,
+                    "messageCount": 0,
+                    "thinkingLevel": thinking_level,
+                },
+            )
 
 
 def send(obj):
@@ -251,6 +312,13 @@ def tool_turn(commentary=False):
     send({"type": "message_end", "message": first})
     send({"type": "turn_end", "message": first, "toolResults": []})
 
+    if has_permission_gate():
+        decision = wait_tool_permission("write")
+        if decision == "aborted":
+            return "aborted"
+        if decision == "deny":
+            return stream_text("Blocked by user.", slow=False)
+
     send(
         {
             "type": "tool_execution_start",
@@ -404,7 +472,8 @@ def main():
                 with open(log_path, "a") as file:
                     file.write(json.dumps({"prompt": cmd}) + "\n")
             respond(cmd, data={"disposition": "started"})
-            if run_turn(cmd.get("message", "")) == "done":
+            status = run_turn(cmd.get("message", ""))
+            if status == "done":
                 send({"type": "agent_end", "messages": [], "willRetry": False})
                 send({"type": "agent_settled", "aborted": False})
         elif kind == "abort":

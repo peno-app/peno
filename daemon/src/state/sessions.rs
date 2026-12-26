@@ -263,6 +263,7 @@ impl Store {
                     pending_permission_request: None,
                     pending_permission_report: None,
                     permission_retry_on_idle: false,
+                    pending_question: None,
                     title_request: 0,
                 },
             );

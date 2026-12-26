@@ -59,6 +59,11 @@ impl AcpAdapter {
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_owned(),
+                            description: option
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .filter(|description| !description.is_empty())
+                                .map(str::to_owned),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -78,6 +83,18 @@ impl AcpAdapter {
         } else {
             self.tool_fields(&tool_call)
         };
+        if self.flavor == AcpFlavor::CodeBuddy
+            && let Some(events) = self.codebuddy_permission_question(
+                request_id.clone(),
+                raw_id.clone(),
+                tool_name.clone(),
+                input.clone(),
+                description.clone(),
+                tool_use_id.clone(),
+            )
+        {
+            return events;
+        }
         self.block_epoch = self.block_epoch.wrapping_add(1);
         let mut events = self.finish_open_blocks();
         events.push(AgentEvent::PermissionRequest {

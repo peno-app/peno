@@ -138,7 +138,8 @@ impl Provider for DshProvider {
 
     fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
         let raw_id = answer.raw_id?;
-        let option_id = protocol::select_option(answer.options, answer.allow, answer.always);
+        let option_id =
+            protocol::resolve_option(answer.options, answer.selected, answer.allow, answer.always);
         Some(protocol::permission_response_line(
             raw_id,
             option_id.as_deref(),

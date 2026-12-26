@@ -128,6 +128,84 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
 }
 
 #[test]
+fn codebuddy_questions_use_question_channel_and_multi_select() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("codebuddy-questions");
+    let log = acp_log("codebuddy-questions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-codebuddy").unwrap();
+    wait_for_picker(&mut app, "Agent: CodeBuddy");
+
+    app.type_text(input_selector(), "ask multiple questions")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.wait_for("Framework").unwrap();
+    app.wait_for("1 / 2").unwrap();
+    app.wait_for("UI library").unwrap();
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap_or_else(|error| panic!("layout {selector}: {error}"))
+            .unwrap_or_else(|| panic!("{selector} is laid out"))
+            .bounds
+    };
+    let react = bounds(&app, "id:permission-choice-0");
+    let vue = bounds(&app, "id:permission-choice-1");
+    assert!(
+        react.origin.y.0 + react.size.height.0 <= vue.origin.y.0 + 1.0
+            && (react.origin.x.0 - vue.origin.x.0).abs() <= 1.0
+            && (react.size.width.0 - vue.size.width.0).abs() <= 1.0
+            && react.size.width.0 > 400.0,
+        "question options render as full-width vertical rows: {react:?} {vue:?}"
+    );
+    app.press("React").unwrap();
+    app.wait_for("Which languages?").unwrap();
+    app.wait_for("Languages").unwrap();
+    app.wait_for("2 / 2").unwrap();
+    app.wait_for("Typed JavaScript").unwrap();
+    app.wait_for("Systems language").unwrap();
+    app.press("TypeScript").unwrap();
+    app.press("Rust").unwrap();
+    app.wait_for("id:permission-choice-submit").unwrap();
+    app.press("id:permission-choice-submit").unwrap();
+    app.wait_for("Question answered: React, TypeScript, Rust")
+        .unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"codebuddy.ai\": {\"question\": true}"),
+        "codebuddy advertises question capability: {logged}"
+    );
+    assert!(
+        logged.contains("\"permission_option\": \"allow\"")
+            && logged.contains("\"resolve_interruption\"")
+            && logged.contains("\"decision\": \"allow\"")
+            && logged.contains("\"toolCallId\": \"call_fake_question_1\"")
+            && logged.contains("\"q_0\": \"React\"")
+            && logged.contains("\"q_1\": [\"TypeScript\", \"Rust\"]"),
+        "codebuddy question answer log: {logged}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Question declined.").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged[before..].contains("\"permission_option\": \"reject\""),
+        "codebuddy cancelled question log: {logged}"
+    );
+}
+
+#[test]
 fn codebuddy_permission_modes_switch_natively() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _claude_log) = start_app("codebuddy-permissions");

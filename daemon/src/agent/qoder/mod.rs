@@ -5,12 +5,13 @@ pub mod quota;
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    TitleInvocation,
 };
 
 pub static INSTANCE: QoderProvider = QoderProvider;
@@ -98,7 +99,10 @@ impl Provider for QoderProvider {
         _permission_mode: PermissionMode,
     ) -> Vec<String> {
         let _ = (cwd, resume);
-        vec![protocol::initialize_line()]
+        vec![protocol::initialize_line_with_capabilities(json!({
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "elicitation": { "form": {} }
+        }))]
     }
 
     fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
@@ -153,11 +157,17 @@ impl Provider for QoderProvider {
 
     fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
         let raw_id = answer.raw_id?;
-        let option_id = protocol::select_option(answer.options, answer.allow, answer.always);
+        let option_id =
+            protocol::resolve_option(answer.options, answer.selected, answer.allow, answer.always);
         Some(protocol::permission_response_line(
             raw_id,
             option_id.as_deref(),
         ))
+    }
+
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        Some(protocol::elicitation_response_line(raw_id, answer.answers))
     }
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
@@ -304,6 +314,44 @@ mod tests {
             fallback.contains("\"configId\":\"reasoning_effort\""),
             "{fallback}"
         );
+    }
+
+    #[test]
+    fn handshake_advertises_elicitation_form_and_answers_questions() {
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None, PermissionMode::Ask);
+        let value: Value = serde_json::from_str(&initial[0]).unwrap();
+        assert_eq!(
+            value["params"]["clientCapabilities"]["elicitation"]["form"],
+            json!({})
+        );
+        let raw_id = json!("elic-1");
+        let answers = [("q0".to_owned(), json!("Vue"))];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-1",
+                raw_id: Some(&raw_id),
+                answers: Some(&answers),
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], "elic-1");
+        assert_eq!(value["result"]["action"], "accept");
+        assert_eq!(value["result"]["content"]["q0"], "Vue");
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "elic-1",
+                raw_id: Some(&raw_id),
+                answers: None,
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&declined).unwrap();
+        assert_eq!(value["result"]["action"], "decline");
     }
 
     #[test]

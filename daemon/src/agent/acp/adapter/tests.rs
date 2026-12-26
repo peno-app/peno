@@ -1180,3 +1180,135 @@ fn fx_auth_error_adds_login_hint() {
         "{events:#?}"
     );
 }
+
+#[test]
+fn qoder_elicitation_form_becomes_question_request() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"elic-1","method":"elicitation/create","params":{"mode":"form","sessionId":"sid","toolCallId":"q1","message":"Answer","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"Framework","description":"Which framework?\nReact: UI library\nVue: UI library","oneOf":[{"const":"React","title":"React"},{"const":"Vue","title":"Vue"}]},"q1":{"type":"array","title":"Languages","description":"Which languages?\nTypeScript: typed\nRust: systems","items":{"anyOf":[{"const":"TypeScript","title":"TypeScript"},{"const":"Rust","title":"Rust"}]}}},"required":["q0","q1"]},"_meta":{}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest {
+        request_id,
+        raw_id,
+        tool_name,
+        tool_use_id,
+        questions,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(request_id, "elic-1");
+    assert_eq!(raw_id.as_ref(), Some(&serde_json::json!("elic-1")));
+    assert_eq!(tool_name, "AskUserQuestion");
+    assert_eq!(tool_use_id.as_deref(), Some("q1"));
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0].key, "q0");
+    assert_eq!(questions[0].question, "Which framework?");
+    assert_eq!(questions[0].header.as_deref(), Some("Framework"));
+    assert_eq!(
+        questions[0]
+            .options
+            .iter()
+            .map(|option| option.option_id.as_str())
+            .collect::<Vec<_>>(),
+        ["React", "Vue"]
+    );
+    assert_eq!(
+        questions[0].options[0].description.as_deref(),
+        Some("UI library")
+    );
+    assert!(!questions[0].multi_select);
+    assert_eq!(questions[1].key, "q1");
+    assert_eq!(questions[1].question, "Which languages?");
+    assert!(questions[1].multi_select);
+    assert_eq!(
+        questions[1]
+            .options
+            .iter()
+            .map(|option| option.option_id.as_str())
+            .collect::<Vec<_>>(),
+        ["TypeScript", "Rust"]
+    );
+}
+
+#[test]
+fn codebuddy_question_request_becomes_question_prompt() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"cbq-1","method":"_codebuddy.ai/question","params":{"sessionId":"sid","toolCallId":"q1","inputType":"question","schema":{"questions":[{"id":"q_0","question":"Which framework?","header":"Framework","options":[{"label":"React","description":"UI library"},{"label":"Vue","description":"UI library"}],"multiSelect":false},{"id":"q_1","question":"Which languages?","options":[{"label":"TypeScript"},{"label":"Rust"}],"multiSelect":true}]}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest {
+        request_id,
+        raw_id,
+        tool_name,
+        tool_use_id,
+        questions,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(request_id, "cbq-1");
+    assert_eq!(raw_id.as_ref(), Some(&serde_json::json!("cbq-1")));
+    assert_eq!(tool_name, "AskUserQuestion");
+    assert_eq!(tool_use_id.as_deref(), Some("q1"));
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0].key, "q_0");
+    assert_eq!(questions[0].question, "Which framework?");
+    assert_eq!(questions[0].header.as_deref(), Some("Framework"));
+    assert_eq!(questions[0].options[0].name, "React");
+    assert_eq!(
+        questions[0].options[0].description.as_deref(),
+        Some("UI library")
+    );
+    assert!(!questions[0].multi_select);
+    assert_eq!(questions[1].key, "q_1");
+    assert!(questions[1].multi_select);
+    assert_eq!(
+        questions[1]
+            .options
+            .iter()
+            .map(|option| option.option_id.as_str())
+            .collect::<Vec<_>>(),
+        ["TypeScript", "Rust"]
+    );
+}
+
+#[test]
+fn codebuddy_permission_request_with_questions_becomes_question_prompt() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"sid","options":[{"optionId":"allow_always","name":"Always Allow","kind":"allow_always"},{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}],"toolCall":{"toolCallId":"call-1","title":"AskUserQuestion","kind":"other","status":"pending","rawInput":{"questions":[{"question":"Which framework?","header":"Framework","options":[{"label":"React","description":"UI library"},{"label":"Vue","description":"UI library"}]}]},"_meta":{"codebuddy.ai/toolName":"AskUserQuestion"}}}}"#,
+        ],
+    );
+    let Some(AgentEvent::QuestionRequest {
+        request_id,
+        raw_id,
+        tool_name,
+        tool_use_id,
+        questions,
+        via_permission,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected question request: {events:#?}");
+    };
+    assert_eq!(request_id, "0");
+    assert_eq!(raw_id.as_ref(), Some(&serde_json::json!(0)));
+    assert_eq!(tool_name, "AskUserQuestion");
+    assert_eq!(tool_use_id.as_deref(), Some("call-1"));
+    assert!(*via_permission);
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].key, "q_0");
+    assert_eq!(questions[0].question, "Which framework?");
+    assert_eq!(questions[0].options[0].name, "React");
+}

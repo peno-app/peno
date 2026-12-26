@@ -4,14 +4,17 @@
 pub mod adapter;
 pub mod history;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
 use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
-use super::provider::{LoadedHistory, Provider, ProviderKind, SessionAdapter, TitleInvocation};
+use super::provider::{
+    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, TitleInvocation,
+};
 use adapter::PiAdapter;
 
 /// The single Pi provider instance.
@@ -31,9 +34,26 @@ pub fn program() -> String {
         .unwrap_or_else(|| "pi".to_owned())
 }
 
-/// Launch arguments, with `--session <id>` when resuming.
+const PERMISSION_GATE_EXTENSION: &str = include_str!("permission_gate.ts");
+
+fn permission_gate_path() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path =
+            std::env::temp_dir().join(format!("peno-pi-permission-gate-{}.ts", std::process::id()));
+        if let Err(error) = std::fs::write(&path, PERMISSION_GATE_EXTENSION) {
+            log::warn!("failed to write Pi permission-gate extension: {error}");
+        }
+        path
+    })
+}
+
+/// Launch arguments, with the permission-gate extension and `--session <id>`
+/// when resuming.
 pub fn launch_args(resume: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    args.push("--extension".to_owned());
+    args.push(permission_gate_path().to_string_lossy().into_owned());
     if let Some(id) = resume {
         args.push("--session".to_owned());
         args.push(id.to_owned());
@@ -168,6 +188,42 @@ impl Provider for PiProvider {
         None
     }
 
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        let (id, method) = match raw_id {
+            Value::Object(map) if map.contains_key("id") => (
+                map.get("id")?.clone(),
+                map.get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or("select"),
+            ),
+            other => (other.clone(), "select"),
+        };
+        let Some(answers) = answer.answers else {
+            return Some(encode(&json!({
+                "type": "extension_ui_response",
+                "id": id,
+                "cancelled": true
+            })));
+        };
+        let value = answers
+            .first()
+            .and_then(|(_, value)| value.as_str())
+            .unwrap_or("");
+        if method == "confirm" {
+            return Some(encode(&json!({
+                "type": "extension_ui_response",
+                "id": id,
+                "confirmed": value == "true"
+            })));
+        }
+        Some(encode(&json!({
+            "type": "extension_ui_response",
+            "id": id,
+            "value": value
+        })))
+    }
+
     fn interrupt_line(&self, _session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
         Some(encode(&json!({ "type": "abort" })))
     }
@@ -269,14 +325,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn launch_args_use_rpc_mode_and_optional_session() {
+    fn launch_args_use_rpc_mode_permission_gate_and_optional_session() {
         let args = launch_args(None);
-        assert_eq!(args, vec!["--mode".to_owned(), "rpc".to_owned()]);
+        assert_eq!(&args[..2], ["--mode".to_owned(), "rpc".to_owned()]);
+        let extension = args.iter().position(|a| a == "--extension").unwrap();
+        let path = PathBuf::from(&args[extension + 1]);
+        assert!(path.is_file(), "permission gate extension exists: {path:?}");
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("tool_call"),
+            "permission gate extension handles tool_call"
+        );
         assert!(!args.contains(&"--session".to_owned()));
 
         let resumed = launch_args(Some("sess-1"));
         let pos = resumed.iter().position(|a| a == "--session").unwrap();
         assert_eq!(resumed[pos + 1], "sess-1");
+    }
+
+    #[test]
+    fn extension_ui_responses_match_request_shapes() {
+        let select_id = json!("ext-1");
+        let select = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "ext-1",
+                raw_id: Some(&select_id),
+                answers: Some(&[("value".to_owned(), json!("Allow once"))]),
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&select).unwrap();
+        assert_eq!(value["type"], "extension_ui_response");
+        assert_eq!(value["id"], "ext-1");
+        assert_eq!(value["value"], "Allow once");
+
+        let cancelled = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "ext-1",
+                raw_id: Some(&select_id),
+                answers: None,
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&cancelled).unwrap();
+        assert_eq!(value["type"], "extension_ui_response");
+        assert_eq!(value["cancelled"], true);
+
+        let confirm_id = json!({"id": "ext-2", "method": "confirm"});
+        let confirm = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "ext-2",
+                raw_id: Some(&confirm_id),
+                answers: Some(&[("confirm".to_owned(), json!("true"))]),
+                session_id: None,
+                tool_use_id: None,
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&confirm).unwrap();
+        assert_eq!(value["type"], "extension_ui_response");
+        assert_eq!(value["id"], "ext-2");
+        assert_eq!(value["confirmed"], true);
     }
 
     #[test]

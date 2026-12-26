@@ -866,6 +866,8 @@ class Agent:
         self.session_id = SESSION_ID
         self.next_request_id = 100
         self.pending_permission = None
+        self.pending_question = None
+        self.pending_codebuddy_question = None
         self.cancel_event = None
         self.active_prompt_id = None
         self.initialized = False
@@ -1185,6 +1187,242 @@ class Agent:
             "kind": "question",
         }
 
+    def start_qoder_question_turn(self, prompt_id):
+        tool_use_id = "call_fake_question_1"
+        question = "Which framework?"
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_use_id,
+                "title": "AskUserQuestion",
+                "kind": "other",
+                "status": "pending",
+                "rawInput": {"questions": [{"question": question, "header": "Framework", "options": [{"label": "React"}, {"label": "Vue"}]}]},
+                "_meta": {"qoder": {"toolName": "AskUserQuestion"}},
+            },
+        )
+        request_id = f"elicit-{self.next_request_id}"
+        self.next_request_id += 1
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "sessionId": self.session_id,
+                    "toolCallId": tool_use_id,
+                    "message": "Please answer the question",
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": {
+                            "q0": {
+                                "type": "string",
+                                "title": "Framework",
+                                "description": f"{question}\nReact: UI library\nVue: UI library",
+                                "oneOf": [
+                                    {"const": "React", "title": "React"},
+                                    {"const": "Vue", "title": "Vue"},
+                                ],
+                            }
+                        },
+                        "required": ["q0"],
+                    },
+                    "_meta": {"qoder": {"toolName": "AskUserQuestion"}},
+                },
+            }
+        )
+        self.pending_question = {
+            "request_id": request_id,
+            "prompt_id": prompt_id,
+            "tool_use_id": tool_use_id,
+            "kind": "qoder",
+        }
+
+    def start_codebuddy_question_turn(self, prompt_id, multiple=False):
+        tool_use_id = "call_fake_question_1"
+        questions = [
+            {
+                "id": "q_0",
+                "question": "Which framework?",
+                "header": "Framework",
+                "options": [
+                    {"label": "React", "description": "UI library"},
+                    {"label": "Vue", "description": "UI library"},
+                ],
+                "multiSelect": False,
+            }
+        ]
+        if multiple:
+            questions.append(
+                {
+                    "id": "q_1",
+                    "question": "Which languages?",
+                    "header": "Languages",
+                    "options": [
+                        {"label": "TypeScript", "description": "Typed JavaScript"},
+                        {"label": "Rust", "description": "Systems language"},
+                    ],
+                    "multiSelect": True,
+                }
+            )
+        notify_session_update(
+            self.session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_use_id,
+                "title": "AskUserQuestion",
+                "kind": "other",
+                "status": "pending",
+                "rawInput": {"questions": questions},
+                "_meta": {"codebuddy.ai/toolName": "AskUserQuestion"},
+            },
+        )
+        request_id = f"perm-{self.next_request_id}"
+        self.next_request_id += 1
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": self.session_id,
+                    "options": [
+                        {"optionId": "allow_always", "name": "Always Allow", "kind": "allow_always"},
+                        {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+                    ],
+                    "toolCall": {
+                        "toolCallId": tool_use_id,
+                        "title": "AskUserQuestion",
+                        "kind": "other",
+                        "status": "pending",
+                        "rawInput": {"questions": questions},
+                        "_meta": {"codebuddy.ai/toolName": "AskUserQuestion"},
+                    },
+                },
+            }
+        )
+        self.pending_permission = {
+            "request_id": request_id,
+            "prompt_id": prompt_id,
+            "tool_use_id": tool_use_id,
+            "questions": questions,
+            "kind": "codebuddy_question",
+        }
+
+    def resolve_question(self, msg):
+        state = self.pending_question
+        if not state or msg.get("id") != state["request_id"]:
+            return False
+        self.pending_question = None
+        result = msg.get("result", {})
+        log({"question_response": result})
+        if state["kind"] == "qoder":
+            action = result.get("action")
+            content = result.get("content") or {}
+            answered = action == "accept"
+            values = []
+            for key in sorted(content.keys()):
+                value = content[key]
+                values.append(", ".join(str(item) for item in value) if isinstance(value, list) else str(value))
+            answer = ", ".join(values)
+        else:
+            outcome = result.get("outcome")
+            if isinstance(outcome, dict):
+                status = outcome.get("outcome")
+                answers = (outcome.get("data") or {}).get("answers") or {}
+            else:
+                status = outcome
+                answers = result.get("answers") or {}
+            answered = status == "submitted" and bool(answers)
+            values = []
+            for key in sorted(answers.keys()):
+                value = answers[key]
+                values.append(", ".join(str(item) for item in value) if isinstance(value, list) else str(value))
+            answer = ", ".join(values)
+        tool_use_id = state["tool_use_id"]
+        if answered:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": f"User answered: {answer}"}}],
+                },
+            )
+            text = f"Question answered: {answer}"
+        else:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "failed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "User declined to answer questions"}}],
+                },
+            )
+            text = "Question declined."
+        send_text(self.session_id, text)
+        self.fx_append_turn(self.fx_user_text, text)
+        self.send_prompt_result(state["prompt_id"])
+        return True
+
+    def resolve_interruption(self, msg):
+        req_id = msg.get("id")
+        params = msg.get("params") or {}
+        log({"resolve_interruption": params})
+        state = self.pending_codebuddy_question
+        if not state or params.get("toolCallId") != state["tool_use_id"]:
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"resolved": False}})
+            return
+        self.pending_codebuddy_question = None
+        answer_map = params.get("answers") or {}
+        if params.get("decision") == "allow" and answer_map:
+            answers = []
+            for index, question in enumerate(state["questions"]):
+                key = question.get("id") or f"q_{index}"
+                value = answer_map.get(key, answer_map.get(question.get("question", "")))
+                if isinstance(value, list):
+                    value = ", ".join(str(item) for item in value)
+                if value is not None:
+                    answers.append(str(value))
+            answer = ", ".join(answers)
+        else:
+            answer = None
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"resolved": True}})
+        self.finish_codebuddy_question(state, answer)
+
+    def finish_codebuddy_question(self, state, answer):
+        tool_use_id = state["tool_use_id"]
+        if answer is not None:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": f"User answered: {answer}"}}],
+                },
+            )
+            text = f"Question answered: {answer}"
+        else:
+            notify_session_update(
+                self.session_id,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_use_id,
+                    "status": "failed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "User declined to answer questions"}}],
+                },
+            )
+            text = "Question declined."
+        send_text(self.session_id, text)
+        self.fx_append_turn(self.fx_user_text, text)
+        self.send_prompt_result(state["prompt_id"])
+
     def resolve_permission(self, msg):
         result = msg.get("result", {})
         outcome = result.get("outcome", {})
@@ -1194,6 +1432,12 @@ class Agent:
             return
         self.pending_permission = None
         log({"permission_option": option_id, "outcome": outcome})
+        if state.get("kind") == "codebuddy_question":
+            if option_id in ("allow", "allow_always"):
+                self.pending_codebuddy_question = state
+            else:
+                self.finish_codebuddy_question(state, None)
+            return
         if state.get("kind") == "question":
             tool_use_id = state["tool_use_id"]
             if option_id in ("option_0", "option_1"):
@@ -1290,8 +1534,16 @@ class Agent:
             else:
                 self.start_permission_turn(prompt_id, text)
             return
-        if "ask a question" in lower:
-            self.start_question_turn(prompt_id)
+        if "ask multiple questions" in lower and FLAVOR == "codebuddy":
+            self.start_codebuddy_question_turn(prompt_id, multiple=True)
+            return
+        if "ask a question" in lower or "ask multiple questions" in lower:
+            if FLAVOR == "qoder":
+                self.start_qoder_question_turn(prompt_id)
+            elif FLAVOR == "codebuddy":
+                self.start_codebuddy_question_turn(prompt_id)
+            else:
+                self.start_question_turn(prompt_id)
             return
         if "slow" in lower:
             cancel_event = threading.Event()
@@ -1456,7 +1708,8 @@ class Agent:
                 continue
             log({"inbound": msg})
             if "method" not in msg:
-                self.resolve_permission(msg)
+                if not self.resolve_question(msg):
+                    self.resolve_permission(msg)
                 continue
             method = msg.get("method")
             req_id = msg.get("id")
@@ -1867,6 +2120,8 @@ class Agent:
                 )
             elif method == "session/cancel":
                 self.cancel()
+            elif method == "_codebuddy.ai/resolveInterruption":
+                self.resolve_interruption(msg)
             elif method == "session/close":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             else:

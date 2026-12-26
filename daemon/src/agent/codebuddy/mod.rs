@@ -5,12 +5,13 @@ pub mod quota;
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LoadedHistory, PermissionAnswer, Provider, ProviderKind, SessionAdapter, TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    TitleInvocation,
 };
 
 pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
@@ -99,7 +100,10 @@ impl Provider for CodeBuddyProvider {
         _permission_mode: PermissionMode,
     ) -> Vec<String> {
         let _ = (cwd, resume);
-        vec![protocol::initialize_line()]
+        vec![protocol::initialize_line_with_capabilities(json!({
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "_meta": { "codebuddy.ai": { "question": true } }
+        }))]
     }
 
     fn session_open_line(&self, cwd: &Path, resume: Option<&str>) -> Option<String> {
@@ -154,11 +158,44 @@ impl Provider for CodeBuddyProvider {
 
     fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
         let raw_id = answer.raw_id?;
-        let option_id = protocol::select_option(answer.options, answer.allow, answer.always);
+        let option_id =
+            protocol::resolve_option(answer.options, answer.selected, answer.allow, answer.always);
         Some(protocol::permission_response_line(
             raw_id,
             option_id.as_deref(),
         ))
+    }
+
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let raw_id = answer.raw_id?;
+        Some(protocol::codebuddy_question_response_line(
+            raw_id,
+            answer.answers,
+        ))
+    }
+
+    fn question_lines(&self, answer: &QuestionAnswer<'_>) -> Vec<String> {
+        if !answer.via_permission {
+            return self.question_line(answer).into_iter().collect();
+        }
+        let Some(raw_id) = answer.raw_id else {
+            return Vec::new();
+        };
+        let accepted = answer.answers.is_some();
+        let mut lines = vec![protocol::permission_response_line(
+            raw_id,
+            Some(if accepted { "allow" } else { "reject" }),
+        )];
+        if accepted
+            && let (Some(session_id), Some(tool_call_id)) = (answer.session_id, answer.tool_use_id)
+        {
+            lines.push(protocol::codebuddy_resolve_interruption_line(
+                session_id,
+                tool_call_id,
+                answer.answers,
+            ));
+        }
+        lines
     }
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
@@ -256,6 +293,89 @@ mod tests {
     #[test]
     fn launch_args_use_acp_and_default_permission_mode() {
         assert_eq!(launch_args(), vec!["--acp", "--permission-mode", "default"]);
+    }
+
+    #[test]
+    fn handshake_advertises_question_capability_and_answers_questions() {
+        let initial = INSTANCE.initial_lines(Path::new("/tmp"), None, None, PermissionMode::Ask);
+        let value: Value = serde_json::from_str(&initial[0]).unwrap();
+        assert_eq!(
+            value["params"]["clientCapabilities"]["_meta"]["codebuddy.ai"]["question"],
+            json!(true)
+        );
+        let raw_id = json!("cbq-1");
+        let answers = [
+            ("q_0".to_owned(), json!("React")),
+            ("q_1".to_owned(), json!(["TypeScript", "Rust"])),
+        ];
+        let line = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "cbq-1",
+                raw_id: Some(&raw_id),
+                answers: Some(&answers),
+                session_id: Some("sid-1"),
+                tool_use_id: Some("call-1"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["id"], "cbq-1");
+        assert_eq!(value["result"]["outcome"]["outcome"], "submitted");
+        assert_eq!(
+            value["result"]["outcome"]["data"]["answers"]["q_0"],
+            "React"
+        );
+        assert_eq!(
+            value["result"]["outcome"]["data"]["answers"]["q_1"],
+            json!(["TypeScript", "Rust"])
+        );
+        let declined = INSTANCE
+            .question_line(&QuestionAnswer {
+                request_id: "cbq-1",
+                raw_id: Some(&raw_id),
+                answers: None,
+                session_id: Some("sid-1"),
+                tool_use_id: Some("call-1"),
+                via_permission: false,
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&declined).unwrap();
+        assert_eq!(value["result"]["outcome"]["outcome"], "cancelled");
+
+        let permission_id = json!(0);
+        let lines = INSTANCE.question_lines(&QuestionAnswer {
+            request_id: "0",
+            raw_id: Some(&permission_id),
+            answers: Some(&answers),
+            session_id: Some("sid-1"),
+            tool_use_id: Some("call-1"),
+            via_permission: true,
+        });
+        assert_eq!(lines.len(), 2);
+        let permission: Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(permission["id"], 0);
+        assert_eq!(permission["result"]["outcome"]["optionId"], "allow");
+        let resolve: Value = serde_json::from_str(&lines[1]).unwrap();
+        assert_eq!(resolve["method"], "_codebuddy.ai/resolveInterruption");
+        assert_eq!(resolve["params"]["sessionId"], "sid-1");
+        assert_eq!(resolve["params"]["toolCallId"], "call-1");
+        assert_eq!(resolve["params"]["decision"], "allow");
+        assert_eq!(
+            resolve["params"]["answers"]["q_1"],
+            json!(["TypeScript", "Rust"])
+        );
+
+        let rejected = INSTANCE.question_lines(&QuestionAnswer {
+            request_id: "0",
+            raw_id: Some(&permission_id),
+            answers: None,
+            session_id: Some("sid-1"),
+            tool_use_id: Some("call-1"),
+            via_permission: true,
+        });
+        assert_eq!(rejected.len(), 1);
+        let permission: Value = serde_json::from_str(&rejected[0]).unwrap();
+        assert_eq!(permission["result"]["outcome"]["optionId"], "reject");
     }
 
     #[test]

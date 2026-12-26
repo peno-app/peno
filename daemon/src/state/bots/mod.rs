@@ -326,7 +326,10 @@ impl Store {
                     .meta
                     .update(|m| m.permission_mode = desired_permission);
                 if desired_permission == PermissionMode::FullAccess
-                    && model.permission.get_untracked().is_some()
+                    && model
+                        .permission
+                        .get_untracked()
+                        .is_some_and(|pending| pending.kind == PermissionKind::Approval)
                 {
                     self.respond_permission(session_id, PermissionDecision::AllowOnce);
                 }

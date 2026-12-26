@@ -67,10 +67,13 @@ fn pi_provider_chats_runs_tools_and_stops() {
         "pi set_model log: {logged}"
     );
 
-    // Tool call + result render as a card and the follow-up text arrives.
+    // The injected permission-gate extension asks before tool calls.
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Allow write?").unwrap();
+    app.press("Allow once").unwrap();
     app.wait_for("Created note.txt.").unwrap();
     let texts = app.screen().texts();
     assert!(
@@ -135,6 +138,8 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
     app.type_text(input_selector(), "commentary write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Always allow for this session").unwrap();
     app.wait_for("Created note.txt.").unwrap();
     app.wait_for("label:Copy reply").unwrap();
     let copy_bounds = app

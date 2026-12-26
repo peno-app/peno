@@ -18,6 +18,7 @@ pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
 pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "acp-set-permission-mode";
 pub const SET_CONFIG_ID_PREFIX: &str = "acp-set-config";
 pub const SESSION_DELETE_ID_PREFIX: &str = "acp-session-delete";
+pub const RESOLVE_INTERRUPTION_ID_PREFIX: &str = "acp-resolve-interruption";
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -266,6 +267,94 @@ pub fn permission_response_line(raw_id: &Value, option_id: Option<&str>) -> Stri
     }))
 }
 
+/// Reply to a Qoder `elicitation/create` form request. `answers` maps schema
+/// property keys to a string (single choice) or string array (multi choice).
+pub fn elicitation_response_line(raw_id: &Value, answers: Option<&[(String, Value)]>) -> String {
+    let result = match answers {
+        Some(answers) => {
+            let content: serde_json::Map<String, Value> = answers
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            json!({ "action": "accept", "content": Value::Object(content) })
+        }
+        None => json!({ "action": "decline" }),
+    };
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": raw_id,
+        "result": result
+    }))
+}
+
+/// Reply to a CodeBuddy `_codebuddy.ai/question` extension request. `answers`
+/// maps question ids (`q_0`) or question texts to a string or string array.
+pub fn codebuddy_question_response_line(
+    raw_id: &Value,
+    answers: Option<&[(String, Value)]>,
+) -> String {
+    let result = match answers {
+        Some(answers) => {
+            let map: serde_json::Map<String, Value> = answers
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            json!({
+                "outcome": {
+                    "outcome": "submitted",
+                    "data": { "answers": Value::Object(map) }
+                }
+            })
+        }
+        None => json!({
+            "outcome": {
+                "outcome": "cancelled",
+                "reason": "User cancelled"
+            }
+        }),
+    };
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": raw_id,
+        "result": result
+    }))
+}
+
+/// Ask CodeBuddy to resolve a pending `AskUserQuestion` interruption with the
+/// selected answers. `answers` maps question ids (`q_0`) or texts to a string
+/// or string array.
+pub fn codebuddy_resolve_interruption_line(
+    session_id: &str,
+    tool_call_id: &str,
+    answers: Option<&[(String, Value)]>,
+) -> String {
+    let params = match answers {
+        Some(answers) => {
+            let map: serde_json::Map<String, Value> = answers
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            json!({
+                "sessionId": session_id,
+                "toolCallId": tool_call_id,
+                "decision": "allow",
+                "answers": Value::Object(map)
+            })
+        }
+        None => json!({
+            "sessionId": session_id,
+            "toolCallId": tool_call_id,
+            "decision": "deny"
+        }),
+    };
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(RESOLVE_INTERRUPTION_ID_PREFIX),
+        "method": "_codebuddy.ai/resolveInterruption",
+        "params": params
+    }))
+}
+
 /// Older CodeBuddy builds used `allow`/`reject` as the option kind and put the
 /// real semantics in the option id. Normalize known pairs for selection only;
 /// the original option id is still echoed back to the agent.
@@ -276,6 +365,22 @@ fn normalized_kind(option: &PermissionOption) -> &str {
         ("reject", "deny") => "reject_once",
         _ => option.kind.as_str(),
     }
+}
+
+/// Pick an explicitly selected option id when it is offered; otherwise fall
+/// back to the decision-based selection.
+pub fn resolve_option(
+    options: &[PermissionOption],
+    selected: Option<&str>,
+    allow: bool,
+    always: bool,
+) -> Option<String> {
+    if let Some(selected) = selected
+        && options.iter().any(|option| option.option_id == selected)
+    {
+        return Some(selected.to_owned());
+    }
+    select_option(options, allow, always)
 }
 
 /// Pick one of the agent's offered options for the user's decision.
@@ -314,6 +419,7 @@ mod tests {
             option_id: option_id.to_owned(),
             name: option_id.to_owned(),
             kind: kind.to_owned(),
+            description: None,
         }
     }
 

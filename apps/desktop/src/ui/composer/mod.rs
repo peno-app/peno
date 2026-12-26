@@ -16,19 +16,21 @@ use status::status_strip;
 use super::labels::effort_label;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
 use nsh_core::AccessibilityValue;
+use nsh_core::Checked;
 use nsh_core::ClipInset;
 use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
-use crate::agent::events::{AttachmentKind, EffortState, ModelInfo};
+use crate::agent::events::{AttachmentKind, EffortState, ModelInfo, PermissionOption};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -41,9 +43,9 @@ use crate::state::workspace_drop::{
 };
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
-    GitOperation, PendingPermission, PermissionDecision, SessionMeta, SessionModel, SessionStats,
-    SessionStatus, Store, WorkspaceModel, WorktreeStatus, branch_choices, load_branch_environment,
-    switch_branch,
+    GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta, SessionModel,
+    SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus, branch_choices,
+    load_branch_environment, switch_branch,
 };
 use crate::ui::controls::{
     Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
@@ -104,6 +106,7 @@ pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
 fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
     let permission = session.permission;
     let session_id = session.id;
+    let selection = signal((String::new(), Vec::new()));
     let cwd_label = active_workspace_path(store)
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -147,10 +150,21 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .flex_col()
                         .gap(px(3.0))
                         .child(
-                            text(move || tr("Approval required", "允许执行此操作吗？"))
-                                .text_size(px(14.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                            text(move || {
+                                let is_question = permission.with(|pending| {
+                                    pending.as_ref().is_some_and(|pending| {
+                                        pending.kind == PermissionKind::Question
+                                    })
+                                });
+                                if is_question {
+                                    tr("Agent question", "智能体提问")
+                                } else {
+                                    tr("Approval required", "允许执行此操作吗？")
+                                }
+                            })
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().foreground),
                         )
                         .child(
                             text(move || {
@@ -169,6 +183,26 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         ),
                 ),
         )
+        .child(dynamic(move || {
+            let Some(pending) = permission.get() else {
+                return view().into_element();
+            };
+            let content = if pending.kind == PermissionKind::Question {
+                question_prompt(store, session_id, pending, selection)
+            } else {
+                approval_prompt(store, session_id, pending)
+            };
+            view().w_full().child(content).into_element()
+        }))
+}
+
+fn approval_prompt(store: Store, session_id: u64, pending: PendingPermission) -> AnyElement {
+    let tool_name = pending.tool_name;
+    let summary = pending.summary;
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(12.0))
         .child(
             view()
                 .w_full()
@@ -180,7 +214,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    text(move || pending_tool(&permission))
+                    text(move || tool_name.clone())
                         .flex_none()
                         .font_family(
                             theme()
@@ -193,7 +227,7 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .text_color(move || theme().foreground),
                 )
                 .child(
-                    text(move || pending_summary(&permission))
+                    text(move || summary.clone())
                         .flex_1()
                         .min_w(px(0.0))
                         .font_family(
@@ -207,41 +241,381 @@ fn permission_bar(store: Store, session: SessionModel) -> impl IntoElement {
                         .truncate(),
                 ),
         )
+        .child(approval_actions(store, session_id))
+        .into_element()
+}
+
+fn approval_actions(store: Store, session_id: u64) -> AnyElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
         .child(
+            Button::tr("Deny", "拒绝")
+                .size(ControlSize::Lg)
+                .tone(ButtonTone::Danger)
+                .on_press(move || store.respond_permission(session_id, PermissionDecision::Deny))
+                .into_element(),
+        )
+        .child(
+            Button::tr("Always Allow for Session", "本次会话始终允许")
+                .size(ControlSize::Lg)
+                .tone(ButtonTone::Outline)
+                .on_press(move || {
+                    store.respond_permission(session_id, PermissionDecision::AllowAlways)
+                })
+                .into_element(),
+        )
+        .child(
+            Button::tr("Allow Once", "允许一次")
+                .size(ControlSize::Lg)
+                .tone(ButtonTone::Primary)
+                .on_press(move || {
+                    store.respond_permission(session_id, PermissionDecision::AllowOnce)
+                })
+                .into_element(),
+        )
+        .into_element()
+}
+
+fn is_reject_choice(option: &PermissionOption) -> bool {
+    option.kind.starts_with("reject") || option.kind == "deny"
+}
+
+fn question_prompt(
+    store: Store,
+    session_id: u64,
+    pending: PendingPermission,
+    selection: Signal<(String, Vec<String>)>,
+) -> AnyElement {
+    let current_key = format!(
+        "{}:{}:{}",
+        pending.request_id, pending.question_index, pending.summary
+    );
+    let has_reject = pending.options.iter().any(is_reject_choice);
+    let multi_select = pending.multi_select;
+
+    let mut body = view().w_full().flex_col().gap(px(10.0));
+    let header = pending
+        .header
+        .clone()
+        .filter(|header| !header.trim().is_empty());
+    let show_progress = pending.question_total > 1;
+    if header.is_some() || show_progress {
+        let mut meta = view().w_full().flex_row().items_center().gap(px(8.0));
+        match header {
+            Some(header) => {
+                meta = meta.child(
+                    text(header)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().muted_foreground)
+                        .truncate(),
+                );
+            }
+            None => {
+                meta = meta.child(view().flex_1());
+            }
+        }
+        if show_progress {
+            meta = meta.child(
+                text(format!(
+                    "{} / {}",
+                    pending.question_index + 1,
+                    pending.question_total
+                ))
+                .flex_none()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(999.0))
+                .bg(move || theme().muted)
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
+            );
+        }
+        body = body.child(meta);
+    }
+    body = body.child(
+        text(pending.summary.clone())
+            .w_full()
+            .text_size(px(14.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(px(21.0))
+            .text_color(move || theme().foreground),
+    );
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (index, option) in pending.options.iter().enumerate() {
+        let option_id = option.option_id.clone();
+        let row = if multi_select {
+            let selected_signal = selection;
+            let selected_key = current_key.clone();
+            let selected_option = option.option_id.clone();
+            let is_selected: Rc<dyn Fn() -> bool> = Rc::new(move || {
+                selected_signal
+                    .with(|(key, values)| key == &selected_key && values.contains(&selected_option))
+            });
+            let key = current_key.clone();
+            question_option_row(index, option, true, is_selected, move || {
+                let option_id = option_id.clone();
+                let key = key.clone();
+                selection.update(|(selected_key, values)| {
+                    if selected_key != &key {
+                        *selected_key = key.clone();
+                        values.clear();
+                    }
+                    if let Some(position) = values.iter().position(|value| value == &option_id) {
+                        values.remove(position);
+                    } else {
+                        values.push(option_id.clone());
+                    }
+                });
+            })
+        } else {
+            question_option_row(index, option, false, Rc::new(|| false), move || {
+                store.respond_permission(
+                    session_id,
+                    PermissionDecision::Select(vec![option_id.clone()]),
+                );
+            })
+        };
+        rows.push(row);
+    }
+    body = body.child(
+        scroll()
+            .w_full()
+            .max_h(px(360.0))
+            .child(view().w_full().flex_col().gap(px(6.0)).children(rows)),
+    );
+
+    if multi_select {
+        let key = current_key.clone();
+        let disabled_key = key.clone();
+        let label_key = key.clone();
+        let mut footer = view().w_full().flex_row().items_center().gap(px(8.0));
+        if !has_reject {
+            footer = footer.child(question_deny_button(store, session_id));
+        }
+        footer = footer.child(view().flex_1()).child(
+            Button::new(move || {
+                let count = selection.with(|(selected_key, values)| {
+                    if selected_key == &label_key {
+                        values.len()
+                    } else {
+                        0
+                    }
+                });
+                if count > 0 {
+                    format!("{} ({count})", tr("Submit", "提交"))
+                } else {
+                    tr("Submit", "提交").to_owned()
+                }
+            })
+            .size(ControlSize::Lg)
+            .tone(ButtonTone::Primary)
+            .test_id("permission-choice-submit")
+            .disabled(move || {
+                selection.with(|(selected_key, values)| {
+                    selected_key != &disabled_key || values.is_empty()
+                })
+            })
+            .on_press(move || {
+                let values = selection.with(|(selected_key, values)| {
+                    if selected_key == &key {
+                        values.clone()
+                    } else {
+                        Vec::new()
+                    }
+                });
+                if !values.is_empty() {
+                    store.respond_permission(session_id, PermissionDecision::Select(values));
+                    selection.set((String::new(), Vec::new()));
+                }
+            })
+            .into_element()
+            .into_element(),
+        );
+        body = body.child(footer);
+    } else if !has_reject {
+        body = body.child(
             view()
                 .w_full()
                 .flex_row()
                 .items_center()
-                .justify_end()
                 .gap(px(8.0))
-                .child(
-                    Button::tr("Deny", "拒绝")
-                        .size(ControlSize::Lg)
-                        .tone(ButtonTone::Danger)
-                        .on_press(move || {
-                            store.respond_permission(session_id, PermissionDecision::Deny)
-                        })
-                        .into_element(),
-                )
-                .child(
-                    Button::tr("Always Allow for Session", "本次会话始终允许")
-                        .size(ControlSize::Lg)
-                        .tone(ButtonTone::Outline)
-                        .on_press(move || {
-                            store.respond_permission(session_id, PermissionDecision::AllowAlways)
-                        })
-                        .into_element(),
-                )
-                .child(
-                    Button::tr("Allow Once", "允许一次")
-                        .size(ControlSize::Lg)
-                        .tone(ButtonTone::Primary)
-                        .on_press(move || {
-                            store.respond_permission(session_id, PermissionDecision::AllowOnce)
-                        })
-                        .into_element(),
-                ),
-        )
+                .child(view().flex_1())
+                .child(question_deny_button(store, session_id)),
+        );
+    }
+    body.into_element()
+}
+
+fn question_deny_button(store: Store, session_id: u64) -> AnyElement {
+    Button::tr("Deny", "拒绝")
+        .size(ControlSize::Lg)
+        .tone(ButtonTone::Danger)
+        .test_id("permission-choice-deny")
+        .on_press(move || store.respond_permission(session_id, PermissionDecision::Deny))
+        .into_element()
+        .into_element()
+}
+
+fn question_option_row(
+    index: usize,
+    option: &PermissionOption,
+    multi_select: bool,
+    selected: Rc<dyn Fn() -> bool>,
+    on_press: impl Fn() + 'static,
+) -> AnyElement {
+    let test_id = format!("permission-choice-{index}");
+    let title = option.name.clone();
+    let description = option.description.clone();
+    let accessibility_label = option.name.clone();
+
+    let selected_bg = selected.clone();
+    let selected_border = selected.clone();
+    let hovered_selected = selected.clone();
+    let hovered_selected_border = selected.clone();
+    let indicator_border = selected.clone();
+    let indicator_bg = selected.clone();
+    let indicator_mark = selected.clone();
+    let selected_state = selected;
+
+    let mut indicator = view()
+        .flex_none()
+        .w(px(18.0))
+        .h(px(18.0))
+        .rounded(if multi_select { px(5.0) } else { px(9.0) })
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || {
+            if indicator_border() {
+                theme().primary
+            } else {
+                theme().input
+            }
+        })
+        .bg(move || {
+            if indicator_bg() {
+                theme().primary
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .items_center()
+        .justify_center();
+    if multi_select {
+        indicator = indicator.child(
+            svg(ImageSrc::svg_markup(CHECK_ICON))
+                .flex_none()
+                .w(px(12.0))
+                .h(px(12.0))
+                .text_color(move || theme().primary_foreground)
+                .opacity(move || if indicator_mark() { 1.0_f32 } else { 0.0_f32 }),
+        );
+    } else {
+        indicator = indicator.child(
+            view()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded_full()
+                .bg(move || theme().primary_foreground)
+                .opacity(move || if indicator_mark() { 1.0_f32 } else { 0.0_f32 }),
+        );
+    }
+
+    let mut content = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            text(move || title.clone())
+                .w_full()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(px(18.0))
+                .text_color(move || theme().foreground),
+        );
+    if let Some(description) = description {
+        content = content.child(
+            text(move || description.clone())
+                .w_full()
+                .text_size(px(12.0))
+                .line_height(px(17.0))
+                .text_color(move || theme().muted_foreground),
+        );
+    }
+
+    button()
+        .test_id(&test_id)
+        .accessibility_label(move || Some(SharedString::from(accessibility_label.clone())))
+        .role(move || {
+            if multi_select {
+                AccessibilityRole::Checkbox
+            } else {
+                AccessibilityRole::Radio
+            }
+        })
+        .accessibility_state(move || AccessibilityState {
+            checked: Some(if selected_state() {
+                Checked::True
+            } else {
+                Checked::False
+            }),
+            ..Default::default()
+        })
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || {
+            if selected_border() {
+                crate::ui::theme::accent_line()
+            } else {
+                theme().border
+            }
+        })
+        .bg(move || {
+            if selected_bg() {
+                theme().secondary
+            } else {
+                theme().card
+            }
+        })
+        .hover(move |s| {
+            s.bg(move || {
+                if hovered_selected() {
+                    theme().secondary
+                } else {
+                    theme().muted
+                }
+            })
+            .border_color(move || {
+                if hovered_selected_border() {
+                    crate::ui::theme::accent_line()
+                } else {
+                    theme().input
+                }
+            })
+        })
+        .transition_colors()
+        .active(|s| s.opacity(0.9))
+        .cursor_pointer()
+        .on_press(move || on_press())
+        .child(indicator)
+        .child(content)
+        .into_element()
 }
 
 fn pending_tool(permission: &Signal<Option<PendingPermission>>) -> String {
@@ -249,15 +623,6 @@ fn pending_tool(permission: &Signal<Option<PendingPermission>>) -> String {
         pending
             .as_ref()
             .map(|pending| pending.tool_name.clone())
-            .unwrap_or_default()
-    })
-}
-
-fn pending_summary(permission: &Signal<Option<PendingPermission>>) -> String {
-    permission.with(|pending| {
-        pending
-            .as_ref()
-            .map(|pending| pending.summary.clone())
             .unwrap_or_default()
     })
 }
@@ -677,7 +1042,6 @@ fn input_card(
     workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
 ) -> impl IntoElement {
-
     let draft_sig = session.draft;
     let height = signal(px(0.0));
     let config_open = signal(false);

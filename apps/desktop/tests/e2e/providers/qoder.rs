@@ -212,6 +212,51 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
 }
 
 #[test]
+fn qoder_questions_use_elicitation_form_options() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app("qoder-questions");
+    let log = acp_log("qoder-questions-log");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.press("id:agent-option-qoder").unwrap();
+    wait_for_picker(&mut app, "Agent: Qoder");
+
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.wait_for("React").unwrap();
+    app.press("Vue").unwrap();
+    app.wait_for("Question answered: Vue").unwrap();
+
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.contains("\"elicitation\": {\"form\": {}}"),
+        "qoder advertises form elicitation capability: {logged}"
+    );
+    assert!(
+        logged.contains("\"question_response\": {\"action\": \"accept\"")
+            && logged.contains("\"q0\": \"Vue\""),
+        "qoder question answer log: {logged}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.type_text(input_selector(), "ask a question").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Deny").unwrap();
+    app.wait_for("Question declined.").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged[before..].contains("\"action\": \"decline\""),
+        "qoder declined question log: {logged}"
+    );
+}
+
+#[test]
 fn qoder_permission_modes_switch_natively() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _claude_log) = start_app("qoder-permissions");

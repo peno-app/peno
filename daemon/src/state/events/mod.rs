@@ -61,6 +61,10 @@ impl Store {
             self.handle_permission_request_event(session_id, model, &event);
             return true;
         }
+        if matches!(&event, AgentEvent::QuestionRequest { .. }) {
+            self.handle_question_request_event(session_id, model, &event);
+            return true;
+        }
         match &event {
             AgentEvent::TextDelta { text, .. } | AgentEvent::ThinkingDelta { text, .. } => {
                 let chars = text.chars().count() as u64;

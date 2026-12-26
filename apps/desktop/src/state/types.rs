@@ -288,7 +288,16 @@ impl PartialEq for ItemSlot {
     }
 }
 
-/// A pending permission request.
+/// Whether a pending prompt is a tool approval or a multiple-choice question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionKind {
+    #[default]
+    Approval,
+    Question,
+}
+
+/// A pending permission request or question prompt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingPermission {
     pub request_id: String,
@@ -298,8 +307,23 @@ pub struct PendingPermission {
     pub summary: String,
     pub input: Value,
     pub tool_use_id: Option<String>,
-    /// Options offered by the provider (ACP); empty for fixed protocols.
+    /// Options offered by the provider (ACP) or choices for a question.
     pub options: Vec<PermissionOption>,
+    /// Whether this prompt is an approval or a question.
+    #[serde(default)]
+    pub kind: PermissionKind,
+    /// Whether a question accepts multiple selected options.
+    #[serde(default)]
+    pub multi_select: bool,
+    /// Optional short heading above a question.
+    #[serde(default)]
+    pub header: Option<String>,
+    /// Zero-based index of the current question in a multi-question batch.
+    #[serde(default)]
+    pub question_index: usize,
+    /// Number of questions in the batch; 0 when not a question prompt.
+    #[serde(default)]
+    pub question_total: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -472,12 +496,14 @@ impl ThemePreference {
     }
 }
 
-/// The user's choice for a permission request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The user's choice for a permission request or question prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermissionDecision {
     AllowOnce,
     AllowAlways,
     Deny,
+    /// Selected option ids for a question prompt.
+    Select(Vec<String>),
 }
 
 #[cfg(test)]

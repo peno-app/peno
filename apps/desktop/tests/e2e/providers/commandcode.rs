@@ -204,12 +204,14 @@ fn command_code_permission_modes_switch_through_session_set_mode() {
     );
 
     // Question prompts are encoded as permission requests with allow_once-only
-    // options: Full access must not auto-answer them with the first choice.
+    // options: Full access must not auto-answer them, and each offered option
+    // renders as its own choice button.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "ask a question").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("Approval required").unwrap();
-    app.press("Allow Once").unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.wait_for("Which framework?").unwrap();
+    app.press("React").unwrap();
     app.wait_for("Question answered: React").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
@@ -217,16 +219,23 @@ fn command_code_permission_modes_switch_through_session_set_mode() {
         "question option log: {after}"
     );
 
-    // Always-allow on a question must not whitelist future questions.
+    // Selecting another option sends its id; declining cancels the request.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "ask a question").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("Approval required").unwrap();
-    app.press("Always Allow for Session").unwrap();
-    app.wait_for("Question answered: React").unwrap();
+    app.wait_for("Agent question").unwrap();
+    app.press("Vue").unwrap();
+    app.wait_for("Question answered: Vue").unwrap();
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        after[before..].contains("\"permission_option\": \"option_1\""),
+        "second question option log: {after}"
+    );
+
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.type_text(input_selector(), "ask a question").unwrap();
     app.submit(input_selector()).unwrap();
-    app.wait_for("Approval required").unwrap();
+    app.wait_for("Agent question").unwrap();
     app.press("Deny").unwrap();
     app.wait_for("Question declined.").unwrap();
     let after = std::fs::read_to_string(&log).unwrap_or_default();

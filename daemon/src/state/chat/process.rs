@@ -265,18 +265,36 @@ impl Store {
             let turn_id = rt.current_turn_id.clone();
             let process = rt.process.clone();
             if let Some(process) = process {
-                if let Some(pending) = &pending
-                    && let Some(line) = rt.provider.permission_line(&provider::PermissionAnswer {
-                        request_id: &pending.request_id,
-                        raw_id: pending.raw_id.as_ref(),
-                        input: &pending.input,
-                        options: &pending.options,
-                        allow: false,
-                        always: false,
-                        message: "The user stopped this turn.",
-                    })
-                {
-                    process.send_line(line);
+                if let Some(pending) = &pending {
+                    if pending.kind == PermissionKind::Question && rt.pending_question.is_some() {
+                        let via_permission = rt
+                            .pending_question
+                            .as_ref()
+                            .is_some_and(|batch| batch.via_permission);
+                        for line in rt.provider.question_lines(&provider::QuestionAnswer {
+                            request_id: &pending.request_id,
+                            raw_id: pending.raw_id.as_ref(),
+                            answers: None,
+                            session_id: thread_id.as_deref(),
+                            tool_use_id: pending.tool_use_id.as_deref(),
+                            via_permission,
+                        }) {
+                            process.send_line(line);
+                        }
+                    } else if let Some(line) =
+                        rt.provider.permission_line(&provider::PermissionAnswer {
+                            request_id: &pending.request_id,
+                            raw_id: pending.raw_id.as_ref(),
+                            input: &pending.input,
+                            options: &pending.options,
+                            allow: false,
+                            always: false,
+                            selected: None,
+                            message: "The user stopped this turn.",
+                        })
+                    {
+                        process.send_line(line);
+                    }
                 }
                 if let Some(line) = rt
                     .provider
@@ -285,6 +303,7 @@ impl Store {
                     process.send_line(line);
                 }
             }
+            rt.pending_question = None;
             Some(rt.reducer.stop())
         });
         if let Some(changes) = changes {

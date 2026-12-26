@@ -574,6 +574,14 @@ impl Store {
                 input: pending.input,
                 tool_use_id: pending.tool_use_id,
                 options: pending.options,
+                kind: match pending.kind {
+                    peno_daemon::state::PermissionKind::Approval => PermissionKind::Approval,
+                    peno_daemon::state::PermissionKind::Question => PermissionKind::Question,
+                },
+                multi_select: pending.multi_select,
+                header: pending.header,
+                question_index: pending.question_index,
+                question_total: pending.question_total,
             });
             let model = if let Some(existing) = existing_sessions.remove(&id) {
                 // Preserve the locally composed draft title for unsent drafts.
@@ -1574,15 +1582,19 @@ impl Store {
     }
 
     pub fn respond_permission(&self, session_id: SessionId, decision: PermissionDecision) {
-        let decision = match decision {
-            PermissionDecision::AllowOnce => "allow_once",
-            PermissionDecision::AllowAlways => "allow_always",
-            PermissionDecision::Deny => "deny",
+        let args = match decision {
+            PermissionDecision::AllowOnce => {
+                json!({ "session": session_id, "decision": "allow_once" })
+            }
+            PermissionDecision::AllowAlways => {
+                json!({ "session": session_id, "decision": "allow_always" })
+            }
+            PermissionDecision::Deny => json!({ "session": session_id, "decision": "deny" }),
+            PermissionDecision::Select(options) => {
+                json!({ "session": session_id, "decision": "select", "options": options })
+            }
         };
-        self.call_or_log(
-            "respond_permission",
-            json!({ "session": session_id, "decision": decision }),
-        );
+        self.call_or_log("respond_permission", args);
     }
 
     pub fn request_session_permission_mode(&self, session_id: SessionId, mode: PermissionMode) {

@@ -12,6 +12,7 @@ mod antigravity;
 mod command_code;
 mod opencode;
 mod permission;
+mod question;
 mod response;
 mod update;
 mod usage;
@@ -205,6 +206,12 @@ impl SessionAdapter for AcpAdapter {
             return match method {
                 "session/update" => self.handle_update(value.get("params").unwrap_or(&Value::Null)),
                 "session/request_permission" => self.handle_permission_request(&value),
+                "elicitation/create" if self.flavor == AcpFlavor::Qoder => {
+                    self.handle_elicitation_create(&value)
+                }
+                "_codebuddy.ai/question" if self.flavor == AcpFlavor::CodeBuddy => {
+                    self.handle_codebuddy_question(&value)
+                }
                 _ => Vec::new(),
             };
         }

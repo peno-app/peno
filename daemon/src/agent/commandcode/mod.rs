@@ -152,7 +152,8 @@ impl Provider for CommandCodeProvider {
 
     fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
         let raw_id = answer.raw_id?;
-        let option_id = protocol::select_option(answer.options, answer.allow, answer.always);
+        let option_id =
+            protocol::resolve_option(answer.options, answer.selected, answer.allow, answer.always);
         Some(protocol::permission_response_line(
             raw_id,
             option_id.as_deref(),
@@ -230,6 +231,7 @@ impl Provider for CommandCodeProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn launch_args_use_command_code_acp() {
@@ -263,6 +265,40 @@ mod tests {
             .set_permission_mode_line(Some("cc-1"), None, PermissionMode::FullAccess)
             .unwrap();
         assert!(line.contains("\"modeId\":\"bypass\""), "{line}");
+    }
+
+    #[test]
+    fn permission_line_echoes_an_explicitly_selected_option() {
+        let raw_id = json!("perm-1");
+        let options = vec![
+            crate::agent::events::PermissionOption {
+                option_id: "option_0".to_owned(),
+                name: "React".to_owned(),
+                kind: "allow_once".to_owned(),
+                description: None,
+            },
+            crate::agent::events::PermissionOption {
+                option_id: "option_1".to_owned(),
+                name: "Vue".to_owned(),
+                kind: "allow_once".to_owned(),
+                description: None,
+            },
+        ];
+        let line = INSTANCE
+            .permission_line(&PermissionAnswer {
+                request_id: "perm-1",
+                raw_id: Some(&raw_id),
+                input: &json!({ "question": "Which framework?" }),
+                options: &options,
+                allow: true,
+                always: false,
+                selected: Some("option_1"),
+                message: "",
+            })
+            .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["result"]["outcome"]["outcome"], "selected");
+        assert_eq!(value["result"]["outcome"]["optionId"], "option_1");
     }
 
     #[test]

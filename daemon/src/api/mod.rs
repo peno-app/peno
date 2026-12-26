@@ -244,6 +244,26 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
                 "allow_once" => PermissionDecision::AllowOnce,
                 "allow_always" => PermissionDecision::AllowAlways,
                 "deny" => PermissionDecision::Deny,
+                "select" => {
+                    let options = match args.get("options") {
+                        Some(Value::Array(items)) => items
+                            .iter()
+                            .map(|item| {
+                                item.as_str().map(str::to_owned).ok_or_else(|| {
+                                    "invalid argument `options`: expected strings".to_owned()
+                                })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                        Some(Value::String(option)) => vec![option.clone()],
+                        Some(_) => {
+                            return Err(
+                                "invalid argument `options`: expected a string array".to_owned()
+                            );
+                        }
+                        None => return Err("missing argument `options`".to_owned()),
+                    };
+                    PermissionDecision::Select(options)
+                }
                 other => return Err(format!("unknown decision `{other}`")),
             };
             store.respond_permission(session.id, decision);

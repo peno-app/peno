@@ -326,12 +326,29 @@ pub struct TurnFinished {
     pub context_tokens: Option<u64>,
 }
 
-/// One selectable option on a tool permission request (ACP).
+/// One selectable option on a tool permission request (ACP) or question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionOption {
     pub option_id: String,
     pub name: String,
     pub kind: String,
+    /// Optional explanatory text shown under the option label.
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// One question in a provider-neutral question prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionPrompt {
+    /// Key the provider expects in the response (schema property or question id).
+    pub key: String,
+    pub question: String,
+    /// Optional short header shown above the question.
+    #[serde(default)]
+    pub header: Option<String>,
+    pub options: Vec<PermissionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
 }
 
 /// Provider-neutral session permission mode.
@@ -418,6 +435,20 @@ pub enum AgentEvent {
         /// Options offered by the provider (ACP); empty for providers with a
         /// fixed allow/deny protocol.
         options: Vec<PermissionOption>,
+    },
+    /// The provider asks the user one or more multiple-choice questions.
+    QuestionRequest {
+        request_id: String,
+        /// Raw JSON-RPC id echoed back by the provider's question protocol.
+        raw_id: Option<Value>,
+        tool_name: String,
+        input: Value,
+        description: Option<String>,
+        tool_use_id: Option<String>,
+        questions: Vec<QuestionPrompt>,
+        /// Whether the questions arrived inside a `session/request_permission`
+        /// prompt (CodeBuddy's AskUserQuestion).
+        via_permission: bool,
     },
     /// A tool finished with a result.
     ToolResult {

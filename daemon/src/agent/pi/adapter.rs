@@ -5,13 +5,13 @@
 //! authoritative `message_end` messages, `tool_execution_*` lifecycle and
 //! `agent_settled` as the end of a turn.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
 use crate::agent::events::{
-    AgentEvent, EffortOption, ModelInfo, SlashCommand, SlashCommandKind, ToolImage, TurnFinished,
-    Usage, tool_image_of, tool_images_of,
+    AgentEvent, EffortOption, ModelInfo, PermissionOption, QuestionPrompt, SlashCommand,
+    SlashCommandKind, ToolImage, TurnFinished, Usage, tool_image_of, tool_images_of,
 };
 use crate::agent::provider::SessionAdapter;
 
@@ -43,6 +43,9 @@ pub struct PiAdapter {
     message_seq: u64,
     blocks: HashMap<u64, PiBlock>,
     emitted_tools: HashSet<String>,
+    /// Tool calls emitted but not started yet, used to attach an extension
+    /// permission prompt to the matching tool card.
+    pending_tool_calls: VecDeque<(String, String)>,
     turn: TurnAcc,
     thinking_level: Option<String>,
 }
@@ -73,6 +76,8 @@ impl PiAdapter {
                 let Some(tool_call_id) = str_field(value, "toolCallId") else {
                     return Vec::new();
                 };
+                self.pending_tool_calls
+                    .retain(|(call_id, _)| call_id != &tool_call_id);
                 let name = str_field(value, "toolName").unwrap_or_else(|| "tool".to_owned());
                 let input = value.get("args").cloned().unwrap_or_else(|| json!({}));
                 if self.emitted_tools.insert(tool_call_id.clone()) {
@@ -89,6 +94,8 @@ impl PiAdapter {
                 let Some(tool_call_id) = str_field(value, "toolCallId") else {
                     return Vec::new();
                 };
+                self.pending_tool_calls
+                    .retain(|(call_id, _)| call_id != &tool_call_id);
                 let content = result_text(value.get("result"));
                 let images = result_images(value.get("result"));
                 let is_error = value
@@ -109,6 +116,7 @@ impl PiAdapter {
                     .unwrap_or(false);
                 vec![AgentEvent::TurnFinished(self.settle(aborted))]
             }
+            "extension_ui_request" => self.parse_extension_ui_request(value),
             "thinking_level_changed" => {
                 let Some(level) = value
                     .get("level")
@@ -125,6 +133,103 @@ impl PiAdapter {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn parse_extension_ui_request(&mut self, value: &Value) -> Vec<AgentEvent> {
+        let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+        let Some(raw_id) = value.get("id") else {
+            return Vec::new();
+        };
+        let request_id = match raw_id {
+            Value::String(id) => id.clone(),
+            other => other.to_string(),
+        };
+        let title = value
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Select an option")
+            .to_owned();
+        let (tool_use_id, tool_name) = self
+            .pending_tool_calls
+            .front()
+            .cloned()
+            .map(|(id, name)| (Some(id), name))
+            .unwrap_or((None, "Tool".to_owned()));
+        let (question, header, options, reply_id, key) = match method {
+            "select" => {
+                let options: Vec<PermissionOption> = value
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(Value::as_str)
+                            .map(|option| PermissionOption {
+                                option_id: option.to_owned(),
+                                name: option.to_owned(),
+                                kind: if is_reject_choice(option) {
+                                    "reject_once".to_owned()
+                                } else {
+                                    "allow_once".to_owned()
+                                },
+                                description: None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if options.is_empty() {
+                    return Vec::new();
+                }
+                (title, None, options, raw_id.clone(), "value".to_owned())
+            }
+            "confirm" => {
+                let message = value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty());
+                let question = match message {
+                    Some(message) => format!("{title} · {message}"),
+                    None => title,
+                };
+                (
+                    question,
+                    None,
+                    vec![
+                        PermissionOption {
+                            option_id: "true".to_owned(),
+                            name: "Yes".to_owned(),
+                            kind: "allow_once".to_owned(),
+                            description: None,
+                        },
+                        PermissionOption {
+                            option_id: "false".to_owned(),
+                            name: "No".to_owned(),
+                            kind: "reject_once".to_owned(),
+                            description: None,
+                        },
+                    ],
+                    json!({ "id": raw_id.clone(), "method": "confirm" }),
+                    "confirm".to_owned(),
+                )
+            }
+            _ => return Vec::new(),
+        };
+        vec![AgentEvent::QuestionRequest {
+            request_id,
+            raw_id: Some(reply_id),
+            tool_name,
+            input: json!({ "prompt": question }),
+            description: Some(question.clone()),
+            tool_use_id,
+            questions: vec![QuestionPrompt {
+                key,
+                question,
+                header,
+                options,
+                multi_select: false,
+            }],
+            via_permission: false,
+        }]
     }
 
     fn parse_response(&mut self, value: &Value) -> Vec<AgentEvent> {
@@ -472,6 +577,8 @@ impl PiAdapter {
             return None;
         }
         let name = str_field(tool_call, "name").unwrap_or_else(|| "tool".to_owned());
+        self.pending_tool_calls
+            .push_back((id.clone(), name.clone()));
         let input = tool_call
             .get("arguments")
             .cloned()
@@ -635,6 +742,7 @@ impl PiAdapter {
         let turn = std::mem::take(&mut self.turn);
         self.blocks.clear();
         self.emitted_tools.clear();
+        self.pending_tool_calls.clear();
         let cost = if turn.has_cost { Some(turn.cost) } else { None };
         let num_turns = (turn.messages > 0).then_some(turn.messages);
         let (subtype, is_error, result_text) = if aborted {
@@ -666,6 +774,13 @@ impl SessionAdapter for PiAdapter {
         };
         self.parse_value(&value)
     }
+}
+
+fn is_reject_choice(option: &str) -> bool {
+    matches!(
+        option.trim().to_ascii_lowercase().as_str(),
+        "deny" | "block" | "cancel" | "no" | "reject"
+    )
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
@@ -725,6 +840,51 @@ mod tests {
             events.extend(adapter.parse_value(record));
         }
         events
+    }
+
+    #[test]
+    fn extension_ui_select_prompts_for_tool_permission() {
+        let mut adapter = PiAdapter::new();
+        let events = feed(
+            &mut adapter,
+            &[
+                json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"write","arguments":{"path":"note.txt"}}]}}),
+                json!({"type":"extension_ui_request","id":"ext-1","method":"select","title":"Allow write?","options":["Allow once","Always allow for this session","Deny"]}),
+                json!({"type":"extension_ui_request","id":"notify-1","method":"notify","message":"ignored"}),
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolCall { tool_use_id, name, .. } if tool_use_id == "call-1" && name == "write"
+        )));
+        let Some(AgentEvent::QuestionRequest {
+            request_id,
+            raw_id,
+            tool_name,
+            tool_use_id,
+            questions,
+            ..
+        }) = events
+            .iter()
+            .find(|event| matches!(event, AgentEvent::QuestionRequest { .. }))
+        else {
+            panic!("expected question request: {events:#?}");
+        };
+        assert_eq!(request_id, "ext-1");
+        assert_eq!(raw_id.as_ref(), Some(&json!("ext-1")));
+        assert_eq!(tool_name, "write");
+        assert_eq!(tool_use_id.as_deref(), Some("call-1"));
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].question, "Allow write?");
+        assert_eq!(
+            questions[0]
+                .options
+                .iter()
+                .map(|option| option.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["allow_once", "allow_once", "reject_once"]
+        );
+        assert_eq!(events.len(), 2);
     }
 
     #[test]

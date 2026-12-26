@@ -365,7 +365,24 @@ pub struct PermissionAnswer<'a> {
     pub options: &'a [PermissionOption],
     pub allow: bool,
     pub always: bool,
+    /// Explicitly chosen option id, overriding the allow/always lookup.
+    pub selected: Option<&'a str>,
     pub message: &'a str,
+}
+
+/// One question-prompt answer set encoded for a provider.
+pub struct QuestionAnswer<'a> {
+    pub request_id: &'a str,
+    pub raw_id: Option<&'a Value>,
+    /// `None` means the user cancelled/declined; otherwise `(question key, value)`
+    /// where the value is a string or a string array for multi-select prompts.
+    pub answers: Option<&'a [(String, Value)]>,
+    /// Provider session id, for protocols that address sessions when answering.
+    pub session_id: Option<&'a str>,
+    /// Tool call id of the question prompt, when the provider reports one.
+    pub tool_use_id: Option<&'a str>,
+    /// Whether the questions arrived through a `session/request_permission`.
+    pub via_permission: bool,
 }
 
 /// A provider integration: launch args, wire encoding, decoding and history.
@@ -540,12 +557,25 @@ pub trait Provider: Send + Sync {
     /// providers choose one of the agent's offered `options` by `kind` and
     /// echo its original `option_id`.
     fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
-        let _ = (answer.options, answer.always);
+        let _ = (answer.options, answer.always, answer.selected);
         if answer.allow {
             self.allow_line(answer.request_id, answer.raw_id, answer.input)
         } else {
             self.deny_line(answer.request_id, answer.raw_id, answer.message)
         }
+    }
+
+    /// Wire line answering a provider's question prompt (CodeBuddy question
+    /// channel, Qoder elicitation form, Pi extension UI request).
+    fn question_line(&self, answer: &QuestionAnswer<'_>) -> Option<String> {
+        let _ = answer;
+        None
+    }
+
+    /// Wire lines answering a provider's question prompt. Providers that need
+    /// to send more than one frame override this; others use `question_line`.
+    fn question_lines(&self, answer: &QuestionAnswer<'_>) -> Vec<String> {
+        self.question_line(answer).into_iter().collect()
     }
 
     /// Wire line asking to interrupt the current turn.

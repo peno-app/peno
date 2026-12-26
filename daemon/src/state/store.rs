@@ -28,6 +28,17 @@ pub(crate) struct PendingPrompt {
     pub attachments: Vec<InputAttachment>,
 }
 
+/// Sequential question prompt waiting for user answers.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingQuestion {
+    pub request_id: String,
+    pub questions: Vec<crate::agent::events::QuestionPrompt>,
+    pub index: usize,
+    pub answers: Vec<(String, serde_json::Value)>,
+    /// The questions arrived through a permission request (CodeBuddy).
+    pub via_permission: bool,
+}
+
 /// Non-reactive session runtime data.
 pub(crate) struct SessionRuntime {
     pub model: SessionModel,
@@ -79,6 +90,8 @@ pub(crate) struct SessionRuntime {
     pub pending_permission_report: Option<PermissionMode>,
     /// A temporary busy refusal to retry once the running turn settles.
     pub permission_retry_on_idle: bool,
+    /// Multi-question prompt being answered one question at a time.
+    pub pending_question: Option<PendingQuestion>,
     /// Monotonic id of the latest title request; earlier results are dropped.
     pub title_request: u64,
 }

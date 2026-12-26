@@ -4,7 +4,9 @@
 //! auto-approval of tool requests, agent-reported mode changes, in-flight
 //! mode switches and fallbacks, and the user-facing mode actions.
 
+use super::store::PendingQuestion;
 use super::*;
+use serde_json::Value;
 
 /// Outcome of an agent accepting an in-flight permission-mode switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,10 @@ enum SwitchSucceeded {
 /// only `allow_once` options; normal approvals always include reject options.
 fn is_choice_prompt(options: &[crate::agent::events::PermissionOption]) -> bool {
     !options.is_empty() && options.iter().all(|option| option.kind == "allow_once")
+}
+
+fn is_reject_option(option: &crate::agent::events::PermissionOption) -> bool {
+    option.kind.starts_with("reject") || option.kind == "deny"
 }
 
 fn switch_succeeded(
@@ -110,6 +116,7 @@ pub(super) fn reset_permission_runtime(rt: &mut SessionRuntime) {
     rt.pending_permission_request = None;
     rt.pending_permission_report = None;
     rt.permission_retry_on_idle = false;
+    rt.pending_question = None;
 }
 
 impl Store {
@@ -200,7 +207,7 @@ impl Store {
         self.drain_queued(session_id);
     }
 
-    /// The user made a choice for a permission request.
+    /// The user made a choice for a permission request or question prompt.
     pub fn respond_permission(&self, session_id: SessionId, decision: PermissionDecision) {
         let Some(model) = self.session_model(session_id) else {
             return;
@@ -208,9 +215,12 @@ impl Store {
         let Some(pending) = model.permission.get_untracked() else {
             return;
         };
+        if pending.kind == PermissionKind::Question {
+            self.respond_question(session_id, model, pending, decision);
+            return;
+        }
         let allow = !matches!(decision, PermissionDecision::Deny);
-        let always =
-            decision == PermissionDecision::AllowAlways && !is_choice_prompt(&pending.options);
+        let always = decision == PermissionDecision::AllowAlways;
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
@@ -226,6 +236,7 @@ impl Store {
                     options: &pending.options,
                     allow,
                     always,
+                    selected: None,
                     message: "The user declined this action.",
                 });
                 if let Some(line) = line {
@@ -241,6 +252,174 @@ impl Store {
                 m.status = SessionStatus::Running;
             }
         });
+    }
+
+    /// Answer a question prompt, advancing to the next question of a batch or
+    /// replying to the provider once every question is answered.
+    fn respond_question(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+        pending: PendingPermission,
+        decision: PermissionDecision,
+    ) {
+        let cancelled = matches!(decision, PermissionDecision::Deny);
+        let mut selected: Vec<String> = match &decision {
+            PermissionDecision::Select(values) => values.clone(),
+            PermissionDecision::AllowOnce | PermissionDecision::AllowAlways => pending
+                .options
+                .first()
+                .map(|option| option.option_id.clone())
+                .into_iter()
+                .collect(),
+            PermissionDecision::Deny => Vec::new(),
+        };
+        if !pending.multi_select {
+            selected.truncate(1);
+        }
+        if !cancelled && selected.is_empty() {
+            return;
+        }
+        let mut next_pending: Option<PendingPermission> = None;
+        let mut done = false;
+        let changes = self.inner.with(|i| {
+            let Some(rt) = i.runtime.get_mut(&session_id) else {
+                return Vec::new();
+            };
+            let provider = rt.provider;
+            let process = rt.process.clone();
+            let thread_id = rt
+                .reducer
+                .session_id()
+                .map(str::to_owned)
+                .or_else(|| rt.model.meta.get_untracked().session_id);
+            let via_permission = rt
+                .pending_question
+                .as_ref()
+                .is_some_and(|batch| batch.via_permission);
+            let has_batch = rt
+                .pending_question
+                .as_ref()
+                .is_some_and(|batch| batch.request_id == pending.request_id);
+            if !has_batch {
+                // Command Code multiplexes questions through a permission request.
+                if let Some(process) = &process
+                    && let Some(line) = provider.permission_line(&provider::PermissionAnswer {
+                        request_id: &pending.request_id,
+                        raw_id: pending.raw_id.as_ref(),
+                        input: &pending.input,
+                        options: &pending.options,
+                        allow: !cancelled,
+                        always: false,
+                        selected: selected.first().map(String::as_str),
+                        message: "The user declined this action.",
+                    })
+                {
+                    process.send_line(line);
+                }
+                done = true;
+                return rt
+                    .reducer
+                    .permission_decision(&pending.request_id, !cancelled);
+            }
+            if cancelled {
+                rt.pending_question = None;
+                if let Some(process) = &process {
+                    for line in provider.question_lines(&provider::QuestionAnswer {
+                        request_id: &pending.request_id,
+                        raw_id: pending.raw_id.as_ref(),
+                        answers: None,
+                        session_id: thread_id.as_deref(),
+                        tool_use_id: pending.tool_use_id.as_deref(),
+                        via_permission,
+                    }) {
+                        process.send_line(line);
+                    }
+                }
+                done = true;
+                return rt.reducer.permission_decision(&pending.request_id, false);
+            }
+            let allow = pending
+                .options
+                .iter()
+                .filter(|option| selected.contains(&option.option_id))
+                .all(|option| !is_reject_option(option));
+            let next = match rt.pending_question.as_mut() {
+                Some(batch) => {
+                    let current = batch.questions[batch.index].clone();
+                    let value = if current.multi_select {
+                        Value::Array(
+                            selected
+                                .iter()
+                                .cloned()
+                                .map(Value::String)
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        Value::String(selected.first().cloned().unwrap_or_default())
+                    };
+                    batch.answers.push((current.key.clone(), value));
+                    if batch.index + 1 < batch.questions.len() {
+                        batch.index += 1;
+                        let next = &batch.questions[batch.index];
+                        Some(PendingPermission {
+                            request_id: pending.request_id.clone(),
+                            raw_id: pending.raw_id.clone(),
+                            tool_name: pending.tool_name.clone(),
+                            summary: next.question.clone(),
+                            input: pending.input.clone(),
+                            tool_use_id: pending.tool_use_id.clone(),
+                            options: next.options.clone(),
+                            kind: PermissionKind::Question,
+                            multi_select: next.multi_select,
+                            header: next.header.clone(),
+                            question_index: batch.index,
+                            question_total: batch.questions.len(),
+                        })
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            if let Some(next) = next {
+                next_pending = Some(next);
+                return Vec::new();
+            }
+            let answers = rt
+                .pending_question
+                .as_mut()
+                .map(|batch| std::mem::take(&mut batch.answers))
+                .unwrap_or_default();
+            rt.pending_question = None;
+            if let Some(process) = &process {
+                for line in provider.question_lines(&provider::QuestionAnswer {
+                    request_id: &pending.request_id,
+                    raw_id: pending.raw_id.as_ref(),
+                    answers: Some(&answers),
+                    session_id: thread_id.as_deref(),
+                    tool_use_id: pending.tool_use_id.as_deref(),
+                    via_permission,
+                }) {
+                    process.send_line(line);
+                }
+            }
+            done = true;
+            rt.reducer.permission_decision(&pending.request_id, allow)
+        });
+        self.apply_changes(model, changes);
+        if let Some(next) = next_pending {
+            model.permission.set(Some(next));
+            return;
+        }
+        if done {
+            model.permission.set(None);
+            model.meta.update(|m| {
+                if m.status == SessionStatus::WaitingPermission {
+                    m.status = SessionStatus::Running;
+                }
+            });
+        }
     }
 
     /// Choose a permission mode for a session. Switching to Full access asks
@@ -280,7 +459,12 @@ impl Store {
             return;
         }
         model.meta.update(|m| m.permission_mode = mode);
-        if mode == PermissionMode::FullAccess && model.permission.get_untracked().is_some() {
+        if mode == PermissionMode::FullAccess
+            && model
+                .permission
+                .get_untracked()
+                .is_some_and(|pending| pending.kind == PermissionKind::Approval)
+        {
             self.respond_permission(session_id, PermissionDecision::AllowOnce);
         }
         self.send_permission_mode_if_needed(session_id);
@@ -329,7 +513,8 @@ impl Store {
             (confirmed, tool_allowed)
         });
         let full_access = permission_mode == PermissionMode::FullAccess && full_access_confirmed;
-        let auto_allow = (full_access || tool_allowed) && !is_choice_prompt(options);
+        let question = is_choice_prompt(options);
+        let auto_allow = (full_access || tool_allowed) && !question;
         if auto_allow {
             let always = full_access;
             self.inner.with(|i| {
@@ -342,6 +527,7 @@ impl Store {
                         options,
                         allow: true,
                         always,
+                        selected: None,
                         message: "",
                     })
                 {
@@ -350,7 +536,16 @@ impl Store {
             });
             return;
         }
-        let summary = permission_summary(tool_name, input, description.as_deref());
+        let summary = if question {
+            input
+                .get("question")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| permission_summary(tool_name, input, description.as_deref()))
+        } else {
+            permission_summary(tool_name, input, description.as_deref())
+        };
         let pending = PendingPermission {
             request_id: request_id.clone(),
             raw_id: raw_id.clone(),
@@ -359,6 +554,15 @@ impl Store {
             input: input.clone(),
             tool_use_id: tool_use_id.clone(),
             options: options.clone(),
+            kind: if question {
+                PermissionKind::Question
+            } else {
+                PermissionKind::Approval
+            },
+            multi_select: false,
+            header: None,
+            question_index: 0,
+            question_total: usize::from(question),
         };
         let changes = self.apply_to_reducer(
             session_id,
@@ -378,11 +582,108 @@ impl Store {
             .meta
             .update(|m| m.status = SessionStatus::WaitingPermission);
         model.attention.set(true);
+        let title = if question {
+            tr("Agent question", "智能体提问")
+        } else {
+            tr("Approval required", "需要审批")
+        };
         self.maybe_notify(
             session_id,
             &format!("agent-need-{session_id}"),
-            &tr("Approval required", "需要审批"),
+            &title,
             &format!("{tool_name} · {summary}"),
+        );
+    }
+
+    /// Handle a provider question prompt (Qoder elicitation, CodeBuddy
+    /// questions, Pi extension UI select/confirm).
+    pub(super) fn handle_question_request_event(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+        event: &AgentEvent,
+    ) {
+        let AgentEvent::QuestionRequest {
+            request_id,
+            raw_id,
+            tool_name,
+            input,
+            description: _,
+            tool_use_id,
+            questions,
+            via_permission,
+        } = event
+        else {
+            return;
+        };
+        if questions.is_empty() {
+            let lines = self.inner.with(|i| {
+                let rt = i.runtime.get(&session_id)?;
+                let thread_id = rt
+                    .reducer
+                    .session_id()
+                    .map(str::to_owned)
+                    .or_else(|| rt.model.meta.get_untracked().session_id);
+                Some(rt.provider.question_lines(&provider::QuestionAnswer {
+                    request_id,
+                    raw_id: raw_id.as_ref(),
+                    answers: None,
+                    session_id: thread_id.as_deref(),
+                    tool_use_id: tool_use_id.as_deref(),
+                    via_permission: *via_permission,
+                }))
+            });
+            if let Some(lines) = lines {
+                self.inner.with(|i| {
+                    if let Some(rt) = i.runtime.get(&session_id)
+                        && let Some(process) = &rt.process
+                    {
+                        for line in lines {
+                            process.send_line(line);
+                        }
+                    }
+                });
+            }
+            return;
+        }
+        let first = &questions[0];
+        let pending = PendingPermission {
+            request_id: request_id.clone(),
+            raw_id: raw_id.clone(),
+            tool_name: tool_name.clone(),
+            summary: first.question.clone(),
+            input: input.clone(),
+            tool_use_id: tool_use_id.clone(),
+            options: first.options.clone(),
+            kind: PermissionKind::Question,
+            multi_select: first.multi_select,
+            header: first.header.clone(),
+            question_index: 0,
+            question_total: questions.len(),
+        };
+        self.inner.with(|i| {
+            if let Some(rt) = i.runtime.get_mut(&session_id) {
+                rt.pending_question = Some(PendingQuestion {
+                    request_id: request_id.clone(),
+                    questions: questions.clone(),
+                    index: 0,
+                    answers: Vec::new(),
+                    via_permission: *via_permission,
+                });
+            }
+        });
+        let changes = self.apply_to_reducer(session_id, event.clone());
+        self.apply_changes(model, changes);
+        model.permission.set(Some(pending));
+        model
+            .meta
+            .update(|m| m.status = SessionStatus::WaitingPermission);
+        model.attention.set(true);
+        self.maybe_notify(
+            session_id,
+            &format!("agent-need-{session_id}"),
+            &tr("Agent question", "智能体提问"),
+            &format!("{tool_name} · {}", first.question),
         );
     }
 
@@ -677,6 +978,7 @@ mod tests {
             option_id: id.to_owned(),
             name: id.to_owned(),
             kind: kind.to_owned(),
+            description: None,
         };
         assert!(is_choice_prompt(&[
             option("option_0", "allow_once"),
