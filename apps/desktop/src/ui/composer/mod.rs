@@ -1424,20 +1424,21 @@ fn input_card(
                         .gap(px(6.0))
                         .child(voice::voice_controls(store, session, voice, input_ref))
                         .child(session_config_picker(store, session, config_open))
+                        // One trailing slot: while running an empty draft shows Stop;
+                        // typing a follow-up swaps it back to Send/Queue/Steer.
                         .child(when(
-                            move || status() == SessionStatus::Idle,
+                            move || {
+                                status() == SessionStatus::Idle
+                                    || !session.draft.with(ComposerDraft::is_empty)
+                            },
                             move || send_button(store, session, notice),
                         ))
                         .child(when(
-                            move || status() != SessionStatus::Idle,
                             move || {
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(send_button(store, session, notice))
-                                    .child(stop_button(store))
+                                status() != SessionStatus::Idle
+                                    && session.draft.with(ComposerDraft::is_empty)
                             },
+                            move || stop_button(store),
                         )),
                 ),
         )

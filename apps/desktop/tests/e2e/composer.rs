@@ -1762,9 +1762,15 @@ fn composer_queue_queues_removes_and_resumes_after_stop() {
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("id:composer-stop").unwrap();
+    app.wait_for_gone("id:composer-send", std::time::Duration::from_secs(2))
+        .unwrap();
 
     app.type_text(input_selector(), "queued to remove").unwrap();
+    app.wait_for("id:composer-send").unwrap();
+    app.wait_for_gone("id:composer-stop", std::time::Duration::from_secs(2))
+        .unwrap();
     app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-stop").unwrap();
     app.wait_for("id:composer-queue").unwrap();
     app.wait_for("Queued (1)").unwrap();
     app.press("id:composer-queue-remove-0").unwrap();
@@ -1807,6 +1813,7 @@ fn composer_steer_setting_injects_into_running_turn() {
     app.type_text(input_selector(), "slow hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("id:composer-stop").unwrap();
+    app.type_text(input_selector(), "steer now").unwrap();
     app.wait_until(
         "send button switches to Steer once the turn can accept steering",
         std::time::Duration::from_secs(3),
@@ -1819,7 +1826,6 @@ fn composer_steer_setting_injects_into_running_turn() {
         },
     )
     .unwrap();
-    app.type_text(input_selector(), "steer now").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("steer now").unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
