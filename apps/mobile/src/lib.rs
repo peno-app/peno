@@ -3,6 +3,7 @@ mod chat;
 mod i18n;
 mod push;
 mod scan;
+mod speech_prefs;
 mod ui;
 use peno_link as probe;
 
@@ -97,6 +98,7 @@ fn listen_for_links(owner: Owner, chat: chat::Chat) {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    speech_prefs::capture_system_locale_early();
     let routes = signal(vec![Route::Home]);
     let chat = chat::Chat::new(routes);
     chat.start();

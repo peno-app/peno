@@ -51,7 +51,10 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
   name and `Processed N steps` text preserved).
 - Composer input card: rounded-18, `input` border that turns `accent-line` on focus,
   `composer-add` as a 32×32 muted tile, quiet permission and model/effort triggers, and
-  a 34×34 orange arrow-up `composer-send`. Status strip sits below the card with
+  a 34×34 orange arrow-up `composer-send`. A 34×34 microphone button (`composer-voice`)
+  sits between the model/effort trigger and send button for local voice dictation; while
+  recording it is `selected` and a warm-tinted `Listening…` pill appears beside it
+  (Escape cancels and restores the pre-recording draft). Status strip sits below the card with
   workspace, branch, speed and context ring separated by hairlines.
 
 ## Motion inventory
@@ -63,4 +66,5 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
 | Process card expand / collapse | `collapsible().reveal(true)` | Built-in NSH reveal animation; `disclosure_chevron` rotates 140 ms `EaseOut` |
 | Header state pill change | reactive `bg` / `text_color` bindings | Immediate semantic swap (no motion needed for status identity) |
 | Input card focus border | `.focus_within()` border color | Immediate 1 pt `accent-line` border |
+| Voice dictation start / listening / finish / cancel | `composer-voice` swaps from neutral 34×34 icon button to solid `brand-accent` circular stop/confirm button (white check glyph); borderless inline status beside it: 5 brand-orange waveform bars (`ScaleY` 900 ms loops, 120 ms staggered phase offsets) + `Listening… Esc to cancel` muted label; brand input-card border warms to `brand-accent` opacity 0.45 with 180 ms color transition; `composer-voice` press scales 0.95 (`instant`/`fast` ease-out) | All `bind_motion` loops call `reset()` (bars rest at full height, status label steady, orange button and label still convey recording state); press scale disabled |
 | Reply footer (Copy, stats) reveal | `group_hover` / `group_focus_within` opacity + `transition_opacity` | 150 ms; instant when `reduce_motion()` |

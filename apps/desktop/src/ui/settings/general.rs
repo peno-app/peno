@@ -12,6 +12,7 @@ pub(super) fn general_tab(store: Store) -> impl IntoElement {
             "此应用中新会话的默认设置。",
         ))
         .child(language_card(store))
+        .child(speech_language_card(store))
         .child(title_naming_card(store))
 }
 
@@ -129,6 +130,108 @@ fn language_segmented(store: Store) -> impl IntoElement {
                 icon: None,
             },
         ],
+    )
+}
+
+fn speech_language_card(store: Store) -> impl IntoElement {
+    use peno_chat_presentation::speech::SPEECH_LANGUAGE_OPTIONS;
+
+    let open = signal(false);
+    let option_label = |lang: peno_chat_presentation::speech::SpeechLanguage| -> String {
+        if lang == peno_chat_presentation::speech::SpeechLanguage::System {
+            let tag = crate::state::voice_prefs::effective_tag(lang);
+            format!("{} ({tag})", tr("System default", "跟随系统"))
+        } else {
+            let name = if crate::i18n::chinese() {
+                lang.label_zh()
+            } else {
+                lang.label_en()
+            };
+            format!("{name} ({})", lang.as_str())
+        }
+    };
+    settings_card(
+        view()
+            .w_full()
+            .flex_col()
+            .gap(px(14.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || tr("Speech recognition language", "语音识别语言"))
+                            .role(AccessibilityRole::Header)
+                            .accessibility_level(2)
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().card_foreground),
+                    )
+                    .child(
+                        text(move || {
+                            tr(
+                                "Language used for voice input in the message composer. System default follows your computer's language.",
+                                "消息输入框语音转文字使用的识别语言。默认跟随电脑的系统语言。",
+                            )
+                        })
+                        .text_size(px(12.5))
+                        .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(app_select(
+                open,
+                true,
+                move || {
+                    SPEECH_LANGUAGE_OPTIONS
+                        .iter()
+                        .map(|lang| SelectItem::new(lang.as_str(), option_label(*lang)))
+                        .collect::<Vec<_>>()
+                },
+                move || {
+                    Some(SharedString::from(
+                        store.voice_language_signal().get().as_str(),
+                    ))
+                },
+                move |value: &Option<SharedString>| {
+                    if let Some(value) = value {
+                        store.set_voice_language(
+                            peno_chat_presentation::speech::SpeechLanguage::from_name(value),
+                        );
+                    }
+                },
+                |_| {},
+                move || Some(SharedString::from(tr("Speech recognition language", "语音识别语言"))),
+                move || tr("No languages available", "暂无可用语言").to_owned(),
+                move |entry: &SelectEntry| {
+                    let test_id = match entry.value.as_ref() {
+                        "auto" => "speech-lang-option-auto",
+                        "zh-CN" => "speech-lang-option-zh-CN",
+                        "zh-TW" => "speech-lang-option-zh-TW",
+                        "yue-CN" => "speech-lang-option-yue-CN",
+                        "en-US" => "speech-lang-option-en-US",
+                        "ja-JP" => "speech-lang-option-ja-JP",
+                        _ => "speech-lang-option-ko-KR",
+                    };
+                    let value_str = entry.value.to_string();
+                    OptionRow::new(test_id, entry.title.to_string())
+                        .selected(move || {
+                            store.voice_language_signal().get().as_str() == value_str.as_str()
+                        })
+                        .into_element()
+                },
+                select_trigger(
+                    "speech-language-select",
+                    SelectTriggerTone::Outlined(SelectSize::Regular),
+                    true,
+                    move || open.get(),
+                    move || option_label(store.voice_language_signal().get()),
+                    None,
+                    move || theme().card_foreground,
+                ),
+            )),
     )
 }
 

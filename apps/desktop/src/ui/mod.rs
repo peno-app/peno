@@ -4,7 +4,7 @@ mod automations;
 mod bot_avatars;
 mod bots;
 mod chat;
-mod composer;
+pub(crate) mod composer;
 mod controls;
 mod format;
 mod labels;

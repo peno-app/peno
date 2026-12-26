@@ -6,22 +6,39 @@
   "rust": ".",
   "root": "App",
   "icon": "icon.png",
-  "schemes": ["peno"],
-  "locales": ["zh-CN"],
+  "schemes": [
+    "peno"
+  ],
+  "locales": [
+    "zh-CN"
+  ],
   "ios": {
     "infoPlist": {
       "NSCameraUsageDescription": "Peno scans desktop QR codes to pair your phone with your computer.",
       "NSLocalNetworkUsageDescription": "Peno connects to your paired computer on the local network to control desktop sessions without a relay.",
-      "NSBonjourServices": ["_peno._tcp"]
+      "NSBonjourServices": [
+        "_peno._tcp"
+      ],
+      "NSMicrophoneUsageDescription": "Peno uses the microphone to transcribe your voice into message drafts.",
+      "NSSpeechRecognitionUsageDescription": "Peno turns your speech into text in the message input."
     },
     "infoPlistStrings": {
       "zh-Hans": {
         "NSCameraUsageDescription": "Peno 使用相机扫描桌面端二维码，安全配对您的电脑。",
-        "NSLocalNetworkUsageDescription": "Peno 在本地网络中连接已配对的电脑，无需中继即可控制桌面会话。"
+        "NSLocalNetworkUsageDescription": "Peno 在本地网络中连接已配对的电脑，无需中继即可控制桌面会话。",
+        "NSMicrophoneUsageDescription": "Peno 使用麦克风将您的语音实时转写为消息草稿。",
+        "NSSpeechRecognitionUsageDescription": "Peno 将您的语音转换为输入框中的文字。"
       }
     }
   },
   "dependencies": {
-    "nsh-scanner": "0.3.0"
+    "nsh-scanner": "0.3.0",
+    "nsh-extra": {
+      "version": "0.11.0",
+      "features": [
+        "push",
+        "speech"
+      ]
+    }
   }
 }

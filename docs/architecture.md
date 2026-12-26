@@ -837,6 +837,44 @@ Overlapping wakes share a refresh; the mobile bridge completes system wake handl
 or a 20-second fallback.
 Remote control requires `peno-daemon` to be running, but not the desktop app window.
 
+### Voice input (speech-to-text)
+
+Both the desktop composer (`apps/desktop/src/ui/composer/voice.rs`) and the mobile composer
+(`apps/mobile/src/chat/voice.rs`) use `nsh-extra`'s `speech` feature (`SFSpeechRecognizer` on
+macOS/iOS, WinRT continuous dictation on Windows, `SpeechRecognizer` on Android; unavailable on Linux).
+Voice input is purely a client-side text-entry method: transcripts are written into the local
+draft (`session.draft` on desktop, `Chat::draft` on mobile) at the caret, and only the final text is
+sent through the existing prompt command. No audio or voice protocol frames are sent to the daemon
+or the Go relay.
+
+- Recognition locale defaults to `System` (the OS preferred language, mapped to `zh-CN`, `zh-TW`,
+  `en-US`, `ja-JP`, `ko-KR`, etc.) and can be overridden in settings: desktop **Settings → General →
+  Speech recognition language** or mobile **My desktops → Voice input language**. The choice is
+  persisted locally in NSH `Storage` (`voice_recognition_lang_v1`) on each device and applied on the
+  next session (changing it while recording stops capture). Interim results are enabled.
+- Stop (`finish`) keeps the recognized text; cancel restores the draft snapshot taken before the
+  session started. Permission denial (`not-allowed`) also restores the original draft and shows an
+  inline localized notice; `no-speech` after non-empty text ends quietly.
+- Switching conversations, leaving a conversation or sending stops capture in the old session.
+- Permissions are declared through `nsh-extra`'s `[package.metadata.nsh.features.speech]` merged by
+  `nsh package` (with localized `infoPlistStrings` in each app's `nsh.json` and the macOS
+  `com.apple.security.device.audio-input` entitlement). Both apps declare `nsh-extra` in `nsh.json`
+  `dependencies` as well as `Cargo.toml` so NSH links `speech` into the native runner UI sets and
+  `Headless` tests can drive it with the `"nsh-extra/speech"` fake (`hear` / `end`).
+
+### Layout on mobile vs desktop
+
+- **Desktop:** a 34×34 microphone button sits beside the model/effort trigger and send button.
+  While recording it is `selected`, a compact pill (`Listening… click mic to finish` / `正在聆听…`)
+  appears next to it, and Escape cancels.
+- **Mobile (space-constrained toolbar):** no extra button is added to the row. When the draft is
+  empty (and the agent is not stoppable), the 44×44 slot that would otherwise be a disabled Send
+  button becomes the microphone. With non-empty drafts, the same entry also appears in the `+`
+  attachment sheet. During recording, settings/attach buttons hide to make room for 44 pt Cancel and 44 pt Done
+  buttons on the right while the **editable multiline input stays mounted** (expands up to 140 pt
+  then scrolls internally) under a slim status line. Manual edits during dictation commit prior
+  speech and only subsequent words append, on both desktop and mobile (`SpeechInsertSession`).
+
 Session diagnostics on the phone show recent reconnect events without exposing the relay URL.
 The MVP relay self-test (`probe` module and the **Test connection only** UI) has been removed.
 

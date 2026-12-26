@@ -1,5 +1,6 @@
 //! Presentation rules shared by the two chat clients, independent of UI state and transport.
 mod i18n;
+pub mod speech;
 
 pub use i18n::{ProcessLabels, message_preview};
 use peno_protocol::app::ToolStatus;

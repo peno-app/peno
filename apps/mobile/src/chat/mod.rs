@@ -41,6 +41,7 @@ mod rows;
 mod skills;
 mod state;
 mod usage;
+mod voice;
 
 #[cfg(test)]
 mod contrast_tests;
@@ -215,6 +216,7 @@ pub(super) struct Chat {
     sending: Signal<bool>,
     error: Signal<String>,
     draft: Signal<String>,
+    draft_caret: Stored<Option<u32>>,
     picked_skill: Signal<Option<String>>,
     skills: Signal<skills::Catalog>,
     drafts: Stored<HashMap<u64, String>>,
@@ -232,6 +234,10 @@ pub(super) struct Chat {
     sheet_open: Signal<bool>,
     attach_sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
+    voice: voice::VoiceInput,
+    voice_lang: Signal<peno_chat_presentation::speech::SpeechLanguage>,
+    voice_lang_sheet_open: Signal<bool>,
+    voice_input_ref: Stored<Option<ElementRef>>,
     timeline: ElementRef,
     follow_animated: Signal<bool>,
     saved: Stored<Option<Credentials>>,
@@ -328,6 +334,7 @@ impl Chat {
                 String::new()
             }),
             draft: signal(String::new()),
+            draft_caret: stored(None),
             picked_skill: signal(None),
             skills: signal(Default::default()),
             drafts: stored(drafts),
@@ -371,6 +378,10 @@ impl Chat {
             sheet_open: signal(false),
             attach_sheet_open: signal(false),
             composer_height: signal(px(44.)),
+            voice: voice::VoiceInput::new(Owner::current()),
+            voice_lang: signal(crate::speech_prefs::load()),
+            voice_lang_sheet_open: signal(false),
+            voice_input_ref: stored(None),
             timeline: element_ref(),
             follow_animated: signal(false),
             saved: stored(saved),
@@ -385,6 +396,14 @@ impl Chat {
         };
         self_slot.replace(Some(chat));
         chat
+    }
+
+    pub(super) fn set_voice_language(self, pref: peno_chat_presentation::speech::SpeechLanguage) {
+        crate::speech_prefs::save(pref);
+        self.voice_lang.set(pref);
+        if self.voice.is_active() {
+            self.voice.stop_for_navigation();
+        }
     }
 
     pub(super) fn start(self) {

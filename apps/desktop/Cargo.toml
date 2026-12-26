@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+nsh-extra = { version = "0.11.0", features = ["speech"] }
 peno-chat-presentation = { path = "../peno-chat-presentation" }
 peno-link = { path = "../peno-link" }
 base64 = "0.22"

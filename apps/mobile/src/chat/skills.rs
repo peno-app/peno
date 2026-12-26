@@ -132,6 +132,7 @@ impl Picker {
             if !focused.get()
                 || dismissed.get()
                 || composing.get()
+                || chat.voice.active.get()
                 || chat.sending.get()
                 || !chat.capabilities.with(|c| c.skills)
                 || chat.phase.get() != Phase::Online

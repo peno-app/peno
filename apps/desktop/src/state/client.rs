@@ -312,6 +312,8 @@ pub(crate) struct StoreInner {
     pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
     pub theme: Signal<ThemePreference>,
     pub language: Signal<LanguagePreference>,
+    pub voice_control: Stored<Option<crate::ui::composer::voice::VoiceControl>>,
+    pub voice_language: Signal<peno_chat_presentation::speech::SpeechLanguage>,
     pub auto_title_summary: Signal<bool>,
     pub prevent_sleep: Signal<bool>,
     pub lan_access: Signal<bool>,
@@ -375,6 +377,7 @@ impl Store {
             .as_ref()
             .map(|target| target.version().to_owned())
             .or_else(|| nsh_core::element::app_info().and_then(|info| info.version));
+        super::voice_prefs::capture_system_locale_early();
         let store = Store {
             owner,
             inner: stored(StoreInner {
@@ -403,6 +406,8 @@ impl Store {
                 agent_models: signal(HashMap::new()),
                 theme: signal(ThemePreference::System),
                 language: signal(LanguagePreference::Auto),
+                voice_control: stored(None),
+                voice_language: signal(super::voice_prefs::load()),
                 auto_title_summary: signal(false),
                 prevent_sleep: signal(false),
                 lan_access: signal(false),
@@ -1969,6 +1974,32 @@ impl Store {
         let width = clamp_sidebar_width(width);
         self.sidebar_width_signal().set(width);
         self.call_or_log("set_sidebar_width", json!({ "width": width }));
+    }
+
+    pub fn voice_language_signal(&self) -> Signal<peno_chat_presentation::speech::SpeechLanguage> {
+        self.inner.with(|inner| inner.voice_language)
+    }
+
+    pub(crate) fn voice_control(&self) -> crate::ui::composer::voice::VoiceControl {
+        let slot = self.inner.with(|inner| inner.voice_control);
+        slot.with(|s| {
+            if let Some(v) = *s {
+                return v;
+            }
+            let owner = self.owner;
+            let vc = owner.run(|| crate::ui::composer::voice::VoiceControl::new());
+            *s = Some(vc);
+            vc
+        })
+    }
+
+    pub(crate) fn owner_handle(&self) -> Owner {
+        self.owner
+    }
+
+    pub fn set_voice_language(&self, pref: peno_chat_presentation::speech::SpeechLanguage) {
+        super::voice_prefs::save(pref);
+        self.voice_language_signal().set(pref);
     }
 
     pub fn set_language(&self, language: LanguagePreference) {

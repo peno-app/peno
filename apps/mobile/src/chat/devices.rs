@@ -425,7 +425,7 @@ impl Chat {
                     .title(tr("Connect another desktop?", "连接另一台电脑？"))
                     .description(tr(
                         "Your current pairing will be saved.",
-                        "当前电脑的配对将保留。"
+                        "当前电脑的配对将保留。",
                     ))
                     .cancel("cancel", tr("Cancel", "取消"))
                     .action("add", tr("Connect", "连接"))
@@ -522,7 +522,8 @@ impl Chat {
     }
 
     pub(super) fn has_active_device(self) -> bool {
-        self.devices.with(|d| d.entries.iter().any(|e| Some(e.id) == d.active))
+        self.devices
+            .with(|d| d.entries.iter().any(|e| Some(e.id) == d.active))
     }
 
     pub(super) fn has_devices(self) -> bool {
@@ -596,7 +597,13 @@ impl Chat {
                     .rounded(px(11.))
                     .items_center()
                     .justify_center()
-                    .bg(move || if active() { BLUE.opacity(0.12) } else { MUTED.opacity(0.10) })
+                    .bg(move || {
+                        if active() {
+                            BLUE.opacity(0.12)
+                        } else {
+                            MUTED.opacity(0.10)
+                        }
+                    })
                     .child(icon(
                         ICON_DESKTOP,
                         20.,
@@ -726,7 +733,13 @@ impl Chat {
             )
             .child(when(
                 move || !is_last.get(),
-                move || view().w_full().h(px(1.)).ms(px(63.)).bg(MUTED.opacity(0.14)),
+                move || {
+                    view()
+                        .w_full()
+                        .h(px(1.))
+                        .ms(px(63.))
+                        .bg(MUTED.opacity(0.14))
+                },
             ))
     }
 
@@ -817,6 +830,175 @@ impl Chat {
         )
         .child(self.add_desktop_sheet())
     }
+}
+
+impl Chat {
+    pub(super) fn speech_language_menu(self) -> impl IntoElement {
+        speech_language_menu_inner(self)
+    }
+}
+
+fn speech_language_menu_inner(chat: Chat) -> impl IntoElement {
+    use peno_chat_presentation::speech::{SPEECH_LANGUAGE_OPTIONS, SpeechLanguage};
+    let open = chat.voice_lang_sheet_open;
+    let current_label = move || {
+        let lang = chat.voice_lang.get();
+        if lang == SpeechLanguage::System {
+            let effective = crate::speech_prefs::effective_tag(lang);
+            if crate::i18n::chinese() {
+                format!("跟随系统（{effective}）")
+            } else {
+                format!("System ({effective})")
+            }
+        } else if crate::i18n::chinese() {
+            lang.label_zh().to_owned()
+        } else {
+            lang.label_en().to_owned()
+        }
+    };
+    let row_button = button()
+        .test_id("voice-lang-row")
+        .w_full()
+        .min_h(px(56.))
+        .px_4()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .active(|s| s.bg(BLUE.opacity(0.06)))
+        .on_press(move || open.set(true))
+        .child(icon(voice::ICON_MIC, 20., BLUE))
+        .child(
+            text(move || tr("Voice input language", "语音识别语言"))
+                .flex_1()
+                .min_w(px(0.))
+                .text_base()
+                .text_color(INK),
+        )
+        .child(
+            text(current_label)
+                .text_sm()
+                .text_color(MUTED)
+                .max_w(px(150.))
+                .truncate(),
+        )
+        .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED));
+
+    view()
+            .w_full()
+            .gap_2()
+            .child(
+                text(move || tr("SPEECH RECOGNITION", "语音识别"))
+                    .px_4()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(MUTED),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .bg(PANEL)
+                    .rounded_2xl()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(MUTED.opacity(0.1))
+                    .child(
+                        nsh_base::menu()
+                            .test_id("voice-lang-menu")
+                            .w_full()
+                            .open(move || Some(open.get()))
+                            .on_open_change(move |event: &nsh_base::MenuEvent| {
+                                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                                    open.set(*next);
+                                }
+                            })
+                            .presentation(nsh_base::MenuPresentation::Sheet)
+                            .backdrop_style(|s| s.bg(INK.opacity(0.38)))
+                            .popup_style(|s| s.rounded_t(px(28.)).bg(PANEL))
+                            .grabber(true)
+                            .trigger(row_button)
+                            .child(
+                                view().w_full().px(px(16.)).pt(px(12.)).pb_safe_area_plus(px(20.)).gap(px(6.))
+                                    .child(
+                                        text(move || tr("Voice input language", "语音识别语言"))
+                                            .text_size(px(18.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(INK)
+                                            .px(px(8.))
+                                            .py(px(6.)),
+                                    )
+                                    .child(each(
+                                        move || SPEECH_LANGUAGE_OPTIONS.to_vec(),
+                                        |lang: &SpeechLanguage| lang.as_str(),
+                                        move |item: ReadSignal<SpeechLanguage>, _| {
+                                            let lang = item.get_untracked();
+                                            nsh_base::menu_item()
+                                                .test_id(lang_test_id(lang))
+                                                .role(AccessibilityRole::MenuItemRadio)
+                                                .checked(move || chat.voice_lang.get() == lang)
+                                                .accessibility_label(move || Some(SharedString::from(if crate::i18n::chinese() {
+                                                    lang.label_zh().to_owned()
+                                                } else {
+                                                    lang.label_en().to_owned()
+                                                })))
+                                                .on_select(move || chat.set_voice_language(lang))
+                                                .w_full()
+                                                .min_h(px(50.))
+                                                .px(px(14.))
+                                                .rounded(px(14.))
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .bg(move || {
+                                                    if chat.voice_lang.get() == lang {
+                                                        ACCENT_TINT
+                                                    } else {
+                                                        AdaptiveColor::TRANSPARENT
+                                                    }
+                                                })
+                                                .active(|s| s.opacity(0.7))
+                                                .child(
+                                                    view().flex_1().min_w(px(0.)).flex_col().gap(px(2.))
+                                                        .child(
+                                                            text(move || if crate::i18n::chinese() {
+                                                                lang.label_zh().to_owned()
+                                                            } else {
+                                                                lang.label_en().to_owned()
+                                                            })
+                                                            .text_size(px(16.))
+                                                            .text_color(INK),
+                                                        )
+                                                        .child(when(
+                                                            move || lang == SpeechLanguage::System,
+                                                            move || {
+                                                                text(|| crate::speech_prefs::system_language_tag())
+                                                                    .text_size(px(12.))
+                                                                    .text_color(MUTED)
+                                                            },
+                                                        )),
+                                                )
+                                                .child(when(
+                                                    move || chat.voice_lang.get() == lang,
+                                                    move || icon(crate::ui::ICON_CHECK, 18.0, BLUE),
+                                                ))
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(view().mx_4().h(px(1.)).bg(MUTED.opacity(0.14)))
+                    .child(
+                        text(move || {
+                            tr(
+                                "Used when dictating messages. System default uses the device's preferred language.",
+                                "用于语音转文字时识别说话的语言；默认读取系统首选语言。",
+                            )
+                        })
+                        .px_4()
+                        .py(px(10.))
+                        .text_xs()
+                        .line_height(px(17.))
+                        .text_color(MUTED),
+                    ),
+            )
 }
 
 fn devices_list_content(chat: Chat) -> impl IntoElement {
@@ -1028,9 +1210,13 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                                                 )),
                                         ),
                                 )
+    .child(speech_language_group(chat))
     .child(chat.error_view())
 }
 
+fn speech_language_group(chat: Chat) -> impl IntoElement {
+    view().w_full().child(chat.speech_language_menu())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1320,9 +1506,14 @@ mod tests {
         config.viewport = Size::new(px(320.), px(640.));
         let mut app = nsh_testing::Headless::start(config).map_err(|e| e.to_string())?;
         app.wait_for("id:desktop-add")?;
-        app.scroll("id:devices-scroll", px(2000.))?;
         app.wait_for("id:chat-disconnect")?;
         assert!(!app.screen().layout("id:chat-disconnect")?.unwrap().clipped);
+        for _ in 0..8 {
+            if app.screen().layout("id:desktop-alias-2")?.is_some_and(|l| !l.clipped) {
+                break;
+            }
+            let _ = app.scroll("id:devices-scroll", px(-300.))?;
+        }
         let alias = app.screen().layout("id:desktop-alias-2")?.unwrap();
         assert!(!alias.clipped);
         let select = app.screen().layout("id:desktop-2")?.unwrap();
@@ -1372,5 +1563,18 @@ mod tests {
         let saved = devices.current().unwrap();
         assert_eq!(saved.last_direct.as_deref(), Some(second));
         assert_eq!(devices.entries.len(), 1);
+    }
+}
+
+fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {
+    use peno_chat_presentation::speech::SpeechLanguage::*;
+    match lang {
+        System => "voice-lang-option-auto",
+        ChineseSimplified => "voice-lang-option-zh-CN",
+        ChineseTraditional => "voice-lang-option-zh-TW",
+        Cantonese => "voice-lang-option-yue-CN",
+        EnglishUs => "voice-lang-option-en-US",
+        Japanese => "voice-lang-option-ja-JP",
+        Korean => "voice-lang-option-ko-KR",
     }
 }

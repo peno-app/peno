@@ -95,6 +95,7 @@ impl Chat {
         self.attach_sheet_open.set(false);
         self.pending_pick.replace(None);
         self.picking.set(false);
+        self.voice.stop_for_navigation();
         self.composer_height.set(px(44.));
         self.follow_animated.set(false);
         self.draft.set(String::new());
@@ -125,6 +126,47 @@ impl Chat {
                 self.save_drafts(drafts);
             });
         }
+    }
+
+    pub(super) fn start_voice(self) {
+        if self.voice.is_active() {
+            self.voice.finish();
+            return;
+        }
+        if self.current.get_untracked().is_none() {
+            return;
+        }
+        let draft = self.draft.get_untracked();
+        let caret = self.draft_caret.with(|v| v.clone());
+        dismiss_keyboard();
+        let input_ref = self.voice_input_ref.with(|v| v.clone());
+        if let Some(input_ref) = input_ref {
+            input_ref.blur();
+        }
+        let apply: voice::ApplyDraft = std::rc::Rc::new(move |text, caret| {
+            self.set_draft(text);
+            self.draft_caret.replace(caret);
+            if let (Some(caret), Some(input_ref)) =
+                (caret, self.voice_input_ref.with(|v| v.clone()))
+            {
+                input_ref.set_selection(caret, caret);
+            }
+        });
+        let lang = self.voice_lang.get_untracked();
+        let current_draft = std::rc::Rc::new(move || self.draft.get_untracked());
+        self.voice.start(draft, caret, lang, current_draft, apply);
+    }
+
+    pub(super) fn cancel_voice(self) {
+        let apply: voice::ApplyDraft = std::rc::Rc::new(move |text, caret| {
+            self.set_draft(text);
+            self.draft_caret.replace(caret);
+            if let (Some(caret), Some(input_ref)) = (caret, self.voice_input_ref.with(|v| *v)) {
+                input_ref.set_selection(caret, caret);
+            }
+        });
+        self.voice.cancel(apply);
+        self.composer_height.set(px(44.));
     }
 
     pub(super) fn clear_draft(self) {
@@ -180,6 +222,7 @@ impl Chat {
             self.attach_sheet_open.set(false);
             self.pending_pick.replace(None);
             self.picking.set(false);
+            self.voice.stop_for_navigation();
             self.messages.set(Vec::new());
             self.expanded.set(Default::default());
             self.has_more.set(false);
@@ -314,6 +357,7 @@ impl Chat {
             self.attach_sheet_open.set(false);
             self.pending_pick.replace(None);
             self.picking.set(false);
+            self.voice.stop_for_navigation();
             self.messages.set(Vec::new());
             self.expanded.set(Default::default());
             self.has_more.set(false);
@@ -461,6 +505,7 @@ impl Chat {
                     self.attach_sheet_open.set(false);
                     self.pending_pick.replace(None);
                     self.picking.set(false);
+                    self.voice.stop_for_navigation();
                     self.messages.set(messages);
                     self.expanded.set(Default::default());
                     self.has_more.set(has_more);
@@ -585,6 +630,7 @@ impl Chat {
     }
 
     pub(super) fn send(self) {
+        self.voice.stop_for_navigation();
         let Some(s) = self.current.get_untracked() else {
             return;
         };
@@ -877,6 +923,7 @@ impl Chat {
     }
 
     pub(super) fn leave_conversation(self) {
+        self.voice.stop_for_navigation();
         self.pending_pick.replace(None);
         self.picking.set(false);
         self.pending_open.replace(None);

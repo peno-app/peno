@@ -13,7 +13,25 @@
   "macos": {
     "infoPlist": {
       "NSLocalNetworkUsageDescription": "Peno lets paired phones connect to this computer on the local network when LAN access is enabled.",
-      "NSBonjourServices": ["_peno._tcp"]
+      "NSBonjourServices": [
+        "_peno._tcp"
+      ],
+      "NSMicrophoneUsageDescription": "Peno uses the microphone to transcribe your voice into message drafts.",
+      "NSSpeechRecognitionUsageDescription": "Peno turns your speech into text in the message input."
+    },
+    "infoPlistStrings": {
+      "zh-Hans": {
+        "NSMicrophoneUsageDescription": "Peno 使用麦克风将您的语音转写为消息草稿。",
+        "NSSpeechRecognitionUsageDescription": "Peno 将您的语音转换为消息输入框中的文字。"
+      }
+    }
+  },
+  "dependencies": {
+    "nsh-extra": {
+      "version": "0.11.0",
+      "features": [
+        "speech"
+      ]
     }
   }
 }

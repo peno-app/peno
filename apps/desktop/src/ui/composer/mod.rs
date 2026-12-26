@@ -6,6 +6,7 @@ mod add_menu;
 mod attachments;
 mod selectors;
 mod status;
+pub(crate) mod voice;
 
 use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
@@ -676,6 +677,7 @@ fn input_card(
     workspace: Option<WorkspaceModel>,
     git: Option<Signal<Option<GitCheckout>>>,
 ) -> impl IntoElement {
+
     let draft_sig = session.draft;
     let height = signal(px(0.0));
     let config_open = signal(false);
@@ -704,6 +706,18 @@ fn input_card(
         }
     });
     let card_ref = element_ref();
+    let voice = store.voice_control();
+    let prev_session = stored(session.id);
+    effect(move || {
+        let current = session.id;
+        prev_session.with(|prev| {
+            if *prev != current {
+                voice.stop_internal();
+                *prev = current;
+            }
+        });
+    });
+
     let status = move || session.meta.get().status;
     view()
         .test_id("composer-card")
@@ -713,9 +727,14 @@ fn input_card(
         .clip_path(ClipInset::new().rounded(px(18.0)))
         .border_curve(BorderCurve::Continuous)
         .border_1()
+        .transition_colors()
+        .duration(180.0)
+        .ease_out()
         .border_color(move || {
             if drag_active.get() || message_box_folder_kind(store).is_some() {
                 crate::ui::theme::brand_accent()
+            } else if voice.active.get() {
+                crate::ui::theme::brand_accent().opacity(0.55)
             } else {
                 theme().input.opacity(0.85)
             }
@@ -831,6 +850,7 @@ fn input_card(
                             )
                     },
                 ))
+                .child(voice::voice_notice_banner(voice, store))
                 .child(attachment_strip(store, draft_sig))
                 .child(when(
                     move || notice.get().is_some(),
@@ -871,6 +891,10 @@ fn input_card(
                                 })
                                 .on_change(move |text: &str| {
                                     let next = text.to_owned();
+                                    if voice.active.get_untracked() && next != draft_sig.get_untracked().text {
+                                        let new_caret = next.encode_utf16().count() as u32;
+                                        voice.on_manual_edit(&next, new_caret);
+                                    }
                                     draft_sig.update(|draft| {
                                         let old_len = draft.text.encode_utf16().count() as u32;
                                         let new_len = next.encode_utf16().count() as u32;
@@ -904,6 +928,10 @@ fn input_card(
                                     highlight.set(0);
                                 })
                                 .on_key_press(move |key: &str| {
+                                    if key == "Escape" && voice.active.get_untracked() {
+                                        voice.cancel(session, input_ref);
+                                        return;
+                                    }
                                     if key == "Escape"
                                         && !dismissed.get()
                                         && draft_sig
@@ -1019,6 +1047,7 @@ fn input_card(
                         .items_center()
                         .justify_end()
                         .gap(px(6.0))
+                        .child(voice::voice_controls(store, session, voice, input_ref))
                         .child(session_config_picker(store, session, config_open))
                         .child(
                             when(

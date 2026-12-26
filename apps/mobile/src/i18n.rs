@@ -678,7 +678,7 @@ pub fn status_label(status: Status) -> &'static str {
     }
 }
 
-fn chinese() -> bool {
+pub(crate) fn chinese() -> bool {
     prefers_chinese(locale_settings().languages.iter(), locale())
 }
 

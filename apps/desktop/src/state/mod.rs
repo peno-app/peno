@@ -13,6 +13,7 @@ mod git;
 mod helpers;
 mod mobile;
 pub mod skills;
+pub(crate) mod voice_prefs;
 mod types;
 pub(crate) mod workspace_drop;
 
