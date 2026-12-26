@@ -851,12 +851,83 @@ mod tests {
             ],
             allow_default_effort: true,
             permission_mode: "ask".into(),
-            permission_modes: vec!["ask".into(), "accept-edits".into(), "full-access".into()],
+            permission_modes: vec![
+                "ask".into(),
+                "accept-edits".into(),
+                "auto".into(),
+                "full-access".into(),
+            ],
         });
-        // No command sender attached: choosing an option is a local no-op on
-        // transport, so the sheet must still open and dismiss cleanly.
+        let (tx, mut rx) = mpsc::channel(1);
+        chat.commands.replace(Some(tx));
+        spawn(async move {
+            while let Some(command) = rx.recv().await {
+                if let Command::SetPermissionMode { session: 7, mode } = command {
+                    chat.controls.update(|c| c.permission_mode = mode);
+                }
+                chat.pending.set(false);
+            }
+        });
         chat.sheet_open.set(true);
         view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn permission_changes_keep_the_draft_and_confirm_full_access() -> Result<(), String> {
+        use nsh_testing::DialogAnswer;
+
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<ControlsFixture>());
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+        let notice = "id:chat-permission-notice";
+        app.wait_for("id:chat-sheet-done")?;
+        app.press("id:chat-sheet-done")?;
+        app.wait_for("id:chat-input")?;
+        app.type_text("id:chat-input", "keep this draft")?;
+        assert!(!app.screen().matches(notice)?);
+
+        for (mode, warning) in [
+            ("accept-edits", "Auto accept edits:"),
+            ("auto", "Auto-review:"),
+            ("full-access", "Full access:"),
+            ("ask", ""),
+        ] {
+            app.press("id:chat-controls")?;
+            app.press("id:chat-permission-trigger")?;
+            if mode == "full-access" {
+                app.on_dialog(|_| DialogAnswer::Press("Cancel".into()));
+                app.press("id:chat-permission-full-access")?;
+                app.wait_for_gone("id:chat-permission-full-access", Duration::from_secs(2))?;
+                assert_eq!(app.screen().dialogs().len(), 1);
+                app.press("id:chat-permission-trigger")?;
+                app.wait_for("id:chat-permission-auto")?;
+                assert_eq!(
+                    app.screen()
+                        .accessibility_state("id:chat-permission-auto")?
+                        .checked,
+                    Some(nsh_core::Checked::True)
+                );
+                app.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+            }
+            let option = format!("id:chat-permission-{mode}");
+            app.press(&option)?;
+            app.wait_for_gone(&option, Duration::from_secs(2))?;
+            app.press("id:chat-sheet-done")?;
+            if warning.is_empty() {
+                app.wait_for_gone(notice, Duration::from_secs(2))?;
+            } else {
+                app.wait_for(&format!("text:/{warning}/"))?;
+                assert!(app.screen().matches(notice)?);
+            }
+            assert_eq!(
+                app.screen().input_text("id:chat-input")?,
+                Some("keep this draft")
+            );
+            assert!(app.screen().enabled("id:chat-send")?);
+        }
+        assert_eq!(app.screen().dialogs().len(), 2);
+        Ok(())
     }
 
     #[test]

@@ -167,6 +167,7 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
         assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
         let age = "id:chat-open-7 >> text:2m";
         app.wait_for(icon)?;
+        app.wait_for("id:chat-open-7 >> text:Unavailable")?;
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
         let mark = bounds(icon);
         assert_eq!(mark.size, Size::new(px(34.), px(34.)));
@@ -200,7 +201,7 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
         let a11y = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
         assert_eq!(
             a11y.name,
-            "Review, Future Agent, All tests passed., Read-only, Pinned, 2 minutes ago"
+            "Review, Future Agent, All tests passed., Agent unavailable, Pinned, 2 minutes ago"
         );
         app.press("id:chat-search-open")?;
         app.type_text("id:chat-search", "future")?;
@@ -759,7 +760,7 @@ fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
     app.press("Update preview")?;
     app.wait_for("id:chat-open-7 >> text:No preview available")?;
     assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
-    app.wait_for("role:button[Review, Future Agent, Read-only, Pinned, 2 minutes ago]")
+    app.wait_for("role:button[Review, Future Agent, Agent unavailable, Pinned, 2 minutes ago]")
 }
 
 #[test]
@@ -956,7 +957,9 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("r"));
     app.press("role:button[取消]")?;
     app.wait_for("id:chat-open-7 >> text:2m")?;
-    app.wait_for("role:button[Review, Future Agent, All tests passed., 只读, 已置顶, 2 分钟前]")
+    app.wait_for(
+        "role:button[Review, Future Agent, All tests passed., 智能体不可用, 已置顶, 2 分钟前]",
+    )
 }
 
 #[test]
@@ -975,7 +978,7 @@ fn new_session_chooses_an_agent_or_starts_the_only_one() -> Result<(), String> {
     app.press("Empty")?;
     app.wait_for("No sessions yet")?;
     app.press("None")?;
-    app.wait_for("text:/Enable an agent/")?;
+    app.wait_for("text:/Install and enable an agent/")?;
     assert!(!app.screen().enabled("id:chat-new")?);
     Ok(())
 }

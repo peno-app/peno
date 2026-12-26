@@ -304,8 +304,12 @@ state. `history` takes the open `session` and the oldest loaded message `before`
 older page. `rename` sets a nonempty title; `pin` and `archive` toggle the session flags;
 `delete` removes the session. `set_model`, `set_effort` and `set_permission_mode` change the open
 session controls; unsupported values return `unavailable`. No arbitrary paths or tool controls.
-Only active Ask-capable providers in Ask mode are writable. Session commands remain scoped to
-the selected workspace, even when summaries for other workspaces are visible.
+`writable` reflects whether the session's agent is enabled and available on the host, independent
+of turn status or tool approval mode. The host offers the same agents for `new` as the desktop,
+including agents without a permission selector. Prompts use the session's current permission mode;
+they do not switch it to `ask`. An unavailable agent leaves history readable but returns `read_only`
+for sends, skills and permission mode changes. Session commands remain scoped to the selected
+workspace, even when summaries for other workspaces are visible.
 
 Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and changed
 snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.

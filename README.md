@@ -101,9 +101,11 @@ From the phone you can:
 - Switch between saved desktops from **My desktops**. Drafts, notifications and connections are
   kept per computer.
 
-Sending prompts requires an enabled, available agent that supports approvals and is in **Ask**
-mode. Sessions in **Full access** mode cannot receive phone prompts. Approval notifications use
-the relay's content-free APNs wake; Android FCM is not implemented yet.
+Phone prompts use the same agent and permissions as the desktop session. Any enabled, available
+agent can receive prompts, including in **Full access** mode. The phone warns when actions can run
+without approval and asks before enabling **Full access**. If an agent is unavailable, you can
+still read its history. Approval notifications use the relay's content-free APNs wake; Android FCM
+is not implemented yet.
 
 For simulator, relay and mobile development setup, see [docs/development.md](docs/development.md).
 

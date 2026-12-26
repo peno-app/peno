@@ -147,6 +147,12 @@ fn build_ui(phase: Phase, empty: bool, approval: bool, open_conversation: bool) 
             last_message: None, status: if approval { Status::Approval } else { Status::Running },
             writable: true, pinned: false, updated_at_ms: None,
         }));
+        if !approval {
+            chat.controls.update(|c| {
+                c.permission_mode = "full-access".into();
+                c.permission_modes = vec!["ask".into(), "full-access".into()];
+            });
+        }
         chat.messages.set(vec![
             Message::User { id: 1, text: "帮我优化列表加载速度".into(), thumbnails: vec![] },
             Message::Assistant { id: 2, text: "已经定位到虚拟列表的预估行高问题，正在修改代码。".into(), streaming: false },

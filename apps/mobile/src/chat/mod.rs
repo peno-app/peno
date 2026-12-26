@@ -2,13 +2,13 @@
 use super::*;
 use crate::i18n::{
     delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
-    resume_error, status_label,
+    resume_error, session_access,
 };
 use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
-    AlertDialogInput, MenuPresentation, SelectEntry, SelectItem, SheetEvent, alert_dialog,
-    collapsible, dialog, menu, menu_item, menu_separator, select, sheet,
+    AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,
+    menu_item, menu_separator, sheet,
 };
 use nsh_core::HeaderSystemItem;
 use nsh_core::element::desktop::MenuItem;
@@ -613,10 +613,11 @@ impl Chat {
             self.current
                 .get()
                 .map(|s| {
+                    let access = session_access(s.status, s.writable);
                     if s.agent.is_empty() {
-                        status_label(s.status).to_string()
+                        access.to_owned()
                     } else {
-                        format!("{} · {}", s.agent, status_label(s.status))
+                        format!("{} · {access}", s.agent)
                     }
                 })
                 .unwrap_or_default()

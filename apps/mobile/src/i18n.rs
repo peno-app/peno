@@ -484,6 +484,10 @@ pub fn workspace_label(name: &str, sessions: Option<&str>) -> String {
         .join(tr(", ", "，"))
 }
 
+pub fn no_messages() -> &'static str {
+    tr("No messages yet", "暂无消息")
+}
+
 pub fn preview_unavailable() -> &'static str {
     tr("No preview available", "暂无消息预览")
 }
@@ -549,23 +553,62 @@ pub fn empty_session_list(filtering: bool, can_create: bool) -> (&'static str, &
 }
 
 pub fn session_badge_label(status: Status, writable: bool) -> Option<&'static str> {
-    if !writable && status == Status::Idle {
-        Some(tr("Read-only", "只读"))
-    } else {
-        match status {
-            Status::Idle => None,
-            Status::Running => Some(tr("Running", "运行中")),
-            Status::Approval => Some(tr("Approval", "待审批")),
-            Status::Loading => Some(tr("Loading", "加载中")),
-        }
+    match status {
+        Status::Idle if !writable => Some(tr("Unavailable", "不可用")),
+        Status::Idle => None,
+        Status::Running => Some(tr("Running", "运行中")),
+        Status::Approval => Some(tr("Approval", "待审批")),
+        Status::Loading => Some(tr("Loading", "加载中")),
     }
 }
 
 pub fn session_access(status: Status, writable: bool) -> &'static str {
     if !writable && status == Status::Idle {
-        tr("Read-only", "只读")
+        tr("Agent unavailable", "智能体不可用")
     } else {
         status_label(status)
+    }
+}
+
+pub fn full_access_title() -> &'static str {
+    tr("Enable Full access?", "开启完全访问？")
+}
+
+pub fn full_access_warning() -> &'static str {
+    tr(
+        "The agent can run commands and change files on your computer without asking. This also approves any pending request in this session.",
+        "智能体将无需审批即可在电脑上执行命令、修改文件。此会话中等待审批的请求也会立即获准。",
+    )
+}
+
+pub fn enable_full_access() -> &'static str {
+    tr("Enable Full access", "开启完全访问")
+}
+
+pub fn permission_notice(mode: &str, has_modes: bool) -> Option<&'static str> {
+    match mode {
+        "" => None,
+        "ask" if has_modes => None,
+        "accept-edits" => Some(tr(
+            "Auto accept edits: file changes won’t ask for approval.",
+            "允许编辑：智能体修改文件时无需审批。",
+        )),
+        "auto" => Some(tr(
+            "Auto-review: the agent can approve actions on its own.",
+            "自动审批：智能体可自行批准部分操作。",
+        )),
+        "full-access" => Some(tr(
+            "Full access: commands and file changes won’t ask for approval.",
+            "完全访问：执行命令和修改文件无需审批。",
+        )),
+        _ if !has_modes => Some(tr(
+            "This agent can run tools without asking for approval.",
+            "此智能体可直接使用工具，无需审批。",
+        )),
+        _ => Some(tr(
+            "Check the session permissions before sending.",
+            "发送前请确认此会话的权限设置。",
+        )),
     }
 }
 
@@ -664,8 +707,8 @@ pub fn request_error(error: Problem) -> &'static str {
     match error {
         Problem::Missing => tr("This session is no longer available.", "此会话已不可用。"),
         Problem::ReadOnly => tr(
-            "Read only. Enable the agent and use Ask mode on the desktop to send messages.",
-            "此会话只读。请在桌面启用智能体，并使用支持审批的询问模式。",
+            "Agent unavailable. Check that it’s installed and enabled on the desktop.",
+            "智能体不可用。请在电脑上检查是否已安装并启用该智能体。",
         ),
         Problem::Busy => tr(
             "Wait for the current turn to finish before sending.",
@@ -676,8 +719,8 @@ pub fn request_error(error: Problem) -> &'static str {
             "请输入不超过 16 KiB 的消息。",
         ),
         Problem::NoAgent => tr(
-            "Enable an agent with Ask mode on the desktop to start a session.",
-            "请在桌面端启用支持询问模式的智能体，再新建会话。",
+            "Install and enable an agent on the desktop to start a session.",
+            "请在电脑上安装并启用智能体，再新建会话。",
         ),
         Problem::Stale => tr(
             "This approval is no longer pending.",

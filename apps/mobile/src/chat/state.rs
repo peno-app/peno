@@ -690,12 +690,45 @@ impl Chat {
     }
 
     pub(super) fn set_permission_mode(self, mode: String) {
-        let Some(session) = self.current.get_untracked() else {
+        let Some(session) = self.current.get_untracked().filter(|s| s.writable) else {
             return;
         };
-        self.request(Command::SetPermissionMode {
+        if self.controls.with_untracked(|c| c.permission_mode == mode) {
+            return;
+        }
+        let full_access = mode == "full-access";
+        let command = Command::SetPermissionMode {
             session: session.id,
             mode,
+        };
+        if !full_access {
+            self.request(command);
+            return;
+        }
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(i18n::full_access_title())
+                    .description(i18n::full_access_warning())
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .destructive("enable", i18n::enable_full_access())
+                    .show()
+                    .await;
+                // Never carry a confirmation across a reconnect or session switch.
+                if answer.is_ok_and(|r| r.action.as_deref() == Some("enable"))
+                    && self
+                        .commands
+                        .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(&link)))
+                    && self.current.with_untracked(|s| {
+                        s.as_ref().is_some_and(|s| s.id == session.id && s.writable)
+                    })
+                {
+                    self.request(command);
+                }
+            });
         });
     }
 

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::command::{access, eligible_agents, member, new_agent};
+use super::command::{access, member, new_agent};
 use super::conversation::conversation;
 use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 
@@ -201,7 +201,8 @@ fn workspace_name(workspace: WorkspaceModel) -> String {
 }
 
 fn agent_options(store: Store) -> Vec<AgentOption> {
-    eligible_agents(store)
+    store
+        .selectable_agents()
         .into_iter()
         .map(|kind| AgentOption {
             id: kind.as_str().to_owned(),

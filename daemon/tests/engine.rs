@@ -30,6 +30,7 @@ async fn configure_fakes(home: &Path, log: &Path) -> tokio::sync::MutexGuard<'st
     let guard = ENV.lock().await;
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fixture("fake-claude.py"));
+        std::env::set_var("NSH_PI_BIN", fixture("fake-pi.py"));
         std::env::set_var("NSH_PENO_HOME", home);
         std::env::set_var("DSH_HOME", home.join(".dsh"));
         std::env::remove_var("NSH_PENO_NO_STATE");
@@ -407,6 +408,28 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         panic!("expected conversation view");
     };
     assert!(capabilities.queue);
+    // A desktop mode change must not revoke the phone's access or be reset on send.
+    for mode in ["ask", "accept-edits", "auto", "full-access"] {
+        engine
+            .call(
+                "set_session_permission_mode".into(),
+                json!({ "session": session.id, "mode": mode }),
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+        let Some(View::Conversation {
+            session: row,
+            controls,
+            ..
+        }) = engine.mobile_snapshot(1).await.unwrap()
+        else {
+            panic!("expected a conversation in {mode}");
+        };
+        assert_eq!(controls.permission_mode, mode);
+        assert!(row.writable, "{mode}");
+    }
     engine
         .mobile_command(
             1,
@@ -441,6 +464,11 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         replies.contains("Hello, I'm fake claude."),
         "phone prompt streamed a reply: {replies}"
     );
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("bypassPermissions")
+    );
     let list = engine
         .mobile_command(1, PhoneCommand::List {})
         .await
@@ -448,6 +476,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let View::Sessions {
         sessions,
         truncated,
+        agents,
         ..
     } = list.view
     else {
@@ -455,7 +484,65 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     };
     let row = sessions.iter().find(|row| row.id == session.id).unwrap();
     assert_eq!(row.last_message.as_deref(), Some("Hello, I'm fake claude."));
+    assert!(row.writable);
     assert!(!truncated);
+
+    // An unavailable agent still exposes history, but rejects stale phone sends.
+    engine
+        .call(
+            "set_agent_enabled".into(),
+            json!({ "provider": "claude", "enabled": false }),
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    let opened = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Open {
+                session: session.id,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(opened.view, View::Conversation { session, messages, .. }
+        if !session.writable && !messages.is_empty())
+    );
+    let rejected = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session.id,
+                text: "blocked".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        rejected.view,
+        View::Error {
+            reason: peno_protocol::app::Problem::ReadOnly
+        }
+    ));
+
+    // Providers without an approval selector are also selectable on the phone.
+    assert!(agents.iter().any(|a| a.id == "pi"));
+    let created = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("pi".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(created.view, View::Conversation { session, controls, .. }
+        if session.agent == "Pi" && session.writable && controls.permission_modes.is_empty())
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

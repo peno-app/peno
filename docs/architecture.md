@@ -776,8 +776,13 @@ persistence, the Link v2 host (outbound relay links, opt-in LAN direct listener,
 registry), saved credentials, reconnect loop and push wake requests. The desktop UI connects
 over local loopback IPC, subscribes to state snapshots and commands; it no longer needs to be
 running for sessions or phone control. Mobile link commands dispatch directly against the daemon
-session engine, which checks membership and Ask policy, uses the provider-neutral history and
-send paths and sends bounded snapshots (sampled every 160 ms). The host advertises stop,
+session engine, which checks workspace membership and agent availability, uses the provider-neutral
+history and send paths and sends bounded snapshots (sampled every 160 ms). The phone can create
+sessions with any agent selectable on the desktop. A session stays writable in every supported
+permission mode; sending does not change its tool approval policy. The phone shows a warning above
+the composer when actions may run automatically or the agent has no approval controls, and asks for
+confirmation before switching to Full access. Unavailable agents still expose history but cannot
+receive prompts. The host advertises stop,
 approval and allow-always capabilities; the phone can stop the active turn and answer the
 single pending approval request (allowing once or for the session, or denying).
 Snapshots now carry structured timeline entries (user, assistant, thinking, tool and notice)

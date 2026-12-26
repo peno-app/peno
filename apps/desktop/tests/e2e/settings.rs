@@ -145,7 +145,9 @@ fn with_mobile_session(
     config.picker = Some(std::sync::Arc::new(Picker));
     let mut phone = Headless::start(config).unwrap();
     phone.wait_for("id:chat-invite").unwrap();
-    phone.wait_for_gone("id:chat-relay", std::time::Duration::from_secs(1)).unwrap();
+    phone
+        .wait_for_gone("id:chat-relay", std::time::Duration::from_secs(1))
+        .unwrap();
     phone.set_clipboard(Some(ticket));
     phone.press("id:chat-paste").unwrap();
     phone.press("id:chat-connect").unwrap();
@@ -232,8 +234,7 @@ fn mobile_sessions_connect_directly_on_lan() {
         |desktop, phone| {
             desktop.wait_for("Sharing with phone").unwrap();
             phone.press("id:chat-devices").unwrap();
-            phone.wait_for("text:/LAN direct only/").unwrap();
-            phone.wait_for("text:/Direct · Connected/").unwrap();
+            phone.wait_for("LAN direct · Connected").unwrap();
             phone
             .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
             .unwrap();
@@ -248,9 +249,42 @@ fn mobile_sessions_connect_directly_on_lan() {
             phone.press("id:chat-send").unwrap();
             desktop.wait_for("Received: direct question").unwrap();
             phone.wait_for("Received: direct question").unwrap();
+            exercise_mobile_permissions(desktop, phone);
             desktop.press("id:share-disconnect").unwrap();
         },
     );
+}
+
+fn exercise_mobile_permissions(desktop: &mut Headless, phone: &mut Headless) {
+    use std::time::Duration;
+    desktop.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
+    desktop.press("id:permission-select").unwrap();
+    desktop.wait_for("Full access").unwrap();
+    desktop.press("id:permission-option-full-access").unwrap();
+    desktop.wait_for("Permissions: Full access").unwrap();
+    phone.wait_for("id:chat-permission-notice").unwrap();
+    phone
+        .type_text("id:chat-input", "continue from phone")
+        .unwrap();
+    phone.press("id:chat-send").unwrap();
+    desktop.wait_for("Received: continue from phone").unwrap();
+    phone.wait_for("Received: continue from phone").unwrap();
+    phone.press("id:chat-controls").unwrap();
+    phone.wait_for("id:chat-permission-trigger").unwrap();
+    phone.press("id:chat-permission-trigger").unwrap();
+    phone.wait_for("id:chat-permission-ask").unwrap();
+    phone.press("id:chat-permission-ask").unwrap();
+    phone
+        .wait_for_gone("id:chat-permission-ask", Duration::from_secs(2))
+        .unwrap();
+    phone.press("id:chat-sheet-done").unwrap();
+    desktop
+        .wait_for("Permissions: Default permissions")
+        .unwrap();
+    phone
+        .wait_for_gone("id:chat-permission-notice", Duration::from_secs(3))
+        .unwrap();
+    phone.wait_for("id:chat-input").unwrap();
 }
 
 fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
@@ -266,8 +300,11 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .wait_for("text:/This relay does not support background notifications/")
         .unwrap();
     phone.press("id:desktop-add").unwrap();
-    phone.wait_for("id:chat-invite").unwrap();
-    phone.press("id:chat-devices").unwrap();
+    phone.wait_for("id:add-invite").unwrap();
+    phone.press("id:add-desktop-cancel").unwrap();
+    phone
+        .wait_for_gone("id:add-desktop-sheet", Duration::from_secs(2))
+        .unwrap();
     phone.press("id:desktop-1").unwrap();
     phone
         .wait_for_within("id:chat-open-1", Duration::from_secs(12))
@@ -349,14 +386,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.wait_for("id:chat-deny").unwrap();
     phone.press("id:chat-deny").unwrap();
     phone.wait_for("Okay, cancelled the write.").unwrap();
-    desktop.on_dialog(|_| DialogAnswer::Press("Enable Full access".into()));
-    desktop.press("id:permission-select").unwrap();
-    desktop.wait_for("Full access").unwrap();
-    desktop.press("id:permission-option-full-access").unwrap();
-    desktop.wait_for("Permissions: Full access").unwrap();
-    phone
-        .wait_for_gone("id:chat-input", Duration::from_secs(3))
-        .unwrap();
+    exercise_mobile_permissions(desktop, phone);
     phone.back().unwrap();
     phone
         .wait_until("session list refreshed", Duration::from_secs(5), |screen| {
@@ -368,10 +398,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-agent-claude").unwrap();
     phone.wait_for("id:chat-input").unwrap();
     phone
-        .type_text(
-            "id:chat-input",
-            "from the phone please stream a longer message",
-        )
+        .type_text("id:chat-input", "from the phone: slow")
         .unwrap();
     phone.press("id:chat-send").unwrap();
     phone.wait_for("Claude Code · Working…").unwrap();
@@ -380,9 +407,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     phone.press("id:chat-send").unwrap();
     phone.wait_for("Queued for next turn").unwrap();
-    phone
-        .wait_for("Received: from the phone please stream a longer message")
-        .unwrap();
+    phone.wait_for("Received: from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
     phone.back().unwrap();
@@ -390,9 +415,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .wait_for("id:chat-open-2 >> text:Received: queued follow-up")
         .unwrap();
     phone.press("id:chat-open-2").unwrap();
-    phone
-        .wait_for("from the phone please stream a longer message")
-        .unwrap();
+    phone.wait_for("from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
     phone.wait_for("Claude Code · Ready").unwrap();
     phone.press("id:chat-attach").unwrap();

@@ -515,7 +515,7 @@ impl Chat {
                             ),
                         )
                     })
-                    .otherwise(|| {
+                    .otherwise(move || {
                         view()
                             .w_full()
                             .items_center()
@@ -523,13 +523,19 @@ impl Chat {
                             .py(px(88.))
                             .gap(px(8.))
                             .child(
-                                text(|| tr("What can I help with?", "有什么可以帮你？"))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(24.))
-                                    .text_color(INK)
-                                    .text_center(),
+                                text(move || {
+                                    if writable() {
+                                        tr("What can I help with?", "有什么可以帮你？")
+                                    } else {
+                                        i18n::no_messages()
+                                    }
+                                })
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(24.))
+                                .text_color(INK)
+                                .text_center(),
                             )
-                            .child(
+                            .child(when(writable, || {
                                 text(|| {
                                     tr(
                                         "Send a message to start this session.",
@@ -538,8 +544,8 @@ impl Chat {
                                 })
                                 .text_size(px(14.))
                                 .text_color(MUTED)
-                                .text_center(),
-                            )
+                                .text_center()
+                            }))
                     }),
                 ),
             )
@@ -569,8 +575,27 @@ impl Chat {
                     ))
                     .child(when(writable, move || {
                         let picker = skills::Picker::new(self);
+                        let notice = computed(move || {
+                            self.controls.with(|c| {
+                                i18n::permission_notice(
+                                    &c.permission_mode,
+                                    !c.permission_modes.is_empty(),
+                                )
+                            })
+                        });
                         view()
                             .gap(px(6.))
+                            .child(when(
+                                move || notice.get().is_some(),
+                                move || {
+                                    text(move || notice.get().unwrap_or_default())
+                                        .test_id("chat-permission-notice")
+                                        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                        .text_xs()
+                                        .text_color(AMBER)
+                                        .text_center()
+                                },
+                            ))
                             .child(self.attachment_strip())
                             .child(when(
                                 move || {

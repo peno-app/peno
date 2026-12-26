@@ -9,7 +9,7 @@ use peno_link::app::{Command, Decision, MAX_PROMPT_BYTES, Problem, Status, View}
 
 use crate::state::{
     PermissionDecision, PermissionMode, ProviderKind, SessionId, SessionModel, SessionStatus,
-    Store, WorkspaceModel, composer, provider,
+    Store, WorkspaceModel, composer,
 };
 
 impl SharedWorkspace {
@@ -77,8 +77,9 @@ impl SharedWorkspace {
                 self.incoming.borrow_mut().clear();
                 let kind = match agent.as_deref() {
                     None => new_agent(store),
-                    Some(id) => ProviderKind::from_name(id)
-                        .filter(|kind| eligible_agents(store).contains(kind)),
+                    Some(id) => {
+                        ProviderKind::from_name(id).filter(|&kind| store.is_agent_available(kind))
+                    }
                 };
                 let Some(kind) = kind else {
                     return View::Error {
@@ -167,6 +168,12 @@ impl SharedWorkspace {
                         reason: Problem::InvalidPrompt,
                     };
                 }
+                let (status, writable) = access(store, model);
+                if !writable {
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
                 let picked_skill_is_valid = picked_skill.as_deref().is_some_and(|token| {
                     let provider = model.meta.with_untracked(|meta| meta.provider);
                     let scanned = store.agent_skills(workspace, provider);
@@ -183,12 +190,6 @@ impl SharedWorkspace {
                 {
                     self.open = workspace.active.get_untracked();
                     return self.snapshot(store);
-                }
-                let (status, writable) = access(store, model);
-                if !writable {
-                    return View::Error {
-                        reason: Problem::ReadOnly,
-                    };
                 }
                 if status == Status::Idle {
                     if !store.send_message(session, &text) {
@@ -353,6 +354,11 @@ impl SharedWorkspace {
                 else {
                     return MISSING;
                 };
+                if !access(store, model).1 {
+                    return View::Error {
+                        reason: Problem::ReadOnly,
+                    };
+                }
                 let Some(mode) = PermissionMode::from_name(&mode) else {
                     return View::Error {
                         reason: Problem::Unavailable,
@@ -382,38 +388,17 @@ pub(super) fn member(workspace: WorkspaceModel, id: SessionId) -> Option<Session
     })
 }
 
-pub(super) fn supports_ask(kind: ProviderKind) -> bool {
-    provider::provider(kind)
-        .permission_modes()
-        .contains(&PermissionMode::Ask)
-}
-
-pub(super) fn eligible_agents(store: Store) -> Vec<ProviderKind> {
-    let mut available = store.selectable_agents();
-    available.retain(|&kind| {
-        supports_ask(kind)
-            && provider::provider(kind).default_permission_mode() == PermissionMode::Ask
-    });
-    available
-}
-
 pub(super) fn new_agent(store: Store) -> Option<ProviderKind> {
-    let available = eligible_agents(store);
-    store
-        .default_agent_signal()
-        .get_untracked()
-        .filter(|kind| available.contains(kind))
-        .or_else(|| available.first().copied())
+    let kind = store.default_new_provider();
+    store.is_agent_available(kind).then_some(kind)
 }
 
-// Writability describes policy, not whether the current turn is still running.
+// Tool approvals follow the session's mode. Neither that mode nor a running turn
+// changes whether the paired phone can submit prompts to the agent.
 pub(super) fn access(store: Store, model: SessionModel) -> (Status, bool) {
-    let (status, writable) = model.meta.with_untracked(|meta| {
-        let writable = meta.permission_mode == PermissionMode::Ask
-            && supports_ask(meta.provider)
-            && store.is_agent_available(meta.provider);
-        (meta.status, writable)
-    });
+    let (status, writable) = model
+        .meta
+        .with_untracked(|meta| (meta.status, store.is_agent_available(meta.provider)));
     let status = if status == SessionStatus::WaitingPermission
         || model.permission.with_untracked(Option::is_some)
     {
