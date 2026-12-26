@@ -36,10 +36,17 @@ export type ErrorCode =
   | "push_unavailable"
   | "internal";
 
-// The relay forwards both envelopes unchanged. Only data may be droppable.
+// The relay forwards both envelopes unchanged. Both carry reliable bytes: `data` holds
+// Noise transport ciphertext and is never droppable on the wire.
 type Forwarded =
   | { type: "pair_handshake"; pairing_id: string; payload: string }
-  | { type: "data"; pairing_id: string; payload: string; droppable?: boolean };
+  | {
+      type: "data";
+      pairing_id: string;
+      payload: string;
+      /** @deprecated Legacy hint. Omit when sending; receivers and the relay ignore it. */
+      droppable?: boolean;
+    };
 
 export type RelayRequest = Envelope &
   (
@@ -157,7 +164,8 @@ export type View =
   | {
       type: "sessions";
       workspace: string;
-      workspace_count: number;
+      /** Number of open desktop workspaces; omitted on the wire when 0 (defaults to 0). */
+      workspace_count?: number;
       agent: string | null;
       agents: AgentOption[];
       agent_icons?: Record<string, string>;

@@ -128,6 +128,11 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     // @ts-expect-error Unexpected update field.
     const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
     const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
+    // workspace_count is omitted when zero; decoders default it to 0.
+    const zeroCountSessions: Wire.View = { type: "sessions", workspace: "empty", agent: null, agents: [], sessions: [], truncated: false, capabilities: capabilitiesZero() };
+    function capabilitiesZero(): Wire.Capabilities { return { stop: false, approvals: false, allow_always: false, queue: false, controls: false, manage: false }; }
+    const omittedCountFixture = frames.find(frame => JSON.stringify(frame).includes('"workspace":"empty"'));
+    if (!omittedCountFixture || !("view" in omittedCountFixture) || "workspace_count" in omittedCountFixture.view) throw new Error("zero workspace_count golden frame must omit workspace_count");
     const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
       stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true, quotas: true,
     };

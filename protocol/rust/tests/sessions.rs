@@ -74,7 +74,124 @@ fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
         }
     }
     assert!(receiver.push(frames[0].clone()).unwrap().is_none());
-    assert!(receiver.push(update).is_err());
+    // A different single-frame reply does not poison or fail the pending snapshot.
+    let other = receiver
+        .push(update)
+        .unwrap()
+        .expect("other reply passes through");
+    assert_eq!(other.reply, u64::MAX);
+    let completed = receiver.push(frames[1].clone()).unwrap().unwrap();
+    assert_eq!(completed.reply, 25);
+}
+
+#[test]
+fn directory_receiver_passes_through_interleaved_views_without_losing_pending() {
+    use peno_protocol::app::{DirectoryReceiver, View};
+    let base: Update = serde_json::from_value(serde_json::json!({
+        "reply": 7,
+        "view": {
+            "type": "workspaces", "active": 1, "agent": "claude",
+            "agents": [], "agent_icons": {},
+            "workspaces": [{"id": 1, "name": "w", "collapsed": false, "sessions": [], "truncated": false}],
+            "capabilities": {"stop": true, "approvals": true, "allow_always": true, "queue": true, "controls": true, "manage": true},
+            "more": true
+        }
+    }))
+    .unwrap();
+    let mut continuation = base.clone();
+    if let View::Workspaces { more, .. } = &mut continuation.view {
+        *more = false;
+    }
+    continuation.reply = 7;
+
+    let mut receiver = DirectoryReceiver::default();
+    assert!(receiver.push(base.clone()).unwrap().is_none());
+    // Unsolicited background view (reply=0, non-Workspaces) interleaved mid-snapshot.
+    let background = Update {
+        reply: 0,
+        view: View::Error {
+            reason: peno_protocol::app::Problem::Busy,
+        },
+    };
+    assert_eq!(receiver.push(background.clone()).unwrap(), Some(background));
+    // Single-frame reply to another request interleaved mid-snapshot.
+    let other_sessions = Update {
+        reply: 8,
+        view: View::Workspaces {
+            active: 2,
+            workspaces: vec![],
+            agent: None,
+            agents: vec![],
+            agent_icons: Default::default(),
+            capabilities: peno_protocol::app::Capabilities::default(),
+            more: false,
+        },
+    };
+    assert!(receiver.push(other_sessions).unwrap().is_some());
+    let done = receiver
+        .push(continuation)
+        .unwrap()
+        .expect("snapshot completes");
+    assert_eq!(done.reply, 7);
+    let View::Workspaces { more, agent, .. } = done.view else {
+        panic!("workspaces view")
+    };
+    assert!(!more);
+    assert_eq!(agent.as_deref(), Some("claude"));
+}
+
+#[test]
+fn directory_receiver_stale_chunk_clears_poisoned_partial_snapshot() {
+    use peno_protocol::app::{DirectoryReceiver, Problem, View};
+    let mut broken = Update {
+        reply: 7,
+        view: View::Workspaces {
+            active: 1,
+            workspaces: vec![],
+            agent: Some("claude".into()),
+            agents: vec![],
+            agent_icons: Default::default(),
+            capabilities: Default::default(),
+            more: true,
+        },
+    };
+    let mut receiver = DirectoryReceiver::default();
+    assert!(receiver.push(broken.clone()).unwrap().is_none());
+    // Same reply and active, but empty continuation part is malformed/stale.
+    let empty_chunk = broken.clone();
+    assert_eq!(receiver.push(empty_chunk), Err(Problem::Stale));
+
+    // After Stale, a fresh complete snapshot must not merge with stale state.
+    if let View::Workspaces { more, .. } = &mut broken.view {
+        *more = false;
+    }
+    broken.reply = 8;
+    assert_eq!(receiver.push(broken.clone()).unwrap(), Some(broken.clone()));
+
+    // Mismatched active workspace on the same reply is also stale and resets state.
+    broken.reply = 9;
+    if let View::Workspaces { more, .. } = &mut broken.view {
+        *more = true;
+    }
+    assert!(receiver.push(broken.clone()).unwrap().is_none());
+    if let View::Workspaces { active, more, .. } = &mut broken.view {
+        *active = 99;
+        *more = false;
+    }
+    assert_eq!(receiver.push(broken), Err(Problem::Stale));
+    let fresh = Update {
+        reply: 10,
+        view: View::Workspaces {
+            active: 1,
+            workspaces: vec![],
+            agent: None,
+            agents: vec![],
+            agent_icons: Default::default(),
+            capabilities: Default::default(),
+            more: false,
+        },
+    };
+    assert_eq!(receiver.push(fresh.clone()).unwrap(), Some(fresh));
 }
 
 #[test]
@@ -99,6 +216,29 @@ fn usage_views_are_backward_compatible_with_older_capabilities() {
     };
     assert_eq!(quotas.len(), 1);
     assert!(provider_icons.is_empty());
+}
+
+#[test]
+fn sessions_workspace_count_defaults_to_zero_when_omitted() {
+    use peno_protocol::app::View;
+    let omitted = r#"{"type":"sessions","workspace":"empty","agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":false,"approvals":false,"allow_always":false,"queue":false,"controls":false,"manage":false}}"#;
+    let view: View = serde_json::from_str(omitted).unwrap();
+    let View::Sessions {
+        workspace_count, ..
+    } = &view
+    else {
+        panic!("expected sessions view")
+    };
+    assert_eq!(*workspace_count, 0);
+    let encoded = serde_json::to_value(&view).unwrap();
+    assert_eq!(encoded, serde_json::from_str::<Value>(omitted).unwrap());
+
+    let explicit_zero = omitted.replace(
+        r#""workspace":"empty","#,
+        r#""workspace":"empty","workspace_count":0,"#,
+    );
+    let decoded: View = serde_json::from_str(&explicit_zero).unwrap();
+    assert_eq!(decoded, view);
 }
 
 #[test]

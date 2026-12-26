@@ -88,7 +88,7 @@ pub struct DirectoryReceiver {
 
 impl DirectoryReceiver {
     pub fn push(&mut self, next: Update) -> Result<Option<Update>, Problem> {
-        let Some(pending) = &mut self.pending else {
+        let Some(pending) = self.pending.as_ref() else {
             if matches!(next.view, View::Workspaces { more: true, .. }) {
                 self.pending = Some(next);
                 self.frames = 1;
@@ -96,16 +96,29 @@ impl DirectoryReceiver {
             }
             return Ok(Some(next));
         };
-        self.frames += 1;
-        let View::Workspaces {
-            active,
-            workspaces,
-            more,
-            ..
-        } = &mut pending.view
-        else {
-            unreachable!()
+        let (pending_reply, pending_active) = match &pending.view {
+            View::Workspaces { active, .. } => (pending.reply, *active),
+            _ => unreachable!(),
         };
+        if next.reply != pending_reply {
+            if let View::Workspaces {
+                more: continuing, ..
+            } = &next.view
+                && *continuing
+            {
+                // A new multi-frame directory stream supersedes an unfinished one.
+                self.pending = Some(next);
+                self.frames = 1;
+                return Ok(None);
+            }
+            // Unsolicited complete snapshot supersedes; interleaved replies from other
+            // requests or other views pass through without disturbing this assembly.
+            if next.reply == 0 && matches!(next.view, View::Workspaces { .. }) {
+                self.pending = None;
+                self.frames = 0;
+            }
+            return Ok(Some(next));
+        }
         let View::Workspaces {
             active: id,
             workspaces: parts,
@@ -113,15 +126,29 @@ impl DirectoryReceiver {
             ..
         } = next.view
         else {
-            return Err(Problem::Stale);
+            // Same request finished without a directory (for example View::Error).
+            self.pending = None;
+            self.frames = 0;
+            return Ok(Some(Update {
+                reply: next.reply,
+                view: next.view,
+            }));
         };
-        if next.reply != pending.reply
-            || id != *active
-            || parts.is_empty()
-            || self.frames > MAX_DIRECTORY_FRAMES
-        {
+        if id != pending_active || parts.is_empty() || self.frames + 1 > MAX_DIRECTORY_FRAMES {
+            // Drop the broken partial snapshot so a retry never merges stale rows.
+            self.pending = None;
+            self.frames = 0;
             return Err(Problem::Stale);
         }
+        let Some(Update {
+            view: View::Workspaces {
+                workspaces, more, ..
+            },
+            ..
+        }) = self.pending.as_mut()
+        else {
+            unreachable!()
+        };
         for part in parts {
             if let Some(last) = workspaces.last_mut().filter(|w| w.id == part.id) {
                 last.sessions.extend(part.sessions);
@@ -130,9 +157,11 @@ impl DirectoryReceiver {
             }
         }
         *more = continuing;
+        self.frames += 1;
         Ok(if continuing {
             None
         } else {
+            self.frames = 0;
             self.pending.take()
         })
     }

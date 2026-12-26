@@ -162,8 +162,8 @@ peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>
 
 Connect to `wss://<relay>/v2/ws` without URL credentials. Each WebSocket text message is one
 UTF-8 JSON object with `v: 2` and `type`. Fields are strict: unknown, duplicate or null fields
-are rejected, except that optional fields may be omitted and `droppable` may be `true`. Send one
-control request at a time; responses and forwarded frames may interleave.
+are rejected, except that optional fields may be omitted and legacy `data` `droppable` may be
+`true` (ignored). Send one control request at a time; responses and forwarded frames may interleave.
 
 The first frame, within 10 s, must be one of:
 
@@ -210,11 +210,15 @@ Requests and responses (all wrapped in the `v: 2` envelope):
 6. Each endpoint sends `splice { pairing_id }` after every connection. Only active pairings may
    splice. `splice_status { pairing_id, online }` reports whether both sides are bound; both are
    notified when the other joins or leaves.
-7. Only on an online splice, send `data { pairing_id, payload, droppable? }`. `payload` is a
-   nonempty unpadded base64url ciphertext. The relay forwards the logical envelope unchanged
-   without inspecting or storing the inner bytes. `pair_handshake` uses the same encoding and is
-   always reliable. Resume from endpoint sequence numbers after a gap, offline error or
-   disconnect; there is no relay backlog or delivery receipt.
+7. Only on an online splice, send `data { pairing_id, payload }`. `payload` is a nonempty
+   unpadded base64url Noise transport ciphertext. Every `data` frame is reliable and must be
+   delivered and decrypted in stream order: Noise `TransportState` nonces advance per message,
+   so dropping or skipping one ciphertext makes every subsequent message fail AEAD. Senders
+   omit `droppable`; a legacy peer may still send `droppable: true`, which receivers and the
+   relay must ignore. The relay forwards the logical envelope unchanged without inspecting or
+   storing the inner bytes. `pair_handshake` uses the same encoding and is also reliable. After
+   a suspected gap, offline error or disconnect, reconnect and re-run the Noise handshake
+   (then re-request snapshots); there is no relay backlog, sequence skip or delivery receipt.
 8. `unpair { pairing_id }` cancels a pending offer/pairing or revokes an active pairing;
    the requester receives `unpaired { pairing_id }`, and an active peer is also notified.
    `device_revoke {}` disables the caller's token, removes its pairings and closes its socket.
@@ -231,9 +235,9 @@ required), `bad_frame`, `unauthorized`, `forbidden`, `invalid_code`, `invalid_pa
 or incompatible version closes the connection (1008); invalid framing may close it
 (1003/1008/1009). On an abrupt close (including replacement, slow consumer or restart), reconnect
 with backoff, authenticate, list and re-splice. Limit each connection's send queue as before:
-reliable frames are never dropped; droppable frames may be coalesced or dropped, and queue
-overflow disconnects the slow peer for resync. Defaults: 256 KiB per encoded message, 32 queued
-messages per connection, at most 64 live or pending pairings per device.
+`data` and `pair_handshake` frames are never silently dropped or coalesced, and queue overflow
+disconnects the slow peer for reconnect and resync. Defaults: 256 KiB per encoded message, 32
+queued messages per connection, at most 64 live or pending pairings per device.
 
 ## Direct transport
 
@@ -295,7 +299,11 @@ same `reply`, `active` and `capabilities`. Continuations use null `agent`, empty
 empty `agent_icons`. Append rows for a group that continues with the same ID across a frame
 boundary. `more: true` means keep collecting; only `more: false` completes the request and
 replaces the visible index. Discard incomplete snapshots on disconnect. Return `unavailable`
-rather than a partial index if more than 512 frames would be required.
+rather than a partial index if more than 512 frames would be required. Interleaved non-directory
+views or replies for other requests pass through without disturbing an assembly in progress. A
+complete unsolicited (`reply: 0`) snapshot or a new `more: true` stream supersedes an unfinished
+assembly; a malformed continuation (wrong `active`, empty `workspaces`, or frame budget exceeded)
+discards partial state and triggers a fresh directory request rather than a disconnect.
 
 `select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply when
 opening a row in another group. It does not narrow the directory subscription. Selection is kept in
@@ -339,8 +347,9 @@ characters plus an optional ellipsis. Skip tools, thoughts and notices. Missing 
 is available yet or it did not fit after rows and icons; clipping a preview does not set
 `truncated`. Conversation headers omit it. The optional `updated_at_ms` on a session is its last
 activity in Unix milliseconds; missing or zero means unknown. An absent `attachments` capability
-is false. `sessions` also carries `workspace_count`, the number of currently open desktop
-workspaces. The value reflects the live desktop list even after the selected pairing reconnects.
+is false. `sessions` carries `workspace_count`, the number of currently open desktop
+workspaces; it is omitted when zero and decoders default a missing value to 0. The value
+reflects the live desktop list even after the selected pairing reconnects.
 
 `conversation` carries structured messages (`user`, `assistant` with `streaming`, `thinking` with
 `streaming`/`duration_ms`, `tool` with `name`/`summary`/`status`/optional bounded `output`,
@@ -439,10 +448,14 @@ TBD:
 
 ## Reliability and sequencing
 
-- Reliable frames: must not be dropped; if a queue fills, the relay disconnects and the client
-  resyncs.
-- Droppable frames: streaming deltas marked in the envelope; may be coalesced/dropped.
-- Sequence numbers live inside the encrypted payload; gap detection triggers snapshot resync.
+- Reliable frames: `data` (Noise ciphertext) and `pair_handshake` frames must never be dropped;
+  if a queue fills, the relay disconnects the slow peer and the client reconnects and resyncs.
+- No wire droppable frames: outer envelopes never mark Noise session data as droppable. If
+  coalescing or delta-dropping is used, it happens inside the encrypted application payload or
+  before encryption, never by dropping Noise `TransportState` messages on the wire.
+- Sequence numbers are the Noise transport nonces (and any inner application sequence); an outer
+  frame gap desynchronizes Noise decryption, so recovery is a fresh connection + Noise handshake
+  followed by snapshot resync.
 - Daemon batches deltas for 16–50 ms.
 - Link v2 does not store messages or replay mutations. A reconnect re-authenticates, splices,
   re-runs endpoint authentication, and re-requests snapshots through application commands.

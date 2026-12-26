@@ -106,7 +106,9 @@ pub struct PairHandshake {
 pub struct Data {
     pub pairing_id: String,
     pub payload: String,
-    /// Omission means reliable delivery (false).
+    /// Legacy wire hint retained for decoding compatibility. `data` payloads are
+    /// Noise transport ciphertext and are never droppable: senders omit this field
+    /// and receivers must decrypt frames marked `Some(true)` in stream order.
     #[serde(
         default,
         deserialize_with = "present",
