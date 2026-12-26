@@ -251,8 +251,9 @@ The daemon owns one in-memory prompt queue per session, shared by the desktop an
 full text and attachments; the legacy `queued: Vec<String>` snapshot field and Link v2
 `conversation.queued` remain as display-text projections (attachment names when there is no
 text). A global `follow_up_behavior` setting (`queue` by default or `steer`, persisted in
-`state.json`) chooses what Enter/Send does while a turn is running; the desktop can override it
-per send via the send button/row actions. Local composer commands still run immediately.
+`state.json`) chooses what Enter/Send does while a turn is running. The desktop exposes it in
+Settings -> General, and a queued row can be promoted to steer (or sent immediately when idle)
+from the queue panel. Local composer commands still run immediately.
 
 - While running with `queue`, `send_composer` enqueues and returns `Queued { id }`; a full queue
   returns `QueueFull` and leaves the draft untouched. When a turn ends, `drain_queued` sends only
