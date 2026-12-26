@@ -77,25 +77,87 @@ fn read_frame(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Serve
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
-fn call_method_io(
-    dir: &Path,
-    method: &str,
-    args: Value,
-) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
+enum VerifiedDaemon {
+    Ready(BufReader<TcpStream>),
+    BuildMismatch { actual: Option<String> },
+}
+
+fn open_verified_daemon_blocking(dir: &Path, timeout: Duration) -> Result<VerifiedDaemon, String> {
     let (mut stream, token) = connect_daemon(dir)?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(timeout))
         .map_err(|error| error.to_string())?;
     write_frame(&mut stream, &DesktopMessage::Hello { token })
         .map_err(|error| error.to_string())?;
     let mut reader = BufReader::new(stream);
     loop {
         match read_frame(&mut reader).map_err(|error| error.to_string())? {
-            Some(ServerMessage::Welcome { .. }) => break,
+            Some(ServerMessage::Welcome { build, .. }) => {
+                if build.as_deref() == Some(peno_daemon::local::BUILD_ID) {
+                    return Ok(VerifiedDaemon::Ready(reader));
+                }
+                return Ok(VerifiedDaemon::BuildMismatch { actual: build });
+            }
             Some(_) => continue,
             None => return Err("daemon closed before welcome".to_owned()),
         }
     }
+}
+
+fn daemon_outdated_error() -> String {
+    tr(
+        "The background service is out of date. Restart Peno to finish updating.",
+        "后台服务版本过旧，请重启 Peno 以完成更新。",
+    )
+    .to_owned()
+}
+
+fn connect_verified_daemon_blocking(
+    dir: &Path,
+    timeout: Duration,
+    allow_debug_restart: bool,
+) -> Result<BufReader<TcpStream>, String> {
+    match open_verified_daemon_blocking(dir, timeout)? {
+        VerifiedDaemon::Ready(reader) => Ok(reader),
+        VerifiedDaemon::BuildMismatch { actual } => {
+            eprintln!(
+                "peno desktop: daemon build mismatch (expected {}, found {})",
+                peno_daemon::local::BUILD_ID,
+                actual.as_deref().unwrap_or("legacy"),
+            );
+            if cfg!(debug_assertions) && allow_debug_restart {
+                eprintln!("peno desktop: restarting background daemon");
+                peno_daemon::local::shutdown_blocking(dir);
+                match open_verified_daemon_blocking(dir, timeout)? {
+                    VerifiedDaemon::Ready(reader) => {
+                        eprintln!("peno desktop: replaced outdated background daemon");
+                        Ok(reader)
+                    }
+                    VerifiedDaemon::BuildMismatch { actual } => {
+                        eprintln!(
+                            "peno desktop: daemon build still mismatched after restart (found {})",
+                            actual.as_deref().unwrap_or("legacy"),
+                        );
+                        Err(tr(
+                            "The background service could not be updated automatically. Quit any running peno-daemon, run `cargo build --manifest-path daemon/Cargo.toml`, then restart Peno.",
+                            "无法自动替换旧的后台服务。请先退出已有的 peno-daemon，运行 `cargo build --manifest-path daemon/Cargo.toml`，然后重启 Peno。",
+                        )
+                        .to_owned())
+                    }
+                }
+            } else {
+                Err(daemon_outdated_error())
+            }
+        }
+    }
+}
+
+fn call_method_io(
+    dir: &Path,
+    method: &str,
+    args: Value,
+) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
+    let mut reader = connect_verified_daemon_blocking(dir, Duration::from_secs(30), false)?;
     let vars: HashMap<String, String> = std::env::vars().collect();
     write_frame(reader.get_mut(), &DesktopMessage::Environment { vars })
         .map_err(|error| error.to_string())?;
@@ -336,6 +398,7 @@ pub(crate) struct StoreInner {
     pub workspace_drop_notice_gen: std::cell::Cell<u64>,
     pub folder_drop_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub composer_focus_request: Signal<Option<(u64, u32)>>,
+    pub daemon_error: Signal<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -435,10 +498,12 @@ impl Store {
                 workspace_drop_notice_gen: std::cell::Cell::new(0),
                 folder_drop_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
                 composer_focus_request: signal(None),
+                daemon_error: signal(None),
             }),
         };
         if let Err(error) = store.connect_initial() {
             eprintln!("peno desktop: cannot connect daemon: {error}");
+            store.daemon_error_signal().set(Some(error));
         }
         if update_supported {
             store.check_updates(true);
@@ -449,21 +514,7 @@ impl Store {
 
     fn connect_initial(&self) -> Result<(), String> {
         let dir = self.inner.with(|inner| inner.daemon_dir.clone());
-        let (stream, token) = connect_daemon(&dir)?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .map_err(|error| error.to_string())?;
-        let mut stream = stream;
-        write_frame(&mut stream, &DesktopMessage::Hello { token })
-            .map_err(|error| error.to_string())?;
-        let mut reader = BufReader::new(stream);
-        loop {
-            match read_frame(&mut reader).map_err(|error| error.to_string())? {
-                Some(ServerMessage::Welcome { .. }) => break,
-                Some(_) => continue,
-                None => return Err("daemon closed before welcome".to_owned()),
-            }
-        }
+        let mut reader = connect_verified_daemon_blocking(&dir, Duration::from_secs(10), true)?;
         {
             let stream = reader.get_mut();
             write_frame(stream, &DesktopMessage::Subscribe).map_err(|error| error.to_string())?;
@@ -480,6 +531,7 @@ impl Store {
             .set_read_timeout(None)
             .map_err(|error| error.to_string())?;
         self.apply_daemon_snapshot(initial);
+        self.daemon_error_signal().set(None);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DaemonStateSnapshot>();
         std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
@@ -803,6 +855,24 @@ impl Store {
 
     pub fn daemon_dir(&self) -> PathBuf {
         self.inner.with(|inner| inner.daemon_dir.clone())
+    }
+
+    pub fn daemon_error_signal(&self) -> Signal<Option<String>> {
+        self.inner.with(|inner| inner.daemon_error)
+    }
+
+    pub fn restart_desktop(&self) {
+        let daemon_dir = self.daemon_dir();
+        let owner = self.owner;
+        owner.run(|| {
+            spawn(async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    peno_daemon::local::shutdown_blocking(&daemon_dir);
+                })
+                .await;
+                nsh_core::element::desktop::restart();
+            });
+        });
     }
 
     pub fn update_phase_signal(&self) -> Signal<UpdatePhase> {
@@ -2564,6 +2634,58 @@ mod tests {
         serde_json::from_str(&line).expect("valid desktop message")
     }
 
+    #[test]
+    fn stale_daemon_is_replaced_during_debug_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale daemon");
+        let port = listener.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!(
+            "peno-stale-daemon-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(peno_daemon::state::ENDPOINT_FILE),
+            serde_json::to_string(&serde_json::json!({
+                "port": port,
+                "token": "stale-token",
+                "pid": std::process::id()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let server_dir = dir.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept stale daemon client");
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let hello = read_client_line(&mut reader);
+            assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
+            write_frame(
+                &mut stream,
+                &ServerMessage::Welcome {
+                    saved_address: None,
+                    build: Some("stale-build".to_owned()),
+                },
+            )
+            .unwrap();
+            drop(stream);
+            let (stream, _) = listener.accept().expect("accept shutdown client");
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let hello = read_client_line(&mut reader);
+            assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
+            let shutdown = read_client_line(&mut reader);
+            assert!(matches!(shutdown, DesktopMessage::Shutdown));
+            std::fs::remove_file(server_dir.join(peno_daemon::state::ENDPOINT_FILE)).unwrap();
+            drop(listener);
+        });
+        let reader = connect_verified_daemon_blocking(&dir, Duration::from_secs(2), true)
+            .expect("debug handshake replaces stale daemon");
+        drop(reader);
+        server.join().unwrap();
+        peno_daemon::local::shutdown_blocking(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn call_method_async_does_not_block_executor_thread() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake daemon");
@@ -2594,6 +2716,7 @@ mod tests {
                 &mut stream,
                 &ServerMessage::Welcome {
                     saved_address: None,
+                    build: Some(peno_daemon::local::BUILD_ID.to_owned()),
                 },
             )
             .unwrap();

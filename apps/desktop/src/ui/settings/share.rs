@@ -731,10 +731,18 @@ impl Share {
             Ok(Ok(Some(line))) => serde_json::from_str::<ServerMessage>(&line).ok(),
             _ => None,
         };
-        let Some(ServerMessage::Welcome { saved_address }) = welcome else {
+        let Some(ServerMessage::Welcome {
+            saved_address,
+            build,
+        }) = welcome
+        else {
             self.bridge_failed();
             return;
         };
+        if build.as_deref() != Some(peno_daemon::local::BUILD_ID) {
+            self.bridge_failed();
+            return;
+        }
         let _ = saved_address;
         loop {
             tokio::select! {

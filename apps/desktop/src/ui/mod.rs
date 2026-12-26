@@ -105,6 +105,7 @@ pub fn shell(store: Store) -> impl IntoElement {
             let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
             handle_main_pane_drop(store, kind);
         })
+        .child(daemon_error_banner(store))
         .child(
             view()
                 .flex_1()
@@ -178,6 +179,45 @@ pub fn shell(store: Store) -> impl IntoElement {
         }))
         .child(image_viewer(store))
         .child(folder_drop_notice(store))
+}
+
+fn daemon_error_banner(store: Store) -> impl IntoElement {
+    dynamic(move || {
+        let Some(message) = store.daemon_error_signal().get() else {
+            return view().into_element();
+        };
+        view()
+            .test_id("daemon-error-banner")
+            .w_full()
+            .flex_none()
+            .role(AccessibilityRole::Alert)
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(16.0))
+            .py(px(8.0))
+            .bg(move || theme().card)
+            .border_b_1()
+            .border_b_color(move || theme().destructive.opacity(0.35))
+            .child(
+                view().flex_1().min_w(px(0.0)).child(
+                    text(move || message.clone())
+                        .w_full()
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(move || theme().foreground),
+                ),
+            )
+            .child(
+                Button::tr("Restart", "重启")
+                    .size(ControlSize::Sm)
+                    .tone(ButtonTone::Outline)
+                    .test_id("daemon-error-restart")
+                    .on_press(move || store.restart_desktop())
+                    .into_element(),
+            )
+            .into_element()
+    })
 }
 
 fn right_pane_drop_preview_layer(store: Store) -> impl IntoElement {

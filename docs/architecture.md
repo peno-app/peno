@@ -489,7 +489,9 @@ for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon
   systemd user unit, Windows service/startup task), with a single-instance lock. The desktop app
   may spawn it on demand during development, but remote control must work with the desktop app
   closed. Daemon and desktop app upgrade independently; the protocol handshake negotiates
-  versions.
+  versions. The local IPC `welcome` frame includes a fingerprint of the daemon source tree; a
+  mismatched debug desktop shuts the old daemon down and spawns the current binary automatically,
+  while release builds surface a restart banner instead of accepting incompatible snapshots.
 - **Host availability:** remote control works only while the host machine is awake and online.
   An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
   enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop

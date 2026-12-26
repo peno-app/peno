@@ -4,5 +4,10 @@
 #        scripts/desktop cargo test
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ "$#" -ge 2 ] && [ "$1" = "nsh" ] && [ "$2" = "run" ]; then
+  # nsh run hot-rebuilds only the desktop; keep the daemon binary aligned so
+  # the handshake can replace any stale running daemon instead of failing.
+  cargo build --manifest-path "$root/daemon/Cargo.toml" --bin peno-daemon
+fi
 cd "$root/apps/desktop"
 exec "$@"

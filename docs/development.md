@@ -8,7 +8,7 @@ For product behavior, start with the [README](../README.md).
 Run desktop commands from `apps/desktop/` (or use `scripts/desktop` from the repo root):
 
 ```sh
-scripts/desktop nsh run                      # launch the desktop app (AppKit window on macOS)
+scripts/desktop nsh run                      # build peno-daemon, then launch the desktop app
 scripts/desktop cargo test                   # unit tests + e2e tests against fake CLIs
 scripts/desktop nsh test                     # Rust tests plus the App.test.tsx TSX smoke test
 scripts/desktop nsh check                    # cargo check + TypeScript type check
@@ -34,7 +34,11 @@ Executable paths can be overridden with `NSH_CLAUDE_BIN`, `NSH_PI_BIN`, `NSH_COD
 
 The desktop connects to `peno-daemon` at `NSH_PENO_DAEMON_DIR` (or the app data directory) and
 starts `daemon/target/debug/peno-daemon` automatically when needed; `NSH_DAEMON_BIN` overrides
-the binary path.
+the binary path. The local IPC `welcome` frame carries a fingerprint of the daemon source tree;
+when a running daemon is stale, debug desktop builds shut it down and start the current binary
+automatically (rebuild the binary with `cargo build --manifest-path daemon/Cargo.toml` if it is
+stale, or use `scripts/desktop nsh run` which builds it first). Release builds show a restart
+banner instead of silently talking to an incompatible daemon.
 
 ## Releases
 
