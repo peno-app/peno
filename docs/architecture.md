@@ -606,8 +606,10 @@ the whole URL is secret because it contains the code and PSK.
   endpoint/route and whether the pairing uses the official relay, a self-hosted relay or direct
   LAN only. The daemon serves every saved pairing concurrently on one shared authenticated host
   relay socket (or independent direct connections), keeps per-pairing session state, and reports
-  the paired phones with their phone-provided display names in the desktop remote-connection
-  page, where each device can be disconnected independently.
+  the paired phones in the desktop remote-connection page with their phone-provided display
+  names, optional desktop-side aliases and a derived connection phase (connected, connecting,
+  retrying, unreachable, or pairing invalid) backed by retry count, last-online time, transport
+  and last failure. Each device can be disconnected, retried, or re-paired independently.
 
 ### E2EE requirements (locked in `frames.md`)
 

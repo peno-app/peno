@@ -25,6 +25,8 @@ pub struct LinkRecord {
     pub credentials: Credentials,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -107,4 +109,39 @@ pub fn set_private(path: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_links_file_loads_without_alias() {
+        let file = LinksFile {
+            links: vec![LinkRecord {
+                link_id: 1,
+                credentials: Credentials {
+                    url: "ws://127.0.0.1:1/v2/ws".into(),
+                    device_id: "host_01".into(),
+                    token: "token".into(),
+                    private_key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+                    public_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+                    pairing_id: "pair_01".into(),
+                    peer_id: "mobile_01".into(),
+                    peer_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+                    secret: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8".into(),
+                    direct: Vec::new(),
+                    last_direct: None,
+                },
+                device_name: Some("Phone One".into()),
+                alias: None,
+            }],
+        };
+        let mut value = serde_json::to_value(&file).unwrap();
+        value["links"][0].as_object_mut().unwrap().remove("alias");
+        let loaded: LinksFile = serde_json::from_value(value).unwrap();
+        assert_eq!(loaded.links.len(), 1);
+        assert_eq!(loaded.links[0].device_name.as_deref(), Some("Phone One"));
+        assert!(loaded.links[0].alias.is_none());
+    }
 }

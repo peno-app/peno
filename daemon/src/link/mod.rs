@@ -18,7 +18,9 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 
 use crate::api::engine::EngineHandle;
-use crate::local::{DeviceInfo, DeviceState, HostStatus, ServerMessage};
+use crate::local::{
+    DeviceInfo, DeviceState, FailureKind, HostStatus, ServerMessage, classify_device_phase,
+};
 use crate::state::{self, HostIdentityState, LinkRecord};
 
 use self::direct::{DirectEvent, DirectHub};
@@ -31,6 +33,8 @@ pub enum Control {
     Confirm,
     Forget,
     ForgetDevice { link_id: u64 },
+    SetAlias { link_id: u64, alias: Option<String> },
+    RetryDevice { link_id: u64 },
 }
 
 pub struct Channels {
@@ -238,12 +242,18 @@ enum PairOutcome {
 
 enum LinkCommand {
     Forget,
+    Retry,
 }
 
 enum LinkEvent {
     State {
         link_id: u64,
         state: DeviceState,
+        transport: Option<String>,
+    },
+    Attempt {
+        link_id: u64,
+        failure: Option<FailureKind>,
     },
     DeviceName {
         link_id: u64,
@@ -281,6 +291,29 @@ enum WaitEnd {
 struct RetryState {
     delay: Duration,
     last_pushed: Option<String>,
+}
+
+#[derive(Default)]
+struct DeviceRuntime {
+    state: DeviceState,
+    reconnect_attempts: u32,
+    last_connected_at_ms: Option<i64>,
+    last_failure: Option<FailureKind>,
+    transport: Option<String>,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn transport_label(transport: Transport) -> String {
+    match transport {
+        Transport::Relay => "relay".to_owned(),
+        Transport::Direct => "direct".to_owned(),
+    }
 }
 
 enum ConfirmTarget {
@@ -438,7 +471,7 @@ struct Runtime {
     events_tx: mpsc::UnboundedSender<TaskEvent>,
     events_rx: mpsc::UnboundedReceiver<TaskEvent>,
     links: Vec<LinkRecord>,
-    states: HashMap<u64, DeviceState>,
+    device_states: HashMap<u64, DeviceRuntime>,
     link_commands: HashMap<u64, mpsc::UnboundedSender<LinkCommand>>,
     pending: Option<PendingPair>,
     next_pair_id: u64,
@@ -447,18 +480,34 @@ struct Runtime {
 
 impl Runtime {
     fn publish_devices(&self) {
+        let now = now_ms();
         let devices: Vec<DeviceInfo> = self
             .links
             .iter()
-            .map(|link| DeviceInfo {
-                link_id: link.link_id,
-                pairing_id: link.credentials.pairing_id.clone(),
-                name: link.device_name.clone(),
-                state: self
-                    .states
-                    .get(&link.link_id)
-                    .copied()
-                    .unwrap_or(DeviceState::Reconnecting),
+            .map(|link| {
+                let runtime = self.device_states.get(&link.link_id);
+                let state = runtime.map_or(DeviceState::Reconnecting, |item| item.state);
+                let reconnect_attempts = runtime.map_or(0, |item| item.reconnect_attempts);
+                let last_connected_at_ms = runtime.and_then(|item| item.last_connected_at_ms);
+                let last_failure = runtime.and_then(|item| item.last_failure);
+                DeviceInfo {
+                    link_id: link.link_id,
+                    pairing_id: link.credentials.pairing_id.clone(),
+                    name: link.device_name.clone(),
+                    alias: link.alias.clone(),
+                    state,
+                    phase: classify_device_phase(
+                        state,
+                        reconnect_attempts,
+                        last_connected_at_ms,
+                        last_failure,
+                        now,
+                    ),
+                    reconnect_attempts,
+                    last_connected_at_ms,
+                    last_failure,
+                    transport: runtime.and_then(|item| item.transport.clone()),
+                }
             })
             .collect();
         let _ = self.devices.send(devices);
@@ -483,7 +532,7 @@ impl Runtime {
             return false;
         };
         let info = self.links.remove(index);
-        self.states.remove(&link_id);
+        self.device_states.remove(&link_id);
         self.direct.remove_pairing(&info.credentials.pairing_id);
         self.engine.clear_mobile(link_id);
         if let Some(commands) = self.link_commands.remove(&link_id) {
@@ -549,6 +598,24 @@ impl Runtime {
                     send_status(&self.out, HostStatus::Off);
                 }
             }
+            Control::SetAlias { link_id, alias } => {
+                let alias = alias.as_deref().and_then(sanitize_phone_name);
+                if let Some(link) = self
+                    .links
+                    .iter_mut()
+                    .find(|link| link.link_id == link_id)
+                    && link.alias != alias
+                {
+                    link.alias = alias;
+                    let _ = state::save_links(&self.dir, &self.links);
+                    self.publish_devices();
+                }
+            }
+            Control::RetryDevice { link_id } => {
+                if let Some(commands) = self.link_commands.get(&link_id) {
+                    let _ = commands.send(LinkCommand::Retry);
+                }
+            }
         }
     }
 
@@ -581,9 +648,18 @@ impl Runtime {
                             link_id,
                             credentials,
                             device_name: None,
+                            alias: None,
                         };
                         self.links.push(info.clone());
-                        self.states.insert(link_id, DeviceState::Online);
+                        self.device_states.insert(
+                            link_id,
+                            DeviceRuntime {
+                                state: DeviceState::Online,
+                                last_connected_at_ms: Some(now_ms()),
+                                transport: Some(transport_label(link.transport())),
+                                ..Default::default()
+                            },
+                        );
                         let _ = state::save_links(&self.dir, &self.links);
                         self.publish_devices();
                         self.spawn_link(info, Some(link));
@@ -607,11 +683,24 @@ impl Runtime {
 
     fn handle_link_event(&mut self, event: LinkEvent) {
         match event {
-            LinkEvent::State { link_id, state } => {
+            LinkEvent::State {
+                link_id,
+                state,
+                transport,
+            } => {
                 if !self.links.iter().any(|link| link.link_id == link_id) {
                     return;
                 }
-                self.states.insert(link_id, state);
+                let runtime = self.device_states.entry(link_id).or_default();
+                runtime.state = state;
+                if let Some(transport) = transport {
+                    runtime.transport = Some(transport);
+                }
+                if state == DeviceState::Online {
+                    runtime.reconnect_attempts = 0;
+                    runtime.last_failure = None;
+                    runtime.last_connected_at_ms = Some(now_ms());
+                }
                 self.publish_devices();
                 if self.pending.is_none() && self.links.len() == 1 {
                     match state {
@@ -621,6 +710,14 @@ impl Runtime {
                         }
                     }
                 }
+            }
+            LinkEvent::Attempt { link_id, failure } => {
+                let Some(runtime) = self.device_states.get_mut(&link_id) else {
+                    return;
+                };
+                runtime.reconnect_attempts = runtime.reconnect_attempts.saturating_add(1);
+                runtime.last_failure = failure;
+                self.publish_devices();
             }
             LinkEvent::DeviceName { link_id, name } => {
                 let Some(name) = sanitize_phone_name(&name) else {
@@ -707,9 +804,9 @@ async fn drive_host(
     let direct_events = direct_events.expect("direct event receiver");
     let bus = DirectBus::start(direct_events);
     let (events_tx, events_rx) = mpsc::unbounded_channel();
-    let mut states = HashMap::new();
+    let mut device_states = HashMap::new();
     for link in &initial {
-        states.insert(link.link_id, DeviceState::Reconnecting);
+        device_states.insert(link.link_id, DeviceRuntime::default());
     }
     let runtime = Runtime {
         dir,
@@ -722,7 +819,7 @@ async fn drive_host(
         events_tx,
         events_rx,
         links: initial,
-        states,
+        device_states,
         link_commands: HashMap::new(),
         pending: None,
         next_pair_id: 0,
@@ -1078,6 +1175,7 @@ async fn link_task(
                 notify(LinkEvent::State {
                     link_id,
                     state: DeviceState::Reconnecting,
+                    transport: None,
                 });
                 let outcome = if has_relay {
                     let resume = async {
@@ -1110,6 +1208,7 @@ async fn link_task(
                         return;
                     }
                     Attempt::Command(None) => return,
+                    Attempt::Command(Some(LinkCommand::Retry)) => continue,
                     Attempt::Direct(Some(DirectEvent::Resumed { pairing_id, link }))
                         if pairing_id == credentials.pairing_id =>
                     {
@@ -1133,7 +1232,7 @@ async fn link_task(
                         });
                         return;
                     }
-                    Attempt::Resumed(Err(_)) => {
+                    Attempt::Resumed(Err(err)) => {
                         match wait_disconnected(
                             &mut commands,
                             &engine,
@@ -1142,6 +1241,8 @@ async fn link_task(
                             &mut retry,
                             &pool,
                             &mut direct_events,
+                            &events,
+                            Some(err.into()),
                         )
                         .await
                         {
@@ -1163,6 +1264,7 @@ async fn link_task(
         notify(LinkEvent::State {
             link_id,
             state: DeviceState::Online,
+            transport: Some(transport_label(link.transport())),
         });
         retry.delay = Duration::from_millis(500);
         // Reattach the index subscription from one coherent logical snapshot.
@@ -1201,6 +1303,7 @@ async fn link_task(
                         notify(LinkEvent::Removed { link_id, failure: None });
                         return;
                     }
+                    Some(LinkCommand::Retry) => {}
                     None => return,
                 },
                 event = direct_events.recv() => match event {
@@ -1294,11 +1397,12 @@ async fn link_task(
                 });
                 return;
             }
-            LinkEnd::Failed(_) => {
+            LinkEnd::Failed(err) => {
                 drop(link);
                 notify(LinkEvent::State {
                     link_id,
                     state: DeviceState::Reconnecting,
+                    transport: None,
                 });
                 match wait_disconnected(
                     &mut commands,
@@ -1308,6 +1412,8 @@ async fn link_task(
                     &mut retry,
                     &pool,
                     &mut direct_events,
+                    &events,
+                    Some(err.into()),
                 )
                 .await
                 {
@@ -1333,6 +1439,8 @@ async fn wait_disconnected(
     retry: &mut RetryState,
     pool: &RelayPool,
     direct_events: &mut DirectSubscription,
+    events: &mpsc::UnboundedSender<TaskEvent>,
+    failure: Option<FailureKind>,
 ) -> WaitEnd {
     let has_relay = !credentials.url.is_empty() && !credentials.token.is_empty();
     let deadline = tokio::time::Instant::now() + retry.delay;
@@ -1360,6 +1468,7 @@ async fn wait_disconnected(
         let now = tokio::time::Instant::now();
         if now >= deadline {
             retry.delay = (retry.delay * 2).min(Duration::from_secs(4));
+            let _ = events.send(TaskEvent::Link(LinkEvent::Attempt { link_id, failure }));
             return WaitEnd::Retry;
         }
         let step = (deadline - now).min(Duration::from_millis(250));
@@ -1367,6 +1476,11 @@ async fn wait_disconnected(
             biased;
             command = commands.recv() => match command {
                 Some(LinkCommand::Forget) => return WaitEnd::Forget,
+                Some(LinkCommand::Retry) => {
+                    retry.delay = Duration::from_millis(500);
+                    let _ = events.send(TaskEvent::Link(LinkEvent::Attempt { link_id, failure: None }));
+                    return WaitEnd::Retry;
+                }
                 None => return WaitEnd::Detached,
             },
             event = direct_events.recv() => match event {

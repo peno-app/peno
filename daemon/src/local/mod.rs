@@ -76,21 +76,87 @@ impl From<FailureKind> for Failure {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceState {
     Online,
+    #[default]
     Reconnecting,
 }
 
+/// Thresholds for escalating a reconnecting device into a visible failure state.
+pub const WARNING_ATTEMPTS: u32 = 3;
+pub const UNREACHABLE_ATTEMPTS: u32 = 12;
+pub const STALE_SINCE_LAST_CONNECT_MS: i64 = 60_000;
+
+/// User-facing connection verdict derived from transport evidence, not just the retry loop.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePhase {
+    Connected,
+    #[default]
+    Connecting,
+    Retrying,
+    Unreachable,
+    AuthFailed,
+}
+
+pub fn classify_device_phase(
+    state: DeviceState,
+    reconnect_attempts: u32,
+    last_connected_at_ms: Option<i64>,
+    last_failure: Option<FailureKind>,
+    now_ms: i64,
+) -> DevicePhase {
+    match state {
+        DeviceState::Online => DevicePhase::Connected,
+        DeviceState::Reconnecting => {
+            if matches!(
+                last_failure,
+                Some(
+                    FailureKind::Rejected
+                        | FailureKind::Mismatch
+                        | FailureKind::Protocol
+                        | FailureKind::Address
+                )
+            ) {
+                return DevicePhase::AuthFailed;
+            }
+            if reconnect_attempts >= UNREACHABLE_ATTEMPTS
+                && last_connected_at_ms
+                    .is_none_or(|ts| now_ms.saturating_sub(ts) >= STALE_SINCE_LAST_CONNECT_MS)
+            {
+                return DevicePhase::Unreachable;
+            }
+            if reconnect_attempts >= WARNING_ATTEMPTS {
+                DevicePhase::Retrying
+            } else {
+                DevicePhase::Connecting
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceInfo {
     pub link_id: u64,
     pub pairing_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default)]
     pub state: DeviceState,
+    #[serde(default)]
+    pub phase: DevicePhase,
+    #[serde(default)]
+    pub reconnect_attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_connected_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<FailureKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +183,13 @@ pub enum DesktopMessage {
     Confirm,
     Forget,
     ForgetDevice {
+        link_id: u64,
+    },
+    SetAlias {
+        link_id: u64,
+        alias: Option<String>,
+    },
+    RetryDevice {
         link_id: u64,
     },
     Reply {
@@ -474,4 +547,71 @@ pub fn spawn_background(dir: PathBuf) -> Result<Background, String> {
         shutdown: Some(shutdown_tx),
         thread: Some(thread),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_escalates_with_attempts_and_staleness() {
+        let now = 1_700_000_000_000;
+        assert_eq!(
+            classify_device_phase(
+                DeviceState::Online,
+                99,
+                None,
+                Some(FailureKind::Rejected),
+                now
+            ),
+            DevicePhase::Connected
+        );
+        assert_eq!(
+            classify_device_phase(DeviceState::Reconnecting, 2, Some(now), None, now),
+            DevicePhase::Connecting
+        );
+        assert_eq!(
+            classify_device_phase(DeviceState::Reconnecting, 3, Some(now), None, now),
+            DevicePhase::Retrying
+        );
+        assert_eq!(
+            classify_device_phase(DeviceState::Reconnecting, 12, Some(now), None, now),
+            DevicePhase::Retrying
+        );
+        assert_eq!(
+            classify_device_phase(
+                DeviceState::Reconnecting,
+                12,
+                Some(now - STALE_SINCE_LAST_CONNECT_MS),
+                None,
+                now
+            ),
+            DevicePhase::Unreachable
+        );
+        assert_eq!(
+            classify_device_phase(DeviceState::Reconnecting, 12, None, None, now),
+            DevicePhase::Unreachable
+        );
+        assert_eq!(
+            classify_device_phase(
+                DeviceState::Reconnecting,
+                0,
+                Some(now),
+                Some(FailureKind::Rejected),
+                now
+            ),
+            DevicePhase::AuthFailed
+        );
+    }
+
+    #[test]
+    fn device_info_accepts_legacy_frames() {
+        let legacy = r#"{"link_id":1,"pairing_id":"p1","name":"Phone One","state":"online"}"#;
+        let info: DeviceInfo = serde_json::from_str(legacy).unwrap();
+        assert_eq!(info.state, DeviceState::Online);
+        assert_eq!(info.phase, DevicePhase::Connecting);
+        assert_eq!(info.reconnect_attempts, 0);
+        assert!(info.alias.is_none());
+        assert!(info.last_connected_at_ms.is_none());
+    }
 }

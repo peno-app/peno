@@ -60,6 +60,24 @@ pub fn tr(en: &'static str, zh: &'static str) -> String {
     }
 }
 
+/// Count + noun in the active language ("1 connected" / "1 台已连接").
+pub(crate) fn tr_count(en: &'static str, zh: &'static str, count: usize) -> String {
+    if chinese() {
+        format!("{count} 台{zh}")
+    } else {
+        format!("{count} {en}")
+    }
+}
+
+/// Relative time such as "5m ago" / "5分钟前".
+pub(crate) fn tr_ago(en_unit: &'static str, zh_unit: &'static str, count: u64) -> String {
+    if chinese() {
+        format!("{count}{zh_unit}前")
+    } else {
+        format!("{count}{en_unit} ago")
+    }
+}
+
 /// Platform-appropriate label for revealing a workspace folder in the
 /// system file manager: (English, Chinese).
 pub fn reveal_label_en_zh(os: Option<Os>) -> (&'static str, &'static str) {

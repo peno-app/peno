@@ -4,13 +4,15 @@
 
 use super::{Button, ButtonTone, ControlSize, qr, settings_card};
 use crate::host_info::HostInfo;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_ago, tr_count};
 use crate::state::{MobileSettingsFile, RelayLine, RelaySelection, RouteInputError, Store};
+use crate::ui::controls::IconButton;
 use nsh_base::theme;
+use nsh_core::element::{AdaptiveColor, ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use peno_daemon::local::{
-    DesktopMessage, DeviceInfo, DeviceState, HostStatus, ServerMessage, connect_or_spawn_in,
-    send_line,
+    DesktopMessage, DeviceInfo, DevicePhase, DeviceState, HostStatus, ServerMessage,
+    connect_or_spawn_in, send_line,
 };
 use peno_link::Failure;
 use std::path::PathBuf;
@@ -36,10 +38,232 @@ enum BridgeCommand {
     Confirm,
     Forget,
     ForgetDevice { link_id: u64 },
+    SetAlias { link_id: u64, alias: Option<String> },
+    RetryDevice { link_id: u64 },
 }
+
+const PENCIL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>"#;
 
 async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> std::io::Result<()> {
     send_line(writer, &message).await
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn is_generic_phone_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "手机" | "phone" | "iphone" | "ipad" | "android" | "mobile" | "mobile device" | "unknown"
+    )
+}
+
+fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
+    if let Some(alias) = device.alias.as_deref().filter(|alias| !alias.trim().is_empty()) {
+        return alias.trim().to_owned();
+    }
+    if let Some(name) = device.name.as_deref()
+        && !is_generic_phone_name(name)
+    {
+        return name.trim().to_owned();
+    }
+    if crate::i18n::chinese() {
+        format!("手机 {}", index + 1)
+    } else {
+        format!("Phone {}", index + 1)
+    }
+}
+
+fn relative_last_seen(last_connected_at_ms: Option<i64>, now_ms: i64) -> Option<String> {
+    let ts = last_connected_at_ms?;
+    let elapsed = now_ms.saturating_sub(ts).max(0);
+    if elapsed < 60_000 {
+        Some(tr("Just now", "刚刚"))
+    } else if elapsed < 3_600_000 {
+        Some(tr_ago("m", "分钟", (elapsed / 60_000) as u64))
+    } else if elapsed < 86_400_000 {
+        Some(tr_ago("h", "小时", (elapsed / 3_600_000) as u64))
+    } else {
+        Some(tr_ago("d", "天", (elapsed / 86_400_000) as u64            ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peno_daemon::local::DeviceState;
+
+    fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePhase) -> DeviceInfo {
+        DeviceInfo {
+            link_id,
+            pairing_id: format!("pair-{link_id}"),
+            name: name.map(str::to_owned),
+            alias: alias.map(str::to_owned),
+            state: DeviceState::Reconnecting,
+            phase,
+            reconnect_attempts: 0,
+            last_connected_at_ms: None,
+            last_failure: None,
+            transport: None,
+        }
+    }
+
+    #[test]
+    fn phone_display_name_prefers_alias_then_personal_name_then_stable_number() {
+        assert_eq!(
+            phone_display_name(&device(1, Some("iPhone"), Some("Desk phone"), DevicePhase::Connected), 0),
+            "Desk phone"
+        );
+        assert_eq!(
+            phone_display_name(&device(1, Some("Alex's iPhone"), None, DevicePhase::Connected), 0),
+            "Alex's iPhone"
+        );
+        assert_eq!(
+            phone_display_name(&device(1, Some("iPhone"), None, DevicePhase::Connected), 0),
+            "Phone 1"
+        );
+        assert_eq!(
+            phone_display_name(&device(2, None, None, DevicePhase::Connecting), 1),
+            "Phone 2"
+        );
+        assert_eq!(
+            phone_display_name(&device(1, Some("Peno Phone"), None, DevicePhase::Connected), 0),
+            "Peno Phone"
+        );
+    }
+
+    #[test]
+    fn status_text_distinguishes_phases_and_relative_last_seen() {
+        let now = 1_700_000_000_000;
+        let mut connected = device(1, Some("Phone One"), None, DevicePhase::Connected);
+        assert_eq!(device_status_text(&connected, now), "Connected");
+
+        connected.phase = DevicePhase::Retrying;
+        connected.reconnect_attempts = 5;
+        assert_eq!(device_status_text(&connected, now), "Reconnecting · attempt 5");
+
+        connected.phase = DevicePhase::Unreachable;
+        connected.last_connected_at_ms = Some(now - 3_600_000 * 5);
+        assert_eq!(
+            device_status_text(&connected, now),
+            "Unreachable · Last online 5h ago"
+        );
+
+        connected.transport = Some("direct".into());
+        assert_eq!(
+            device_status_text(&connected, now),
+            "Offline · same Wi-Fi only · Last online 5h ago"
+        );
+
+        connected.phase = DevicePhase::AuthFailed;
+        assert_eq!(device_status_text(&connected, now), "Pairing invalid — re-pair");
+    }
+
+    #[test]
+    fn aggregate_status_counts_devices_by_verdict() {
+        let devices = vec![
+            device(1, None, None, DevicePhase::Connected),
+            device(2, None, None, DevicePhase::Retrying),
+            device(3, None, None, DevicePhase::Unreachable),
+        ];
+        assert_eq!(
+            aggregate_device_status(&devices),
+            "1 connected · 1 reconnecting · 1 offline"
+        );
+    }
+}
+
+fn device_phase(device: &DeviceInfo) -> DevicePhase {
+    if device.state == DeviceState::Online {
+        DevicePhase::Connected
+    } else {
+        device.phase
+    }
+}
+
+fn device_status_text(device: &DeviceInfo, now_ms: i64) -> String {
+    match device_phase(device) {
+        DevicePhase::Connected => tr("Connected", "已连接"),
+        DevicePhase::Connecting => tr("Connecting…", "正在连接…"),
+        DevicePhase::Retrying => {
+            let attempts = device.reconnect_attempts.max(1);
+            if crate::i18n::chinese() {
+                format!("连接不稳定 · 第 {attempts} 次重试")
+            } else {
+                format!("Reconnecting · attempt {attempts}")
+            }
+        }
+        DevicePhase::Unreachable => {
+            let label = if device.transport.as_deref() == Some("direct") {
+                tr("Offline · same Wi-Fi only", "离线 · 仅同一 Wi-Fi 可用")
+            } else {
+                tr("Unreachable", "无法连接")
+            };
+            match relative_last_seen(device.last_connected_at_ms, now_ms) {
+                Some(seen) => format!("{} · {} {}", label, tr("Last online", "上次在线"), seen),
+                None => label,
+            }
+        }
+        DevicePhase::AuthFailed => tr("Pairing invalid — re-pair", "配对已失效，请重新配对"),
+    }
+}
+
+fn device_status_color(device: &DeviceInfo) -> AdaptiveColor {
+    match device_phase(device) {
+        DevicePhase::Connected => crate::ui::theme::success_color(),
+        DevicePhase::Connecting => crate::ui::theme::brand_accent(),
+        DevicePhase::Retrying => crate::ui::theme::warning_color(),
+        DevicePhase::Unreachable => theme().muted_foreground,
+        DevicePhase::AuthFailed => theme().destructive,
+    }
+}
+
+fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
+    let connected = devices
+        .iter()
+        .filter(|device| device_phase(device) == DevicePhase::Connected)
+        .count();
+    let active = devices
+        .iter()
+        .filter(|device| matches!(device_phase(device), DevicePhase::Connecting | DevicePhase::Retrying))
+        .count();
+    let offline = devices
+        .iter()
+        .filter(|device| matches!(device_phase(device), DevicePhase::Unreachable | DevicePhase::AuthFailed))
+        .count();
+    let mut parts = Vec::new();
+    if connected > 0 {
+        parts.push(tr_count("connected", "已连接", connected));
+    }
+    if active > 0 {
+        parts.push(tr_count("reconnecting", "重连中", active));
+    }
+    if offline > 0 {
+        parts.push(tr_count("offline", "离线", offline));
+    }
+    parts.join(" · ")
+}
+
+fn device_detail_line(device: &DeviceInfo, now_ms: i64) -> String {
+    let mut parts = Vec::new();
+    if let Some(transport) = device.transport.as_deref() {
+        let label = match transport {
+            "relay" => tr("Relay", "中继"),
+            "direct" => tr("LAN direct", "局域网直连"),
+            _ => String::new(),
+        };
+        if !label.is_empty() {
+            parts.push(label);
+        }
+    }
+    if let Some(seen) = relative_last_seen(device.last_connected_at_ms, now_ms) {
+        parts.push(format!("{} {}", tr("Last online", "上次在线"), seen));
+    }
+    parts.join(" · ")
 }
 
 #[derive(Clone, Copy)]
@@ -52,9 +276,11 @@ pub(crate) struct Share {
     pub(super) host_info: Signal<HostInfo>,
     settings_dir: Stored<PathBuf>,
     devices: Signal<Vec<DeviceInfo>>,
+    now_ms: Signal<i64>,
     ticket: Stored<String>,
     bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
     started: Stored<bool>,
+    ticker_started: Stored<bool>,
 }
 
 impl Share {
@@ -69,10 +295,12 @@ impl Share {
             device_name: signal(settings.device_name),
             host_info: signal(crate::host_info::detect()),
             devices: signal(Vec::new()),
+            now_ms: signal(now_millis()),
             settings_dir: stored(dir),
             ticket: stored(String::new()),
             bridge: stored(None),
             started: stored(false),
+            ticker_started: stored(false),
         }
     }
 
@@ -208,14 +436,8 @@ impl Share {
 
     pub(super) fn device_status_label(self) -> String {
         let devices = self.devices.get();
-        if devices
-            .iter()
-            .any(|device| matches!(device.state, DeviceState::Online))
-        {
-            return tr("Connected", "已连接");
-        }
         if !devices.is_empty() {
-            return tr("Reconnecting", "重连中");
+            return aggregate_device_status(&devices);
         }
         match self.phase.with(|phase| phase.clone()) {
             Phase::Connecting | Phase::Invite | Phase::Verify(_) | Phase::Confirmed => {
@@ -231,6 +453,19 @@ impl Share {
     }
 
     fn ensure_bridge(self, store: Store) {
+        if !self.ticker_started.replace(true) {
+            let owner = self.owner;
+            owner.run(|| {
+                spawn(async move {
+                    let mut ticker = tokio::time::interval(Duration::from_secs(60));
+                    ticker.tick().await;
+                    loop {
+                        ticker.tick().await;
+                        self.now_ms.set(now_millis());
+                    }
+                });
+            });
+        }
         if self.started.replace(true) {
             return;
         }
@@ -300,6 +535,25 @@ impl Share {
             sender
                 .as_ref()
                 .is_some_and(|sender| sender.send(BridgeCommand::ForgetDevice { link_id }).is_ok())
+        });
+    }
+
+    fn set_alias(self, link_id: u64, raw: &str) {
+        let alias = crate::state::normalize_device_name_text(raw);
+        let _ = self.bridge.with(|sender| {
+            sender.as_ref().is_some_and(|sender| {
+                sender
+                    .send(BridgeCommand::SetAlias { link_id, alias })
+                    .is_ok()
+            })
+        });
+    }
+
+    fn retry_device(self, link_id: u64) {
+        let _ = self.bridge.with(|sender| {
+            sender
+                .as_ref()
+                .is_some_and(|sender| sender.send(BridgeCommand::RetryDevice { link_id }).is_ok())
         });
     }
 
@@ -390,6 +644,22 @@ impl Share {
                     }
                     Some(BridgeCommand::ForgetDevice { link_id }) => {
                         if send_desktop(&mut writer, DesktopMessage::ForgetDevice { link_id })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Some(BridgeCommand::SetAlias { link_id, alias }) => {
+                        if send_desktop(&mut writer, DesktopMessage::SetAlias { link_id, alias })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Some(BridgeCommand::RetryDevice { link_id }) => {
+                        if send_desktop(&mut writer, DesktopMessage::RetryDevice { link_id })
                             .await
                             .is_err()
                         {
@@ -604,12 +874,25 @@ impl Share {
             )
     }
 
-    fn device_row(self, device: ReadSignal<DeviceInfo>) -> impl IntoElement {
+    fn device_row(self, store: Store, device: ReadSignal<DeviceInfo>) -> impl IntoElement {
         const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>"#;
         let link_id = device.with_untracked(|device| device.link_id);
+        let index = self.devices.with_untracked(|devices| {
+            devices
+                .iter()
+                .position(|item| item.link_id == link_id)
+                .unwrap_or(0)
+        });
+        let editing = signal(false);
+        let draft = signal(String::new());
         let row_id = format!("share-device-{link_id}");
         let name_id = format!("share-device-name-{link_id}");
+        let alias_id = format!("share-device-alias-{link_id}");
+        let alias_input_id = format!("share-device-alias-input-{link_id}");
         let status_id = format!("share-device-status-{link_id}");
+        let detail_id = format!("share-device-detail-{link_id}");
+        let retry_id = format!("share-device-retry-{link_id}");
+        let re_pair_id = format!("share-device-repair-{link_id}");
         let disconnect_id = format!("share-device-disconnect-{link_id}");
         view()
             .test_id(&row_id)
@@ -635,7 +918,7 @@ impl Share {
                     .items_center()
                     .justify_center()
                     .child(
-                        nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(PHONE_ICON))
+                        svg(ImageSrc::svg_markup(PHONE_ICON))
                             .w(px(15.0))
                             .h(px(15.0)),
                     ),
@@ -646,36 +929,164 @@ impl Share {
                     .min_w(px(0.0))
                     .flex_col()
                     .gap(px(2.0))
+                    .child(when(
+                        move || !editing.get(),
+                        move || {
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    view().test_id(&name_id).flex_1().min_w(px(0.0)).child(
+                                        text(move || phone_display_name(&device.get(), index))
+                                            .text_size(px(13.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground)
+                                            .truncate(),
+                                    ),
+                                )
+                                .child(
+                                    IconButton::new(
+                                        &alias_id,
+                                        move || tr("Set alias", "设置别名"),
+                                        svg(ImageSrc::svg_markup(PENCIL_ICON))
+                                            .w(px(13.0))
+                                            .h(px(13.0)),
+                                    )
+                                    .size(ControlSize::Sm)
+                                    .on_press(move || {
+                                        draft.set(phone_display_name(&device.get_untracked(), index));
+                                        editing.set(true);
+                                    })
+                                    .into_element(),
+                                )
+                        },
+                    ))
+                    .child(when(
+                        move || editing.get(),
+                        move || {
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    input()
+                                        .test_id(&alias_input_id)
+                                        .accessible(true)
+                                        .role(AccessibilityRole::Textbox)
+                                        .label(move || tr("Phone alias", "手机别名"))
+                                        .value(move || draft.get())
+                                        .auto_focus(true)
+                                        .select_text_on_focus(true)
+                                        .max_length(crate::state::DEVICE_NAME_MAX_CHARS as u32)
+                                        .auto_capitalize(AutoCapitalize::None)
+                                        .auto_correct(false)
+                                        .text_size(px(13.0))
+                                        .text_color(move || theme().foreground)
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .h(px(30.0))
+                                        .px(px(8.0))
+                                        .rounded(px(8.0))
+                                        .bg(move || theme().background)
+                                        .border_1()
+                                        .border_color(move || crate::ui::theme::accent_line())
+                                        .on_change(move |text: &str| draft.set(text.to_owned()))
+                                        .on_submit(move |text: &str| {
+                                            self.set_alias(link_id, text);
+                                            editing.set(false);
+                                        })
+                                        .on_key_press(move |key: &str| {
+                                            if key == "Escape" {
+                                                editing.set(false);
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    Button::tr("Save", "保存")
+                                        .size(ControlSize::Sm)
+                                        .tone(ButtonTone::Primary)
+                                        .on_press(move || {
+                                            self.set_alias(link_id, &draft.get_untracked());
+                                            editing.set(false);
+                                        })
+                                        .into_element(),
+                                )
+                                .child(
+                                    Button::tr("Cancel", "取消")
+                                        .size(ControlSize::Sm)
+                                        .on_press(move || editing.set(false))
+                                        .into_element(),
+                                )
+                        },
+                    ))
                     .child(
-                        view().test_id(&name_id).w_full().child(
-                            text(move || {
-                                device
-                                    .with(|device| device.name.clone())
-                                    .filter(|name| !name.trim().is_empty())
-                                    .unwrap_or_else(|| tr("Phone", "手机").to_owned())
-                            })
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground)
-                            .truncate(),
-                        ),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(move || device_status_color(&device.get())),
+                            )
+                            .child(
+                                view().test_id(&status_id).child(
+                                    text(move || {
+                                        device_status_text(&device.get(), self.now_ms.get())
+                                    })
+                                    .text_size(px(12.0))
+                                    .text_color(move || device_status_color(&device.get()))
+                                    .truncate(),
+                                ),
+                            ),
                     )
-                    .child(
-                        view().test_id(&status_id).child(
-                            text(move || match device.with(|device| device.state) {
-                                DeviceState::Online => tr("Connected", "已连接"),
-                                DeviceState::Reconnecting => tr("Reconnecting", "重连中"),
-                            })
-                            .text_size(px(12.0))
-                            .text_color(move || {
-                                match device.with(|device| device.state) {
-                                    DeviceState::Online => crate::ui::theme::success_color(),
-                                    DeviceState::Reconnecting => crate::ui::theme::brand_accent(),
-                                }
-                            }),
-                        ),
-                    ),
+                    .child(when(
+                        move || !device_detail_line(&device.get(), self.now_ms.get()).is_empty(),
+                        move || {
+                            view().test_id(&detail_id).child(
+                                text(move || {
+                                    device_detail_line(&device.get(), self.now_ms.get())
+                                })
+                                .text_size(px(11.5))
+                                .text_color(move || theme().muted_foreground)
+                                .truncate(),
+                            )
+                        },
+                    )),
             )
+            .child(when(
+                move || device_phase(&device.get()) == DevicePhase::AuthFailed,
+                move || {
+                    Button::tr("Re-pair", "重新配对")
+                        .size(ControlSize::Sm)
+                        .tone(ButtonTone::Outline)
+                        .test_id(&re_pair_id)
+                        .on_press(move || self.start(store))
+                        .into_element()
+                },
+            ))
+            .child(when(
+                move || {
+                    matches!(
+                        device_phase(&device.get()),
+                        DevicePhase::Unreachable | DevicePhase::Retrying
+                    )
+                },
+                move || {
+                    Button::tr("Retry", "重试")
+                        .size(ControlSize::Sm)
+                        .tone(ButtonTone::Outline)
+                        .test_id(&retry_id)
+                        .on_press(move || self.retry_device(link_id))
+                        .into_element()
+                },
+            ))
             .child(
                 Button::tr("Disconnect", "断开")
                     .size(ControlSize::Sm)
@@ -686,7 +1097,7 @@ impl Share {
             )
     }
 
-    fn devices_panel(self) -> impl IntoElement {
+    fn devices_panel(self, store: Store) -> impl IntoElement {
         view()
             .test_id("share-devices")
             .w_full()
@@ -695,7 +1106,7 @@ impl Share {
             .child(each(
                 move || self.devices.get(),
                 |device: &DeviceInfo| device.link_id.to_string(),
-                move |device, _| self.device_row(device),
+                move |device, _| self.device_row(store, device),
             ))
     }
 
@@ -721,7 +1132,7 @@ impl Share {
                 )
                 .child(when(
                     move || !self.devices.get().is_empty(),
-                    move || self.devices_panel(),
+                    move || self.devices_panel(store),
                 ))
                 .child(when(scan_phase, move || self.scan_panel()))
                 .child(when(

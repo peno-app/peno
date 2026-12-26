@@ -64,7 +64,13 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             link_id: link.link_id,
             pairing_id: link.credentials.pairing_id.clone(),
             name: link.device_name.clone(),
+            alias: link.alias.clone(),
             state: DeviceState::Reconnecting,
+            phase: Default::default(),
+            reconnect_attempts: 0,
+            last_connected_at_ms: None,
+            last_failure: None,
+            transport: None,
         })
         .collect();
     let (devices_tx, devices_rx) = watch::channel(initial_devices);
@@ -242,6 +248,12 @@ async fn handle_connection(
                     Ok(DesktopMessage::Forget) => { let _ = shared.link_control.send(Control::Forget); }
                     Ok(DesktopMessage::ForgetDevice { link_id }) => {
                         let _ = shared.link_control.send(Control::ForgetDevice { link_id });
+                    }
+                    Ok(DesktopMessage::SetAlias { link_id, alias }) => {
+                        let _ = shared.link_control.send(Control::SetAlias { link_id, alias });
+                    }
+                    Ok(DesktopMessage::RetryDevice { link_id }) => {
+                        let _ = shared.link_control.send(Control::RetryDevice { link_id });
                     }
                     Ok(DesktopMessage::Reply { id: _, view }) => {
                         // Legacy desktop bridge frame; the daemon now dispatches mobile commands.

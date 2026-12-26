@@ -21,6 +21,7 @@ fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
         device_name: None,
+        alias: None,
         credentials: Credentials {
             url: "ws://127.0.0.1:1/v2/ws".into(),
             device_id: "host_01".into(),
@@ -468,6 +469,55 @@ async fn lan_direct_pair_resume_and_revoke() {
         }
     };
     assert!(matches!(reply.view, View::Workspaces { .. }));
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::SetAlias {
+            link_id: 1,
+            alias: Some("Desk iPhone".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let aliased = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .iter()
+                    .any(|device| device.alias.as_deref() == Some("Desk iPhone"))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(aliased[0].phase, peno_daemon::local::DevicePhase::Connected);
+    assert_eq!(aliased[0].transport.as_deref(), Some("direct"));
+    assert!(aliased[0].last_connected_at_ms.is_some());
+    assert_eq!(load_links(&dir)[0].alias.as_deref(), Some("Desk iPhone"));
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::SetAlias {
+            link_id: 1,
+            alias: None,
+        },
+    )
+    .await
+    .unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices.iter().all(|device| device.alias.is_none())
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(load_links(&dir)[0].alias.is_none());
 
     drop(paired);
     let resumed = timeout(Duration::from_secs(10), async {
