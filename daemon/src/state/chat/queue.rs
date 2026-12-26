@@ -338,6 +338,9 @@ impl Store {
                         rt.steer_interrupt_pending = true;
                     }
                 });
+                if let Some(id) = queue_id {
+                    self.remove_queue_entry(session, id);
+                }
                 process.send_line(line);
                 self.record_steered_message(session, text, message_attachments);
                 Ok(())

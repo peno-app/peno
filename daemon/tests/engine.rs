@@ -1102,6 +1102,75 @@ async fn claude_steer_injects_into_running_turn() {
 }
 
 #[tokio::test]
+async fn claude_promote_queued_steer_removes_queue_entry() {
+    let dir = temp_dir("steer-claude-queued");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(50);
+    call(&endpoint, "send_composer", json!({ "draft": draft(&slow) })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(3), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.can_steer
+                && session.meta.status == peno_daemon::state::SessionStatus::Running
+        })
+    })
+    .await;
+    let (queued, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("queued steer"), "mode": "queue" }),
+    )
+    .await;
+    assert_eq!(queued["outcome"], "queued");
+    let queued_id = queued["id"].as_u64().unwrap();
+    let (result, snapshot) = call(
+        &endpoint,
+        "promote_queued",
+        json!({ "session": session_id, "id": queued_id }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "steered");
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(
+        session.queue.iter().all(|item| item.id != queued_id),
+        "promoted steer should leave the queue: {:?}",
+        session.queue
+    );
+    wait_snapshot(&endpoint, Duration::from_secs(10), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.meta.status == peno_daemon::state::SessionStatus::Idle
+        })
+    })
+    .await;
+    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("priority_user") && log_text.contains("queued steer"),
+        "expected priority frame in log: {log_text}"
+    );
+    assert!(
+        !log_text.contains("Received: queued steer"),
+        "promoted steer should not start a second turn: {log_text}"
+    );
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn codex_steer_ack_and_unsupported_fallback() {
     let dir = temp_dir("steer-codex");
     let project = dir.join("project");
