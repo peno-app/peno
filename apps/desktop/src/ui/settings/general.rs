@@ -40,8 +40,8 @@ fn follow_up_behavior_card(store: Store) -> impl IntoElement {
                     .child(
                         text(move || {
                             tr(
-                                "Choose what happens when you send while the agent is running. Queue holds the message for the next turn; Steer inserts it into the running turn when the agent supports it.",
-                                "选择智能体运行期间发送消息时的处理方式。排队会等待当前回合结束后再发送；插入会尝试直接加入当前回合（仅部分智能体支持）。",
+                                "Choose what happens when you send while the agent is running. Queue waits for the next turn. Steer injects into the running turn when supported; with Claude Code it interrupts the current reply and starts a new turn with your message.",
+                                "选择智能体运行期间发送消息时的处理方式。排队会等待当前回合结束后再发送；插入会尝试直接加入当前回合（仅部分智能体支持），其中 Claude Code 会中断当前回复并开始新一轮。",
                             )
                         })
                             .text_size(px(12.5))
@@ -59,14 +59,14 @@ fn follow_up_behavior_card(store: Store) -> impl IntoElement {
                         test_id: "follow-up-queue",
                         label_en: "Queue",
                         label_zh: "排队",
-                        icon: None,
+                        icon: Some(QUEUE_ICON),
                     },
                     SegmentedOption {
                         value: FollowUpBehavior::Steer,
                         test_id: "follow-up-steer",
                         label_en: "Steer",
                         label_zh: "插入",
-                        icon: None,
+                        icon: Some(STEER_ICON),
                     },
                 ],
             )),

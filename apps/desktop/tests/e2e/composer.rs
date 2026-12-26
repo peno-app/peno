@@ -1754,7 +1754,8 @@ fn branch_picker_blocks_while_agent_is_running() {
 #[test]
 fn composer_queue_queues_removes_and_resumes_after_stop() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, _log) = start_app("composer-queue");
+    let (mut app, _project, _log) =
+        start_app_with_os("composer-queue", Some(nsh_core::platform::Os::MacOs));
 
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -1769,6 +1770,16 @@ fn composer_queue_queues_removes_and_resumes_after_stop() {
     app.wait_for("id:composer-send").unwrap();
     app.wait_for_gone("id:composer-stop", std::time::Duration::from_secs(2))
         .unwrap();
+    app.hover("id:composer-send").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:composer-send-tooltip").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .contains(&"Queue for after the current turn"),
+        "queue send tooltip missing: {:?}",
+        app.screen().texts()
+    );
     app.submit(input_selector()).unwrap();
     app.wait_for("id:composer-stop").unwrap();
     app.wait_for("id:composer-queue").unwrap();
@@ -1800,7 +1811,8 @@ fn composer_queue_queues_removes_and_resumes_after_stop() {
 #[test]
 fn composer_steer_setting_injects_into_running_turn() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _project, log) = start_app("composer-steer");
+    let (mut app, _project, log) =
+        start_app_with_os("composer-steer", Some(nsh_core::platform::Os::MacOs));
 
     app.wait_for("Open Folder").unwrap();
     app.press("id:settings-open").unwrap();
@@ -1826,6 +1838,16 @@ fn composer_steer_setting_injects_into_running_turn() {
         },
     )
     .unwrap();
+    app.hover("id:composer-send").unwrap();
+    app.wait(std::time::Duration::from_millis(450)).unwrap();
+    app.wait_for("id:composer-send-tooltip").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .contains(&"Interrupt the current reply and steer"),
+        "steer send tooltip missing: {:?}",
+        app.screen().texts()
+    );
     app.submit(input_selector()).unwrap();
     app.wait_for("steer now").unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
@@ -1835,4 +1857,33 @@ fn composer_steer_setting_injects_into_running_turn() {
         log_text.contains("priority_user") && log_text.contains("steer now"),
         "expected a priority user frame in the fake CLI log: {log_text}"
     );
+}
+
+#[test]
+fn composer_queue_long_message_expands_and_edits() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("composer-queue-long", Some(nsh_core::platform::Os::MacOs));
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "slow hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-stop").unwrap();
+
+    let long_message = "queued detail ".repeat(12);
+    app.type_text(input_selector(), &long_message).unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("id:composer-queue").unwrap();
+    app.wait_for("id:composer-queue-expand-0").unwrap();
+    app.wait_for("Show more").unwrap();
+    app.press("id:composer-queue-expand-0").unwrap();
+    app.wait_for("Show less").unwrap();
+
+    app.hover("id:composer-queue-item-0").unwrap();
+    app.press("id:composer-queue-edit-0").unwrap();
+    app.wait_for_gone("id:composer-queue", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("id:composer-send").unwrap();
 }

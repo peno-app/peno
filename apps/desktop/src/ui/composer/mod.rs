@@ -50,7 +50,8 @@ use crate::state::{
     branch_choices, load_branch_environment, switch_branch,
 };
 use crate::ui::controls::{
-    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
+    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, QUEUE_ICON, RowButton, STEER_ICON,
+    control_icon,
 };
 use crate::ui::format::{format_speed, format_tokens};
 use crate::ui::sidebar::workspace_display_name;
@@ -81,6 +82,21 @@ fn icon(markup: &str) -> impl IntoElement {
         .flex_none()
         .w(px(14.0))
         .h(px(14.0))
+}
+
+fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
+    view()
+        .px(px(9.0))
+        .py(px(6.0))
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .child(
+            text(label)
+                .text_size(px(11.0))
+                .text_color(move || theme().foreground),
+        )
 }
 
 pub fn composer(store: Store, session: SessionModel) -> impl IntoElement {
@@ -1455,36 +1471,91 @@ fn input_card(
         ))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SendAction {
+    Send,
+    Queue,
+    Steer,
+}
+
+fn send_action(store: Store, session: SessionModel) -> SendAction {
+    if session.meta.with(|meta| meta.status) == SessionStatus::Idle {
+        return SendAction::Send;
+    }
+    let behavior = store.follow_up_behavior_signal().get();
+    if behavior == FollowUpBehavior::Steer && session.can_steer.get() {
+        SendAction::Steer
+    } else {
+        SendAction::Queue
+    }
+}
+
 fn send_button(
     store: Store,
     session: SessionModel,
     notice: Signal<Option<String>>,
 ) -> impl IntoElement {
     let enabled = move || !session.draft.with(ComposerDraft::is_empty);
-    IconButton::new(
-        "composer-send",
-        move || send_button_label(store, session),
-        control_icon(SEND_ICON, 16.0),
-    )
-    .size(ControlSize::Lg)
-    .tone(IconButtonTone::Primary)
-    .disabled(move || !enabled())
-    .on_press(move || {
-        let outcome = store.send_composer_with(None);
-        notice.set(outcome_notice(&outcome));
-    })
-    .into_element()
+    view()
+        .flex_none()
+        .tooltip(
+            tooltip()
+                .placement(Placement::Top)
+                .offset(Points(6.0))
+                .child(
+                    view()
+                        .test_id("composer-send-tooltip")
+                        .child(tooltip_bubble(move || send_button_tooltip(store, session))),
+                ),
+        )
+        .child(
+            IconButton::new(
+                "composer-send",
+                move || send_button_label(store, session),
+                dynamic(move || match send_action(store, session) {
+                    SendAction::Send => control_icon(SEND_ICON, 16.0).into_element(),
+                    SendAction::Queue => control_icon(QUEUE_ICON, 16.0).into_element(),
+                    SendAction::Steer => control_icon(STEER_ICON, 16.0).into_element(),
+                }),
+            )
+            .size(ControlSize::Lg)
+            .tone(IconButtonTone::Primary)
+            .disabled(move || !enabled())
+            .on_press(move || {
+                let outcome = store.send_composer_with(None);
+                notice.set(outcome_notice(&outcome));
+            })
+            .into_element(),
+        )
 }
 
 fn send_button_label(store: Store, session: SessionModel) -> String {
-    if session.meta.with(|meta| meta.status) == SessionStatus::Idle {
-        return tr("Send", "发送").to_owned();
+    match send_action(store, session) {
+        SendAction::Send => tr("Send", "发送").to_owned(),
+        SendAction::Queue => tr("Queue", "排队").to_owned(),
+        SendAction::Steer => tr("Steer", "插入").to_owned(),
     }
-    let behavior = store.follow_up_behavior_signal().get();
-    if behavior == FollowUpBehavior::Steer && session.can_steer.get() {
-        tr("Steer", "插入").to_owned()
-    } else {
-        tr("Queue", "排队").to_owned()
+}
+
+fn send_button_tooltip(store: Store, session: SessionModel) -> String {
+    match send_action(store, session) {
+        SendAction::Send => tr("Send message", "发送消息").to_owned(),
+        SendAction::Queue => tr(
+            "Queue for after the current turn",
+            "排队，当前回合结束后发送",
+        )
+        .to_owned(),
+        SendAction::Steer => {
+            if session.meta.with(|meta| meta.provider) == ProviderKind::Claude {
+                tr(
+                    "Interrupt the current reply and steer",
+                    "中断当前回复并插入这条消息",
+                )
+                .to_owned()
+            } else {
+                tr("Steer the running turn", "插入当前回合").to_owned()
+            }
+        }
     }
 }
 

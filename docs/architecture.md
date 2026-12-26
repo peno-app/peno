@@ -285,6 +285,12 @@ from the queue panel. Local composer commands still run immediately.
   clears the pause. The phone has no Resume button; its next send (or queueing while busy)
   clears the pause. On ack success the attempted entry is removed from the queue and the user
   bubble is appended; editing a queue row withdraws it back into the composer.
+- Desktop UI: the composer send slot switches its icon and label between Send, Queue, and Steer
+  with a mode tooltip (Claude steer warns that it interrupts the current reply). The queue panel
+  shows the first three entries with attachment names and long-text expansion; each row keeps
+  Send now/Steer now visible and reveals Edit/Remove icon actions on hover or keyboard focus.
+  The phone projects the shared queue as a separate list with a count and a non-interrupting hint
+  and substitutes its send icon with the queue glyph while running.
 
 Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
 Command, Arguments and Environment fields; detected agents (or agents given an explicit command)

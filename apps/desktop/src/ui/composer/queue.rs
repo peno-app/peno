@@ -1,7 +1,9 @@
 //! Queued follow-up panel shown between the permission bar and input card.
 
 use super::*;
+use crate::agent::provider::ProviderKind;
 use crate::state::SendOutcome;
+use crate::ui::controls::{EDIT_ICON, REMOVE_ICON};
 use peno_daemon::state::{FallbackReason, QueuedPromptSnapshot};
 
 pub(super) fn outcome_notice(outcome: &SendOutcome) -> Option<String> {
@@ -48,6 +50,7 @@ pub(super) fn queue_panel(
 ) -> impl IntoElement {
     let expanded = signal(false);
     let paused = move || session.queue_paused.get();
+    let status = move || session.meta.get().status;
     let queue = session.queue;
     let visible = computed(move || {
         let items = queue.get();
@@ -78,28 +81,46 @@ pub(super) fn queue_panel(
                 .justify_between()
                 .gap(px(8.0))
                 .child(
-                    text(move || {
-                        if chinese() {
-                            format!("排队中 ({})", total())
-                        } else {
-                            format!("Queued ({})", total())
-                        }
-                    })
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().muted_foreground),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .min_w(px(0.0))
+                        .child(
+                            text(move || {
+                                if chinese() {
+                                    format!("排队中 ({})", total())
+                                } else {
+                                    format!("Queued ({})", total())
+                                }
+                            })
+                            .flex_none()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().muted_foreground),
+                        )
+                        .child(when(
+                            move || status() != SessionStatus::Idle && !paused(),
+                            move || {
+                                text(|| tr("After this turn", "当前回合结束后发送"))
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(move || theme().muted_foreground.opacity(0.8))
+                            },
+                        )),
                 )
                 .child(when(
                     move || total() > 3,
                     move || {
-                        Button::tr(
+                        Button::new(move || {
                             if expanded.get() {
-                                "Show less"
+                                tr("Show fewer", "收起").to_owned()
+                            } else if chinese() {
+                                format!("展开全部 {} 条", total())
                             } else {
-                                "Show all"
-                            },
-                            if expanded.get() { "收起" } else { "展开" },
-                        )
+                                format!("Show all {} queued", total())
+                            }
+                        })
                         .size(ControlSize::Xs)
                         .tone(ButtonTone::Ghost)
                         .test_id("composer-queue-toggle")
@@ -147,64 +168,144 @@ fn queue_row(
     notice: Signal<Option<String>>,
 ) -> AnyElement {
     let id = item.get_untracked().id;
+    let expanded = signal(false);
     dynamic(move || {
         let current = item.get();
         let index = index.get();
-        let status = session.meta.get().status;
+        let meta = session.meta.get();
+        let status = meta.status;
+        let provider = meta.provider;
         let can_steer = session.can_steer.get();
         let paused = session.queue_paused.get();
         let steering = session.steering_id.get() == Some(current.id);
-        let text_preview = {
-            let text = current.text.trim();
-            if text.is_empty() {
-                current
-                    .attachments
-                    .iter()
-                    .map(|attachment| attachment.name.as_str())
-                    .filter(|name| !name.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else {
-                text.to_owned()
-            }
+        let expanded_now = expanded.get();
+        let body_text = current.text.trim().to_owned();
+        let has_text = !body_text.is_empty();
+        let is_long = body_text.chars().count() > 96 || body_text.lines().count() > 2;
+        let body_max_height = if is_long && !expanded_now {
+            34.0
+        } else {
+            100000.0
         };
         let attachment_count = current.attachments.len();
+        let attachment_names = current
+            .attachments
+            .iter()
+            .map(|attachment| attachment.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let attachment_label = if chinese() {
+            if attachment_names.is_empty() {
+                format!("{attachment_count} 个附件")
+            } else {
+                format!("{attachment_count} 个附件 · {attachment_names}")
+            }
+        } else if attachment_count == 1 {
+            if attachment_names.is_empty() {
+                "1 attachment".to_owned()
+            } else {
+                format!("1 attachment · {attachment_names}")
+            }
+        } else if attachment_names.is_empty() {
+            format!("{attachment_count} attachments")
+        } else {
+            format!("{attachment_count} attachments · {attachment_names}")
+        };
         let row_notice = notice;
+        let edit_id = format!("composer-queue-edit-{index}");
+        let remove_id = format!("composer-queue-remove-{index}");
+        let steer_label = if provider == ProviderKind::Claude {
+            ("Interrupt & steer", "中断并插入")
+        } else {
+            ("Steer now", "立即插入")
+        };
+        let steer_hint_owned = if provider == ProviderKind::Claude {
+            tr(
+                "Interrupts the current reply and starts a new turn with this message.",
+                "中断当前回复，并用这条消息开始新一轮。",
+            )
+            .to_owned()
+        } else {
+            tr(
+                "Injects this message into the running turn.",
+                "把这条消息插入当前回合。",
+            )
+            .to_owned()
+        };
         view()
             .test_id(&format!("composer-queue-item-{index}"))
             .w_full()
             .flex_row()
-            .items_center()
+            .items_start()
             .gap(px(8.0))
+            .rounded(px(8.0))
             .px(px(4.0))
             .py(px(3.0))
+            .hover(|s| s.bg(move || theme().foreground.opacity(0.04)))
             .child(
                 view()
                     .flex_1()
                     .min_w(px(0.0))
                     .flex_col()
                     .gap(px(2.0))
-                    .child(
-                        text(move || text_preview.clone())
-                            .w_full()
-                            .text_size(px(12.0))
-                            .text_color(move || theme().foreground)
-                            .truncate(),
-                    )
+                    .child(when(
+                        move || has_text,
+                        move || {
+                            let body = body_text.clone();
+                            view()
+                                .w_full()
+                                .flex_col()
+                                .gap(px(1.0))
+                                .child(
+                                    text(move || body.clone())
+                                        .w_full()
+                                        .max_h(px(body_max_height))
+                                        .overflow_hidden()
+                                        .select_text()
+                                        .text_size(px(12.0))
+                                        .line_height(px(17.0))
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(when(
+                                    move || is_long,
+                                    move || {
+                                        Button::new(move || {
+                                            if expanded.get() {
+                                                tr("Show less", "收起").to_owned()
+                                            } else {
+                                                tr("Show more", "显示全部").to_owned()
+                                            }
+                                        })
+                                        .size(ControlSize::Xs)
+                                        .tone(ButtonTone::Ghost)
+                                        .test_id(format!("composer-queue-expand-{index}"))
+                                        .on_press(move || expanded.update(|value| *value = !*value))
+                                        .into_element()
+                                    },
+                                ))
+                        },
+                    ))
                     .child(when(
                         move || attachment_count > 0,
                         move || {
-                            text(move || {
-                                if chinese() {
-                                    format!("{attachment_count} 个附件")
-                                } else if attachment_count == 1 {
-                                    "1 attachment".to_owned()
-                                } else {
-                                    format!("{attachment_count} attachments")
-                                }
-                            })
-                            .text_size(px(10.5))
-                            .text_color(move || theme().muted_foreground)
+                            let label = attachment_label.clone();
+                            view()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_color(move || theme().muted_foreground)
+                                .child(control_icon(PAPERCLIP_ICON, 11.0))
+                                .child(
+                                    view().flex_1().min_w(px(0.0)).child(
+                                        text(move || label.clone())
+                                            .w_full()
+                                            .text_size(px(10.5))
+                                            .truncate(),
+                                    ),
+                                )
                         },
                     )),
             )
@@ -214,18 +315,36 @@ fn queue_row(
                     .flex_row()
                     .items_center()
                     .gap(px(2.0))
+                    .pt(px(1.0))
                     .child(when(
                         move || status == SessionStatus::Idle,
                         move || {
                             let store = store;
-                            Button::tr("Send now", "立即发送")
-                                .size(ControlSize::Xs)
-                                .tone(ButtonTone::Ghost)
-                                .test_id(format!("composer-queue-steer-{index}"))
-                                .on_press(move || {
-                                    let outcome = store.promote_queued(session.id, id);
-                                    row_notice.set(outcome_notice(&outcome));
-                                })
+                            view()
+                                .flex_none()
+                                .tooltip(
+                                    tooltip()
+                                        .placement(Placement::Top)
+                                        .offset(Points(6.0))
+                                        .child(tooltip_bubble(|| {
+                                            tr(
+                                                "Send this queued message now",
+                                                "立即发送这条排队消息",
+                                            )
+                                            .to_owned()
+                                        })),
+                                )
+                                .child(
+                                    Button::tr("Send now", "立即发送")
+                                        .size(ControlSize::Xs)
+                                        .tone(ButtonTone::Ghost)
+                                        .test_id(format!("composer-queue-steer-{index}"))
+                                        .on_press(move || {
+                                            let outcome = store.promote_queued(session.id, id);
+                                            row_notice.set(outcome_notice(&outcome));
+                                        })
+                                        .into_element(),
+                                )
                                 .into_element()
                         },
                     ))
@@ -233,76 +352,138 @@ fn queue_row(
                         move || status != SessionStatus::Idle && (can_steer || steering),
                         move || {
                             if steering {
-                                Button::tr("Steering…", "插入中…")
-                                    .size(ControlSize::Xs)
-                                    .tone(ButtonTone::Ghost)
-                                    .disabled(|| true)
-                                    .test_id(format!("composer-queue-steer-{index}"))
+                                view()
+                                    .flex_none()
+                                    .child(
+                                        Button::tr("Steering…", "插入中…")
+                                            .size(ControlSize::Xs)
+                                            .tone(ButtonTone::Ghost)
+                                            .disabled(|| true)
+                                            .test_id(format!("composer-queue-steer-{index}"))
+                                            .into_element(),
+                                    )
                                     .into_element()
                             } else {
                                 let store = store;
-                                Button::tr("Steer now", "立即插入")
-                                    .size(ControlSize::Xs)
-                                    .tone(ButtonTone::Ghost)
-                                    .disabled(move || paused)
-                                    .test_id(format!("composer-queue-steer-{index}"))
-                                    .on_press(move || {
-                                        let outcome = store.promote_queued(session.id, id);
-                                        row_notice.set(outcome_notice(&outcome));
-                                    })
+                                let steer_label_en = steer_label.0;
+                                let steer_label_zh = steer_label.1;
+                                let hint = steer_hint_owned.clone();
+                                view()
+                                    .flex_none()
+                                    .tooltip(
+                                        tooltip()
+                                            .placement(Placement::Top)
+                                            .offset(Points(6.0))
+                                            .child(tooltip_bubble(move || hint.clone())),
+                                    )
+                                    .child(
+                                        Button::tr(steer_label_en, steer_label_zh)
+                                            .size(ControlSize::Xs)
+                                            .tone(ButtonTone::Ghost)
+                                            .disabled(move || paused)
+                                            .test_id(format!("composer-queue-steer-{index}"))
+                                            .on_press(move || {
+                                                let outcome = store.promote_queued(session.id, id);
+                                                row_notice.set(outcome_notice(&outcome));
+                                            })
+                                            .into_element(),
+                                    )
                                     .into_element()
                             }
                         },
                     ))
                     .child(
-                        Button::tr("Edit", "编辑")
-                            .size(ControlSize::Xs)
-                            .tone(ButtonTone::Ghost)
-                            .test_id(format!("composer-queue-edit-{index}"))
-                            .on_press(move || {
-                                let Some(queued) = store.withdraw_queued(session.id, id) else {
-                                    return;
-                                };
-                                let draft_sig = session.draft;
-                                let mut caret = 0u32;
-                                draft_sig.update(|draft| {
-                                    if draft.is_empty() {
-                                        *draft = queued;
-                                    } else {
-                                        if !queued.text.trim().is_empty() {
-                                            if !draft.text.is_empty() && !draft.text.ends_with('\n')
-                                            {
-                                                draft.text.push_str("\n\n");
-                                            } else if !draft.text.is_empty() {
-                                                draft.text.push('\n');
+                        view()
+                            .flex_none()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(2.0))
+                            .opacity(0.0)
+                            .pointer_events(PointerEvents::None)
+                            .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                            .group_focus_within(|s| {
+                                s.opacity(1.0).pointer_events(PointerEvents::Auto)
+                            })
+                            .transition_opacity()
+                            .duration(150.0)
+                            .child(queue_icon_action(
+                                edit_id,
+                                "Edit in composer",
+                                "在输入框中编辑",
+                                EDIT_ICON,
+                                move || {
+                                    let Some(queued) = store.withdraw_queued(session.id, id) else {
+                                        return;
+                                    };
+                                    let draft_sig = session.draft;
+                                    let mut caret = 0u32;
+                                    draft_sig.update(|draft| {
+                                        if draft.is_empty() {
+                                            *draft = queued;
+                                        } else {
+                                            if !queued.text.trim().is_empty() {
+                                                if !draft.text.is_empty()
+                                                    && !draft.text.ends_with('\n')
+                                                {
+                                                    draft.text.push_str("\n\n");
+                                                } else if !draft.text.is_empty() {
+                                                    draft.text.push('\n');
+                                                }
+                                                draft.text.push_str(&queued.text);
                                             }
-                                            draft.text.push_str(&queued.text);
+                                            let room = draft_model::MAX_ATTACHMENTS
+                                                .saturating_sub(draft.attachments.len());
+                                            draft
+                                                .attachments
+                                                .extend(queued.attachments.into_iter().take(room));
                                         }
-                                        let room = draft_model::MAX_ATTACHMENTS
-                                            .saturating_sub(draft.attachments.len());
-                                        draft
-                                            .attachments
-                                            .extend(queued.attachments.into_iter().take(room));
-                                    }
-                                    caret = draft.text.encode_utf16().count() as u32;
-                                    draft.caret = caret;
-                                });
-                                store.request_composer_focus(caret);
-                                row_notice.set(None);
-                            })
-                            .into_element(),
-                    )
-                    .child(
-                        Button::tr("Remove", "删除")
-                            .size(ControlSize::Xs)
-                            .tone(ButtonTone::Ghost)
-                            .test_id(format!("composer-queue-remove-{index}"))
-                            .on_press(move || {
-                                store.remove_queued(session.id, id);
-                            })
-                            .into_element(),
+                                        caret = draft.text.encode_utf16().count() as u32;
+                                        draft.caret = caret;
+                                    });
+                                    store.request_composer_focus(caret);
+                                    row_notice.set(None);
+                                },
+                            ))
+                            .child(queue_icon_action(
+                                remove_id,
+                                "Remove from queue",
+                                "从队列中移除",
+                                REMOVE_ICON,
+                                move || {
+                                    row_notice.set(None);
+                                    store.remove_queued(session.id, id);
+                                },
+                            )),
                     ),
             )
             .into_element()
     })
+}
+
+fn queue_icon_action(
+    test_id: String,
+    label_en: &'static str,
+    label_zh: &'static str,
+    icon_markup: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_none()
+        .tooltip(
+            tooltip()
+                .placement(Placement::Top)
+                .offset(Points(6.0))
+                .child(tooltip_bubble(move || tr(label_en, label_zh).to_owned())),
+        )
+        .child(
+            IconButton::new(
+                test_id,
+                move || tr(label_en, label_zh).to_owned(),
+                control_icon(icon_markup, 13.0),
+            )
+            .size(ControlSize::Xs)
+            .tone(IconButtonTone::Default)
+            .on_press(on_press)
+            .into_element(),
+        )
 }
