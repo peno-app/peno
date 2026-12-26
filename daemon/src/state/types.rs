@@ -13,10 +13,136 @@ use crate::agent::events::{
 };
 use crate::agent::provider::ProviderKind;
 use crate::agent::reducer::{Item, ItemId, NoticeTone, ToolItem, TurnSummary};
+use crate::i18n::tr;
 
-use super::composer::ComposerDraft;
+use super::composer::{Attachment, ComposerDraft};
 use super::git::GitCheckout;
 use super::{SessionId, WorkspaceId};
+
+/// What Enter/Submit does while the agent is already working on a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowUpBehavior {
+    /// Hold the message and send it after the active turn finishes.
+    #[default]
+    Queue,
+    /// Inject the message into the active turn when the provider supports it.
+    Steer,
+}
+
+impl FollowUpBehavior {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FollowUpBehavior::Queue => "queue",
+            FollowUpBehavior::Steer => "steer",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "queue" => Some(FollowUpBehavior::Queue),
+            "steer" => Some(FollowUpBehavior::Steer),
+            _ => None,
+        }
+    }
+}
+
+/// How a composer submission should be delivered when a turn is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendMode {
+    /// Follow the global follow-up behavior setting.
+    #[default]
+    Auto,
+    /// Always queue for the next turn.
+    Queue,
+    /// Try to steer the running turn, falling back to the queue.
+    Steer,
+}
+
+impl SendMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SendMode::Auto => "auto",
+            SendMode::Queue => "queue",
+            SendMode::Steer => "steer",
+        }
+    }
+}
+
+/// Why an explicit steer request fell back to queueing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FallbackReason {
+    SteerUnsupported,
+    WaitingPermission,
+    SteerPending,
+    SlashCommand,
+    SteerRefused,
+}
+
+/// Result of submitting a composer draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SendOutcome {
+    Sent,
+    Queued { id: u64 },
+    QueuedFallback { id: u64, reason: FallbackReason },
+    Steered,
+    Handled,
+    QueueFull,
+    Rejected { reason: String },
+}
+
+impl SendOutcome {
+    /// Whether the draft was consumed and should be cleared from the composer.
+    pub fn consumed(&self) -> bool {
+        matches!(
+            self,
+            SendOutcome::Sent
+                | SendOutcome::Queued { .. }
+                | SendOutcome::QueuedFallback { .. }
+                | SendOutcome::Steered
+                | SendOutcome::Handled
+        )
+    }
+}
+
+/// A user message waiting for the active turn to finish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedPrompt {
+    pub id: u64,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
+
+impl QueuedPrompt {
+    /// Plain-text summary for clients that render queued prompts as strings.
+    pub fn display_text(&self) -> String {
+        let text = self.text.trim();
+        if !text.is_empty() {
+            return text.to_owned();
+        }
+        let names: Vec<&str> = self
+            .attachments
+            .iter()
+            .map(|attachment| attachment.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if names.is_empty() {
+            tr("Attachment", "附件").to_owned()
+        } else {
+            names.join(", ")
+        }
+    }
+}
+
+/// Full draft returned when a queued message is withdrawn for editing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedDraft {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -398,8 +524,10 @@ pub struct SessionModel {
     /// Whether the timeline currently shows live work (streaming text,
     /// streaming thinking, or a running tool) for the current turn.
     pub active_output: Signal<bool>,
-    /// Phone prompts queued until the active turn finishes.
-    pub queued: Signal<Vec<String>>,
+    /// Prompts queued until the active turn finishes (shared by desktop and phone).
+    pub queue: Signal<Vec<QueuedPrompt>>,
+    /// The user stopped the active turn while prompts were queued.
+    pub queue_paused: Signal<bool>,
 }
 
 impl PartialEq for SessionModel {
@@ -518,6 +646,12 @@ pub struct WorkspaceModel {
 }
 
 /// A message queued until the provider's session is ready.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedPromptSnapshot {
+    pub id: u64,
+    pub text: String,
+    pub attachments: Vec<crate::agent::events::MessageAttachment>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {

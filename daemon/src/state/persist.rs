@@ -43,6 +43,10 @@ pub struct PersistedState {
     /// Absent or false keeps automatic model calls off.
     #[serde(default)]
     pub auto_title_summary: Option<bool>,
+    /// Default delivery for messages sent while a turn is running:
+    /// `"queue"` (absent) or `"steer"`.
+    #[serde(default)]
+    pub follow_up_behavior: Option<String>,
     /// Whether to prevent idle system sleep for phone remote control.
     /// Absent or false leaves the host's sleep behavior untouched.
     #[serde(default)]
@@ -670,6 +674,12 @@ impl Store {
                     .to_owned(),
             );
             let auto_title_summary = Some(i.auto_title_summary.with_untracked(|value| *value));
+            let follow_up_behavior = Some(
+                i.follow_up_behavior
+                    .with_untracked(|value| *value)
+                    .as_str()
+                    .to_owned(),
+            );
             let prevent_sleep = Some(i.prevent_sleep.with_untracked(|value| *value));
             let lan_access = Some(i.lan_access.with_untracked(|value| *value));
             let http_proxy = Some(i.http_proxy.with_untracked(|value| value.clone()));
@@ -694,6 +704,7 @@ impl Store {
                 theme,
                 language,
                 auto_title_summary,
+                follow_up_behavior,
                 prevent_sleep,
                 lan_access,
                 http_proxy,
@@ -806,6 +817,7 @@ mod tests {
             theme: Some("dark".into()),
             language: Some("zh".into()),
             auto_title_summary: Some(true),
+            follow_up_behavior: Some("steer".into()),
             prevent_sleep: Some(true),
             lan_access: Some(true),
             http_proxy: Some("http://127.0.0.1:7890".into()),
@@ -825,6 +837,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions.len(), 1);
         assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.auto_title_summary, None);
+        assert_eq!(legacy.follow_up_behavior, None);
         assert_eq!(legacy.prevent_sleep, None);
         assert_eq!(legacy.lan_access, None);
         assert_eq!(legacy.http_proxy, None);

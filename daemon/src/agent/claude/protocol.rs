@@ -489,6 +489,20 @@ pub fn user_message_with_images(text: &str, images: &[(String, String)]) -> Valu
     })
 }
 
+/// A user message injected into a running turn with a CLI priority hint
+/// (`"now"` ends the current step at once; `"next"` joins the next request).
+pub fn user_message_with_priority(
+    text: &str,
+    images: &[(String, String)],
+    priority: &str,
+) -> Value {
+    let mut message = user_message_with_images(text, images);
+    if let Value::Object(map) = &mut message {
+        map.insert("priority".to_owned(), Value::String(priority.to_owned()));
+    }
+    message
+}
+
 /// Allow a tool call once. `input` is the request's `input` echoed back verbatim.
 pub fn allow_response(request_id: &str, input: &Value) -> Value {
     json!({

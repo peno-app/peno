@@ -14,7 +14,8 @@ use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, TitleInvocation,
+    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, SteerMode,
+    TitleInvocation,
 };
 use adapter::ClaudeAdapter;
 
@@ -86,6 +87,32 @@ fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
+fn claude_message(text: &str, attachments: &[InputAttachment], priority: Option<&str>) -> Value {
+    let images: Vec<(String, String)> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Image && attachment.data.is_some())
+        .filter_map(|attachment| {
+            attachment.data.as_ref().map(|data| {
+                (
+                    attachment.mime.clone(),
+                    super::provider::base64_encode(data),
+                )
+            })
+        })
+        .collect();
+    let path_only: Vec<InputAttachment> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind != AttachmentKind::Image || attachment.data.is_none())
+        .cloned()
+        .collect();
+    let prompt = super::provider::prompt_with_attachment_paths(text, &path_only);
+    match priority {
+        Some(priority) => protocol::user_message_with_priority(&prompt, &images, priority),
+        None if images.is_empty() => protocol::user_message(&prompt),
+        None => protocol::user_message_with_images(&prompt, &images),
+    }
+}
+
 impl Provider for ClaudeProvider {
     fn kind(&self) -> ProviderKind {
         ProviderKind::Claude
@@ -130,36 +157,23 @@ impl Provider for ClaudeProvider {
         _model: Option<&ModelInfo>,
         _effort: Option<&str>,
     ) -> Option<String> {
-        let images: Vec<(String, String)> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
-            })
-            .filter_map(|attachment| {
-                attachment.data.as_ref().map(|data| {
-                    (
-                        attachment.mime.clone(),
-                        super::provider::base64_encode(data),
-                    )
-                })
-            })
-            .collect();
-        if images.is_empty() {
-            return Some(encode(&protocol::user_message(
-                &super::provider::prompt_with_attachment_paths(text, attachments),
-            )));
-        }
-        let path_only: Vec<InputAttachment> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
-            })
-            .cloned()
-            .collect();
-        let prompt = super::provider::prompt_with_attachment_paths(text, &path_only);
-        Some(encode(&protocol::user_message_with_images(
-            &prompt, &images,
-        )))
+        Some(encode(&claude_message(text, attachments, None)))
+    }
+
+    fn steer_mode(&self) -> SteerMode {
+        SteerMode::FireAndForget
+    }
+
+    fn steer_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        _session_id: Option<&str>,
+        _turn_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
+    ) -> Option<String> {
+        Some(encode(&claude_message(text, attachments, Some("now"))))
     }
 
     fn allow_line(

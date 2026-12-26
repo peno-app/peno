@@ -94,6 +94,7 @@ impl Store {
         }
         model.meta.update(|m| m.status = SessionStatus::Idle);
         self.clear_live_speed(session_id, model);
+        self.handle_steer_settled(session_id, model, false, Some("process exited".into()));
         true
     }
 

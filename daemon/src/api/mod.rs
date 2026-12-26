@@ -12,8 +12,8 @@ use crate::i18n::LanguagePreference;
 use crate::state::ThemePreference;
 use crate::state::composer::ComposerDraft;
 use crate::state::{
-    AutomationInput, BotInput, PermissionDecision, SessionId, SessionModel, Store, WorkspaceId,
-    WorkspaceModel,
+    AutomationInput, BotInput, FollowUpBehavior, PermissionDecision, SendMode, SessionId,
+    SessionModel, Store, WorkspaceId, WorkspaceModel,
 };
 
 fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -215,8 +215,9 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
         }
         "send_composer" => {
             let draft: ComposerDraft = arg(&args, "draft")?;
-            let sent = send_composer(store, draft);
-            to_value(sent)
+            let mode: SendMode = opt_arg(&args, "mode")?.unwrap_or_default();
+            let outcome = send_composer(store, draft, mode);
+            to_value(outcome)
         }
         "send_message" => {
             let session = session(store, &args)?;
@@ -227,6 +228,32 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             let session = session(store, &args)?;
             let text: String = arg(&args, "text")?;
             to_value(store.queue_message(session.id, &text))
+        }
+        "withdraw_queued" => {
+            let session = session(store, &args)?;
+            let id: u64 = arg(&args, "id")?;
+            to_value(store.withdraw_queued(session.id, id))
+        }
+        "remove_queued" => {
+            let session = session(store, &args)?;
+            let id: u64 = arg(&args, "id")?;
+            to_value(store.remove_queued(session.id, id))
+        }
+        "promote_queued" => {
+            let session = session(store, &args)?;
+            let id: u64 = arg(&args, "id")?;
+            to_value(store.promote_queued(session.id, id))
+        }
+        "resume_queue" => {
+            let session = session(store, &args)?;
+            to_value(store.resume_queue(session.id))
+        }
+        "set_follow_up_behavior" => {
+            let behavior: String = arg(&args, "behavior")?;
+            let behavior = FollowUpBehavior::from_name(&behavior)
+                .ok_or_else(|| format!("unknown follow-up behavior `{behavior}`"))?;
+            store.set_follow_up_behavior(behavior);
+            ok()
         }
         "stop_active" => {
             store.stop_active();
@@ -489,22 +516,24 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
     }
 }
 
-fn send_composer(store: &Store, draft: ComposerDraft) -> bool {
+fn send_composer(store: &Store, draft: ComposerDraft, mode: SendMode) -> crate::state::SendOutcome {
     let Some(workspace) = store.active_workspace() else {
-        return false;
+        return crate::state::SendOutcome::Rejected {
+            reason: "workspace".into(),
+        };
     };
     let Some(session) = store.active_session() else {
         store.new_session();
-        return false;
+        return crate::state::SendOutcome::Rejected {
+            reason: "session".into(),
+        };
     };
-    let empty = draft.is_empty();
-    if empty {
-        return false;
+    if draft.is_empty() {
+        return crate::state::SendOutcome::Rejected {
+            reason: "empty".into(),
+        };
     }
-    session.draft.set(draft);
-    store.send_composer();
-    let remaining = session.draft.get_untracked();
-    let consumed = remaining.is_empty();
     let _ = workspace;
-    consumed
+    session.draft.set(draft);
+    store.send_composer_with(mode)
 }

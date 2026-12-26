@@ -165,6 +165,23 @@ impl CodexAdapter {
 
     fn parse_response(&mut self, value: &Value) -> Vec<AgentEvent> {
         let id = value.get("id").and_then(Value::as_str).unwrap_or("");
+        if id.starts_with("steer") {
+            if let Some(error) = value.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Codex refused to steer the active turn")
+                    .to_owned();
+                return vec![AgentEvent::SteerSettled {
+                    accepted: false,
+                    error: Some(message),
+                }];
+            }
+            return vec![AgentEvent::SteerSettled {
+                accepted: true,
+                error: None,
+            }];
+        }
         if let Some(error) = value.get("error") {
             let message = error
                 .get("message")

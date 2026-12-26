@@ -312,6 +312,9 @@ impl Store {
         }
         model.permission.set(None);
         self.clear_live_speed(session_id, model);
+        if !model.queue.with_untracked(Vec::is_empty) || self.steer_pending(session_id) {
+            model.queue_paused.set(true);
+        }
     }
 }
 

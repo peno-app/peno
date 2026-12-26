@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::agent::events::AttachmentKind;
+use crate::agent::events::{AttachmentKind, MessageAttachment};
 use crate::i18n::{chinese, tr};
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +65,18 @@ impl Attachment {
         self.preview
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned())
+    }
+
+    /// Display metadata for timeline and queued-message snapshots (no bytes).
+    pub fn metadata(&self) -> MessageAttachment {
+        MessageAttachment {
+            name: self.name.clone(),
+            mime: self.mime.clone(),
+            kind: self.kind,
+            size: self.size,
+            thumbnail: None,
+            preview: self.preview_uri(),
+        }
     }
 }
 

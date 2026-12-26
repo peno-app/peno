@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::compat::prelude::*;
 
-use crate::agent::events::{InputAttachment, ModelInfo, PermissionMode};
+use crate::agent::events::{InputAttachment, MessageAttachment, ModelInfo, PermissionMode};
 use crate::agent::provider::{DEFAULT_PROVIDER, LaunchConfig, Provider, ProviderKind};
 use crate::agent::reducer::Reducer;
 use crate::agent::runtime::ChildHandle;
@@ -17,8 +17,8 @@ use crate::quota::ProviderQuota;
 use super::settings::detect_agent_statuses;
 use super::types::*;
 use super::{
-    Automation, AutomationRun, Bot, BotId, BotSettingsTarget, DEFAULT_SIDEBAR_WIDTH, SessionId,
-    WorkspaceId, clamp_sidebar_width, persist,
+    Attachment, Automation, AutomationRun, Bot, BotId, BotSettingsTarget, DEFAULT_SIDEBAR_WIDTH,
+    SessionId, WorkspaceId, clamp_sidebar_width, persist,
 };
 
 /// A message queued until the provider's session is ready.
@@ -26,6 +26,18 @@ use super::{
 pub(crate) struct PendingPrompt {
     pub text: String,
     pub attachments: Vec<InputAttachment>,
+}
+
+/// A mid-turn steer waiting for the provider's acknowledgement.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingSteer {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub message_attachments: Vec<MessageAttachment>,
+    /// Queue entry kept visible as "steering" until the provider accepts it.
+    pub queue_id: Option<u64>,
+    pub generation: u64,
+    pub settled: bool,
 }
 
 /// Sequential question prompt waiting for user answers.
@@ -96,6 +108,14 @@ pub(crate) struct SessionRuntime {
     pub pending_question: Option<PendingQuestion>,
     /// Monotonic id of the latest title request; earlier results are dropped.
     pub title_request: u64,
+    /// In-flight steer request awaiting its provider acknowledgement.
+    pub pending_steer: Option<PendingSteer>,
+    /// Set after the provider definitively refused steer (old CLI builds).
+    pub steer_disabled: bool,
+    /// Claude steers with `priority: now`, which ends the current turn with an
+    /// `error_during_execution` result before answering the injected prompt.
+    /// Set while that interrupt result is expected so it can be swallowed.
+    pub steer_interrupt_pending: bool,
 }
 
 pub(crate) struct StoreInner {
@@ -142,6 +162,8 @@ pub(crate) struct StoreInner {
     pub language: Signal<LanguagePreference>,
     /// Whether to refine seed titles automatically after the first reply.
     pub auto_title_summary: Signal<bool>,
+    /// What submitting a message does while a turn is running.
+    pub follow_up_behavior: Signal<FollowUpBehavior>,
     /// Whether to prevent idle system sleep for phone remote control.
     pub prevent_sleep: Signal<bool>,
     /// Whether the daemon accepts LAN direct phone connections.
@@ -172,6 +194,7 @@ pub(crate) struct StoreInner {
     pub(super) next_automation_id: u64,
     pub(super) next_automation_run_id: u64,
     pub(super) next_bot_id: BotId,
+    pub(super) next_queued_id: u64,
 }
 
 /// App state handle (`Copy`, can be captured by closures and passed to tasks: engine thread only).
@@ -342,6 +365,11 @@ impl Store {
             .and_then(LanguagePreference::from_name)
             .unwrap_or(LanguagePreference::Auto);
         let auto_title_summary = persisted.auto_title_summary.unwrap_or(false);
+        let follow_up_behavior = persisted
+            .follow_up_behavior
+            .as_deref()
+            .and_then(FollowUpBehavior::from_name)
+            .unwrap_or_default();
         let prevent_sleep = persisted.prevent_sleep.unwrap_or(false);
         let lan_access = persisted.lan_access.unwrap_or(false);
         let http_proxy = persisted.http_proxy.take().unwrap_or_default();
@@ -388,6 +416,7 @@ impl Store {
                 theme: signal(theme),
                 language: signal(language),
                 auto_title_summary: signal(auto_title_summary),
+                follow_up_behavior: signal(follow_up_behavior),
                 prevent_sleep: signal(prevent_sleep),
                 lan_access: signal(lan_access),
                 http_proxy: signal(http_proxy),
@@ -407,6 +436,7 @@ impl Store {
                 next_automation_id,
                 next_automation_run_id,
                 next_bot_id,
+                next_queued_id: 1,
             }),
         };
         set_interval(Duration::from_secs(1), move || clock.set(Instant::now()));

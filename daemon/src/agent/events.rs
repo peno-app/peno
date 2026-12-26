@@ -494,6 +494,11 @@ pub enum AgentEvent {
         message: String,
         busy: bool,
     },
+    /// The provider answered a mid-turn steer request.
+    SteerSettled {
+        accepted: bool,
+        error: Option<String>,
+    },
     /// The provider advertised its slash commands / skills.
     SlashCommandsListed { commands: Vec<SlashCommand> },
     /// The provider finished its session-independent handshake (ACP

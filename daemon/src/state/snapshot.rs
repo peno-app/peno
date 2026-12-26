@@ -14,7 +14,8 @@ use super::automations::{Automation, AutomationRun};
 use super::bots::Bot;
 use super::git::GitCheckout;
 use super::types::{
-    AgentModelCatalog, AgentStatus, ItemData, PendingPermission, SessionMeta, SessionStats,
+    AgentModelCatalog, AgentStatus, FollowUpBehavior, ItemData, PendingPermission,
+    QueuedPromptSnapshot, SessionMeta, SessionStats,
 };
 use super::{SessionId, SessionModel, Store};
 
@@ -52,6 +53,8 @@ pub struct StateSnapshot {
     #[serde(default)]
     pub quota_enabled_providers: Vec<String>,
     pub sidebar_width: f32,
+    #[serde(default)]
+    pub follow_up_behavior: FollowUpBehavior,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,15 @@ pub struct SessionSnapshot {
     pub title_pending: bool,
     pub active_output: bool,
     pub queued: Vec<String>,
+    /// Structured queue entries (desktop actions and previews).
+    #[serde(default)]
+    pub queue: Vec<QueuedPromptSnapshot>,
+    #[serde(default)]
+    pub queue_paused: bool,
+    #[serde(default)]
+    pub can_steer: bool,
+    #[serde(default)]
+    pub steering_id: Option<u64>,
     pub history_loading: bool,
 }
 
@@ -179,6 +191,19 @@ fn session_snapshot(store: &Store, model: SessionModel) -> SessionSnapshot {
             .collect()
     });
     let history_loading = store.history_loading(model.id);
+    let queue_entries = model.queue.get_untracked();
+    let queue = queue_entries
+        .iter()
+        .map(|item| QueuedPromptSnapshot {
+            id: item.id,
+            text: item.text.clone(),
+            attachments: item.attachments.iter().map(|a| a.metadata()).collect(),
+        })
+        .collect();
+    let queued = queue_entries
+        .iter()
+        .map(|item| item.display_text())
+        .collect();
     SessionSnapshot {
         id: model.id,
         meta,
@@ -194,7 +219,11 @@ fn session_snapshot(store: &Store, model: SessionModel) -> SessionSnapshot {
         effort_by_model: model.effort_by_model.get_untracked(),
         title_pending: model.title_pending.get_untracked(),
         active_output: model.active_output.get_untracked(),
-        queued: model.queued.get_untracked(),
+        queued,
+        queue,
+        queue_paused: model.queue_paused.get_untracked(),
+        can_steer: store.can_steer_session(&model),
+        steering_id: store.steering_id(model.id),
         history_loading,
     }
 }
@@ -270,6 +299,7 @@ impl Store {
             .map(|provider| provider.as_str().to_owned())
             .collect();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
+        let follow_up_behavior = self.follow_up_behavior_signal().get_untracked();
         let active_workspace = self.active_workspace_index();
         StateSnapshot {
             workspaces,
@@ -293,6 +323,7 @@ impl Store {
             quotas,
             quota_enabled_providers,
             sidebar_width,
+            follow_up_behavior,
         }
     }
 }

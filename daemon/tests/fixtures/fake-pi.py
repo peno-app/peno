@@ -104,6 +104,16 @@ def poll_abort():
         send({"type": "agent_end", "messages": [], "willRetry": False})
         send({"type": "agent_settled", "aborted": True})
         return True
+    if cmd.get("type") == "steer":
+        log_path = os.environ.get("NSH_FAKE_PI_LOG")
+        if log_path:
+            with open(log_path, "a") as file:
+                file.write(json.dumps({"steer": cmd}, ensure_ascii=False) + "\n")
+        if os.environ.get("NSH_FAKE_PI_STEER_UNSUPPORTED"):
+            respond(cmd, ok=False, error="Unknown command: steer")
+        else:
+            respond(cmd)
+        return False
     if cmd.get("type") == "get_state":
         respond(cmd, data={"model": {"id": MODEL, "name": MODEL}, "sessionId": SESSION_ID})
     return False
@@ -409,6 +419,15 @@ def main():
                 send({"type": "agent_settled", "aborted": False})
         elif kind == "abort":
             respond(cmd)
+        elif kind == "steer":
+            log_path = os.environ.get("NSH_FAKE_PI_LOG")
+            if log_path:
+                with open(log_path, "a") as file:
+                    file.write(json.dumps({"steer": cmd}, ensure_ascii=False) + "\n")
+            if os.environ.get("NSH_FAKE_PI_STEER_UNSUPPORTED"):
+                respond(cmd, ok=False, error="Unknown command: steer")
+            else:
+                respond(cmd)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,8 @@ use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, TitleInvocation,
+    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, SteerMode,
+    TitleInvocation,
 };
 use adapter::PiAdapter;
 
@@ -67,6 +68,29 @@ pub fn efforts_request_line() -> String {
 
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
+}
+
+fn pi_message(text: &str, attachments: &[InputAttachment]) -> (String, Vec<Value>) {
+    let images: Vec<Value> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Image && attachment.data.is_some())
+        .filter_map(|attachment| {
+            attachment.data.as_ref().map(|data| {
+                json!({
+                    "type": "image",
+                    "data": super::provider::base64_encode(data),
+                    "mimeType": attachment.mime,
+                })
+            })
+        })
+        .collect();
+    let path_only: Vec<InputAttachment> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind != AttachmentKind::Image || attachment.data.is_none())
+        .cloned()
+        .collect();
+    let message = super::provider::prompt_with_attachment_paths(text, &path_only);
+    (message, images)
 }
 
 impl Provider for PiProvider {
@@ -129,37 +153,39 @@ impl Provider for PiProvider {
         _model: Option<&ModelInfo>,
         _effort: Option<&str>,
     ) -> Option<String> {
-        let images: Vec<Value> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind == AttachmentKind::Image && attachment.data.is_some()
-            })
-            .filter_map(|attachment| {
-                attachment.data.as_ref().map(|data| {
-                    json!({
-                        "type": "image",
-                        "data": super::provider::base64_encode(data),
-                        "mimeType": attachment.mime,
-                    })
-                })
-            })
-            .collect();
+        let (message, images) = pi_message(text, attachments);
         if images.is_empty() {
             return Some(encode(&json!({
                 "type": "prompt",
-                "message": super::provider::prompt_with_attachment_paths(text, attachments)
+                "message": message
             })));
         }
-        let path_only: Vec<InputAttachment> = attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind != AttachmentKind::Image || attachment.data.is_none()
-            })
-            .cloned()
-            .collect();
-        let message = super::provider::prompt_with_attachment_paths(text, &path_only);
         Some(encode(&json!({
             "type": "prompt",
+            "message": message,
+            "images": images,
+        })))
+    }
+
+    fn steer_mode(&self) -> SteerMode {
+        SteerMode::Acknowledged
+    }
+
+    fn steer_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        _session_id: Option<&str>,
+        _turn_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
+    ) -> Option<String> {
+        let (message, images) = pi_message(text, attachments);
+        if images.is_empty() {
+            return Some(encode(&json!({ "type": "steer", "message": message })));
+        }
+        Some(encode(&json!({
+            "type": "steer",
             "message": message,
             "images": images,
         })))
@@ -394,6 +420,34 @@ mod tests {
         assert_eq!(value["type"], "extension_ui_response");
         assert_eq!(value["id"], "ext-2");
         assert_eq!(value["confirmed"], true);
+    }
+
+    #[test]
+    fn steer_line_matches_rpc_shape() {
+        let plain: Value = serde_json::from_str(
+            &INSTANCE
+                .steer_line_with_attachments("hi", &[], None, None, None, None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plain["type"], "steer");
+        assert_eq!(plain["message"], "hi");
+        assert!(plain.get("images").is_none());
+        let image = InputAttachment {
+            name: "shot.png".to_owned(),
+            mime: "image/png".to_owned(),
+            kind: AttachmentKind::Image,
+            path: None,
+            data: Some(vec![1, 2, 3]),
+        };
+        let with_image: Value = serde_json::from_str(
+            &INSTANCE
+                .steer_line_with_attachments("look", &[image], None, None, None, None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(with_image["type"], "steer");
+        assert_eq!(with_image["images"][0]["data"], "AQID");
     }
 
     #[test]

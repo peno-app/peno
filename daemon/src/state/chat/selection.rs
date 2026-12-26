@@ -43,6 +43,9 @@ impl Store {
             rt.pending_model = None;
             rt.pending_texts.clear();
             rt.current_turn_id = None;
+            rt.pending_steer = None;
+            rt.steer_disabled = false;
+            rt.steer_interrupt_pending = false;
             rt.session_ready = false;
             rt.spawned_effort = None;
             rt.spawned_permission_mode = None;

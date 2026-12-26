@@ -132,17 +132,18 @@ impl SharedWorkspace {
                     Ok(attached) => attached,
                     Err(reason) => return View::Error { reason },
                 };
-                if status != Status::Idle {
-                    return View::Error {
-                        reason: Problem::Busy,
-                    };
-                }
                 let Ok((dir, files)) = stage_files(attached) else {
                     return View::Error {
                         reason: Problem::Unavailable,
                     };
                 };
-                if !store.send_message_with_attachments(session, &text, files) {
+                if status == Status::Idle {
+                    if !store.send_message_with_attachments(session, &text, files) {
+                        return View::Error {
+                            reason: Problem::Busy,
+                        };
+                    }
+                } else if store.enqueue_prompt(session, &text, files).is_err() {
                     return View::Error {
                         reason: Problem::Busy,
                     };

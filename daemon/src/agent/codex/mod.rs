@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use super::events::{ModelInfo, PermissionMode};
+use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
-    LaunchConfig, LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    LaunchConfig, LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, SteerMode,
     TitleInvocation,
 };
 use adapter::CodexAdapter;
@@ -276,6 +276,34 @@ impl Provider for CodexProvider {
         })))
     }
 
+    fn steer_mode(&self) -> SteerMode {
+        SteerMode::Acknowledged
+    }
+
+    fn steer_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        session_id: Option<&str>,
+        turn_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
+    ) -> Option<String> {
+        let thread_id = session_id?;
+        let turn_id = turn_id?;
+        let prompt = super::provider::prompt_with_attachment_paths(text, attachments);
+        Some(encode(&json!({
+            "jsonrpc": "2.0",
+            "id": request_id("steer"),
+            "method": "turn/steer",
+            "params": {
+                "threadId": thread_id,
+                "expectedTurnId": turn_id,
+                "input": [{ "type": "text", "text": prompt }],
+            },
+        })))
+    }
+
     fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String> {
         let (thread_id, turn_id) = (session_id?, turn_id?);
         Some(encode(&json!({
@@ -528,6 +556,24 @@ mod tests {
             .unwrap();
         let request = parse(&with_effort);
         assert_eq!(request["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn steer_line_is_turn_steer_with_expected_turn() {
+        assert!(
+            INSTANCE
+                .steer_line_with_attachments("hi", &[], Some("th-1"), None, None, None)
+                .is_none()
+        );
+        let line = INSTANCE
+            .steer_line_with_attachments("hi", &[], Some("th-1"), Some("tu-1"), None, None)
+            .expect("steer line");
+        let request = parse(&line);
+        assert!(request["id"].as_str().unwrap().starts_with("steer-"));
+        assert_eq!(request["method"], "turn/steer");
+        assert_eq!(request["params"]["threadId"], "th-1");
+        assert_eq!(request["params"]["expectedTurnId"], "tu-1");
+        assert_eq!(request["params"]["input"][0]["text"], "hi");
     }
 
     #[test]

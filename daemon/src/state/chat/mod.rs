@@ -1,6 +1,7 @@
 //! Session actions: composing and sending messages.
 
 mod process;
+mod queue;
 mod selection;
 
 use super::helpers::now_unix_millis;
@@ -9,16 +10,27 @@ use super::*;
 impl Store {
     /// Send what is in the active session's composer draft.
     pub fn send_composer(&self) {
+        let _ = self.send_composer_with(SendMode::Auto);
+    }
+
+    /// Submit the active session's composer draft with an optional delivery mode.
+    pub fn send_composer_with(&self, mode: SendMode) -> SendOutcome {
         let Some(workspace) = self.active_workspace() else {
-            return;
+            return SendOutcome::Rejected {
+                reason: "workspace".into(),
+            };
         };
         let Some(session) = self.active_session() else {
             self.new_session();
-            return;
+            return SendOutcome::Rejected {
+                reason: "session".into(),
+            };
         };
         let draft = session.draft.get_untracked();
         if draft.is_empty() {
-            return;
+            return SendOutcome::Rejected {
+                reason: "empty".into(),
+            };
         }
         let text = draft.text.trim().to_owned();
         let picked_leading = draft
@@ -31,13 +43,13 @@ impl Store {
             && self.handle_local_command(workspace, session, name)
         {
             session.draft.update(ComposerDraft::clear);
-            return;
+            return SendOutcome::Handled;
         }
-        let _ = workspace;
-        let attachments = draft.attachments.clone();
-        if self.send_message_with_attachments(session.id, &text, attachments) {
+        let outcome = self.submit_draft(session, &draft, mode);
+        if outcome.consumed() {
             session.draft.update(ComposerDraft::clear);
         }
+        outcome
     }
 
     /// Handle a local slash command typed in the composer. Returns whether the
@@ -143,34 +155,8 @@ impl Store {
         true
     }
 
-    /// Send a user message to a session. Returns whether it was sent.
-    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
-        self.send_message_with_attachments(session_id, text, Vec::new())
-    }
-
-    /// Queue a phone prompt to be sent when the active turn finishes.
-    pub fn queue_message(&self, session_id: SessionId, text: &str) -> bool {
-        let text = text.trim();
-        if text.is_empty() {
-            return false;
-        }
-        let Some(model) = self.session_model(session_id) else {
-            return false;
-        };
-        if self.bot_turns_blocked(&model) {
-            return false;
-        }
-        let mut queued = false;
-        model.queued.update(|queue| {
-            if queue.len() < 8 {
-                queue.push(text.to_owned());
-                queued = true;
-            }
-        });
-        queued
-    }
-
-    fn bot_turns_blocked(&self, model: &SessionModel) -> bool {
+    /// Whether a bot session cannot take turns right now (disabled or missing workspace).
+    pub(crate) fn bot_turns_blocked(&self, model: &SessionModel) -> bool {
         let Some(bot_id) = model.meta.with_untracked(|meta| meta.bot_id) else {
             return false;
         };
@@ -180,27 +166,50 @@ impl Store {
         }
     }
 
-    /// Send the next queued prompt after a turn settles.
-    pub(in crate::state) fn drain_queued(&self, session_id: SessionId) {
-        let Some(model) = self.session_model(session_id) else {
-            return;
-        };
-        let next = model.queued.with_untracked(|queue| queue.first().cloned());
-        let Some(text) = next else {
-            return;
-        };
-        model.queued.update(|queue| {
-            if !queue.is_empty() {
-                queue.remove(0);
-            }
-        });
-        if !self.send_message(session_id, &text) {
-            if self.bot_turns_blocked(&model) {
-                model.queued.set(Vec::new());
-            } else {
-                model.queued.update(|queue| queue.insert(0, text));
-            }
-        }
+    /// Send a user message to a session. Returns whether it was sent.
+    pub fn send_message(&self, session_id: SessionId, text: &str) -> bool {
+        self.send_message_with_attachments(session_id, text, Vec::new())
+    }
+
+    /// Convert composer attachments into provider input and timeline metadata.
+    pub(crate) fn resolve_attachments(
+        &self,
+        session_id: SessionId,
+        attachments: &[Attachment],
+    ) -> (Vec<InputAttachment>, Vec<MessageAttachment>) {
+        let workspace = self
+            .inner
+            .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
+            .unwrap_or_default();
+        let input_attachments: Vec<InputAttachment> = attachments
+            .iter()
+            .map(|attachment| {
+                let path = attachment
+                    .path
+                    .as_ref()
+                    .or(attachment.preview.as_ref())
+                    .map(|path| composer::prompt_path(&workspace, path));
+                let data = if attachment.kind == crate::agent::events::AttachmentKind::Image {
+                    attachment.data.clone().or_else(|| {
+                        attachment
+                            .path
+                            .as_ref()
+                            .and_then(|path| std::fs::read(path).ok())
+                    })
+                } else {
+                    attachment.data.clone()
+                };
+                InputAttachment {
+                    name: attachment.name.clone(),
+                    mime: attachment.mime.clone(),
+                    kind: attachment.kind,
+                    path,
+                    data,
+                }
+            })
+            .collect();
+        let message_attachments = attachments.iter().map(Attachment::metadata).collect();
+        (input_attachments, message_attachments)
     }
 
     /// Send a user message with attachments to a session.
@@ -259,50 +268,8 @@ impl Store {
         // Convert attachments into the provider-neutral input form, resolving
         // relative paths against the session's workspace and reading image
         // bytes up front.
-        let input_attachments: Vec<InputAttachment> = {
-            let workspace = self
-                .inner
-                .with(|i| i.runtime.get(&session_id).map(|rt| rt.cwd.clone()))
-                .unwrap_or_default();
-            attachments
-                .iter()
-                .map(|attachment| {
-                    let path = attachment
-                        .path
-                        .as_ref()
-                        .or(attachment.preview.as_ref())
-                        .map(|path| composer::prompt_path(&workspace, path));
-                    let data = if attachment.kind == crate::agent::events::AttachmentKind::Image {
-                        attachment.data.clone().or_else(|| {
-                            attachment
-                                .path
-                                .as_ref()
-                                .and_then(|path| std::fs::read(path).ok())
-                        })
-                    } else {
-                        attachment.data.clone()
-                    };
-                    InputAttachment {
-                        name: attachment.name.clone(),
-                        mime: attachment.mime.clone(),
-                        kind: attachment.kind,
-                        path,
-                        data,
-                    }
-                })
-                .collect()
-        };
-        let message_attachments: Vec<MessageAttachment> = attachments
-            .iter()
-            .map(|attachment| MessageAttachment {
-                name: attachment.name.clone(),
-                mime: attachment.mime.clone(),
-                kind: attachment.kind,
-                size: attachment.size,
-                thumbnail: None,
-                preview: attachment.preview_uri(),
-            })
-            .collect();
+        let (input_attachments, message_attachments) =
+            self.resolve_attachments(session_id, &attachments);
         // Record the user message in the reducer and show it immediately.
         let changes = self.inner.with(|i| {
             Some(
@@ -318,6 +285,7 @@ impl Store {
         model
             .meta
             .update(|meta| meta.updated_at = now_unix_millis());
+        model.queue_paused.set(false);
         if model
             .meta
             .with_untracked(|meta| meta.title_source == TitleSource::Default)

@@ -381,6 +381,20 @@ impl PiAdapter {
                     .unwrap_or_default();
                 vec![AgentEvent::SlashCommandsListed { commands }]
             }
+            ("steer", true) => vec![AgentEvent::SteerSettled {
+                accepted: true,
+                error: None,
+            }],
+            ("steer", false) => vec![AgentEvent::SteerSettled {
+                accepted: false,
+                error: Some(
+                    value
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Pi refused to steer the active run")
+                        .to_owned(),
+                ),
+            }],
             ("prompt", false) => {
                 // The prompt was rejected before a run started (e.g. no model
                 // configured); surface it and finish the turn.
@@ -1094,5 +1108,30 @@ mod tests {
             events.as_slice(),
             [AgentEvent::TurnFinished(info)] if info.is_error && info.result_text.contains("No API key")
         ));
+    }
+
+    #[test]
+    fn steer_response_maps_to_steer_settled() {
+        let mut adapter = PiAdapter::new();
+        let accepted = feed(
+            &mut adapter,
+            &[json!({"type":"response","command":"steer","success":true})],
+        );
+        assert!(
+            accepted
+                .iter()
+                .any(|event| matches!(event, AgentEvent::SteerSettled { accepted: true, .. }))
+        );
+        let rejected = feed(
+            &mut adapter,
+            &[
+                json!({"type":"response","command":"steer","success":false,"error":"Unknown command: steer"}),
+            ],
+        );
+        assert!(rejected.iter().any(|event| matches!(
+            event,
+            AgentEvent::SteerSettled { accepted: false, error: Some(error) }
+                if error.contains("Unknown command")
+        )));
     }
 }

@@ -257,6 +257,23 @@ impl Store {
         self.inner.with(|i| i.auto_title_summary)
     }
 
+    pub fn follow_up_behavior_signal(&self) -> Signal<FollowUpBehavior> {
+        self.inner.with(|i| i.follow_up_behavior)
+    }
+
+    /// Choose what submitting during a running turn does by default.
+    pub fn set_follow_up_behavior(&self, behavior: FollowUpBehavior) {
+        if self
+            .follow_up_behavior_signal()
+            .with_untracked(|current| *current)
+            == behavior
+        {
+            return;
+        }
+        self.follow_up_behavior_signal().set(behavior);
+        self.save_state();
+    }
+
     /// Enable or disable the one-shot automatic title refinement (off by default).
     pub fn set_auto_title_summary(&self, enabled: bool) {
         if self

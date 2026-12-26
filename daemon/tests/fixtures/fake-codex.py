@@ -59,6 +59,20 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def handle_steer(msg, active_turn_id):
+    log({"inbound": msg})
+    params = msg.get("params") or {}
+    if params.get("threadId") != THREAD_ID or (
+        active_turn_id is not None and params.get("expectedTurnId") != active_turn_id
+    ):
+        respond(msg, error="no active turn")
+        return
+    if os.environ.get("NSH_FAKE_CODEX_STEER_UNSUPPORTED"):
+        respond(msg, error="steer unsupported")
+        return
+    respond(msg, result={})
+
+
 def stream_text(text, turn_id, slow=False):
     item_id = f"msg_{now_ms()}"
     notify("item/started", {"item": {"type": "agentMessage", "id": item_id, "text": ""}, "threadId": THREAD_ID, "turnId": turn_id, "startedAtMs": now_ms()})
@@ -75,6 +89,8 @@ def stream_text(text, turn_id, slow=False):
                 respond(msg, result={})
                 notify("turn/completed", {"threadId": THREAD_ID, "turn": {"id": turn_id, "status": "interrupted", "error": None, "durationMs": 80}})
                 return "interrupted"
+            elif isinstance(msg, dict) and msg.get("method") == "turn/steer":
+                handle_steer(msg, turn_id)
     notify("item/completed", {"item": {"type": "agentMessage", "id": item_id, "text": text, "phase": "final_answer"}, "threadId": THREAD_ID, "turnId": turn_id, "completedAtMs": now_ms()})
     return "completed"
 
@@ -229,6 +245,8 @@ def main():
             respond(msg, result={"turn": {"id": turn_id, "status": "inProgress"}})
             text = " ".join(block.get("text", "") for block in params.get("input", []) if isinstance(block, dict))
             run_turn(turn_id, text, params.get("cwd") or cwd, approvals_reviewer == "auto_review")
+        elif method == "turn/steer":
+            handle_steer(msg, None)
         elif method == "turn/interrupt":
             log({"inbound": msg})
             respond(msg, result={})

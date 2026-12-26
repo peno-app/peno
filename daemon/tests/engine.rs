@@ -31,12 +31,17 @@ async fn configure_fakes(home: &Path, log: &Path) -> tokio::sync::MutexGuard<'st
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fixture("fake-claude.py"));
         std::env::set_var("NSH_PI_BIN", fixture("fake-pi.py"));
+        std::env::set_var("NSH_CODEX_BIN", fixture("fake-codex.py"));
         std::env::set_var("NSH_PENO_HOME", home);
         std::env::set_var("DSH_HOME", home.join(".dsh"));
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        std::env::set_var("NSH_FAKE_CODEX_LOG", log);
+        std::env::set_var("NSH_FAKE_PI_LOG", log);
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
+        std::env::remove_var("NSH_FAKE_CODEX_STEER_UNSUPPORTED");
+        std::env::remove_var("NSH_FAKE_PI_STEER_UNSUPPORTED");
     }
     guard
 }
@@ -743,5 +748,417 @@ async fn remove_workspace_drops_it_from_state_but_keeps_the_folder() {
         snapshot.workspaces.is_empty(),
         "removed workspaces stay removed after restart"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn call(
+    endpoint: &peno_daemon::local::Endpoint,
+    method: &str,
+    args: serde_json::Value,
+) -> (
+    serde_json::Value,
+    peno_daemon::state::snapshot::StateSnapshot,
+) {
+    let (mut lines, mut writer) = connect(endpoint).await;
+    send_line(
+        &mut writer,
+        &DesktopMessage::Call {
+            id: 1,
+            method: method.into(),
+            args,
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ServerMessage::CallResult {
+            id: 1,
+            result,
+            snapshot,
+        } = serde_json::from_str(&line).unwrap()
+        {
+            return (result.unwrap_or(serde_json::Value::Null), snapshot);
+        }
+    }
+}
+
+async fn current_snapshot(
+    endpoint: &peno_daemon::local::Endpoint,
+) -> peno_daemon::state::snapshot::StateSnapshot {
+    let (mut lines, mut writer) = connect(endpoint).await;
+    send_line(&mut writer, &DesktopMessage::Subscribe)
+        .await
+        .unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ServerMessage::State { snapshot } = serde_json::from_str(&line).unwrap() {
+            return snapshot;
+        }
+    }
+}
+
+async fn wait_snapshot(
+    endpoint: &peno_daemon::local::Endpoint,
+    timeout: Duration,
+    predicate: impl Fn(&peno_daemon::state::snapshot::StateSnapshot) -> bool,
+) -> peno_daemon::state::snapshot::StateSnapshot {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let snapshot = current_snapshot(endpoint).await;
+        if predicate(&snapshot) {
+            return snapshot;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("snapshot condition not reached in {timeout:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+}
+
+async fn open_session(
+    endpoint: &peno_daemon::local::Endpoint,
+    project: &Path,
+    provider: Option<&str>,
+) -> (u64, u64) {
+    let (_, snapshot) = call(
+        endpoint,
+        "add_workspace",
+        json!({ "path": project.to_string_lossy() }),
+    )
+    .await;
+    let workspace_id = snapshot.workspaces[0].id;
+    let session_id = snapshot.workspaces[0]
+        .sessions
+        .first()
+        .copied()
+        .unwrap_or_else(|| snapshot.sessions[0].id);
+    call(
+        endpoint,
+        "select_in_workspace",
+        json!({ "workspace": workspace_id, "session": session_id }),
+    )
+    .await;
+    if let Some(provider) = provider {
+        call(
+            endpoint,
+            "set_session_provider",
+            json!({ "session": session_id, "provider": provider }),
+        )
+        .await;
+    }
+    (workspace_id, session_id)
+}
+
+#[tokio::test]
+async fn queued_follow_ups_withdraw_remove_and_drain() {
+    let dir = temp_dir("queue");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(30);
+    let (result, _) = call(&endpoint, "send_composer", json!({ "draft": draft(&slow) })).await;
+    assert_eq!(result["outcome"], "sent");
+
+    let (result, snapshot) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("queued one") }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "queued");
+    let first_id = result["id"].as_u64().unwrap();
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert_eq!(session.queue.len(), 1);
+    assert_eq!(session.queue[0].text, "queued one");
+    assert_eq!(session.queued, vec!["queued one".to_owned()]);
+
+    let (result, snapshot) = call(
+        &endpoint,
+        "withdraw_queued",
+        json!({ "session": session_id, "id": first_id }),
+    )
+    .await;
+    assert_eq!(result["text"], "queued one");
+    assert!(
+        snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .queue
+            .is_empty()
+    );
+
+    let (result, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("queued two") }),
+    )
+    .await;
+    let second_id = result["id"].as_u64().unwrap();
+    let (removed, _) = call(
+        &endpoint,
+        "remove_queued",
+        json!({ "session": session_id, "id": second_id }),
+    )
+    .await;
+    assert_eq!(removed, true);
+
+    let (result, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("queued three") }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "queued");
+    let snapshot = wait_snapshot(&endpoint, Duration::from_secs(8), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.items.iter().any(|item| {
+                    matches!(
+                        &item.data,
+                        peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                            if text.contains("Received: queued three")
+                    )
+                })
+        })
+    })
+    .await;
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(session.queue.is_empty());
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn stop_pauses_queue_and_resume_sends_it() {
+    let dir = temp_dir("queue-stop");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(40);
+    call(&endpoint, "send_composer", json!({ "draft": draft(&slow) })).await;
+    let (result, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("after stop") }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "queued");
+    call(&endpoint, "stop_session", json!({ "session": session_id })).await;
+    let snapshot = wait_snapshot(&endpoint, Duration::from_secs(5), |snapshot| {
+        snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_some_and(|session| session.meta.status == peno_daemon::state::SessionStatus::Idle)
+    })
+    .await;
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(session.queue_paused);
+    assert_eq!(session.queue.len(), 1);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let snapshot = current_snapshot(&endpoint).await;
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(
+        !session.items.iter().any(|item| matches!(
+            &item.data,
+            peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                if text.contains("Received: after stop")
+        )),
+        "paused queue must not auto-send"
+    );
+
+    let (resumed, _) = call(&endpoint, "resume_queue", json!({ "session": session_id })).await;
+    assert_eq!(resumed, true);
+    let snapshot = wait_snapshot(&endpoint, Duration::from_secs(8), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.items.iter().any(|item| {
+                    matches!(
+                        &item.data,
+                        peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                            if text.contains("Received: after stop")
+                    )
+                })
+        })
+    })
+    .await;
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(session.queue.is_empty());
+    assert!(!session.queue_paused);
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn claude_steer_injects_into_running_turn() {
+    let dir = temp_dir("steer-claude");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(50);
+    call(&endpoint, "send_composer", json!({ "draft": draft(&slow) })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(3), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.can_steer
+                && session.meta.status == peno_daemon::state::SessionStatus::Running
+        })
+    })
+    .await;
+    let (result, snapshot) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("steer this"), "mode": "steer" }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "steered");
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(session.items.iter().any(|item| matches!(
+        &item.data,
+        peno_daemon::state::snapshot::TimelineItemData::User { text, .. } if text == "steer this"
+    )));
+    wait_snapshot(&endpoint, Duration::from_secs(10), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.items.iter().any(|item| {
+                    matches!(
+                        &item.data,
+                        peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                            if text.contains("slow")
+                    )
+                })
+                && session.meta.status == peno_daemon::state::SessionStatus::Idle
+        })
+    })
+    .await;
+    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("priority_user") && log_text.contains("steer this"),
+        "expected priority frame in log: {log_text}"
+    );
+    assert!(
+        !log_text.contains("Received: steer this"),
+        "steered message should not start a second turn"
+    );
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn codex_steer_ack_and_unsupported_fallback() {
+    let dir = temp_dir("steer-codex");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CODEX_STEER_UNSUPPORTED", "1");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, Some("codex")).await;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(80);
+    call(&endpoint, "send_composer", json!({ "draft": draft(&slow) })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(3), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.can_steer
+                && session.meta.status == peno_daemon::state::SessionStatus::Running
+        })
+    })
+    .await;
+    let (result, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("steer codex"), "mode": "steer" }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "steered");
+    let snapshot = wait_snapshot(&endpoint, Duration::from_secs(5), |snapshot| {
+        snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_some_and(|session| {
+                session.queue.iter().any(|item| item.text == "steer codex") && !session.can_steer
+            })
+    })
+    .await;
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap();
+    assert!(
+        session.items.iter().any(|item| matches!(
+            &item.data,
+            peno_daemon::state::snapshot::TimelineItemData::Notice { .. }
+        )),
+        "fallback should show a notice"
+    );
+    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("turn/steer"),
+        "expected turn/steer in log"
+    );
+    drop(engine);
     let _ = std::fs::remove_dir_all(&dir);
 }

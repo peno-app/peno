@@ -311,14 +311,24 @@ impl Reducer {
         attachments: Vec<MessageAttachment>,
     ) -> Vec<Change> {
         let mut changes = self.interrupt_unfinished(HISTORY_INTERRUPTED);
+        changes.extend(self.steer_message_with_attachments(text, attachments));
+        changes
+    }
+
+    /// Show a user message injected into the running turn without closing
+    /// streaming blocks or running tools.
+    pub fn steer_message_with_attachments(
+        &mut self,
+        text: &str,
+        attachments: Vec<MessageAttachment>,
+    ) -> Vec<Change> {
         let id = self.alloc();
-        changes.push(Change::Append(Item::User {
+        vec![Change::Append(Item::User {
             id,
             text: text.to_owned(),
             attachments,
             created_at_ms: self.at_ms,
-        }));
-        changes
+        })]
     }
 
     /// Close streaming blocks and tools that never received a result. Used at
@@ -483,6 +493,7 @@ impl Reducer {
             AgentEvent::PermissionModeChanged { .. } => Vec::new(),
             AgentEvent::PermissionModeRequestSucceeded { .. } => Vec::new(),
             AgentEvent::PermissionModeRequestFailed { .. } => Vec::new(),
+            AgentEvent::SteerSettled { .. } => Vec::new(),
             AgentEvent::ProviderReady => Vec::new(),
             AgentEvent::TurnFinished(info) => self.turn_finished(info),
             AgentEvent::SlashCommandsListed { .. } => Vec::new(),

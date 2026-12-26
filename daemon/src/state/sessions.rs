@@ -225,7 +225,8 @@ impl Store {
             effort_by_model: signal(HashMap::new()),
             title_pending: signal(false),
             active_output: signal(false),
-            queued: signal(Vec::new()),
+            queue: signal(Vec::new()),
+            queue_paused: signal(false),
         });
         let mut reducer = Reducer::new();
         if let Some(stored_id) = &session_id {
@@ -265,6 +266,9 @@ impl Store {
                     permission_retry_on_idle: false,
                     pending_question: None,
                     title_request: 0,
+                    pending_steer: None,
+                    steer_disabled: false,
+                    steer_interrupt_pending: false,
                 },
             );
         });

@@ -357,6 +357,18 @@ pub trait SessionAdapter: Send {
     fn parse_line(&mut self, line: &str) -> Vec<AgentEvent>;
 }
 
+/// How a provider accepts a user message injected into the running turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteerMode {
+    /// The provider has no way to take a message mid-turn.
+    Unsupported,
+    /// Sending the wire line is enough; the CLI accepts or queues it itself.
+    FireAndForget,
+    /// The provider answers with an acknowledgement mapped to
+    /// [`crate::agent::events::AgentEvent::SteerSettled`].
+    Acknowledged,
+}
+
 /// One tool-permission decision encoded for a provider.
 pub struct PermissionAnswer<'a> {
     pub request_id: &'a str,
@@ -582,6 +594,26 @@ pub trait Provider: Send + Sync {
 
     /// Wire line asking to interrupt the current turn.
     fn interrupt_line(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String>;
+
+    /// How this provider accepts a message injected into a running turn.
+    fn steer_mode(&self) -> SteerMode {
+        SteerMode::Unsupported
+    }
+
+    /// Wire line injecting a user message into the running turn. `None` when
+    /// the provider or current state cannot accept a steer.
+    fn steer_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        session_id: Option<&str>,
+        turn_id: Option<&str>,
+        model: Option<&ModelInfo>,
+        effort: Option<&str>,
+    ) -> Option<String> {
+        let _ = (text, attachments, session_id, turn_id, model, effort);
+        None
+    }
 
     /// Wire line asking for the provider's model catalog. The adapter answers
     /// with [`AgentEvent::ModelsListed`]. Empty when the catalog arrives with

@@ -269,7 +269,9 @@ pub(super) fn conversation(store: Store, model: SessionModel) -> View {
             summary: pending.summary.clone(),
         })
     });
-    let queued = model.queued.with_untracked(|queue| queue.clone());
+    let queued = model
+        .queue
+        .with_untracked(|queue| queue.iter().map(|item| item.display_text()).collect());
     let header = View::Conversation {
         session,
         messages: Vec::new(),

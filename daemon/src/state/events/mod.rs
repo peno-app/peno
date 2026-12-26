@@ -65,6 +65,27 @@ impl Store {
             self.handle_question_request_event(session_id, model, &event);
             return true;
         }
+        if let AgentEvent::SteerSettled { accepted, error } = event {
+            self.handle_steer_settled(session_id, model, accepted, error);
+            return true;
+        }
+        if let AgentEvent::TurnFinished(finished) = &event {
+            let swallow = self.inner.with(|i| {
+                let Some(rt) = i.runtime.get_mut(&session_id) else {
+                    return false;
+                };
+                if !rt.steer_interrupt_pending {
+                    return false;
+                }
+                rt.steer_interrupt_pending = false;
+                finished.is_error
+                    && finished.subtype == "error_during_execution"
+                    && finished.result_text.trim().is_empty()
+            });
+            if swallow {
+                return true;
+            }
+        }
         match &event {
             AgentEvent::TextDelta { text, .. } | AgentEvent::ThinkingDelta { text, .. } => {
                 let chars = text.chars().count() as u64;

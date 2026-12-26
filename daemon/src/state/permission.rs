@@ -117,6 +117,7 @@ pub(super) fn reset_permission_runtime(rt: &mut SessionRuntime) {
     rt.pending_permission_report = None;
     rt.permission_retry_on_idle = false;
     rt.pending_question = None;
+    rt.steer_interrupt_pending = false;
 }
 
 fn async_question_reply(answers: &[(String, serde_json::Value)]) -> String {

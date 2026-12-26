@@ -173,7 +173,8 @@ impl Store {
     fn stop_bot_sessions(&self, bot_id: BotId) {
         for session in self.bot_sessions(bot_id) {
             let model = session.entry.model;
-            model.queued.set(Vec::new());
+            model.queue.set(Vec::new());
+            model.queue_paused.set(false);
             self.inner.with(|i| {
                 if let Some(rt) = i.runtime.get_mut(&model.id) {
                     rt.pending_texts.clear();
