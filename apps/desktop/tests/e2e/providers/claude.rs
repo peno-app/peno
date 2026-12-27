@@ -74,7 +74,7 @@ fn claude_process_group_bridges_step_gaps_without_folding() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, log) = start_app("claude-thinking-gaps");
     unsafe {
-        std::env::set_var("NSH_FAKE_CLAUDE_STEP_GAP", "1.2");
+        std::env::set_var("NSH_FAKE_CLAUDE_STEP_GAP", "1.5");
     }
 
     let wait_phase = |phase: &str| {
@@ -97,6 +97,22 @@ fn claude_process_group_bridges_step_gaps_without_folding() {
     app.type_text(input_selector(), "thinking gap").unwrap();
     app.submit(input_selector()).unwrap();
 
+    // A lone thinking step already sits in the unified process shell and its
+    // header opens the detail directly in one click.
+    wait_phase("single_think");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    app.settle();
+    assert!(
+        app.shows("Thought for <1s") && !app.shows("Working · 2 steps"),
+        "lone step uses the single-step header: {:?}",
+        app.screen().texts()
+    );
+    app.press("Thought for <1s").unwrap();
+    app.wait_for("id:thinking-detail").unwrap();
+    app.press("Thought for <1s").unwrap();
+    app.wait_for_gone("id:thinking-detail", std::time::Duration::from_secs(2))
+        .unwrap();
+
     // Mid-gap between tool 1 completion and thinking 2: group stays live with
     // its preview, while the group body stays collapsed unless opened by hand.
     wait_phase("gap_after_tool1");
@@ -111,6 +127,20 @@ fn claude_process_group_bridges_step_gaps_without_folding() {
         app.shows("Read first.txt"),
         "live preview must not blink out during a step gap: {texts:?}"
     );
+    assert!(
+        app.shows("Inspecting the first file"),
+        "thinking preview summarizes thought text: {texts:?}"
+    );
+    assert_eq!(
+        app.screen().count("id:thinking-detail").unwrap(),
+        0,
+        "preview summary must not open thinking detail bodies"
+    );
+    assert_eq!(
+        app.screen().count("id:tool-detail").unwrap(),
+        0,
+        "preview rows must not be expandable member cards"
+    );
 
     // Thinking 2 finishes before tool 2 exists (tool JSON generation gap).
     wait_phase("gap_after_think2");
@@ -121,9 +151,10 @@ fn claude_process_group_bridges_step_gaps_without_folding() {
         "group must stay live after thinking completes before tool call: {:?}",
         app.screen().texts()
     );
-    assert!(
-        !app.shows("Inspecting the first file"),
-        "thinking content itself stays folded unless manually opened"
+    assert_eq!(
+        app.screen().count("id:thinking-detail").unwrap(),
+        0,
+        "thinking detail stays closed while preview summarizes it"
     );
 
     // Final reply starts after the last gap: group settles once to its summary.
@@ -133,14 +164,20 @@ fn claude_process_group_bridges_step_gaps_without_folding() {
         .unwrap();
     app.settle();
     assert!(
-        !app.shows("Read first.txt") && !app.shows("Read second.txt"),
+        !app.shows("Read first.txt")
+            && !app.shows("Read second.txt")
+            && !app.shows("Inspecting the first file"),
         "settled group is collapsed with no live preview: {:?}",
         app.screen().texts()
     );
 
-    // Manual disclosure still works and remembers the reader's choice.
+    // Manual disclosure still works and remembers the reader's choice; member
+    // details inside the body expand on click while preview rows never did.
     app.press("Processed 4 steps").unwrap();
     app.wait_for("Read first.txt").unwrap();
+    assert_eq!(app.screen().count("id:tool-detail").unwrap(), 0);
+    app.press("Read first.txt").unwrap();
+    assert_eq!(app.screen().count("id:tool-detail").unwrap(), 1);
     app.press("Processed 4 steps").unwrap();
     app.wait_for_gone("Read first.txt", std::time::Duration::from_secs(2))
         .unwrap();

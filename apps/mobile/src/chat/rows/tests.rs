@@ -213,12 +213,14 @@ fn live_preview_and_manual_fold_respect_approval_overrides() -> Result<(), Strin
     app.wait_for("Processed 3 steps")?;
     app.press("turn-live")?;
     app.wait_for("Working · 3 steps")?;
-    // Live tail defaults to a closed body with a 2-step preview (last two: tool 8, thought 9).
-    assert_eq!(app.screen().count("id:chat-thinking")?, 1);
-    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+    // Live tail defaults to a closed body with a read-only 2-step preview.
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 1);
+    assert_eq!(app.screen().count("id:chat-thinking")?, 0);
+    assert_eq!(app.screen().count("id:chat-tool")?, 0);
 
     // Reader opens the group body manually; manual choice survives updates.
     app.press("id:chat-process")?;
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 0);
     assert_eq!(app.screen().count("id:chat-thinking")?, 2);
     assert_eq!(app.screen().count("id:chat-tool")?, 1);
     app.press("id:run")?;
@@ -226,14 +228,17 @@ fn live_preview_and_manual_fold_respect_approval_overrides() -> Result<(), Strin
     app.wait_for("Working · 4 steps")?;
     assert_eq!(app.screen().count("id:chat-thinking")?, 3);
 
-    // Reader closes again: preview shows last two steps (thought 9, thought 10).
-    app.press("id:chat-process")?;
-    app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
-    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
+    // Inner thinking details expand inside the open group body.
     app.press("role:button[Thinking…]")?;
     app.wait_for("new thought")?;
     app.press("id:delta")?;
     app.wait_for("new thought updated")?;
+
+    // Reader closes again: body rows unmount and read-only preview returns.
+    app.press("id:chat-process")?;
+    app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 1);
+    assert_eq!(app.screen().count("id:chat-thinking")?, 0);
 
     // Approval overrides the manual fold and forces the body open.
     app.press("id:approval")?;
@@ -250,7 +255,8 @@ fn live_preview_and_manual_fold_respect_approval_overrides() -> Result<(), Strin
     // When approval clears, the reader's manual fold (closed) is restored.
     app.press("id:done")?;
     app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
-    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 1);
+    assert_eq!(app.screen().count("id:chat-thinking")?, 0);
     Ok(())
 }
 
@@ -268,11 +274,12 @@ fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), Strin
     app.press("turn-live")?;
     app.press("id:run")?;
     app.wait_for("正在处理 · 3 步")?;
-    app.wait_for("思考过程")?;
+    app.wait_for("last thought")?;
     app.press("id:fail")?;
     app.wait_for("1 项失败：运行失败：ls -la · 运行 1")?;
     // Live tail keeps its preview even after a tool fails, until the turn ends.
-    assert!(app.shows("思考过程"));
+    assert!(app.shows("last thought"));
+    assert_eq!(app.screen().count("id:chat-thinking")?, 0);
     app.press("id:chat-process")?;
     app.wait_for("运行失败：ls -la")?;
     app.press("id:done")?;
@@ -295,8 +302,10 @@ fn LiveGapFixture() -> impl IntoElement {
         pinned: false,
         updated_at_ms: None,
     }));
-    chat.messages
-        .set(vec![thought(1, "first"), tool(2, ToolStatus::Done)]);
+    chat.messages.set(vec![
+        thought(1, "first thought snippet"),
+        tool(2, ToolStatus::Done),
+    ]);
     view()
         .flex_1()
         .child(chat.conversation())
@@ -344,22 +353,27 @@ fn live_group_stays_live_across_item_idle_gaps_and_settles_at_turn_end() -> Resu
         LiveGapFixture,
     >()))
     .map_err(|e| e.to_string())?;
-    // Turn is Running, all items are Done: group header and preview follow the
-    // turn, while the group body itself stays collapsed.
+    // Turn is Running, all items are Done: group header and read-only preview
+    // follow the turn, while the group body itself stays collapsed.
     app.wait_for("Working · 2 steps")?;
     app.wait_for("Ran ls -la")?;
-    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+    app.wait_for("first thought snippet")?;
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 1);
+    assert_eq!(app.screen().count("id:chat-thinking")?, 0);
+    assert_eq!(app.screen().count("id:chat-tool")?, 0);
 
     // Appending another thinking step keeps the group trailing and live.
     app.press("append-thinking")?;
     app.wait_for("Working · 3 steps")?;
-    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+    assert_eq!(app.screen().count("id:chat-process-preview")?, 1);
+    assert_eq!(app.screen().count("id:chat-tool")?, 0);
 
     // Turn finishes: group settles once and the preview disappears because the
     // reader never opened the body.
     app.press("finish-turn")?;
     app.wait_for("Processed 3 steps")?;
-    app.wait_for_gone("Ran ls -la", Duration::from_secs(2))?;
+    app.wait_for_gone("id:chat-process-preview", Duration::from_secs(2))?;
+    assert!(!app.shows("first thought snippet"));
     assert_eq!(app.screen().count("id:chat-tool")?, 0);
     Ok(())
 }

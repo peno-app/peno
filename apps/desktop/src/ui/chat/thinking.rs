@@ -25,8 +25,46 @@ fn thinking_label_for(item: &ItemData) -> String {
     }
 }
 
-fn thinking_label(data: Signal<ItemData>) -> String {
+pub(super) fn thinking_label(data: Signal<ItemData>) -> String {
     data.with(thinking_label_for)
+}
+
+pub(super) fn thinking_body(slot: ItemSlot) -> impl IntoElement {
+    let data = slot.data;
+    view()
+        .w_full()
+        .pl(px(13.0))
+        .pb(px(4.0))
+        .pt(px(2.0))
+        .test_id("thinking-detail")
+        .child(
+            view()
+                .w_full()
+                .border_l_1()
+                .border_l_color(move || theme().border)
+                .pl(px(15.0))
+                .py(px(2.0))
+                .child(
+                    view()
+                        .w_full()
+                        .rounded(px(10.0))
+                        .bg(move || theme().muted)
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .child(
+                            text(move || {
+                                data.with(|item| match item {
+                                    ItemData::Thinking { text, .. } => text.clone(),
+                                    _ => String::new(),
+                                })
+                            })
+                            .text_size(px(12.5))
+                            .line_height(px(19.0))
+                            .text_color(move || theme().muted_foreground)
+                            .select_text(),
+                        ),
+                ),
+        )
 }
 
 pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
@@ -62,36 +100,7 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
         collapsible()
             .open(open)
             .reveal(true)
-            .content(
-                view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
-                    view()
-                        .w_full()
-                        .border_l_1()
-                        .border_l_color(move || theme().border)
-                        .pl(px(15.0))
-                        .py(px(2.0))
-                        .child(
-                            view()
-                                .w_full()
-                                .rounded(px(10.0))
-                                .bg(move || theme().muted)
-                                .px(px(12.0))
-                                .py(px(10.0))
-                                .child(
-                                    text(move || {
-                                        data.with(|item| match item {
-                                            ItemData::Thinking { text, .. } => text.clone(),
-                                            _ => String::new(),
-                                        })
-                                    })
-                                    .text_size(px(12.5))
-                                    .line_height(px(19.0))
-                                    .text_color(move || theme().muted_foreground)
-                                    .select_text(),
-                                ),
-                        ),
-                ),
-            )
+            .content(thinking_body(slot))
             .child(
                 RowButton::new(move || {
                     data.with(|item| match item {

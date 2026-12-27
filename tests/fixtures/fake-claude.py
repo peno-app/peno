@@ -199,6 +199,8 @@ def mark_phase(log, phase):
 def thinking_gap_turn(gap_delay, log):
     suffix = str(time.monotonic_ns())[-8:]
     thinking_block_turn("msg_fake_think_1" + suffix, "Inspecting the first file")
+    mark_phase(log, "single_think")
+    time.sleep(gap_delay)
     read_tool_turn("msg_fake_read_1" + suffix, "toolu_fake_gap_1_" + suffix, "first.txt")
     mark_phase(log, "gap_after_tool1")
     time.sleep(gap_delay)

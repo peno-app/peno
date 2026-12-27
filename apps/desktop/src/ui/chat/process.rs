@@ -2,13 +2,14 @@
 
 use std::time::Instant;
 
-use super::thinking::thinking_view;
-use super::tools::{tool_row_label, tool_view};
+use super::thinking::{thinking_body, thinking_label, thinking_view};
+use super::tools::{tool_expanded_content, tool_kind_icon, tool_row_label, tool_view};
 use super::*;
 use crate::i18n::process_labels;
 use crate::ui::theme as ui_theme;
 use peno_chat_presentation::{
-    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, row_spans,
+    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, message_preview,
+    row_spans,
 };
 
 /// A run of adjacent thinking/tool steps. The first member owns the reader's
@@ -78,13 +79,14 @@ fn slot_is_process(slot: ItemSlot) -> bool {
         .with_untracked(|data| matches!(data, ItemData::Thinking { .. } | ItemData::Tool(_)))
 }
 
-/// Group consecutive thinking/tool items; single steps stay as plain rows.
+/// Consecutive thinking/tool items share one process row shell from the first
+/// item so adding a second step never swaps a bare row into a group card.
 /// Runs end at user/assistant prose, notices and turn results.
 pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<TimelineRow> {
     let mut rows: Vec<TimelineRow> = row_spans(items.iter().copied().map(slot_is_process))
         .into_iter()
         .map(|(start, end)| {
-            if end - start > 1 {
+            if slot_is_process(items[start]) {
                 let members = items[start..end].to_vec();
                 TimelineRow::Process(ProcessGroup {
                     key: members[0].key,
@@ -227,8 +229,65 @@ fn process_member_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     }
 }
 
+/// Read-only one-line summary shown in the live preview: thought text or tool
+/// action label. Never mounts a member's inner disclosure.
+fn preview_summary_row(slot: ItemSlot) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .py(px(3.0))
+        .child(
+            view()
+                .flex_none()
+                .w(px(20.0))
+                .h(px(18.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(dynamic(move || match slot.data.get() {
+                    ItemData::Tool(tool) => view()
+                        .text_color(move || theme().muted_foreground)
+                        .child(stroke_icon(tool_kind_icon(&tool.name), 14.0))
+                        .into_element(),
+                    _ => view()
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded(px(2.5))
+                        .bg(move || theme().muted_foreground.opacity(0.75))
+                        .into_element(),
+                })),
+        )
+        .child(
+            text(move || {
+                slot.data.with(|item| match item {
+                    ItemData::Thinking {
+                        text,
+                        streaming,
+                        duration_ms,
+                        ..
+                    } => message_preview(text)
+                        .unwrap_or_else(|| process_labels().thinking(*streaming, *duration_ms)),
+                    ItemData::Tool(tool) => tool_row_label(&tool.name, &tool.input, tool.status),
+                    _ => String::new(),
+                })
+            })
+            .flex_1()
+            .min_w(px(0.0))
+            .truncate()
+            .text_size(px(12.0))
+            .text_color(move || theme().muted_foreground),
+        )
+}
+
 pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElement {
     let ProcessGroup { key, members, live } = group;
+    let single = if members.len() == 1 {
+        Some(members[0])
+    } else {
+        None
+    };
     let fold = members[0].fold;
     let start = members.iter().filter_map(|slot| slot.started_at).min();
     let timed_members = members.clone();
@@ -256,8 +315,12 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         snapshot
     });
     // Group body opens only on reader choice or pending approval, never from
-    // momentary item activity, so inter-step gaps never fold it mid-turn.
-    let open = computed(move || effective_open(fold.get(), awaiting.get()));
+    // momentary item activity. A lone step keeps its own details disclosure so
+    // it still opens in one click.
+    let open = computed(move || match single {
+        Some(slot) => slot.open.get(),
+        None => effective_open(fold.get(), awaiting.get()),
+    });
     let clock = store.clock_signal();
     let elapsed = computed(move || {
         let start = start?;
@@ -273,8 +336,21 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         };
         Some(end.saturating_duration_since(start).as_secs())
     });
-    let title = computed(move || group_title(&display_stats.get()));
-    let detail = computed(move || group_detail(&display_stats.get(), elapsed.get()));
+    let title = computed(move || match single {
+        Some(slot) => slot.data.with(|item| match item {
+            ItemData::Thinking { .. } => thinking_label(slot.data),
+            ItemData::Tool(tool) => tool_row_label(&tool.name, &tool.input, tool.status),
+            _ => String::new(),
+        }),
+        None => group_title(&display_stats.get()),
+    });
+    let detail = computed(move || {
+        if single.is_some() {
+            String::new()
+        } else {
+            group_detail(&display_stats.get(), elapsed.get())
+        }
+    });
     let accessible = computed(move || {
         let title = title.get();
         let detail = detail.get();
@@ -294,44 +370,68 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         }
     });
     let test_id = format!("process-group-{key}");
+    let has_preview = single.is_none();
     let preview_slots = members[members.len().saturating_sub(PREVIEW_STEPS)..].to_vec();
     let preview = when(
-        move || live && !open.get(),
+        move || has_preview && live && !open.get(),
         move || {
             let slots = preview_slots.clone();
             view()
                 .w_full()
                 .pl(px(6.0))
                 .pr(px(6.0))
-                .pb(px(2.0))
+                .pb(px(4.0))
                 .pt(px(2.0))
+                .test_id("process-preview")
                 .child(
-                    view().w_full().flex_col().children(
-                        slots
-                            .into_iter()
-                            .map(|slot| process_member_view(slot, store)),
-                    ),
+                    view()
+                        .w_full()
+                        .flex_col()
+                        .children(slots.into_iter().map(preview_summary_row)),
                 )
         },
     );
     let content_members = members;
-    let content = dynamic(move || {
-        let members = content_members.clone();
-        view()
-            .w_full()
-            .border_t_1()
-            .border_t_color(move || theme().border.opacity(0.85))
-            .mt(px(4.0))
-            .pt(px(6.0))
-            .pb(px(6.0))
-            .px(px(6.0))
-            .flex_col()
-            .children(
-                members
-                    .into_iter()
-                    .map(|slot| process_member_view(slot, store)),
-            )
-    });
+    let content: AnyElement = match single {
+        Some(slot) => {
+            let kind = slot.data.with_untracked(|data| match data {
+                ItemData::Thinking { .. } => 1,
+                ItemData::Tool(_) => 2,
+                _ => 0,
+            });
+            view()
+                .w_full()
+                .border_t_1()
+                .border_t_color(move || theme().border.opacity(0.85))
+                .mt(px(4.0))
+                .pt(px(4.0))
+                .pb(px(2.0))
+                .child(if kind == 1 {
+                    thinking_body(slot).into_element()
+                } else {
+                    tool_expanded_content(slot, store).into_element()
+                })
+                .into_element()
+        }
+        None => dynamic(move || {
+            let members = content_members.clone();
+            view()
+                .w_full()
+                .border_t_1()
+                .border_t_color(move || theme().border.opacity(0.85))
+                .mt(px(4.0))
+                .pt(px(6.0))
+                .pb(px(6.0))
+                .px(px(6.0))
+                .flex_col()
+                .children(
+                    members
+                        .into_iter()
+                        .map(|slot| process_member_view(slot, store)),
+                )
+        })
+        .into_element(),
+    };
     view().w_full().child(
         view()
             .w_full()
@@ -357,11 +457,15 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                     .size(ControlSize::Md)
                                     .expanded(move || open.get())
                                     .on_press(move || {
-                                        if awaiting.get_untracked() {
-                                            return;
+                                        if let Some(slot) = single {
+                                            slot.open.update(|v| *v = !*v);
+                                        } else {
+                                            if awaiting.get_untracked() {
+                                                return;
+                                            }
+                                            let next = !open.get_untracked();
+                                            fold.set(Some(next));
                                         }
-                                        let next = !open.get_untracked();
-                                        fold.set(Some(next));
                                     })
                                     .child(
                                         view()
@@ -415,7 +519,9 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                     )
                                     .child(
                                         text(move || title.get())
-                                            .flex_none()
+                                            .flex_shrink(1.0)
+                                            .min_w(px(0.0))
+                                            .truncate()
                                             .text_size(px(13.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(move || {
@@ -454,7 +560,72 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessStats, effective_open, group_detail, group_title, row_spans};
+    use super::{
+        ProcessGroup, ProcessStats, TimelineRow, effective_open, group_detail, group_title,
+        project_rows, row_spans,
+    };
+    use crate::state::{ItemData, ItemSlot};
+    use nsh_core::prelude::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+    use std::sync::{Mutex, OnceLock};
+
+    static SHAPE_RESULTS: OnceLock<Mutex<Vec<bool>>> = OnceLock::new();
+
+    fn thinking_slot(key: u64, streaming: bool) -> ItemSlot {
+        ItemSlot {
+            key,
+            id: key,
+            data: signal(ItemData::Thinking {
+                text: format!("thought {key}"),
+                streaming,
+                started_at: None,
+                duration_ms: None,
+            }),
+            open: signal(false),
+            fold: signal(None),
+            started_at: None,
+            finished_at: signal(None),
+            created_at_ms: None,
+        }
+    }
+
+    #[component]
+    fn ShapeFixture() -> impl IntoElement {
+        let items = vec![thinking_slot(10, true)];
+        let live_rows = project_rows(&items, false);
+        let settled_rows = project_rows(&items, true);
+        SHAPE_RESULTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .push(matches!(
+                &live_rows[..],
+                [TimelineRow::Process(ProcessGroup { live: true, members, .. })]
+                    if members.len() == 1
+            ));
+        SHAPE_RESULTS.get().unwrap().lock().unwrap().push(matches!(
+            &settled_rows[..],
+            [TimelineRow::Process(ProcessGroup { live: false, members, .. })]
+                if members.len() == 1
+        ));
+        view()
+    }
+
+    #[test]
+    fn process_runs_use_one_group_row_shape_from_the_first_item() {
+        let mut app = Headless::start(EngineConfig::new(
+            nsh_testing::windowed_root::<ShapeFixture>(),
+        ))
+        .unwrap();
+        app.settle();
+        let results = SHAPE_RESULTS.get().unwrap().lock().unwrap().clone();
+        assert_eq!(
+            results,
+            vec![true, true],
+            "project_rows shape flags: {results:?}"
+        );
+    }
 
     #[test]
     fn row_spans_merge_only_consecutive_process_steps() {

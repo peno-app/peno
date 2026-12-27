@@ -47,12 +47,15 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
   session actions menu (`header-session-*` test ids; sidebar `session-more-*` ids are
   untouched).
 - Timeline and composer share a centered content column (`90%` width, max `940 pt`).
-  Process groups render as bordered rounded-14 cards (`process-group-{key}` accessible
-  name and `Processed N steps` text preserved). Group bodies open only on reader
-  click or pending approval; while the trailing group belongs to a running turn it
-  keeps its `Working` header/spinner and a last-two-steps preview above the body,
-  bridging gaps between finished thinking/tool items and settling once when the
-  reply prose or turn end arrives.
+  Consecutive thinking/tool runs render as bordered rounded-14 cards
+  (`process-group-{key}` accessible name and `Processed N steps` text preserved)
+  from the first item: a lone step's header shows that step's summary and toggles
+  its detail body directly; two or more steps show the group summary header.
+  Group bodies open only on reader click or pending approval; while a multi-step
+  group belongs to the trailing running turn it keeps its `Working` header/spinner
+  and a read-only last-two-step summary preview (thought snippet or tool action,
+  without chevrons or nested disclosures) above the body, bridging gaps between
+  finished items and settling once when reply prose or the turn end arrives.
 - Composer input card: rounded-18, `input` border that turns `accent-line` on focus,
   `composer-add` as a 32×32 muted tile, quiet permission and model/effort triggers, and
   a 34×34 orange arrow-up `composer-send`. A 34×34 microphone button (`composer-voice`)

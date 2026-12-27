@@ -2,7 +2,8 @@ use super::*;
 use crate::i18n::{process_labels, tool_description};
 use crate::ui::process::{self, Header, Indicator};
 use peno_chat_presentation::{
-    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, row_spans,
+    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, message_preview,
+    row_spans,
 };
 
 #[derive(Clone, Default, PartialEq)]
@@ -165,7 +166,7 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     });
     let preview = when(
         move || !open.get() && live.get(),
-        move || group_members(chat, row, true),
+        move || group_preview(chat, row),
     );
     process::disclosure(
         "chat-process",
@@ -179,21 +180,96 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
                 });
             }
         },
-        group_members(chat, row, false),
+        group_members(chat, row),
         Some(preview.into_element()),
     )
 }
 
-fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> impl IntoElement {
+fn group_preview(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
+    let members = computed(move || {
+        let Some(row) = row.get() else { return vec![] };
+        let start = row.start.max(row.end.saturating_sub(PREVIEW_STEPS));
+        chat.messages.with(|messages| {
+            messages
+                .get(start..row.end)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .map(|(offset, message)| (message_id(message), start + offset))
+                .collect::<Vec<_>>()
+        })
+    });
+    process::branch(
+        view()
+            .w_full()
+            .flex_col()
+            .test_id("chat-process-preview")
+            .child(each(
+                members,
+                |&(id, _)| id,
+                move |member, _| {
+                    let item = computed(move || {
+                        let (id, index) = member.get();
+                        chat.messages.with(|messages| {
+                            messages.get(index).filter(|m| message_id(m) == id).cloned()
+                        })
+                    });
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .py(px(3.))
+                        .child(
+                            view()
+                                .flex_none()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    view()
+                                        .w(px(4.))
+                                        .h(px(4.))
+                                        .rounded_full()
+                                        .bg(MUTED.opacity(0.6)),
+                                ),
+                        )
+                        .child(
+                            text(move || match item.get() {
+                                Some(Message::Thinking {
+                                    text,
+                                    streaming,
+                                    duration_ms,
+                                    ..
+                                }) => message_preview(&text).unwrap_or_else(|| {
+                                    process_labels().thinking(streaming, duration_ms)
+                                }),
+                                Some(Message::Tool {
+                                    name,
+                                    summary,
+                                    status,
+                                    ..
+                                }) => process_labels().tool(&name, &summary, status),
+                                _ => String::new(),
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(MUTED),
+                        )
+                },
+            )),
+    )
+}
+
+fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     // Key the nested rows as well: a live group grows in place, and an older
     // history page can move every member to a different source index.
     let members = computed(move || {
         let Some(row) = row.get() else { return vec![] };
-        let start = if preview {
-            row.start.max(row.end.saturating_sub(PREVIEW_STEPS))
-        } else {
-            row.start
-        };
+        let start = row.start;
         chat.messages.with(|messages| {
             messages
                 .get(start..row.end)
