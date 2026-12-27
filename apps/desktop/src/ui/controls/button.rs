@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use super::tokens::{
     BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, BUTTON_HOVER_OPACITY, ICON_ACTIVE_OPACITY,
     ICON_DISABLED_OPACITY, ICON_HOVER_ALPHA, RADIUS_LG, RADIUS_SM, SIDEBAR_HOVER_ALPHA,
-    SIDEBAR_SELECTED_ALPHA, SURFACE_HOVER_ALPHA, SURFACE_HOVER_ALPHA_STRONG,
+    SURFACE_HOVER_ALPHA, SURFACE_HOVER_ALPHA_STRONG, feedback_ms,
 };
 use crate::i18n::tr;
 
@@ -49,10 +49,9 @@ impl ControlSize {
 
     pub(crate) const fn font_size(self) -> f32 {
         match self {
-            ControlSize::Xs => 11.0,
-            ControlSize::Sm => 12.0,
-            ControlSize::Md => 12.5,
-            ControlSize::Lg => 13.0,
+            ControlSize::Xs | ControlSize::Sm => 12.0,
+            ControlSize::Md => 13.0,
+            ControlSize::Lg => 14.0,
         }
     }
 
@@ -229,7 +228,8 @@ impl Button {
             })
             .transition_colors()
             .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
-            .cursor_pointer()
+            .duration(feedback_ms)
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .on_press(move || on_press())
             .text_color(move || match text_tone() {
                 ButtonTone::Primary => theme().primary_foreground,
@@ -270,7 +270,6 @@ pub(crate) struct IconButton {
     expanded: Option<BoolFn>,
     disabled: Option<BoolFn>,
     on_press: Option<ActionFn>,
-    reveal_on_group_hover: bool,
 }
 
 impl IconButton {
@@ -289,7 +288,6 @@ impl IconButton {
             expanded: None,
             disabled: None,
             on_press: None,
-            reveal_on_group_hover: false,
         }
     }
 
@@ -323,11 +321,6 @@ impl IconButton {
         self
     }
 
-    pub(crate) fn group_reveal(mut self) -> Self {
-        self.reveal_on_group_hover = true;
-        self
-    }
-
     pub(crate) fn into_element(self) -> impl IntoElement {
         let side = self.size.icon_side();
         let radius = self.size.radius();
@@ -335,7 +328,6 @@ impl IconButton {
         let label = self.label;
         let selected = self.selected.unwrap_or_else(|| Rc::new(|| false));
         let disabled = self.disabled.unwrap_or_else(|| Rc::new(|| false));
-        let reveal = self.reveal_on_group_hover;
 
         let base_bg_selected = selected.clone();
         let selected_prop = selected.clone();
@@ -350,8 +342,6 @@ impl IconButton {
                     IconButtonTone::Primary => BUTTON_DISABLED_OPACITY,
                     _ => ICON_DISABLED_OPACITY,
                 }
-            } else if reveal {
-                0.0
             } else {
                 1.0
             }
@@ -379,14 +369,8 @@ impl IconButton {
                 IconButtonTone::Default | IconButtonTone::Sidebar | IconButtonTone::OnMedia => {
                     if base_bg_selected() {
                         match tone {
-                            IconButtonTone::Sidebar => super::super::theme::token_color(
-                                "rail-surface",
-                                super::super::theme::rail_foreground()
-                                    .opacity(SIDEBAR_SELECTED_ALPHA),
-                            ),
-                            IconButtonTone::OnMedia => {
-                                AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.16)
-                            }
+                            IconButtonTone::Sidebar => theme().sidebar_accent,
+                            IconButtonTone::OnMedia => crate::ui::theme::WHITE.opacity(0.16),
                             _ => theme().foreground.opacity(SURFACE_HOVER_ALPHA_STRONG),
                         }
                     } else {
@@ -414,27 +398,23 @@ impl IconButton {
                     }
                 }),
                 IconButtonTone::Sidebar => s.bg(move || {
-                    if hover_disabled() {
-                        if hover_selected() {
-                            super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA)
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    } else if hover_selected() {
-                        super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA)
+                    if hover_selected() {
+                        theme().sidebar_accent
+                    } else if hover_disabled() {
+                        AdaptiveColor::TRANSPARENT
                     } else {
-                        super::super::theme::rail_foreground().opacity(SIDEBAR_HOVER_ALPHA)
+                        theme().sidebar_foreground.opacity(SIDEBAR_HOVER_ALPHA)
                     }
                 }),
                 IconButtonTone::OnMedia => s.bg(move || {
                     if hover_disabled() {
                         if hover_selected() {
-                            AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.16)
+                            crate::ui::theme::WHITE.opacity(0.16)
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }
                     } else {
-                        AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12)
+                        crate::ui::theme::WHITE.opacity(0.12)
                     }
                 }),
             })
@@ -446,7 +426,8 @@ impl IconButton {
                     _ => ICON_ACTIVE_OPACITY,
                 })
             })
-            .cursor_pointer()
+            .duration(feedback_ms)
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .text_color(move || match tone {
                 IconButtonTone::Primary => {
                     if disabled() {
@@ -456,18 +437,12 @@ impl IconButton {
                     }
                 }
                 IconButtonTone::Default => theme().muted_foreground,
-                IconButtonTone::Sidebar => super::super::theme::rail_muted(),
-                IconButtonTone::OnMedia => AdaptiveColor::rgb(0xffffff, 0xffffff),
+                IconButtonTone::Sidebar => theme().muted_foreground,
+                IconButtonTone::OnMedia => crate::ui::theme::WHITE,
             })
             .child(self.icon);
         if !test_id.is_empty() {
             element = element.test_id(&test_id);
-        }
-        if reveal {
-            element = element
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .transition_opacity();
         }
         if let Some(on_press) = self.on_press {
             element = element.on_press(move || on_press());

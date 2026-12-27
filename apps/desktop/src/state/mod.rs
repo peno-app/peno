@@ -13,8 +13,8 @@ mod git;
 mod helpers;
 mod mobile;
 pub mod skills;
-pub(crate) mod voice_prefs;
 mod types;
+pub(crate) mod voice_prefs;
 pub(crate) mod workspace_drop;
 
 pub use crate::update::{UpdateInfo, UpdatePhase};
@@ -46,6 +46,5 @@ pub(crate) use helpers::tool_action_text;
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
 
-pub const DEFAULT_SIDEBAR_WIDTH: f32 = 296.0;
-pub const MIN_SIDEBAR_WIDTH: f32 = 220.0;
-pub const MAX_SIDEBAR_WIDTH: f32 = 520.0;
+// Width describes the resizable directory, excluding the fixed navigation rail.
+pub use peno_daemon::state::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};

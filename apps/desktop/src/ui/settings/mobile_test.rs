@@ -1,550 +1,526 @@
-//! Mobile sharing settings: device identity, connection routes, invitations and LAN access.
-use nsh_base::theme;
-use nsh_core::element::{ImageSrc, input, svg};
-use nsh_core::prelude::*;
+//! Remote connection preferences. Pairing belongs to `Share` so closing a
+//! settings pane never cancels an invitation or an established connection.
 
-use super::{Button, ButtonTone, ControlSize, section_description, settings_card, switch_control};
-use crate::i18n::tr;
+use super::*;
 use crate::state::{
     DEVICE_NAME_MAX_CHARS, ROUTE_NAME_MAX_CHARS, RelayLine, RelaySelection, RouteInputError,
 };
-use crate::ui::controls::{IconButton, modal_dialog, modal_header};
+use crate::ui::controls::{modal_dialog, modal_header};
+use nsh_base::{radio, radio_group};
 
-const APP_MANIFEST: &str = include_str!("../../../nsh.json");
-
-const DEVICE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>"#;
-const LINK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>"#;
-const PENCIL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>"#;
-const TRASH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>"#;
+const DEVICE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM12 17v4m-4 0h8"/></svg>"#;
+const PENCIL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
+const TRASH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>"#;
+const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 
 #[derive(Clone, PartialEq)]
-struct RouteForm {
-    editing_id: Option<String>,
-    name: String,
-    address: String,
-    error: Option<RouteInputError>,
+enum Editor {
+    Rename,
+    AddRoute,
+    EditRoute(RelayLine),
 }
 
-pub(super) fn panel(store: crate::state::Store, share: super::Share) -> impl IntoElement {
-    let route_form = signal(Option::<RouteForm>::None);
-    let editing_name = signal(false);
-    let name_draft = signal(String::new());
+pub(super) fn panel(store: Store, share: Share) -> impl IntoElement {
+    let editor = signal(None::<Editor>);
     view()
         .w_full()
-        .flex_col()
-        .gap(px(18.0))
-        .child(section_description(
-            "Choose the route used for remote connections. LAN access is independent and provides a direct path when enabled. The selected route is embedded in the invitation and is not shown on the phone.",
-            "选择远程连接使用的线路。局域网访问独立生效，开启后会同时提供直连路径。所选线路会包含在邀请中，手机端不会显示。"))
-        .child(device_card(store, share, editing_name, name_draft))
-        .child(route_card(share, route_form))
-        .child(share.card(store))
-        .child(lan_access_card(store))
-        .child(keep_awake_card(store))
-        .child(when(
-            move || route_form.get().is_some(),
-            move || route_dialog(share, route_form),
-        ))
-}
-
-fn svg_icon(markup: &'static str, size: f32) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(markup))
-        .flex_none()
-        .w(px(size))
-        .h(px(size))
-}
-
-fn manifest_version() -> Option<String> {
-    let value = serde_json::from_str::<serde_json::Value>(APP_MANIFEST).ok()?;
-    value
-        .get("version")
-        .and_then(|version| version.as_str())
-        .map(str::to_owned)
-}
-
-fn device_info_line(share: super::Share, version: Option<String>) -> String {
-    let info = share.host_info.with(|info| info.clone());
-    let mut parts = vec![info.os_label];
-    if let Some(version) = version.as_deref() {
-        parts.push(format!("Peno {version}"));
-    }
-    if let Some(model) = info.model_label {
-        parts.push(model);
-    }
-    if let Some(memory) = info.memory_label {
-        parts.push(memory);
-    }
-    parts.push(share.device_status_label());
-    parts.join(" · ")
-}
-
-fn device_card(
-    store: crate::state::Store,
-    share: super::Share,
-    editing: Signal<bool>,
-    draft: Signal<String>,
-) -> impl IntoElement {
-    let version = store.current_version().or_else(manifest_version);
-    settings_card(
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(16.0))
-            .px(px(20.0))
-            .py(px(18.0))
-            .child(
-                view()
-                    .flex_none()
-                    .w(px(48.0))
-                    .h(px(48.0))
-                    .rounded(px(13.0))
-                    .border_curve(BorderCurve::Continuous)
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().background)
-                    .items_center()
-                    .justify_center()
-                    .text_color(move || theme().foreground)
-                    .child(svg_icon(DEVICE_ICON, 22.0)),
-            )
-            .child(
-                view()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(when(
-                        move || !editing.get(),
-                        move || {
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    text(move || share.display_device_name())
-                                        .test_id("mobile-device-name")
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_size(px(15.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground)
-                                        .truncate(),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        "mobile-device-name-edit",
-                                        move || tr("Edit device name", "编辑设备名称"),
-                                        svg_icon(PENCIL_ICON, 13.0),
-                                    )
-                                    .size(ControlSize::Sm)
-                                    .on_press(move || {
-                                        draft.set(share.display_device_name());
-                                        editing.set(true);
-                                    })
-                                    .into_element(),
-                                )
-                        },
-                    ))
-                    .child(when(
-                        move || editing.get(),
-                        move || {
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    input()
-                                        .test_id("mobile-device-name-input")
-                                        .accessible(true)
-                                        .role(AccessibilityRole::Textbox)
-                                        .label(move || tr("Device name", "设备名称"))
-                                        .value(move || draft.get())
-                                        .auto_focus(true)
-                                        .select_text_on_focus(true)
-                                        .max_length(DEVICE_NAME_MAX_CHARS as u32)
-                                        .auto_capitalize(AutoCapitalize::None)
-                                        .auto_correct(false)
-                                        .text_size(px(13.5))
-                                        .text_color(move || theme().foreground)
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .h(px(32.0))
-                                        .px(px(8.0))
-                                        .rounded(px(8.0))
-                                        .bg(move || theme().background)
-                                        .border_1()
-                                        .border_color(move || crate::ui::theme::accent_line())
-                                        .on_change(move |text: &str| draft.set(text.to_owned()))
-                                        .on_submit(move |text: &str| {
-                                            share.set_device_name(text);
-                                            editing.set(false);
-                                        })
-                                        .on_key_press(move |key: &str| {
-                                            if key == "Escape" {
-                                                editing.set(false);
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    Button::tr("Save", "保存")
-                                        .size(ControlSize::Sm)
-                                        .tone(ButtonTone::Primary)
-                                        .test_id("mobile-device-name-save")
-                                        .on_press(move || {
-                                            share.set_device_name(&draft.get_untracked());
-                                            editing.set(false);
-                                        })
-                                        .into_element(),
-                                )
-                                .child(
-                                    Button::tr("Cancel", "取消")
-                                        .size(ControlSize::Sm)
-                                        .test_id("mobile-device-name-cancel")
-                                        .on_press(move || editing.set(false))
-                                        .into_element(),
-                                )
-                        },
-                    ))
-                    .child(
-                        text(move || device_info_line(share, version.clone()))
-                            .test_id("mobile-device-info")
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground)
-                            .truncate(),
+        .pt(px(31.0))
+        .child(device_row(store, share, editor))
+        .child(view().mt(px(37.0)).child(share.card(store)))
+        .child(view().mt(px(32.0)).child(routes(share, editor)))
+        .child(
+            view()
+                .mt(px(40.0))
+                .gap(px(40.0))
+                .child(remote_option(
+                    "setting-lan-access",
+                    ("LAN access", "局域网访问"),
+                    (
+                        "Allow paired phones to connect directly on this network.",
+                        "允许已配对的手机在当前网络内直连这台电脑。",
                     ),
-            ),
-    )
-}
-
-fn route_card(share: super::Share, route_form: Signal<Option<RouteForm>>) -> impl IntoElement {
-    settings_card(
-        view()
-            .w_full()
-            .flex_col()
-            .child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(20.0))
-                    .pt(px(18.0))
-                    .pb(px(10.0))
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                text(move || tr("Connection route", "连接线路"))
-                                    .text_size(px(14.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().card_foreground),
-                            )
-                            .child(
-                                text(move || {
-                                    tr(
-                                        "Device remote connections are forwarded through this route.",
-                                        "设备之间的远程连接经由这条线路转发。",
-                                    )
-                                })
-                                .text_size(px(12.0))
-                                .text_color(move || theme().muted_foreground),
-                            ),
-                    )
-                    .child(
-                        Button::tr("Add route", "添加线路")
-                            .size(ControlSize::Sm)
-                            .tone(ButtonTone::Outline)
-                            .test_id("route-add")
-                            .disabled(move || share.busy())
-                            .on_press(move || {
-                                if share.busy() {
-                                    return;
-                                }
-                                route_form.set(Some(RouteForm {
-                                    editing_id: None,
-                                    name: String::new(),
-                                    address: String::new(),
-                                    error: None,
-                                }));
-                            })
-                            .into_element(),
+                    store.lan_access_signal(),
+                    move |next| store.set_lan_access(next),
+                ))
+                .child(remote_option(
+                    "setting-prevent-sleep",
+                    ("Keep computer awake", "保持电脑唤醒"),
+                    (
+                        "Keep sessions reachable even when the display is off.",
+                        "即使屏幕关闭也能远程访问会话。",
                     ),
-            )
-            .child(
-                view()
-                    .w_full()
-                    .flex_col()
-                    .pb(px(8.0))
-                    .child(official_route_row(share))
-                    .child(each(
-                        move || share.relay_lines.get(),
-                        |line: &RelayLine| line.id.clone(),
-                        move |line, _| custom_route_row(share, line, route_form),
-                    )),
-            ),
-    )
-}
-
-fn selection_marker<F>(selected: F) -> impl IntoElement
-where
-    F: Fn() -> bool + Clone + 'static,
-{
-    let inner = selected.clone();
-    view()
-        .flex_none()
-        .w(px(16.0))
-        .h(px(16.0))
-        .rounded_full()
-        .border_1()
-        .border_color(move || {
-            if selected() {
-                crate::ui::theme::accent_line()
-            } else {
-                theme().border
+                    store.prevent_sleep_signal(),
+                    move |next| store.set_prevent_sleep(next),
+                )),
+        )
+        .child(dynamic(move || {
+            let close = move || editor.set(None);
+            match editor.get() {
+                Some(Editor::Rename) => untracked(|| rename_dialog(share, close).into_element()),
+                Some(Editor::AddRoute) => route_dialog(share, None, close).into_element(),
+                Some(Editor::EditRoute(line)) => {
+                    route_dialog(share, Some(line), close).into_element()
+                }
+                None => view().into_element(),
             }
-        })
-        .items_center()
-        .justify_center()
-        .child(when(
-            move || inner(),
-            move || {
-                view()
-                    .w(px(8.0))
-                    .h(px(8.0))
-                    .rounded_full()
-                    .bg(move || crate::ui::theme::accent_line())
-            },
-        ))
+        }))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn route_row_row<T, H, D, S>(
-    test_id: String,
-    selected: impl Fn() -> bool + Clone + 'static,
-    icon: &'static str,
-    title: T,
-    title_tag: impl IntoElement,
-    hint: H,
-    hint_mono: bool,
-    disabled: D,
-    on_select: S,
-    side: impl IntoElement,
-) -> impl IntoElement
-where
-    T: Fn() -> String + 'static,
-    H: Fn() -> String + 'static,
-    D: Fn() -> bool + 'static,
-    S: Fn() + 'static,
-{
-    let hint_text = text(hint)
-        .text_size(px(12.0))
-        .text_color(move || theme().muted_foreground)
-        .truncate();
-    let hint_text = if hint_mono {
-        hint_text.font_family("monospace")
-    } else {
-        hint_text
-    };
+fn device_row(store: Store, share: Share, editor: Signal<Option<Editor>>) -> impl IntoElement {
+    let (version, _) = about::app_version(store);
     view()
-        .test_id(&test_id)
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .px(px(12.0))
-        .py(px(6.0))
+        .gap_5()
+        .child(
+            view()
+                .size_12()
+                .flex_none()
+                .rounded(px(13.0))
+                .bg(move || theme().muted)
+                .text_color(move || theme().foreground)
+                .items_center()
+                .justify_center()
+                .child(control_icon(DEVICE_ICON, 27.0)),
+        )
         .child(
             view()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w_0()
+                .gap(px(6.0))
+                .child(
+                    text(move || share.display_device_name())
+                        .test_id("mobile-device-name")
+                        .text_size(px(17.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(move || {
+                        let os = share.host_info.with(|host| host.os_label.clone());
+                        match version.as_deref() {
+                            Some(version) => format!("{os}  ·  Peno {version}"),
+                            None => os,
+                        }
+                    })
+                    .test_id("mobile-device-info")
+                    .text_size(px(13.0))
+                    .text_color(move || theme().muted_foreground)
+                    .truncate(),
+                ),
+        )
+        .child(action_button(
+            "mobile-device-name-edit",
+            move || tr("Rename…", "重命名…"),
+            PENCIL_ICON,
+            118.0,
+            false,
+            move || editor.set(Some(Editor::Rename)),
+        ))
+}
+
+fn remote_option(
+    test_id: &'static str,
+    label: (&'static str, &'static str),
+    help: (&'static str, &'static str),
+    enabled: Signal<bool>,
+    update: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .pr_1()
+        .child(
+            view()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    text(move || tr(label.0, label.1))
+                        .text_size(px(15.0))
+                        .line_height(px(22.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground),
+                )
+                .child(section_description(help.0, help.1)),
+        )
+        .child(switch_control(
+            test_id,
+            move || enabled.get(),
+            move |next| update(*next),
+            move || Some(tr(label.0, label.1).into()),
+        ))
+}
+
+fn routes(share: Share, editor: Signal<Option<Editor>>) -> impl IntoElement {
+    view()
+        .w_full()
+        .gap_4()
+        .child(
+            view()
                 .flex_row()
                 .items_center()
-                .gap(px(12.0))
-                .px(px(8.0))
-                .py(px(8.0))
-                .rounded(px(9.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(move || theme().foreground.opacity(0.05)))
-                .active(|s| s.opacity(0.75))
-                .transition_colors()
-                .on_press(move || {
-                    if !disabled() {
-                        on_select();
-                    }
-                })
-                .child(selection_marker(selected))
-                .child(when(
-                    move || !icon.is_empty(),
-                    move || {
-                        view()
-                            .flex_none()
-                            .text_color(move || theme().muted_foreground)
-                            .child(svg_icon(icon, 16.0))
-                    },
-                ))
+                .justify_between()
+                .child(section_title("Connection route", "连接线路"))
                 .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    text(title)
-                                        .flex_shrink(1.0)
-                                        .min_w(px(0.0))
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground)
-                                        .truncate(),
-                                )
-                                .child(view().flex_none().child(title_tag)),
-                        )
-                        .child(hint_text),
+                    action_button(
+                        "route-add",
+                        move || tr("Add route…", "添加线路…"),
+                        PLUS_ICON,
+                        133.0,
+                        false,
+                        move || editor.set(Some(Editor::AddRoute)),
+                    )
+                    .disabled(move || share.busy()),
                 ),
         )
         .child(
+            radio_group()
+                .axis(Axis::Vertical)
+                .accessibility_label(move || Some(tr("Connection route", "连接线路").into()))
+                .w_full()
+                .flex_col()
+                .child(route_row(share, None, editor))
+                .child(each(
+                    share.relay_lines,
+                    |line: &RelayLine| line.id.clone(),
+                    move |line, _| route_row(share, Some(line), editor),
+                )),
+        )
+}
+
+fn route_row(
+    share: Share,
+    line: Option<ReadSignal<RelayLine>>,
+    editor: Signal<Option<Editor>>,
+) -> impl IntoElement {
+    let id = line.map(|line| line.with_untracked(|line| line.id.clone()));
+    let test_id = id
+        .as_ref()
+        .map(|id| format!("route-item-{id}"))
+        .unwrap_or_else(|| "route-official".to_owned());
+    let selection = stored(match id {
+        Some(id) => RelaySelection::Custom { id },
+        None => RelaySelection::Official,
+    });
+    let selected = move || {
+        share
+            .selected_relay
+            .with(|active| selection.with(|target| active == target))
+    };
+    let name = move || match line {
+        Some(line) => line.with(|line| line.name.clone()),
+        None => tr("Peno official relay", "Peno 官方中转"),
+    };
+    let detail = move || match line {
+        Some(line) => line.with(|line| line.url.clone()),
+        None => tr("Default", "默认"),
+    };
+    view()
+        .w_full()
+        .min_h(px(55.0))
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .border_b_1()
+        .border_b_color(move || theme().border)
+        .child(
+            radio()
+                .test_id(&test_id)
+                .accessibility_label(move || Some(name().into()))
+                .checked(selected)
+                .disabled(move || share.busy())
+                .on_change(move |checked: &bool| {
+                    if *checked {
+                        share.select_relay(selection.get());
+                    }
+                })
+                .flex_1()
+                .min_w_0()
+                .min_h_10()
+                .flex_row()
+                .items_center()
+                .pl(px(3.0))
+                .gap(px(14.0))
+                .rounded_lg()
+                .hover(|s| s.bg(move || theme().muted))
+                .active(|s| s.bg(move || theme().accent))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .transition_colors()
+                .duration(feedback_ms)
+                .child(
+                    view()
+                        .size_4()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border(px(1.5))
+                        .border_color(move || {
+                            if selected() {
+                                theme().ring
+                            } else {
+                                theme().input
+                            }
+                        })
+                        .child(
+                            view()
+                                .size_2()
+                                .rounded_full()
+                                .bg(move || theme().ring)
+                                .opacity(move || if selected() { 1.0_f32 } else { 0.0_f32 })
+                                .transition_opacity()
+                                .duration(feedback_ms),
+                        ),
+                )
+                .child(
+                    text(name)
+                        .w(px(179.0))
+                        .max_w(relative(0.4))
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(detail)
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .text_color(move || theme().muted_foreground)
+                        .when(line.is_some(), |t| t.font_family("monospace"))
+                        .truncate(),
+                ),
+        )
+        .child(line.map(move |line| {
+            let id = line.with_untracked(|line| line.id.clone());
             view()
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(2.0))
-                .child(side),
-        )
+                .gap_2()
+                .child(
+                    IconButton::new(
+                        format!("route-edit-{id}"),
+                        move || format!("{} {}", tr("Edit route", "编辑线路"), name()),
+                        control_icon(PENCIL_ICON, 16.0),
+                    )
+                    .disabled(move || share.busy())
+                    .on_press(move || editor.set(Some(Editor::EditRoute(line.get_untracked()))))
+                    .into_element(),
+                )
+                .child(
+                    IconButton::new(
+                        format!("route-delete-{id}"),
+                        move || format!("{} {}", tr("Delete route", "删除线路"), name()),
+                        control_icon(TRASH_ICON, 16.0),
+                    )
+                    .disabled(move || share.busy())
+                    .on_press(move || share.remove_relay_line(&id))
+                    .into_element(),
+                )
+        }))
 }
 
-fn route_tag<F>(label: F) -> impl IntoElement
-where
-    F: Fn() -> String + 'static,
-{
+fn dialog_card(id: &'static str, width: f32, height: f32) -> View {
     view()
-        .px(px(7.0))
-        .py(px(1.5))
-        .rounded(px(6.0))
-        .bg(move || theme().muted)
-        .child(
-            text(label)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().muted_foreground),
-        )
+        .test_id(id)
+        .w(px(width))
+        .max_w(relative(0.92))
+        .min_h(px(height))
+        .rounded(px(CARD_RADIUS))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .text_color(move || theme().foreground)
+        .shadow_lg()
 }
 
-fn official_route_row(share: super::Share) -> impl IntoElement {
-    let selected = move || {
-        share
-            .selected_relay
-            .with(|selection| matches!(selection, RelaySelection::Official))
+fn dialog_actions(
+    cancel_id: &'static str,
+    save_id: &'static str,
+    close: impl Fn() + 'static,
+    save: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .justify_end()
+        .gap(px(10.0))
+        .px_7()
+        .pb_7()
+        .child(action_button(
+            cancel_id,
+            move || tr("Cancel", "取消"),
+            "",
+            90.0,
+            false,
+            close,
+        ))
+        .child(action_button(
+            save_id,
+            move || tr("Save", "保存"),
+            "",
+            90.0,
+            true,
+            save,
+        ))
+}
+
+fn rename_dialog(share: Share, close: impl Fn() + Copy + 'static) -> impl IntoElement {
+    let draft = signal(share.display_device_name());
+    let save = move || {
+        share.set_device_name(&draft.get_untracked());
+        close();
     };
-    let tag_selected = selected;
-    route_row_row(
-        "route-official".to_owned(),
-        selected,
-        "",
-        move || tr("Peno official relay", "Peno 官方中转"),
-        when(tag_selected, move || {
-            route_tag(move || tr("Default", "默认"))
-        }),
-        move || {
-            tr(
-                "No setup required; all features available.",
-                "无需设置，所有功能可用。",
+    let title = move || tr("Rename this computer", "重命名这台电脑");
+    modal_dialog(
+        "mobile-device-name-overlay",
+        title,
+        close,
+        dialog_card("mobile-device-name-dialog", 484.0, 236.0)
+            .child(modal_header(title, "mobile-device-name-dismiss", close))
+            .child(
+                view()
+                    .px_7()
+                    .pt(px(10.0))
+                    .pb_8()
+                    .gap(px(9.0))
+                    .child(field_label("Device name", "设备名称"))
+                    .child(
+                        settings_input("mobile-device-name-input", move || {
+                            tr("Device name", "设备名称")
+                        })
+                        .auto_focus(true)
+                        .select_text_on_focus(true)
+                        .value(draft)
+                        .max_length(DEVICE_NAME_MAX_CHARS as u32)
+                        .on_change(move |value: &str| draft.set(value.to_owned()))
+                        .on_submit(move |_: &str| save()),
+                    ),
             )
-        },
-        false,
-        move || share.busy(),
-        move || share.select_relay(RelaySelection::Official),
-        view(),
+            .child(dialog_actions(
+                "mobile-device-name-cancel",
+                "mobile-device-name-save",
+                close,
+                save,
+            )),
     )
 }
 
-fn custom_route_row(
-    share: super::Share,
-    line: ReadSignal<RelayLine>,
-    route_form: Signal<Option<RouteForm>>,
+fn route_dialog(
+    share: Share,
+    line: Option<RelayLine>,
+    close: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
-    let id = line.with_untracked(|line| line.id.clone());
-    let selected = {
-        let id = id.clone();
-        move || {
-            share.selected_relay.with(|selection| {
-                matches!(selection, RelaySelection::Custom { id: selected } if selected == &id)
-            })
+    let editing = line.is_some();
+    let title = move || {
+        if editing {
+            tr("Edit route", "编辑线路")
+        } else {
+            tr("Add route", "添加线路")
         }
     };
-    let select_id = id.clone();
-    let edit_id = id.clone();
-    let delete_id = id.clone();
-    let edit_test_id = format!("route-edit-{id}");
-    let delete_test_id = format!("route-delete-{id}");
-    route_row_row(
-        format!("route-item-{id}"),
-        selected,
-        LINK_ICON,
-        move || line.with(|line| line.name.clone()),
-        view().flex_none(),
-        move || line.with(|line| line.url.clone()),
-        true,
-        move || share.busy(),
-        move || {
-            share.select_relay(RelaySelection::Custom {
-                id: select_id.clone(),
-            })
-        },
-        view()
+    let (id, name, address) = match line {
+        Some(line) => (Some(line.id), line.name, line.url),
+        None => (None, String::new(), String::new()),
+    };
+    let id = stored(id);
+    let name = signal(name);
+    let address = signal(address);
+    let error = signal(None::<RouteInputError>);
+    let save = move || match share.save_relay_line(
+        id.get(),
+        &name.get_untracked(),
+        &address.get_untracked(),
+    ) {
+        Ok(_) => close(),
+        Err(reason) => error.set(Some(reason)),
+    };
+    let address_input = element_ref();
+    modal_dialog(
+        "route-dialog-overlay",
+        title,
+        close,
+        dialog_card("route-dialog", 504.0, 358.0)
+            .child(modal_header(title, "route-dialog-dismiss", close))
             .child(
-                IconButton::new(
-                    edit_test_id,
-                    move || tr("Edit route", "编辑线路"),
-                    svg_icon(PENCIL_ICON, 13.0),
-                )
-                .size(ControlSize::Sm)
-                .disabled(move || share.busy())
-                .on_press(move || {
-                    if share.busy() {
-                        return;
-                    }
-                    let Some(line) = share.relay_lines.with_untracked(|lines| {
-                        lines.iter().find(|line| line.id == edit_id).cloned()
-                    }) else {
-                        return;
-                    };
-                    route_form.set(Some(RouteForm {
-                        editing_id: Some(line.id),
-                        name: line.name,
-                        address: line.url,
-                        error: None,
-                    }));
-                })
-                .into_element(),
+                view()
+                    .px_7()
+                    .pt_4()
+                    .gap(px(11.0))
+                    .child(field_label("Name", "名称"))
+                    .child(
+                        settings_input("route-name-input", move || tr("Route name", "线路名称"))
+                            .value(name)
+                            .auto_focus(true)
+                            .max_length(ROUTE_NAME_MAX_CHARS as u32)
+                            .placeholder(move || tr("e.g. Home relay", "例如：家里的中继"))
+                            .border_color(move || {
+                                if error.get() == Some(RouteInputError::Name) {
+                                    theme().destructive
+                                } else {
+                                    theme().input
+                                }
+                            })
+                            .on_change(move |value: &str| {
+                                name.set(value.to_owned());
+                                error.set(None);
+                            })
+                            .on_submit(move |_: &str| address_input.focus()),
+                    )
+                    .child(view().pt_3().child(field_label("Address", "地址")))
+                    .child(
+                        settings_input("route-address-input", move || {
+                            tr("Route address", "线路地址")
+                        })
+                        .element_ref(&address_input)
+                        .value(address)
+                        .font_family("monospace")
+                        .placeholder("wss://relay.example.com/v2/ws")
+                        .border_color(move || match error.get() {
+                            Some(RouteInputError::Address | RouteInputError::Duplicate) => {
+                                theme().destructive
+                            }
+                            _ => theme().input,
+                        })
+                        .on_change(move |value: &str| {
+                            address.set(value.to_owned());
+                            error.set(None);
+                        })
+                        .on_submit(move |_: &str| save()),
+                    )
+                    .child(
+                        when(
+                            move || error.get().is_some(),
+                            move || {
+                                text(move || error.get().map(route_error_text).unwrap_or_default())
+                                    .test_id("route-form-error")
+                                    .text_size(px(13.0))
+                                    .line_height(px(20.0))
+                                    .text_color(move || theme().destructive)
+                            },
+                        )
+                        .otherwise(move || {
+                            text(move || {
+                                tr(
+                                    "Use the secure WebSocket address of your relay.",
+                                    "请使用中继服务器的安全 WebSocket 地址。",
+                                )
+                            })
+                            .text_size(px(13.0))
+                            .line_height(px(20.0))
+                            .text_color(move || theme().muted_foreground)
+                        }),
+                    ),
             )
-            .child(
-                IconButton::new(
-                    delete_test_id,
-                    move || tr("Delete route", "删除线路"),
-                    svg_icon(TRASH_ICON, 13.0),
-                )
-                .size(ControlSize::Sm)
-                .disabled(move || share.busy())
-                .on_press(move || {
-                    if share.busy() {
-                        return;
-                    }
-                    share.remove_relay_line(&delete_id);
-                })
-                .into_element(),
-            ),
+            .child(view().min_h_5().flex_grow(1.0))
+            .child(dialog_actions("route-cancel", "route-save", close, save)),
     )
 }
 
@@ -560,311 +536,4 @@ fn route_error_text(error: RouteInputError) -> String {
             "该中继地址已存在于线路列表中。",
         ),
     }
-}
-
-fn save_route_form(share: super::Share, route_form: Signal<Option<RouteForm>>) {
-    let Some(form) = route_form.with_untracked(|form| form.clone()) else {
-        return;
-    };
-    match share.save_relay_line(form.editing_id, &form.name, &form.address) {
-        Ok(_) => route_form.set(None),
-        Err(error) => route_form.update(|form| {
-            if let Some(form) = form {
-                form.error = Some(error);
-            }
-        }),
-    }
-}
-
-fn route_dialog_title(route_form: Signal<Option<RouteForm>>) -> String {
-    if route_form.with(|form| form.as_ref().is_some_and(|form| form.editing_id.is_some())) {
-        tr("Edit route", "编辑线路")
-    } else {
-        tr("Add route", "添加线路")
-    }
-}
-
-fn route_dialog(share: super::Share, route_form: Signal<Option<RouteForm>>) -> impl IntoElement {
-    let close = move || route_form.set(None);
-    let card = view()
-        .test_id("route-dialog")
-        .w(px(480.0))
-        .max_w(relative(0.92))
-        .rounded(px(16.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border.opacity(0.5))
-        .bg(move || theme().background)
-        .text_color(move || theme().foreground)
-        .shadow_md()
-        .flex_col()
-        .overflow_hidden()
-        .child(modal_header(
-            move || route_dialog_title(route_form),
-            "route-dialog-dismiss",
-            close,
-        ))
-        .child(
-            view()
-                .w_full()
-                .px(px(20.0))
-                .py(px(18.0))
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    view()
-                        .w_full()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .child(
-                            text(move || tr("Name", "名称"))
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(
-                            input()
-                                .test_id("route-name-input")
-                                .accessible(true)
-                                .role(AccessibilityRole::Textbox)
-                                .label(move || tr("Route name", "线路名称"))
-                                .value(move || {
-                                    route_form.with(|form| {
-                                        form.as_ref()
-                                            .map(|form| form.name.clone())
-                                            .unwrap_or_default()
-                                    })
-                                })
-                                .placeholder(move || tr("e.g. Home relay", "例如：家里的中继"))
-                                .placeholder_color(move || {
-                                    nsh_core::element::color(theme().muted_foreground)
-                                })
-                                .max_length(ROUTE_NAME_MAX_CHARS as u32)
-                                .auto_correct(false)
-                                .auto_capitalize(AutoCapitalize::None)
-                                .text_size(px(13.0))
-                                .text_color(move || theme().foreground)
-                                .w_full()
-                                .h(px(36.0))
-                                .px(px(10.0))
-                                .rounded(px(8.0))
-                                .bg(move || theme().card)
-                                .border_1()
-                                .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
-                                .on_change(move |text: &str| {
-                                    route_form.update(|form| {
-                                        if let Some(form) = form {
-                                            form.name = text.to_owned();
-                                            form.error = None;
-                                        }
-                                    });
-                                })
-                                .on_submit(move |_: &str| save_route_form(share, route_form)),
-                        ),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .child(
-                            text(move || tr("Address", "地址"))
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(
-                            input()
-                                .test_id("route-address-input")
-                                .accessible(true)
-                                .role(AccessibilityRole::Textbox)
-                                .label(move || tr("Route address", "线路地址"))
-                                .value(move || {
-                                    route_form.with(|form| {
-                                        form.as_ref()
-                                            .map(|form| form.address.clone())
-                                            .unwrap_or_default()
-                                    })
-                                })
-                                .placeholder(move || "wss://relay.example.com/v2/ws".to_owned())
-                                .placeholder_color(move || {
-                                    nsh_core::element::color(theme().muted_foreground)
-                                })
-                                .font_family("monospace")
-                                .auto_correct(false)
-                                .auto_capitalize(AutoCapitalize::None)
-                                .text_size(px(13.0))
-                                .text_color(move || theme().foreground)
-                                .w_full()
-                                .h(px(36.0))
-                                .px(px(10.0))
-                                .rounded(px(8.0))
-                                .bg(move || theme().card)
-                                .border_1()
-                                .border_color(move || theme().border)
-                                .focus(|s| s.border_color(move || crate::ui::theme::accent_line()))
-                                .on_change(move |text: &str| {
-                                    route_form.update(|form| {
-                                        if let Some(form) = form {
-                                            form.address = text.to_owned();
-                                            form.error = None;
-                                        }
-                                    });
-                                })
-                                .on_submit(move |_: &str| save_route_form(share, route_form)),
-                        ),
-                )
-                .child(when(
-                    move || {
-                        route_form
-                            .with(|form| form.as_ref().is_some_and(|form| form.error.is_some()))
-                    },
-                    move || {
-                        text(move || {
-                            route_form.with(|form| {
-                                form.as_ref()
-                                    .and_then(|form| form.error)
-                                    .map(route_error_text)
-                                    .unwrap_or_default()
-                            })
-                        })
-                        .test_id("route-form-error")
-                        .text_size(px(12.0))
-                        .text_color(move || theme().destructive)
-                    },
-                )),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .justify_end()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .pb(px(18.0))
-                .child(
-                    Button::tr("Cancel", "取消")
-                        .size(ControlSize::Md)
-                        .test_id("route-cancel")
-                        .on_press(move || route_form.set(None))
-                        .into_element(),
-                )
-                .child(
-                    Button::tr("Save", "保存")
-                        .size(ControlSize::Md)
-                        .tone(ButtonTone::Primary)
-                        .test_id("route-save")
-                        .on_press(move || save_route_form(share, route_form))
-                        .into_element(),
-                ),
-        );
-    modal_dialog(
-        "route-dialog-overlay",
-        move || route_dialog_title(route_form),
-        close,
-        card,
-    )
-}
-
-fn lan_access_card(store: crate::state::Store) -> impl IntoElement {
-    let enabled = move || store.lan_access_signal().get();
-    settings_card(
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(16.0))
-            .px(px(20.0))
-            .py(px(18.0))
-            .child(
-                view()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        text(move || tr("LAN access", "局域网访问"))
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().card_foreground),
-                    )
-                    .child(
-                        text(move || {
-                            tr(
-                                "Off by default. Lets paired phones connect directly on this network and advertises the host via mDNS while on. Invitations include local endpoints in addition to the selected route.",
-                                "默认关闭。开启后允许已配对手机在当前局域网直连，并在开启期间通过 mDNS 广播主机。邀请除所选线路外还会包含本地地址。",
-                            )
-                        })
-                        .text_size(px(12.5))
-                        .text_color(move || theme().muted_foreground),
-                    ),
-            )
-            .child(
-                switch_control(
-                    "setting-lan-access",
-                    enabled,
-                    move |next: &bool| store.set_lan_access(*next),
-                    move || {
-                        Some(SharedString::from(format!(
-                            "{}: {}",
-                            tr("LAN access", "局域网访问"),
-                            if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
-                        )))
-                    },
-                )
-                .flex_none(),
-            ),
-    )
-}
-
-fn keep_awake_card(store: crate::state::Store) -> impl IntoElement {
-    let enabled = move || store.prevent_sleep_signal().get();
-    settings_card(
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(16.0))
-            .px(px(20.0))
-            .py(px(18.0))
-            .child(
-                view()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        text(move || tr("Keep computer awake", "保持电脑唤醒"))
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().card_foreground),
-                    )
-                    .child(
-                        text(move || {
-                            tr(
-                                "Prevents idle sleep so remote control from your phone keeps working. The screen can still turn off and lock; keep the laptop lid open.",
-                                "防止电脑空闲休眠，保证手机远程控制可用；屏幕仍可熄灭并锁定；笔记本请保持开盖。",
-                            )
-                        })
-                        .text_size(px(12.5))
-                        .text_color(move || theme().muted_foreground),
-                    ),
-            )
-            .child(
-                switch_control(
-                    "setting-prevent-sleep",
-                    enabled,
-                    move |next: &bool| store.set_prevent_sleep(*next),
-                    move || {
-                        Some(SharedString::from(format!(
-                            "{}: {}",
-                            tr("Keep computer awake", "保持电脑唤醒"),
-                            if enabled() { tr("On", "已开启") } else { tr("Off", "已关闭") }
-                        )))
-                    },
-                )
-                .flex_none(),
-            ),
-    )
 }

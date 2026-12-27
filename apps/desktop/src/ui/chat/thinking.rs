@@ -61,19 +61,16 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
     view().w_full().child(
         collapsible()
             .open(open)
-            .reveal(true)
+            .reveal(move || !reduce_motion())
             .content(
-                view().w_full().pl(px(13.0)).pb(px(4.0)).pt(px(2.0)).child(
+                view().w_full().pl(px(BODY_INSET)).pb_2().child(
                     view()
                         .w_full()
-                        .border_l_1()
-                        .border_l_color(move || theme().border)
-                        .pl(px(15.0))
                         .py(px(2.0))
                         .child(
                             view()
                                 .w_full()
-                                .rounded(px(10.0))
+                                .rounded_xl()
                                 .bg(move || theme().muted)
                                 .px(px(12.0))
                                 .py(px(10.0))
@@ -84,7 +81,7 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                                             _ => String::new(),
                                         })
                                     })
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .line_height(px(19.0))
                                     .text_color(move || theme().muted_foreground)
                                     .select_text(),
@@ -101,14 +98,18 @@ pub(super) fn thinking_view(slot: ItemSlot) -> impl IntoElement {
                         _ => thinking_label_for(item),
                     })
                 })
-                .size(ControlSize::Xs)
+                .size(ControlSize::Md)
+                .test_id(format!("thinking-step-{}", slot.key))
                 .expanded(move || open.get())
                 .on_press(move || open.update(|v| *v = !*v))
                 .child(
                     view()
                         .flex_none()
-                        .w(px(18.0))
-                        .h(px(18.0))
+                        .ml(px(-4.0))
+                        .size(px(24.0))
+                        .mr_6()
+                        .rounded_full()
+                        .bg(move || theme().background)
                         .flex_row()
                         .items_center()
                         .justify_center()

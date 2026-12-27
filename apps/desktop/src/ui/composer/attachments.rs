@@ -348,9 +348,10 @@ fn attachment_chip(
                 .flex_none()
                 .w(px(44.0))
                 .h(px(44.0))
-                .rounded(px(6.0))
+                .rounded_lg()
                 .overflow_hidden()
-                .cursor_pointer()
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .hover(|s| s.opacity(0.92))
                 .active(|s| s.opacity(0.75))
                 .on_press(move || store.open_image_preview(src.clone(), alt_for_press.clone()))
                 .child(

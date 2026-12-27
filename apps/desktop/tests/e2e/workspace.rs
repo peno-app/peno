@@ -210,6 +210,8 @@ fn restored_history_loads_in_background() {
     let mut app = Headless::start(config).expect("start headless app");
     app.wait_for("Old question").unwrap();
     app.wait_for("old answer").unwrap();
+    assert!(!app.shows("id:history-loading"));
+    assert!(!app.shows("id:new-session-intro"));
     // 12,000 / 200,000 context window -> 6% in the status strip.
     app.wait_for("6%").unwrap();
     assert!(
@@ -486,7 +488,9 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
         );
         app.answer_dialog(DialogAnswer::Press("Delete".into()))
             .unwrap();
-        app.wait_for("Code with Claude Code, natively").unwrap();
+        app.wait_for("id:workspace-welcome >> text:Open a workspace")
+            .unwrap();
+        assert!(app.screen().enabled("id:welcome-open-folder").unwrap());
         assert!(alpha.exists(), "alpha folder stays on disk");
         let state = std::fs::read_to_string(data_dir.join("state.json")).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();

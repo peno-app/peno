@@ -1,11 +1,12 @@
-//! Usage window: provider subscription quota cards.
+//! Usage pane: compare the quota windows reported by signed-in agents.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nsh_base::theme;
-use nsh_base::{PopoverEvent, button, popover};
+use nsh_base::{
+    PopoverEvent, popover, progress, table, table_body, table_cell, table_head, table_header,
+    table_row, theme,
+};
 use nsh_core::prelude::*;
-
 use peno_daemon::quota::{
     ADD_ON_CREDITS_WINDOW, CREDITS_WINDOW, EXTRA_CREDITS_WINDOW, FIVE_HOUR_WINDOW, MONTHLY_WINDOW,
     PREPAID_CREDITS_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
@@ -13,722 +14,875 @@ use peno_daemon::quota::{
 };
 
 use super::controls::{
-    Button, ControlSize, IconButton, agent_icon_tile, control_icon, switch_control,
+    Button, ButtonTone, CLOSE_ICON, ControlSize, IconButton, USAGE_ICON, agent_icon_tile,
+    control_icon, provider_icon_view, switch_control,
 };
+use super::theme as ui_theme;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::Store;
 
-const USAGE_WARNING_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xb7791f, 0xe0a84f);
-const USAGE_CRITICAL_COLOR: AdaptiveColor = AdaptiveColor::rgb(0xc05a52, 0xe39b93);
+const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/></svg>"#;
+const PROVIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m8 2v4M6 16v4"/></svg>"#;
+const INFO_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.3"/></svg>"#;
 
-const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>"#;
-const PROVIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>"#;
+/// Shared shell for the two management panes, including the native title-bar inset.
+pub(super) mod panel {
+    use nsh_base::{ButtonElement, button, theme};
+    use nsh_core::element::{ImageSrc, color, svg};
+    use nsh_core::prelude::*;
+    use std::fmt::Write;
 
-pub(crate) fn usage_tone(pct: Option<u8>, normal: AdaptiveColor) -> AdaptiveColor {
-    match pct {
-        Some(pct) if pct >= 90 => USAGE_CRITICAL_COLOR,
-        Some(pct) if pct >= 70 => USAGE_WARNING_COLOR,
-        _ => normal,
+    use super::{control_icon, ui_theme};
+    use crate::ui::controls::{BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, feedback_ms};
+
+    pub(crate) const WARNING_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
+
+    pub(crate) fn header(icon: &'static str, title: impl Fn() -> String + 'static) -> View {
+        view()
+            .w_full()
+            .min_h(px(66.0))
+            .flex_none()
+            .pl_6()
+            .pr(move || px(20.0) + nsh_core::element::desktop::title_bar().right)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_b_color(move || theme().border)
+            .window_drag(true)
+            .child(control_icon(icon, 20.0))
+            .child(
+                text(title)
+                    .role(AccessibilityRole::Header)
+                    .accessibility_level(1)
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .text_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
+            )
+    }
+
+    pub(crate) fn heading(
+        title: impl Fn() -> String + 'static,
+        detail: impl Fn() -> String + 'static,
+    ) -> View {
+        view()
+            .w_full()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                text(title)
+                    .role(AccessibilityRole::Header)
+                    .accessibility_level(2)
+                    .text_size(px(26.0))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                text(detail)
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground),
+            )
+    }
+
+    // Toolbar actions have a leading icon and can collapse to that icon without
+    // changing the accessible label or replacing the control that has focus.
+    pub(crate) fn action(
+        id: &str,
+        icon: impl IntoElement,
+        label: impl Fn() -> String + Copy + 'static,
+        compact: impl Fn() -> bool + 'static,
+    ) -> ButtonElement {
+        button()
+            .test_id(id)
+            .accessibility_label(move || Some(label().into()))
+            .min_h(px(34.0))
+            .px_3()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .rounded(px(crate::ui::controls::FIELD_RADIUS))
+            .border_curve(BorderCurve::Continuous)
+            .border_1()
+            .border_color(move || theme().input)
+            .bg(move || theme().card)
+            .text_color(move || theme().foreground)
+            .hover(|s| s.bg(move || theme().muted))
+            .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
+            .disabled_style(|s| s.bg(move || theme().muted).opacity(BUTTON_DISABLED_OPACITY))
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+            .transition_colors()
+            .duration(feedback_ms)
+            .child(icon)
+            .child(
+                text(label)
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .style_when(compact, |s| s.hidden()),
+            )
+    }
+
+    pub(crate) fn empty(
+        icon_id: &'static str,
+        icon: &'static str,
+        title: impl Fn() -> String + 'static,
+        description: impl Fn() -> String + 'static,
+    ) -> View {
+        view().w_full().max_w(px(480.0)).self_center()
+            .min_h(move || px((window().height.0 - 130.0).max(0.0)))
+            .py_8().items_center().justify_center().gap_4()
+            .child(view().test_id(icon_id)
+                .w(px(280.0)).max_w(relative(1.0)).aspect_ratio(256.0 / 144.0)
+                .items_center().justify_center()
+                .child(svg(move || {
+                    let outline = color(theme().input).to_hex();
+                    let orange = color(ui_theme::brand_accent()).to_hex();
+                    let surface = color(theme().card).to_hex();
+                    let paper = color(theme().background).to_hex();
+                    let mut dots = String::new();
+                    for i in -6..=6 {
+                        for j in -3..=3 {
+                            if i * i + 3 * j * j < 42 {
+                                let _ = write!(dots, r#"<circle cx="{}" cy="{}" r="1.15"/>"#, i * 20, j * 20);
+                            }
+                        }
+                    }
+                    ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 144"><g transform="translate(128 72)"><g fill="{outline}">{dots}</g><path d="M-66 38C-113 32-101-30-38-45S79-45 84-16" stroke="{outline}" fill="none" stroke-width="1.4" stroke-dasharray="3 5"/><circle cx="-85" cy="-22" r="5" fill="{orange}" stroke="{paper}" stroke-width="1.5"/><rect x="-45" y="-41" width="90" height="82" rx="20" fill="{surface}" stroke="{outline}" stroke-width="1.5"/><circle cx="77" cy="-37" r="9" fill="{orange}" stroke="{paper}" stroke-width="3"/></g></svg>"#))
+                }).absolute().inset_0().w_full().h_full().accessible(false))
+                .child(control_icon(icon, 48.0)))
+            .child(text(title).role(AccessibilityRole::Header).accessibility_level(2)
+                .text_size(px(27.0)).font_weight(FontWeight::SEMIBOLD).text_center())
+            .child(text(description).text_base().text_center().text_color(move || theme().muted_foreground))
     }
 }
 
-pub(crate) fn usage_window(store: Store) -> impl IntoElement {
+pub(super) fn usage_window(
+    store: Store,
+    selected: nsh_core::element::LinkedSignal<Option<ProviderKind>>,
+) -> impl IntoElement {
     let providers_open = signal(false);
+    let width = signal(Points::ZERO);
+    let compact = computed(move || width.get().0 < 440.0 * font_scale());
+    let quotas = store.quotas_signal();
+    let content = element_ref();
+    effect(move || {
+        let _ = selected.get();
+        content.scroll_to(Point::default(), false);
+    });
     view()
         .test_id("usage-window")
         .flex_1()
         .w_full()
         .h_full()
         .min_w(px(0.0))
-        .flex_col()
+        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width))
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(header(store, providers_open))
+        .child(header(store, providers_open, compact))
         .child(
-            scroll().flex_1().w_full().child(
-                view()
-                    .w_full()
-                    .max_w(px(1360.0))
-                    .px(px(24.0))
-                    .py(px(18.0))
-                    .flex_col()
-                    .gap(px(14.0))
-                    .child(
-                        text(move || {
-                            tr(
-                                "Subscription usage and quota windows from the sign-ins on this machine. Usage refreshes in the background every 5 minutes.",
-                                "查看本机已登录服务的套餐用量与额度窗口。后台每 5 分钟自动刷新一次。",
-                            )
-                        })
-                        .text_size(px(12.5))
-                        .text_color(move || theme().muted_foreground),
+            scroll().element_ref(&content).flex_1().w_full().child(
+                crate::ui::chat_column().child(
+                    when(
+                        move || quotas.with(Vec::is_empty),
+                        move || {
+                            when(store.quota_refreshing_signal(), || {
+                                text(crate::i18n::loading_usage)
+                                    .test_id("usage-discovering")
+                                    .role(AccessibilityRole::Status)
+                                    .pt_10()
+                                    .text_sm()
+                                    .text_color(move || theme().muted_foreground)
+                            })
+                            .otherwise(move || empty_state(store, providers_open))
+                        },
                     )
-                    .child(when(
-                        move || store.quotas_signal().get().is_empty(),
-                        move || empty_state(store, providers_open),
-                    ))
-                    .child(
-                        view()
-                            .w_full()
-                            .grid()
-                            .grid_template_columns("repeat(auto-fill, minmax(330px, 1fr))")
-                            .gap(px(14.0))
-                            .items_stretch()
-                            .child(each(
-                                move || store.quotas_signal().get(),
-                                |quota| quota.provider.as_str(),
-                                move |quota, _| {
-                                    let spin = motion();
-                                    effect(move || {
-                                        if quota.get().status != QuotaStatus::Loading {
-                                            spin.reset();
-                                        }
-                                    });
-                                    dynamic(move || quota_card(store, quota.get(), spin).into_element())
-                                },
-                            )),
-                    ),
+                    .otherwise(move || quota_table(store, selected)),
+                ),
             ),
         )
 }
 
-fn header(store: Store, providers_open: Signal<bool>) -> impl IntoElement {
-    let refreshing = move || {
-        store
-            .quotas_signal()
-            .get()
-            .iter()
-            .any(|quota| quota.status == QuotaStatus::Loading)
-    };
+fn spinning_icon(loading: impl Fn() -> bool + 'static) -> impl IntoElement {
     let spin = motion();
     effect(move || {
-        let quotas = store.quotas_signal().get();
-        let global = !quotas.is_empty()
-            && quotas
-                .iter()
-                .all(|quota| quota.status == QuotaStatus::Loading);
-        if global && !reduce_motion() {
+        if loading() && !reduce_motion() {
             spin.play(MotionPreset::Spin);
         } else {
             spin.reset();
         }
     });
     view()
-        .w_full()
-        .h(px(48.0))
-        .flex_none()
-        .px(px(24.0))
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .window_drag(true)
-        .child(
-            text(move || tr("Usage", "用量"))
-                .role(AccessibilityRole::Header)
-                .accessibility_level(1)
-                .text_size(px(14.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground)
-                .truncate(),
-        )
-        .child(view().flex_1())
-        .child(providers_picker(store, providers_open))
-        .child(
-            IconButton::new(
-                "usage-refresh",
-                move || tr("Refresh all usage", "刷新全部用量").to_owned(),
-                view()
-                    .bind_motion(&spin)
-                    .child(control_icon(REFRESH_ICON, 15.0)),
-            )
-            .size(ControlSize::Md)
-            .disabled(refreshing)
-            .on_press(move || store.refresh_quotas())
-            .into_element(),
-        )
+        .bind_motion(&spin)
+        .child(control_icon(REFRESH_ICON, 16.0))
 }
 
-fn providers_picker(store: Store, open: Signal<bool>) -> impl IntoElement {
-    popover()
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &PopoverEvent| {
-            if let PopoverEvent::OpenChange(next, _) = event {
-                open.set(*next);
-            }
-        })
-        .placement(Placement::Bottom)
-        .align(Align::End)
-        .offset(Points(8.0))
-        .margin(Points(8.0))
-        .test_id("usage-providers-popover")
-        .trigger(providers_trigger(store, open))
-        .child(providers_panel(store))
-}
-
-fn providers_trigger(store: Store, open: Signal<bool>) -> impl IntoElement {
-    let count = move || store.quota_enabled_providers_signal().get().len();
-    button()
-        .test_id("usage-providers")
-        .accessibility_label(move || {
-            Some(SharedString::from(format!(
+fn header(store: Store, open: Signal<bool>, compact: Memo<bool>) -> impl IntoElement {
+    let quotas = store.quotas_signal();
+    let checking = store.quota_refreshing_signal();
+    let refreshing = move || {
+        checking.get() || quotas.with(|list| list.iter().any(|q| q.status == QuotaStatus::Loading))
+    };
+    let global = computed(move || {
+        refreshing() && quotas.with(|list| list.iter().all(|q| q.status == QuotaStatus::Loading))
+    });
+    let count = move || store.quota_enabled_providers_signal().with(Vec::len);
+    let trigger = panel::action(
+        "usage-providers",
+        control_icon(PROVIDERS_ICON, 16.0),
+        move || tr("Providers", "智能体"),
+        move || compact.get(),
+    )
+    .accessibility_label(move || {
+        Some(
+            format!(
                 "{} ({}/{})",
                 tr("Usage providers", "用量智能体"),
                 count(),
                 SUPPORTED_PROVIDERS.len()
-            )))
-        })
-        .expanded(move || Some(open.get()))
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(px(8.0))
-        .border_curve(BorderCurve::Continuous)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .bg(move || {
-            if open.get() {
-                theme().foreground.opacity(0.10)
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.08)))
-        .active(|s| s.opacity(0.65))
-        .transition_colors()
-        .cursor_pointer()
-        .text_color(move || theme().muted_foreground)
-        .child(control_icon(PROVIDERS_ICON, 15.0))
+            )
+            .into(),
+        )
+    })
+    .expanded(move || Some(open.get()))
+    .style_when(open, |s| {
+        s.bg(move || theme().accent)
+            .border_color(AdaptiveColor::TRANSPARENT)
+            .text_color(ui_theme::accent_ink)
+    });
+    panel::header(USAGE_ICON, move || tr("Usage", "用量")).child(
+        view()
+            .window_drag(false)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(
+                popover()
+                    .open(move || Some(open.get()))
+                    .on_open_change(move |event: &PopoverEvent| {
+                        if let PopoverEvent::OpenChange(next, _) = event {
+                            open.set(*next);
+                        }
+                    })
+                    .placement(Placement::Bottom)
+                    .align(Align::End)
+                    .offset(px(8.0))
+                    .margin(px(8.0))
+                    .test_id("usage-providers-popover")
+                    .trigger(trigger)
+                    .child(providers_panel(store, open)),
+            )
+            .child(
+                panel::action(
+                    "usage-refresh",
+                    spinning_icon(move || global.get()),
+                    move || tr("Refresh all", "全部刷新"),
+                    move || compact.get(),
+                )
+                .accessibility_label(move || Some(tr("Refresh all usage", "刷新全部用量").into()))
+                .busy(refreshing)
+                .disabled(refreshing)
+                .on_press(move || store.refresh_quotas()),
+            ),
+    )
 }
 
-fn providers_panel(store: Store) -> impl IntoElement {
+fn providers_panel(store: Store, open: Signal<bool>) -> impl IntoElement {
     let enabled = store.quota_enabled_providers_signal();
-    let count = move || enabled.get().len();
     view()
         .test_id("usage-providers-panel")
-        .w(px(300.0))
-        .p(px(8.0))
-        .rounded(px(14.0))
+        .w(px(326.0))
+        .max_w(move || px((window().width.0 - 24.0).max(0.0)))
+        .p_5()
+        .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .shadow_md()
-        .flex_col()
+        .bg(move || theme().popover)
+        .shadow_lg()
+        .text_color(move || theme().foreground)
         .child(
             view()
                 .w_full()
-                .px(px(8.0))
-                .pt(px(6.0))
-                .pb(px(8.0))
-                .flex_col()
-                .gap(px(4.0))
+                .flex_row()
+                .items_center()
+                .gap_2()
                 .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            text(move || tr("Usage providers", "用量智能体"))
-                                .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(
-                            text(move || format!("{}/{}", count(), SUPPORTED_PROVIDERS.len()))
-                                .test_id("usage-providers-count")
-                                .text_size(px(11.0))
-                                .text_color(move || theme().muted_foreground),
-                        ),
+                    text(move || tr("Usage providers", "用量智能体"))
+                        .role(AccessibilityRole::Header)
+                        .flex_1()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(
                     text(move || {
-                        tr(
-                            "Only enabled agents are fetched by default. Choose which agents include usage.",
-                            "默认只获取并展示已启用智能体的用量，可在这里单独调整。",
-                        )
+                        format!("{}/{}", enabled.with(Vec::len), SUPPORTED_PROVIDERS.len())
                     })
-                    .text_size(px(11.5))
+                    .test_id("usage-providers-count")
+                    .text_xs()
+                    .tabular_nums()
                     .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    IconButton::new(
+                        "usage-providers-close",
+                        move || tr("Close", "关闭"),
+                        control_icon(CLOSE_ICON, 17.0),
+                    )
+                    .on_press(move || open.set(false))
+                    .into_element(),
                 ),
         )
         .child(
-            view()
-                .w_full()
-                .flex_col()
-                .child(each(
-                    move || SUPPORTED_PROVIDERS.to_vec(),
-                    |provider| provider.as_str(),
-                    move |provider, _| provider_row(store, provider.get(), enabled),
-                )),
-        )
-}
-
-fn provider_row(
-    store: Store,
-    provider: ProviderKind,
-    enabled: Signal<Vec<ProviderKind>>,
-) -> impl IntoElement {
-    let checked = move || enabled.get().contains(&provider);
-    let toggle_id = format!("usage-provider-toggle-{}", provider.as_str());
-    let name = provider.display_name();
-    view()
-        .w_full()
-        .h(px(34.0))
-        .flex_row()
-        .items_center()
-        .gap(px(9.0))
-        .px(px(8.0))
-        .rounded(px(8.0))
-        .hover(|s| s.bg(move || theme().foreground.opacity(0.05)))
-        .child(agent_icon_tile(provider, 22.0))
-        .child(
-            text(move || name.to_owned())
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground)
-                .truncate(),
-        )
-        .child(
-            switch_control(
-                &toggle_id,
-                checked,
-                move |next: &bool| {
-                    if *next != checked() {
-                        store.set_quota_provider_enabled(provider, *next);
-                    }
-                },
-                move || {
-                    Some(SharedString::from(format!(
-                        "{} {}",
-                        name,
-                        if checked() {
-                            tr("On", "已开启")
-                        } else {
-                            tr("Off", "已关闭")
-                        }
-                    )))
-                },
-            )
-            .flex_none(),
-        )
-}
-
-fn quota_card(store: Store, quota: ProviderQuota, spin: Motion) -> impl IntoElement {
-    let provider = quota.provider;
-    let has_windows = !quota.windows.is_empty();
-    let loading = quota.status == QuotaStatus::Loading;
-    let status = quota.status;
-    let test_id = format!("usage-card-{}", provider.as_str());
-    view()
-        .test_id(&test_id)
-        .w_full()
-        .rounded(px(18.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .overflow_hidden()
-        .child(
-            view()
-                .w_full()
-                .p(px(18.0))
-                .flex_col()
-                .gap(px(14.0))
-                .child(card_header(store, &quota, spin))
-                .child(if has_windows {
-                    windows_block(store, &quota, spin).into_element()
-                } else if loading {
-                    loading_state().into_element()
-                } else if status == QuotaStatus::Error {
-                    error_state(store, &quota, spin).into_element()
-                } else {
-                    no_limits_state().into_element()
-                }),
-        )
-}
-
-fn card_header(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
-    let provider = quota.provider;
-    let plan = quota.plan.clone();
-    let has_plan = plan.is_some();
-    let plan_for_badge = plan.clone();
-    let account = quota.account.clone();
-    let updated = quota.updated_at_ms;
-    let has_meta = account.is_some() || updated.is_some();
-    let loading = quota.status == QuotaStatus::Loading;
-    view()
-        .w_full()
-        .flex_row()
-        .items_start()
-        .gap(px(10.0))
-        .child(agent_icon_tile(provider, 36.0))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .flex_wrap()
-                        .child(
-                            text(move || provider.display_name().to_owned())
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(when(
-                            move || has_plan,
-                            move || plan_badge(plan_for_badge.clone().unwrap_or_default()),
-                        )),
-                )
-                .child(when(
-                    move || has_meta,
-                    move || meta_line(store, account.clone(), updated),
-                )),
-        )
-        .child(
-            IconButton::new(
-                format!("usage-card-refresh-{}", provider.as_str()),
-                move || {
-                    format!(
-                        "{} {} {}",
-                        tr("Refresh", "刷新"),
-                        provider.display_name(),
-                        tr("usage", "用量")
-                    )
-                },
-                view()
-                    .bind_motion(&spin)
-                    .child(control_icon(REFRESH_ICON, 14.0)),
-            )
-            .size(ControlSize::Md)
-            .disabled(move || loading)
-            .on_press(move || refresh_provider(store, provider, spin))
-            .into_element(),
-        )
-}
-
-fn refresh_provider(store: Store, provider: ProviderKind, spin: Motion) {
-    if !reduce_motion() {
-        spin.play(MotionPreset::Spin);
-    }
-    store.refresh_provider_quota(provider);
-    let loading = store.quotas_signal().with_untracked(|quotas| {
-        quotas
-            .iter()
-            .any(|quota| quota.provider == provider && quota.status == QuotaStatus::Loading)
-    });
-    if !loading {
-        spin.reset();
-    }
-}
-
-fn plan_badge(plan: String) -> impl IntoElement {
-    view()
-        .test_id("usage-plan")
-        .px(px(8.0))
-        .h(px(20.0))
-        .flex_row()
-        .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || crate::ui::theme::brand_accent().opacity(0.35))
-        .bg(move || crate::ui::theme::brand_accent().opacity(0.08))
-        .child(
-            text(move || plan.clone())
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || crate::ui::theme::accent_ink()),
-        )
-}
-
-fn meta_line(
-    store: Store,
-    account: Option<String>,
-    updated_at_ms: Option<u64>,
-) -> impl IntoElement {
-    let clock = store.clock_signal();
-    text(move || {
-        let mut parts = Vec::new();
-        if let Some(account) = account.clone().filter(|account| !account.is_empty()) {
-            parts.push(account);
-        }
-        if let Some(updated_at_ms) = updated_at_ms {
-            let _ = clock.get();
-            parts.push(format!(
-                "{} {}",
-                tr("Updated", "更新于"),
-                ago_label(now_unix_ms().saturating_sub(updated_at_ms) / 1000)
-            ));
-        }
-        parts.join(" · ")
-    })
-    .text_size(px(11.5))
-    .text_color(move || theme().muted_foreground)
-    .truncate()
-}
-
-fn windows_block(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
-    let mut block = view().w_full().flex_col().gap(px(14.0));
-    if quota.status == QuotaStatus::Error {
-        block = block.child(error_banner(
-            store,
-            quota.provider,
-            quota.error.as_ref(),
-            spin,
-        ));
-    }
-    let mut rows = view().w_full().flex_col().gap(px(12.0));
-    for window in quota.windows.clone() {
-        rows = rows.child(window_row(store, quota.provider, window));
-    }
-    block.child(rows)
-}
-
-fn window_row(store: Store, provider: ProviderKind, window: QuotaWindow) -> impl IntoElement {
-    let id = window.id.clone();
-    let label = window_label(&window);
-    let pct = window.used_percent.map(percent_int);
-    let resets_at = window.resets_at_ms;
-    let amount = amount_label(&window);
-    let balance_amount = amount.clone();
-    let has_amount = amount.is_some();
-    let balance_only = window.used_percent.is_none()
-        && window.used.is_none()
-        && window.limit.is_none()
-        && window.remaining.is_some();
-    let used_fraction = (window.used_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32;
-    let tone = move || usage_tone(pct, crate::ui::theme::brand_accent());
-    let clock = store.clock_signal();
-    let row_test_id = format!("usage-window-{}-{id}", provider.as_str());
-    let mut row = view()
-        .test_id(&row_test_id)
-        .w_full()
-        .flex_col()
-        .gap(px(7.0))
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    text(move || label.clone())
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground)
-                        .truncate(),
-                )
-                .child(when(
-                    move || !balance_only && resets_at.is_some(),
-                    move || {
-                        text(move || {
-                            let _ = clock.get();
-                            reset_label(now_unix_ms(), resets_at)
-                        })
-                        .text_size(px(11.0))
-                        .text_color(move || theme().muted_foreground)
-                    },
-                ))
-                .child(when(
-                    move || balance_only && has_amount,
-                    move || {
-                        let value = balance_amount.clone();
-                        text(move || value.clone().unwrap_or_default())
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground)
-                    },
-                )),
-        );
-    if !balance_only {
-        row = row.child(progress_bar(used_fraction, tone)).child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    text(move || match pct {
-                        Some(used) => {
-                            let remaining = 100u8.saturating_sub(used);
-                            if crate::i18n::chinese() {
-                                format!("已用 {used}% · 剩余 {remaining}%")
-                            } else {
-                                format!("{used}% used · {remaining}% remaining")
-                            }
-                        }
-                        None => tr("Usage unknown", "用量未知"),
-                    })
-                    .text_size(px(11.5))
-                    .text_color(move || theme().muted_foreground),
-                )
-                .child(view().flex_1())
-                .child(when(
-                    move || has_amount,
-                    move || {
-                        let value = amount.clone();
-                        text(move || value.clone().unwrap_or_default())
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground)
-                    },
-                )),
-        );
-    }
-    row
-}
-
-fn progress_bar(fraction: f32, color: impl Fn() -> AdaptiveColor + 'static) -> impl IntoElement {
-    let mut track = view()
-        .w_full()
-        .h(px(6.0))
-        .rounded_full()
-        .overflow_hidden()
-        .flex_row()
-        .bg(move || theme().muted.opacity(0.75));
-    if fraction > 0.0 {
-        track = track.child(
-            view()
-                .flex_none()
-                .h_full()
-                .w(relative(fraction.min(1.0)))
-                .rounded_full()
-                .bg(color),
-        );
-    }
-    track
-}
-
-fn loading_state() -> impl IntoElement {
-    view()
-        .test_id("usage-loading")
-        .w_full()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            text(move || tr("Loading usage…", "正在读取用量…"))
-                .text_size(px(12.5))
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(skeleton_bar())
-        .child(skeleton_bar())
-        .child(skeleton_bar())
-}
-
-fn skeleton_bar() -> impl IntoElement {
-    view()
-        .w_full()
-        .h(px(42.0))
-        .rounded(px(11.0))
-        .bg(move || theme().muted.opacity(0.45))
-}
-
-fn error_state(store: Store, quota: &ProviderQuota, spin: Motion) -> impl IntoElement {
-    error_banner(store, quota.provider, quota.error.as_ref(), spin)
-}
-
-fn error_banner(
-    store: Store,
-    provider: ProviderKind,
-    error: Option<&QuotaError>,
-    spin: Motion,
-) -> impl IntoElement {
-    let message = error_message(provider, error);
-    view()
-        .test_id("usage-error")
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .rounded(px(11.0))
-        .border_1()
-        .border_color(move || theme().destructive.opacity(0.45))
-        .bg(move || theme().destructive.opacity(0.10))
-        .child(
-            text(move || message.clone())
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(move || theme().destructive),
-        )
-        .child(
-            Button::tr("Retry", "重试")
-                .size(ControlSize::Md)
-                .test_id("usage-retry")
-                .on_press(move || refresh_provider(store, provider, spin))
-                .into_element(),
-        )
-}
-
-fn no_limits_state() -> impl IntoElement {
-    text(move || {
-        tr(
-            "No usage limits are reported for this plan.",
-            "此套餐未返回用量限额。",
-        )
-    })
-    .text_size(px(12.5))
-    .text_color(move || theme().muted_foreground)
-}
-
-fn empty_state(store: Store, providers_open: Signal<bool>) -> impl IntoElement {
-    let no_providers = move || store.quota_enabled_providers_signal().get().is_empty();
-    view()
-        .w_full()
-        .max_w(px(520.0))
-        .rounded(px(18.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .p(px(20.0))
-        .flex_col()
-        .gap(px(10.0))
-        .child(
             text(move || {
-                if no_providers() {
-                    tr(
-                        "No agents are selected for usage.",
-                        "未选择需要展示用量的智能体。",
-                    )
-                } else {
-                    tr("Usage data isn't available yet.", "暂未获取到用量数据。")
-                }
+                tr(
+                    "Show limits for signed-in agents.",
+                    "显示已登录智能体的用量限额。",
+                )
             })
+            .mt_1()
+            .mb_3()
+            .text_sm()
+            .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            scroll()
+                .w_full()
+                .max_h(move || px((window().height.0 - 180.0).max(64.0)))
+                .children(
+                    SUPPORTED_PROVIDERS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &provider)| {
+                            let checked = move || enabled.with(|list| list.contains(&provider));
+                            let name = provider.display_name();
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap_4()
+                                .child(provider_icon_view(provider, 20.0))
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .min_h(px(47.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .when(i != 0, |row| {
+                                            row.border_t_1().border_t_color(move || theme().border)
+                                        })
+                                        .child(
+                                            text(name)
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM),
+                                        )
+                                        .child(
+                                            switch_control(
+                                                &format!(
+                                                    "usage-provider-toggle-{}",
+                                                    provider.as_str()
+                                                ),
+                                                checked,
+                                                move |next: &bool| {
+                                                    if *next != checked() {
+                                                        store.set_quota_provider_enabled(
+                                                            provider, *next,
+                                                        );
+                                                    }
+                                                },
+                                                move || {
+                                                    Some(
+                                                        format!(
+                                                            "{} {}",
+                                                            name,
+                                                            if checked() {
+                                                                tr("On", "已开启")
+                                                            } else {
+                                                                tr("Off", "已关闭")
+                                                            }
+                                                        )
+                                                        .into(),
+                                                    )
+                                                },
+                                            )
+                                            .flex_none(),
+                                        ),
+                                )
+                        }),
+                ),
+        )
+}
+
+// The provider and limit columns share the same proportions in every row. A
+// narrow pane gets one provider heading above its windows instead of squeezing
+// account, meter and reset date into a single line.
+const PROVIDER_SHARE: f32 = 0.28;
+const LIMIT_SHARE: f32 = 0.21;
+const ACTION_WIDTH: f32 = 54.0;
+const RESET_SHARE: f32 = 0.15;
+
+fn quota_table(
+    store: Store,
+    selected: nsh_core::element::LinkedSignal<Option<ProviderKind>>,
+) -> impl IntoElement {
+    let quotas = computed(move || {
+        let selected = selected.get();
+        store.quotas_signal().with(|rows| {
+            rows.iter()
+                .filter(|q| selected.is_none_or(|provider| q.provider == provider))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let width = signal(Points::ZERO);
+    let narrow = computed(move || width.get().0 < 640.0 * font_scale());
+    let clock = store.clock_signal();
+    let last_update =
+        computed(move || quotas.with(|list| list.iter().filter_map(|q| q.updated_at_ms).max()));
+    let heading = |label: fn() -> String| {
+        text(label)
             .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(move || theme().foreground),
-        )
-        .child(when(no_providers, move || {
-            Button::tr("Choose agents", "选择智能体")
-                .size(ControlSize::Md)
-                .test_id("usage-empty-choose")
-                .on_press(move || providers_open.set(true))
-                .into_element()
-        }))
-        .child(when(
-            move || !no_providers(),
+            .text_color(move || theme().muted_foreground)
+    };
+    view()
+        .test_id("usage-content")
+        .w_full()
+        .pt_10()
+        .pb_8()
+        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width))
+        .child(panel::heading(
+            move || tr("Plan usage", "套餐用量"),
             move || {
-                Button::tr("Refresh", "刷新")
-                    .size(ControlSize::Md)
-                    .test_id("usage-empty-refresh")
-                    .on_press(move || store.refresh_quotas())
-                    .into_element()
+                let _ = clock.get();
+                last_update.get().map(updated_label).unwrap_or_default()
             },
         ))
+        .child(
+            table()
+                .test_id("usage-table")
+                .w_full()
+                .mt_6()
+                .accessibility_label(move || Some(tr("Plan usage", "套餐用量").into()))
+                .child(
+                    table_header()
+                        .border_b_1()
+                        .border_b_color(move || theme().border)
+                        .child(when(
+                            move || !narrow.get(),
+                            move || {
+                                table_row()
+                                    .w_full()
+                                    .min_h(px(46.0))
+                                    .items_center()
+                                    .child(
+                                        table_head()
+                                            .w(relative(PROVIDER_SHARE))
+                                            .child(heading(|| tr("Provider", "智能体"))),
+                                    )
+                                    .child(
+                                        table_head()
+                                            .w(relative(LIMIT_SHARE))
+                                            .child(heading(|| tr("Limit", "限额"))),
+                                    )
+                                    .child(
+                                        table_head().flex_1().child(heading(|| tr("Used", "已用"))),
+                                    )
+                                    .child(
+                                        table_head()
+                                            .w(relative(RESET_SHARE))
+                                            .items_end()
+                                            .child(heading(|| tr("Resets in", "距离重置"))),
+                                    )
+                                    .child(table_head().w(px(ACTION_WIDTH)))
+                            },
+                        )),
+                )
+                .child(each(
+                    quotas,
+                    |quota| quota.provider,
+                    move |quota, _| provider_group(store, quota, narrow),
+                )),
+        )
+        .child(
+            view()
+                .mt_8()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .text_color(move || theme().muted_foreground)
+                .child(control_icon(INFO_ICON, 16.0))
+                .child(
+                    text(move || {
+                        tr(
+                            "Usage refreshes every five minutes for the agents you select.",
+                            "后台每 5 分钟自动刷新一次所选智能体的用量。",
+                        )
+                    })
+                    .flex_1()
+                    .text_sm(),
+                ),
+        )
+}
+
+fn provider_group(
+    store: Store,
+    quota: ReadSignal<ProviderQuota>,
+    narrow: Memo<bool>,
+) -> impl IntoElement {
+    let provider = quota.with_untracked(|q| q.provider);
+    let loading = computed(move || quota.with(|q| q.status == QuotaStatus::Loading));
+    let no_windows = move || quota.with(|q| q.windows.is_empty());
+    let refresh = move || {
+        IconButton::new(
+            format!("usage-card-refresh-{}", provider.as_str()),
+            move || {
+                format!(
+                    "{} {} {}",
+                    tr("Refresh", "刷新"),
+                    provider.display_name(),
+                    tr("usage", "用量")
+                )
+            },
+            spinning_icon(move || loading.get()),
+        )
+        .size(ControlSize::Lg)
+        .disabled(move || loading.get())
+        .on_press(move || store.refresh_provider_quota(provider))
+        .into_element()
+    };
+    let identity = move || {
+        let clock = store.clock_signal();
+        view()
+            .flex_row()
+            .items_start()
+            .gap_3()
+            .pr_3()
+            .child(agent_icon_tile(provider, 40.0))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap_1()
+                    .child(
+                        text(provider.display_name())
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .child(when(
+                        move || quota.with(|q| q.plan.is_some()),
+                        move || {
+                            text(move || quota.with(|q| q.plan.clone().unwrap_or_default()))
+                                .test_id("usage-plan")
+                                .text_size(px(13.0))
+                                .text_color(move || theme().muted_foreground)
+                                .truncate()
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            quota.with(|q| {
+                                q.account.is_some()
+                                    || q.status == QuotaStatus::Error && q.updated_at_ms.is_some()
+                            })
+                        },
+                        move || {
+                            text(move || {
+                                let _ = clock.get();
+                                quota.with(|q| {
+                                    [
+                                        q.account.clone().filter(|s| !s.is_empty()),
+                                        q.updated_at_ms.map(updated_label),
+                                    ]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                                })
+                            })
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                            .truncate()
+                        },
+                    )),
+            )
+    };
+    let provider_header = move || no_windows() || narrow.get();
+    table_body()
+        .test_id(&format!("usage-card-{}", provider.as_str()))
+        .w_full()
+        .py_6()
+        .border_b_1()
+        .border_b_color(move || theme().border)
+        .child(when(provider_header, move || {
+            table_row()
+                .w_full()
+                .items_center()
+                .pb_2()
+                .child(table_cell().flex_1().min_w(px(0.0)).child(identity()))
+                .child(
+                    table_cell()
+                        .w(px(ACTION_WIDTH))
+                        .items_end()
+                        .child(refresh()),
+                )
+        }))
+        .child(each(
+            move || quota.with(|q| q.windows.clone()),
+            |window| window.id.clone(),
+            move |window, index| {
+                let first = move || !narrow.get() && index.get() == 0;
+                let id = window.with_untracked(|w| w.id.clone());
+                table_row()
+                    .test_id(&format!("usage-window-{}-{id}", provider.as_str()))
+                    .w_full()
+                    .min_h(px(45.0))
+                    .items_center()
+                    .py_1()
+                    .style_when(narrow, |s| s.flex_wrap())
+                    .child(when(
+                        move || !narrow.get(),
+                        move || {
+                            table_cell()
+                                .w(relative(PROVIDER_SHARE))
+                                .child(when(first, identity))
+                        },
+                    ))
+                    .child(
+                        table_cell()
+                            .w(relative(LIMIT_SHARE))
+                            .pr_3()
+                            .style_when(narrow, |s| s.w_full().pb_1())
+                            .child(text(move || window.with(window_label)).text_sm()),
+                    )
+                    .child(
+                        table_cell()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(window_usage(provider, window)),
+                    )
+                    .child(
+                        table_cell()
+                            .w(relative(RESET_SHARE))
+                            .pl_2()
+                            .style_when(narrow, |s| s.w(relative(0.40)))
+                            .child(
+                                text(move || {
+                                    let _ = store.clock_signal().get();
+                                    let reset = window.with(|w| w.resets_at_ms);
+                                    reset_label(now_unix_ms(), reset, narrow.get())
+                                })
+                                .text_sm()
+                                .tabular_nums()
+                                .text_right()
+                                .text_color(move || theme().muted_foreground),
+                            ),
+                    )
+                    .child(when(
+                        move || !narrow.get(),
+                        move || {
+                            table_cell()
+                                .w(px(ACTION_WIDTH))
+                                .items_end()
+                                .child(when(first, refresh))
+                        },
+                    ))
+            },
+        ))
+        .child(when(
+            move || no_windows() && quota.with(|q| q.status != QuotaStatus::Error),
+            move || {
+                table_row().child(
+                    table_cell().flex_1().child(
+                        when(
+                            move || loading.get(),
+                            move || {
+                                text(crate::i18n::loading_usage)
+                                    .test_id("usage-loading")
+                                    .text_sm()
+                                    .text_color(move || theme().muted_foreground)
+                            },
+                        )
+                        .otherwise(move || {
+                            text(move || {
+                                tr(
+                                    "No usage limits are reported for this plan.",
+                                    "此套餐未返回用量限额。",
+                                )
+                            })
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground)
+                        }),
+                    ),
+                )
+            },
+        ))
+        .child(when(
+            move || quota.with(|q| q.status == QuotaStatus::Error),
+            move || {
+                table_row()
+                    .test_id("usage-error")
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .pt_2()
+                    .style_when(
+                        move || !provider_header(),
+                        |s| s.pl(relative(PROVIDER_SHARE)).pr(px(ACTION_WIDTH)),
+                    )
+                    .child(
+                        table_cell()
+                            .text_color(move || theme().destructive)
+                            .child(control_icon(panel::WARNING_ICON, 16.0)),
+                    )
+                    .child(
+                        table_cell()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                text(move || {
+                                    quota.with(|q| error_message(provider, q.error.as_ref()))
+                                })
+                                .role(AccessibilityRole::Alert)
+                                .text_size(px(13.0))
+                                .text_color(move || theme().destructive),
+                            )
+                            .child(when(
+                                move || !no_windows(),
+                                move || {
+                                    text(move || {
+                                        tr("Showing the last known values.", "显示上次获取的用量。")
+                                    })
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                                },
+                            )),
+                    )
+                    .child(
+                        table_cell().child(
+                            Button::tr("Retry", "重试")
+                                .tone(ButtonTone::Ghost)
+                                .test_id("usage-retry")
+                                .on_press(move || store.refresh_provider_quota(provider))
+                                .into_element(),
+                        ),
+                    )
+            },
+        ))
+}
+
+fn window_usage(provider: ProviderKind, window: ReadSignal<QuotaWindow>) -> impl IntoElement {
+    let pct = computed(move || {
+        window.with(|w| w.used_percent.filter(|p| p.is_finite()).map(percent_int))
+    });
+    let amount = computed(move || window.with(amount_label));
+    let warning = move || pct.get().is_some_and(|p| p >= 70);
+    view()
+        .w_full()
+        .gap_1()
+        .child(when(
+            move || pct.get().is_some(),
+            move || {
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        progress()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .accessibility_label(move || {
+                                Some(
+                                    format!(
+                                        "{} · {}",
+                                        provider.display_name(),
+                                        window.with(window_label)
+                                    )
+                                    .into(),
+                                )
+                            })
+                            .value(move || {
+                                window.with(|w| w.used_percent.unwrap_or_default() as f32)
+                            })
+                            .track_style(|s| s.h(px(6.0)).rounded_full().bg(move || theme().muted))
+                            .indicator_style(move |s| {
+                                s.h_full().rounded_full().bg(move || {
+                                    if warning() {
+                                        ui_theme::brand_accent()
+                                    } else {
+                                        theme().primary
+                                    }
+                                })
+                            }),
+                    )
+                    .child(
+                        text(move || format!("{}%", pct.get().unwrap_or_default()))
+                            .min_w(px(44.0))
+                            .text_right()
+                            .font_family("monospace")
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if warning() {
+                                    ui_theme::accent_ink()
+                                } else {
+                                    theme().foreground
+                                }
+                            }),
+                    )
+            },
+        ))
+        .child(when(
+            move || amount.with(Option::is_some) || pct.get().is_none(),
+            move || {
+                text(move || {
+                    amount
+                        .get()
+                        .unwrap_or_else(|| tr("Usage unknown", "用量未知"))
+                })
+                .tabular_nums()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .style_when(
+                    move || pct.get().is_some(),
+                    |s| s.text_xs().text_color(move || theme().muted_foreground),
+                )
+            },
+        ))
+}
+
+fn empty_state(store: Store, open: Signal<bool>) -> impl IntoElement {
+    let no_providers = move || store.quota_enabled_providers_signal().with(Vec::is_empty);
+    panel::empty("usage-empty-icon", USAGE_ICON, move || tr("No usage data", "暂无用量数据"), move || {
+        if no_providers() {
+            tr("No agents are selected for usage.", "未选择需要展示用量的智能体。")
+        } else {
+            tr("Choose which signed-in agents to track. Your credentials stay on this computer.", "选择需要查看用量的已登录智能体。登录凭据仅保存在本机。")
+        }
+    }).child(view().mt_4().flex_row().flex_wrap().justify_center().gap_3()
+        .child(panel::action("usage-empty-choose", control_icon(PROVIDERS_ICON, 16.0), move || tr("Choose agents…", "选择智能体…"), || false)
+            .min_h(px(40.0)).px_6().bg(move || theme().primary).text_color(move || theme().primary_foreground)
+            .border_color(AdaptiveColor::TRANSPARENT).hover(|s| s.bg(move || theme().primary.opacity(0.9)))
+            .on_press(move || open.set(true)))
+        .child(when(move || !no_providers(), move || Button::tr("Refresh", "刷新").size(ControlSize::Lg)
+            .tone(ButtonTone::Outline).test_id("usage-empty-refresh").on_press(move || store.refresh_quotas()).into_element())))
+}
+
+fn updated_label(ms: u64) -> String {
+    format!(
+        "{} {}",
+        tr("Updated", "更新于"),
+        ago_label(now_unix_ms().saturating_sub(ms) / 1000)
+    )
 }
 
 fn window_label(window: &QuotaWindow) -> String {
@@ -878,7 +1032,7 @@ fn format_amount(value: f64) -> String {
     text
 }
 
-fn reset_label(now_ms: u64, resets_at_ms: Option<u64>) -> String {
+fn reset_label(now_ms: u64, resets_at_ms: Option<u64>, include_label: bool) -> String {
     let Some(reset) = resets_at_ms else {
         return String::new();
     };
@@ -906,7 +1060,11 @@ fn reset_label(now_ms: u64, resets_at_ms: Option<u64>) -> String {
     } else {
         format!("{}m", minutes.max(1))
     };
-    format!("{} {span}", tr("Resets in", "距离重置"))
+    if include_label {
+        format!("{} {span}", tr("Resets in", "距离重置"))
+    } else {
+        span
+    }
 }
 
 fn ago_label(seconds: u64) -> String {

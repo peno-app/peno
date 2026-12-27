@@ -26,6 +26,13 @@ pub enum SessionStatus {
     WaitingPermission,
 }
 
+/// The object being renamed, independent of the directory's filter and folds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenameTarget {
+    Workspace(WorkspaceId),
+    Session(WorkspaceId, SessionId),
+}
+
 /// Where a session's displayed title came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -306,6 +313,8 @@ pub struct PendingPermission {
 pub struct SessionModel {
     pub id: SessionId,
     pub meta: Signal<SessionMeta>,
+    /// The daemon is restoring a saved transcript, not starting a new conversation.
+    pub history_loading: Signal<bool>,
     /// Timeline items (each with its own `Signal<ItemData>`).
     pub items: Signal<Vec<ItemSlot>>,
     pub permission: Signal<Option<PendingPermission>>,

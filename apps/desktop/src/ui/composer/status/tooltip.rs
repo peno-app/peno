@@ -3,7 +3,7 @@
 use super::super::*;
 
 const TOOLTIP_WIDTH: f32 = 268.0;
-const TOOLTIP_PAD_X: f32 = 14.0;
+const TOOLTIP_PAD_X: f32 = 16.0;
 pub(super) const TOOLTIP_INNER_WIDTH: f32 = TOOLTIP_WIDTH - TOOLTIP_PAD_X * 2.0;
 
 pub(super) fn tooltip_icon(markup: &str, color: AdaptiveColor) -> AnyElement {
@@ -40,9 +40,9 @@ pub(super) fn tooltip_header(
             text(title)
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().muted_foreground)
+                .text_size(px(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground)
                 .truncate(),
         );
     if let Some((label, color)) = badge {
@@ -66,7 +66,7 @@ pub(super) fn tooltip_header(
                 )
                 .child(
                     text(label)
-                        .text_size(px(10.0))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || color),
                 ),
@@ -84,7 +84,7 @@ pub(super) fn tooltip_card(
         .test_id(test_id)
         .w(px(TOOLTIP_WIDTH))
         .p(px(TOOLTIP_PAD_X))
-        .rounded(px(14.0))
+        .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || theme().border.opacity(0.55))
@@ -107,13 +107,13 @@ pub(super) fn tooltip_hero(
         .gap(px(3.0))
         .child(
             text(value)
-                .text_size(px(22.0))
+                .text_size(px(27.0)).tabular_nums()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || accent),
         )
         .child(
             text(subtitle)
-                .text_size(px(11.0))
+                .text_xs()
                 .text_color(move || theme().muted_foreground),
         )
 }
@@ -133,13 +133,15 @@ pub(super) fn tooltip_row(
         .child(
             text(label)
                 .flex_none()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(move || theme().muted_foreground),
         )
         .child(
             text(value)
                 .min_w(px(0.0))
-                .text_size(px(11.5))
+                .font_family("monospace")
+                .tabular_nums()
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || color)
                 .truncate(),
@@ -156,7 +158,7 @@ pub(super) fn tooltip_divider() -> impl IntoElement {
 pub(super) fn tooltip_caption(value: String) -> impl IntoElement {
     text(value)
         .w_full()
-        .text_size(px(10.5))
+        .text_xs()
         .text_color(move || theme().muted_foreground)
 }
 

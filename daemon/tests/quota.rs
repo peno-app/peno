@@ -355,6 +355,8 @@ async fn engine_refreshes_quota_keeps_stale_windows_on_error_and_recovers() {
         .expect("refresh reply");
     reply.result.expect("refresh_quotas");
     let loading = command_code_quota(&reply.snapshot);
+    assert_eq!(reply.snapshot.quotas.len(), 1, "no signed-out placeholders");
+    assert!(reply.snapshot.quota_refreshing);
     assert_eq!(loading.status, QuotaStatus::Loading);
     assert_eq!(
         loading.windows.len(),
@@ -390,6 +392,73 @@ async fn engine_refreshes_quota_keeps_stale_windows_on_error_and_recovers() {
 }
 
 #[tokio::test]
+async fn configured_account_without_a_display_name_loads_fails_and_signs_out_on_both_clients() {
+    use peno_protocol::app::{Command, QuotaStatus as PhoneStatus, View};
+    let dir = temp_dir("account-discovery");
+    let auth = dir.join("auth.json");
+    std::fs::write(&auth, json!({"apiKey": "test-key"}).to_string()).unwrap();
+    let server = MockServer::new(Reply::Status(503, json!({"error":"down"})));
+    server.set_credits_delay(Duration::from_millis(450));
+    let _env = configure_quota_env(&auth, &server.base).await;
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let snapshot = engine.latest().await.unwrap();
+        assert!(
+            snapshot
+                .quotas
+                .iter()
+                .all(|q| q.provider == ProviderKind::CommandCode)
+        );
+        if let Some(card) = snapshot.quotas.first() {
+            assert_eq!(card.status, QuotaStatus::Loading);
+            assert!(card.account.is_none() && card.windows.is_empty());
+            break;
+        }
+        assert!(snapshot.quota_refreshing && Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let View::Usage { quotas, .. } = engine.mobile_usage_view().await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(quotas.len(), 1);
+    assert_eq!(quotas[0].status, PhoneStatus::Loading);
+    let failed = wait_for_quota(&engine, |q| q.status == QuotaStatus::Error).await;
+    assert_eq!(failed.error, Some(QuotaError::Http { status: 503 }));
+    let View::Usage { quotas, .. } = engine.mobile_usage_view().await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(quotas.len(), 1);
+    assert_eq!(quotas[0].provider, "commandcode");
+    assert_eq!(quotas[0].status, PhoneStatus::Error);
+    std::fs::remove_file(auth).unwrap();
+    let reply = engine
+        .mobile_command(1, Command::RefreshQuotas { provider: None })
+        .await
+        .unwrap();
+    let View::Usage { quotas, .. } = reply.view else {
+        panic!()
+    };
+    assert_eq!(quotas.len(), 1);
+    while engine.latest().await.unwrap().quota_refreshing {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(engine.latest().await.unwrap().quotas.is_empty());
+    let View::Usage {
+        quotas,
+        provider_icons,
+        ..
+    } = engine.mobile_usage_view().await.unwrap()
+    else {
+        panic!()
+    };
+    assert!(quotas.is_empty() && provider_icons.is_empty());
+    drop(engine);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn engine_omits_command_code_signed_out_card() {
     let dir = temp_dir("signed-out");
     let auth = dir.join("missing-auth.json");
@@ -409,7 +478,12 @@ async fn engine_omits_command_code_signed_out_card() {
                 .quotas
                 .iter()
                 .all(|quota| quota.error != Some(QuotaError::NotSignedIn));
-            if missing && no_signed_out_errors {
+            assert!(
+                missing && no_signed_out_errors,
+                "no placeholder during discovery"
+            );
+            if !snapshot.quota_refreshing {
+                assert!(snapshot.quotas.is_empty());
                 break;
             }
             last = Some(snapshot.quotas.clone());

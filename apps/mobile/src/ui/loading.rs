@@ -1,61 +1,66 @@
-//! Shared loading indicators for the message page: spinner status and skeleton placeholders.
+//! Conversation progress, from the small process mark to the empty history placeholder.
 use super::*;
 use nsh_core::LiveRegion;
 
-const ICON_LOADER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>"#;
-
+const SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/></svg>"#;
 const SKELETON_MS: f32 = 1200.;
 const SKELETON_STAGGER_MS: f32 = 120.;
 
-fn spinner(size: f32) -> AnyElement {
+/// The broken ring and orange point move as one. Settled processes keep the same mark at rest.
+pub(crate) fn signal_mark(size: f32, foreground: AdaptiveColor, running: bool) -> impl IntoElement {
     let spin = motion();
-    if !reduce_motion() {
+    if running && !reduce_motion() {
         spin.play(MotionPreset::Spin);
     }
     view()
         .flex_none()
-        .w(px(size))
-        .h(px(size))
+        .relative()
+        .size(px(size))
         .accessibility_elements_hidden(true)
         .bind_motion(&spin)
-        .child(icon(ICON_LOADER, size, BLUE))
-        .into_element()
+        .child(icon(SIGNAL, size, foreground))
+        .child(
+            view()
+                .absolute()
+                .top(px(size * 0.16))
+                .right(px(size * 0.125))
+                .size(px(size * 0.2))
+                .rounded_full()
+                .bg(BRAND_ORANGE),
+        )
 }
 
 fn accessible_status(
     label: impl Fn() -> String + 'static,
     content: impl IntoElement,
-) -> AnyElement {
+) -> impl IntoElement {
     view()
         .role(AccessibilityRole::Status)
         .accessible(true)
-        .label(move || label())
+        .label(label)
         .accessibility_state(AccessibilityState {
             busy: true,
             ..AccessibilityState::default()
         })
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(content)
-        .into_element()
 }
 
-/// Compact inline status for list headers and footers (loading more, older history, etc.).
 pub(crate) fn loading_status(
     test_id: &'static str,
     label: impl Fn() -> String + Copy + 'static,
 ) -> impl IntoElement {
     view().test_id(test_id).child(accessible_status(
-        move || label(),
+        label,
         view()
             .flex_row()
             .items_center()
-            .gap(px(8.))
-            .child(spinner(14.))
-            .child(text(move || label()).text_size(px(12.)).text_color(MUTED)),
+            .gap_3()
+            .child(signal_mark(19., INK, true))
+            .child(text(label).text_sm().text_color(MUTED)),
     ))
 }
 
-/// Centered loading placeholder for a conversation that has no messages yet.
 pub(crate) fn conversation_loading(
     test_id: &'static str,
     label: impl Fn() -> &'static str + Copy + 'static,
@@ -63,18 +68,18 @@ pub(crate) fn conversation_loading(
     view()
         .test_id(test_id)
         .w_full()
-        .py(px(40.))
+        .px_5()
+        .pt(move || px(((window().height.0 - keyboard_height().0) * 0.135).min(114.)))
         .child(accessible_status(
             move || label().to_owned(),
             view()
                 .w_full()
-                .flex_col()
                 .items_center()
-                .gap(px(14.))
-                .child(spinner(22.))
+                .gap_6()
+                .child(signal_mark(36., INK, true))
                 .child(
-                    text(move || label())
-                        .text_size(px(14.))
+                    text(label)
+                        .text_size(px(17.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(MUTED)
                         .text_center(),
@@ -82,41 +87,37 @@ pub(crate) fn conversation_loading(
                 .child(
                     view()
                         .w_full()
-                        .px(px(4.))
-                        .pt(px(10.))
-                        .flex_col()
-                        .gap(px(12.))
+                        .pt_8()
+                        .gap_6()
                         .accessibility_elements_hidden(true)
-                        .child(skeleton_bubble(false, 0.58, 0))
-                        .child(skeleton_bubble(true, 0.80, 1))
-                        .child(skeleton_bubble(true, 0.44, 2)),
+                        .child(skeleton_bubble(true, 0.62, 0))
+                        .child(skeleton_bubble(false, 0.79, 1))
+                        .child(skeleton_bubble(true, 0.53, 2)),
                 ),
         ))
 }
 
-fn skeleton_bubble(outgoing: bool, width_fraction: f32, index: usize) -> AnyElement {
-    let bubble = view()
-        .w(relative(width_fraction))
-        .max_w(px(300.))
-        .rounded(px(18.))
-        .px(px(14.))
-        .py(px(12.))
-        .bg(MUTED.opacity(if outgoing { 0.10 } else { 0.07 }))
-        .flex_col()
-        .gap(px(8.))
-        .child(skeleton_bar(0.9, index))
-        .child(skeleton_bar(0.56, index + 1));
-
+fn skeleton_bubble(outgoing: bool, fraction: f32, index: usize) -> impl IntoElement {
     view()
         .w_full()
         .flex_row()
-        .when(!outgoing, |v| v.justify_start())
         .when(outgoing, |v| v.justify_end())
-        .child(bubble)
-        .into_element()
+        .child(
+            view()
+                .test_id("chat-loading-bubble")
+                .w(relative(fraction))
+                .max_w(px(300.))
+                .rounded(px(18.))
+                .px_4()
+                .py_5()
+                .bg(SIDE)
+                .gap_4()
+                .child(skeleton_bar(0.93, index))
+                .child(skeleton_bar(0.76, index + 1)),
+        )
 }
 
-fn skeleton_bar(width_fraction: f32, order: usize) -> AnyElement {
+fn skeleton_bar(fraction: f32, order: usize) -> impl IntoElement {
     let pulse = motion();
     if !reduce_motion() {
         pulse.entering(
@@ -130,10 +131,9 @@ fn skeleton_bar(width_fraction: f32, order: usize) -> AnyElement {
         );
     }
     view()
-        .w(relative(width_fraction))
-        .h(px(9.))
+        .w(relative(fraction))
+        .h(px(10.))
         .rounded_full()
-        .bg(MUTED.opacity(0.24))
+        .bg(BORDER)
         .bind_motion(&pulse)
-        .into_element()
 }

@@ -719,9 +719,10 @@ impl Chat {
                             return ServeEnd::Failed(Failure::Protocol);
                         }
                     };
-                    // Publish the free command slot together with its reply. Otherwise a
-                    // waiting picker can request the same page before its items arrive.
-                    if reply != 0 || !self.pending.get_untracked() {
+                    // Usage is independent and only pushed on change. Never drop a
+                    // completed refresh while waiting for a different command's reply.
+                    if reply != 0 || !self.pending.get_untracked() || matches!(view, View::Usage { .. }) {
+                        // Publish the free slot and reply together to avoid duplicate picker requests.
                         batch(|| {
                             let mut sent = false;
                             if reply != 0 {

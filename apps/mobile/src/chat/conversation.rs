@@ -1,1117 +1,825 @@
 use super::*;
+use crate::ui::{ICON_SHIELD_CHECK, feedback_ms as feedback, loading, process::chat_button};
 
-#[derive(Clone, Copy)]
-enum DecisionStyle {
-    Primary,
-    DangerTint,
-    NeutralWide,
-}
+const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>"#;
+const EYE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
 
 impl Chat {
-    pub(super) fn attachment_sheet(self) -> impl IntoElement {
-        view()
-            .w_full()
-            .pl_safe_area_plus(px(16.))
-            .pr_safe_area_plus(px(16.))
-            .rounded_t(px(28.))
-            .pt(px(10.))
-            .pb_safe_area_plus(px(16.))
-            .gap(px(14.))
-            .bg(PAPER)
-            .child(
-                view()
-                    .w_full()
-                    .items_center()
-                    .pb(px(4.))
-                    .accessibility_elements_hidden(true)
-                    .child(
-                        view()
-                            .w(px(36.))
-                            .h(px(5.))
-                            .rounded_full()
-                            .bg(MUTED.opacity(0.28)),
-                    ),
-            )
-            .child(
-                text(|| tr("Add to message", "添加到消息"))
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(INK),
-            )
-            .child(
-                view()
-                    .w_full()
-                    .rounded(px(18.))
-                    .border_1()
-                    .border_color(MUTED.opacity(0.12))
-                    .bg(PANEL)
-                    .p(px(4.))
-                    .child(self.attachment_action(
-                        "chat-pick-photos",
-                        || tr("Choose photos", "选择照片"),
-                        || tr("Choose from your library", "从照片图库中选择"),
-                        ICON_IMAGE,
-                        true,
-                    ))
-                    .child(view().mx(px(12.)).h(px(1.)).bg(MUTED.opacity(0.10)))
-                    .child(self.attachment_action(
-                        "chat-pick-files",
-                        || tr("Choose files", "选择文件"),
-                        || tr("Browse documents", "浏览文稿和文件"),
-                        ICON_FILE,
-                        false,
-                    ))
-                    .child(view().mx(px(12.)).h(px(1.)).bg(MUTED.opacity(0.10)))
-                    .child(
-                        button()
-                            .test_id("chat-voice-sheet")
-                            .w_full()
-                            .min_h(px(68.))
-                            .px(px(12.))
-                            .rounded(px(14.))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(12.))
-                            .transition_colors()
-                            .duration(if reduce_motion() { 0.0 } else { 120.0 })
-                            .ease_out()
-                            .active(|s| s.bg(MUTED.opacity(0.08)))
-                            .focus_visible(|s| s.bg(BLUE.opacity(0.08)))
-                            .accessibility_label(move || {
-                                Some(SharedString::from(tr("Voice input", "语音输入")))
-                            })
-                            .on_press(move || {
-                                self.attach_sheet_open.set(false);
-                                self.start_voice();
-                            })
-                            .child(
-                                view()
-                                    .w(px(42.))
-                                    .h(px(42.))
-                                    .rounded(px(13.))
-                                    .bg(BLUE.opacity(0.09))
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(voice::ICON_MIC, 21.0, BLUE)),
-                            )
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .gap(px(3.))
-                                    .child(
-                                        text(|| tr("Voice input", "语音输入"))
-                                            .text_size(px(16.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(INK),
-                                    )
-                                    .child(
-                                        text(|| {
-                                            tr(
-                                                "Dictate a message into the input field",
-                                                "用说话的方式把内容写进输入框",
-                                            )
-                                        })
-                                        .text_size(px(13.))
-                                        .text_color(MUTED),
-                                    ),
-                            ),
-                    ),
-            )
-    }
-}
-
-impl Chat {
-    fn attachment_action(
-        self,
-        id: &'static str,
-        title: impl Fn() -> &'static str + 'static,
-        description: impl Fn() -> &'static str + 'static,
-        glyph: &'static str,
-        photos: bool,
-    ) -> impl IntoElement {
-        button()
-            .test_id(id)
-            .w_full()
-            .min_h(px(68.))
-            .px(px(12.))
-            .rounded(px(14.))
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .transition_colors()
-            .duration(if reduce_motion() { 0.0 } else { 120.0 })
-            .ease_out()
-            .active(|s| s.bg(MUTED.opacity(0.08)))
-            .disabled(move || self.pending.get())
-            .disabled_style(|s| s.opacity(0.45))
-            .focus_visible(|s| s.bg(BLUE.opacity(0.08)))
-            .on_press(move || self.choose(photos))
-            .child(
-                view()
-                    .w(px(42.))
-                    .h(px(42.))
-                    .rounded(px(13.))
-                    .bg(BLUE.opacity(0.09))
-                    .items_center()
-                    .justify_center()
-                    .child(icon(glyph, 21.0, BLUE)),
-            )
-            .child(
-                view()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(3.))
-                    .child(
-                        text(title)
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(INK),
-                    )
-                    .child(text(description).text_size(px(12.)).text_color(MUTED)),
-            )
-            .child(icon(ICON_CHEVRON_RIGHT, 16.0, MUTED))
-    }
-
-    pub(super) fn attachment_strip(self) -> impl IntoElement {
-        when(
-            move || !self.attachments.with(Vec::is_empty),
-            move || {
-                scroll()
-                    .horizontal()
-                    .w_full()
-                    .h_16()
-                    .child(view().flex_row().gap_2().child(each(
-                        move || self.attachments.get(),
-                        |file: &DraftAttachment| file.meta.id,
-                        move |row, _| {
-                            let file = row.get_untracked();
-                            let id = file.meta.id;
-                            let remove_label = crate::i18n::remove_file(&file.meta.name);
-                            let preview = self.previews.card(AttachmentView::from(&file), true);
-                            view()
-                                .w_52()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.))
-                                .px(px(8.))
-                                .py(px(6.))
-                                .rounded(px(12.))
-                                .bg(PANEL)
-                                .child(preview)
-                                .child(
-                                    button()
-                                        .test_id(&format!("chat-attachment-remove-{id}"))
-                                        .w_12()
-                                        .h_12()
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .disabled(move || self.pending.get())
-                                        .disabled_style(|s| s.opacity(0.4))
-                                        .active(|s| s.opacity(0.6))
-                                        .focus_visible(|s| s.bg(BLUE.opacity(0.15)))
-                                        .accessibility_label(move || {
-                                            Some(SharedString::from(remove_label.clone()))
-                                        })
-                                        .on_press(move || self.remove_attachment(id))
-                                        .child(icon(ICON_CLOSE, 16.0, MUTED)),
-                                )
-                        },
-                    )))
-            },
-        )
-    }
-
-    fn decision_button(
-        self,
-        id: &'static str,
-        label: impl Fn() -> &'static str + 'static,
-        decision: Decision,
-        variant: DecisionStyle,
-    ) -> impl IntoElement {
-        let h = match variant {
-            DecisionStyle::NeutralWide => px(40.),
-            _ => px(46.),
+    fn decision_button(self, decision: Decision) -> impl IntoElement {
+        let (id, label, fill, ink) = match decision {
+            Decision::AllowOnce => (
+                "chat-allow-once",
+                tr("Allow once", "允许一次"),
+                BLUE_BUTTON,
+                BUTTON_TEXT,
+            ),
+            Decision::Deny => ("chat-deny", tr("Deny", "拒绝"), DANGER_BG, RED),
+            Decision::AllowAlways => (
+                "chat-allow-always",
+                tr("Allow for this session", "本次会话始终允许"),
+                AdaptiveColor::TRANSPARENT,
+                MUTED,
+            ),
         };
-        button()
-            .test_id(id)
-            .w_full()
-            .flex_1()
-            .min_w(px(0.))
-            .h(h)
-            .rounded(px(13.))
-            .items_center()
+        chat_button(id)
+            .when(decision == Decision::AllowAlways, |b| b.w_full())
+            .when(decision != Decision::AllowAlways, |b| {
+                b.flex_1()
+                    .flex_grow(if decision == Decision::Deny { 1. } else { 1.55 })
+            })
             .justify_center()
-            .transition_colors()
-            .duration(120.)
-            .ease_out()
-            .disabled(move || self.pending.get())
-            .disabled_style(|s| s.opacity(0.5))
-            .bg(match variant {
-                DecisionStyle::Primary => BLUE_BUTTON,
-                DecisionStyle::DangerTint => RED.opacity(0.10),
-                DecisionStyle::NeutralWide => MUTED.opacity(0.10),
+            .px_2()
+            .py_2()
+            .rounded(px(14.))
+            .bg(fill)
+            .when(decision != Decision::AllowAlways, |b| {
+                b.hover(move |s| s.bg(fill).opacity(0.92))
+                    .active(move |s| s.bg(fill).opacity(0.8))
             })
-            .hover(|s| {
-                s.bg(match variant {
-                    DecisionStyle::Primary => BLUE_BUTTON.opacity(0.88),
-                    DecisionStyle::DangerTint => RED.opacity(0.16),
-                    DecisionStyle::NeutralWide => MUTED.opacity(0.16),
-                })
-            })
-            .active(|s| s.opacity(0.78))
-            .focus_visible(|s| {
-                s.outline(px(2.))
-                    .outline_color(if matches!(variant, DecisionStyle::DangerTint) {
-                        RED
-                    } else {
-                        BLUE
-                    })
-            })
+            .disabled(move || self.pending.get() || self.phase.get() != Phase::Online)
             .on_press(move || self.respond(decision))
             .child(
                 text(label)
-                    .text_size(if matches!(variant, DecisionStyle::NeutralWide) {
-                        px(13.)
-                    } else {
-                        px(14.5)
-                    })
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(match variant {
-                        DecisionStyle::Primary => BUTTON_TEXT,
-                        DecisionStyle::DangerTint => RED,
-                        DecisionStyle::NeutralWide => INK,
-                    }),
+                    .text_base()
+                    .text_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink),
             )
     }
 
     fn approval_panel(self) -> impl IntoElement {
-        view().w_full().px(px(12.)).pt(px(6.)).child(when(
+        when(
             move || self.interaction.with(Option::is_some),
             move || {
                 view()
                     .test_id("chat-approval-panel")
-                    .w_full()
+                    .mx(px(2.))
                     .rounded(px(20.))
                     .bg(PANEL)
                     .border(px(1.5))
-                    .border_color(RED.opacity(0.28))
-                    .p(px(14.))
-                    .gap(px(10.))
+                    .border_color(FOCUS)
+                    .px_4()
+                    .pt_4()
+                    .pb_2()
+                    .gap_2()
                     .child(
                         view()
-                            .w_full()
                             .flex_row()
                             .items_center()
-                            .justify_between()
+                            .gap_3()
+                            .pb_2()
+                            .child(icon(ICON_SHIELD_CHECK, 22., BLUE))
                             .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(7.))
-                                    .bg(RED.opacity(0.10))
-                                    .child(icon(crate::ui::ICON_WARNING, 12., RED))
-                                    .child(
-                                        text(|| tr("Approval required", "需要审批"))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(RED),
-                                    ),
-                            )
-                            .child(
-                                text(|| tr("From your desktop", "来自桌面端"))
-                                    .text_xs()
-                                    .text_color(MUTED),
+                                text(move || {
+                                    self.interaction.with(|i| match i {
+                                        Some(Interaction::Approval { tool, .. }) => {
+                                            i18n::approval_title(tool)
+                                        }
+                                        None => String::new(),
+                                    })
+                                })
+                                .role(AccessibilityRole::Header)
+                                .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(INK),
                             ),
                     )
                     .child(
                         view()
-                            .gap(px(5.))
+                            .test_id("chat-approval-summary")
+                            .w_full()
+                            .rounded(px(10.))
+                            .bg(SIDE)
+                            .px_3()
+                            .py_3()
+                            .mb_2()
                             .child(
                                 text(move || match self.interaction.get() {
-                                    Some(Interaction::Approval { tool, .. }) => tool,
+                                    Some(Interaction::Approval { summary, .. }) => summary,
                                     None => String::new(),
                                 })
+                                .selectable(true)
                                 .font_family("monospace")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(14.))
+                                .text_sm()
+                                .line_height(px(21.))
                                 .text_color(INK),
-                            )
-                            .child(
-                                view()
-                                    .w_full()
-                                    .rounded(px(11.))
-                                    .bg(PAPER)
-                                    .px(px(11.))
-                                    .py(px(9.))
-                                    .child(
-                                        text(move || match self.interaction.get() {
-                                            Some(Interaction::Approval { summary, .. }) => summary,
-                                            None => String::new(),
-                                        })
-                                        .selectable(true)
-                                        .text_size(px(13.))
-                                        .line_height(px(19.))
-                                        .text_color(INK),
-                                    ),
                             ),
                     )
                     .child(
                         view()
                             .w_full()
                             .flex_row()
-                            .gap(px(8.))
-                            .child(self.decision_button(
-                                "chat-deny",
-                                || tr("Deny", "拒绝"),
-                                Decision::Deny,
-                                DecisionStyle::DangerTint,
-                            ))
-                            .child(self.decision_button(
-                                "chat-allow-once",
-                                || tr("Allow once", "允许一次"),
-                                Decision::AllowOnce,
-                                DecisionStyle::Primary,
-                            )),
+                            .gap(px(10.))
+                            .child(self.decision_button(Decision::Deny))
+                            .child(self.decision_button(Decision::AllowOnce)),
                     )
                     .child(when(
                         move || self.capabilities.with(|c| c.allow_always),
-                        move || {
-                            view().w_full().child(self.decision_button(
-                                "chat-allow-always",
-                                || tr("Always allow", "本次会话始终允许"),
-                                Decision::AllowAlways,
-                                DecisionStyle::NeutralWide,
-                            ))
-                        },
+                        move || self.decision_button(Decision::AllowAlways),
                     ))
-            },
-        ))
-    }
-
-    fn queued_panel(self) -> impl IntoElement {
-        when(
-            move || !self.queued.get().is_empty(),
-            move || {
-                view().w_full().px(px(12.)).pt(px(6.)).child(
-                    view()
-                        .w_full()
-                        .rounded(px(20.))
-                        .bg(PANEL)
-                        .border_1()
-                        .border_color(BLUE.opacity(0.16))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .gap(px(3.))
-                        .child(
-                            text(|| tr("Queued for next turn", "排队等待发送"))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(BLUE),
-                        )
-                        .child(
-                            text(move || self.queued.with(|queue| queue.join("\n")))
-                                .selectable(true)
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .text_color(INK),
-                        ),
-                )
             },
         )
     }
 
-    pub(super) fn conversation(self) -> impl IntoElement {
-        let writable = move || {
-            self.current
-                .with(|s| s.as_ref().is_some_and(|s| s.writable))
-        };
-        let available = move || {
-            if self.pending.get() {
-                return false;
-            }
-            let state = self
-                .current
-                .with(|s| s.as_ref().map(|s| (s.writable, s.status)));
-            match state {
-                Some((true, Status::Idle)) => true,
-                Some((true, Status::Running | Status::Approval)) => {
-                    self.capabilities.with(|c| c.queue)
-                }
-                _ => false,
-            }
-        };
-        let running = move || {
-            self.current.with(|s| {
-                s.as_ref()
-                    .is_some_and(|s| matches!(s.status, Status::Running | Status::Approval))
+    fn queued_panel(self) -> impl IntoElement {
+        when(
+            move || !self.queued.with(Vec::is_empty),
+            move || {
+                view()
+                    .test_id("chat-queued")
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .min_h(px(72.))
+                    .gap_3()
+                    .rounded_2xl()
+                    .bg(SIDE)
+                    .px_4()
+                    .py_3()
+                    .child(icon(CLOCK, 20., BLUE))
+                    .child(
+                        text(move || {
+                            let queued = self.queued.with(|queue| queue.join("\n"));
+                            if i18n::chinese() {
+                                format!("排队等待发送：{queued}")
+                            } else {
+                                format!("Queued: {queued}")
+                            }
+                        })
+                        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                        .flex_1()
+                        .min_w_0()
+                        .selectable(true)
+                        .text_size(px(15.))
+                        .line_height(px(20.))
+                        .text_color(INK),
+                    )
+            },
+        )
+    }
+
+    fn read_only_panel(self) -> impl IntoElement {
+        view()
+            .test_id("chat-read-only")
+            .mx_1()
+            .rounded(px(18.))
+            .bg(SIDE)
+            .p_4()
+            .gap_3()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(icon(EYE, 20., MUTED))
+                    .child(
+                        text(|| tr("Read only", "只读"))
+                            .text_base()
+                            .text_color(INK)
+                            .font_weight(FontWeight::MEDIUM),
+                    ),
+            )
+            .child(
+                text(|| request_error(Problem::ReadOnly))
+                    .text_size(px(15.))
+                    .line_height(px(20.))
+                    .text_color(MUTED),
+            )
+    }
+
+    fn permission_panel(self) -> impl IntoElement {
+        let notice = computed(move || {
+            self.controls.with(|c| {
+                i18n::permission_notice(&c.permission_mode, !c.permission_modes.is_empty())
             })
-        };
-        let stoppable = move || self.capabilities.with(|c| c.stop) && running();
-        let draft_empty = move || {
+        });
+        when(
+            move || notice.get().is_some(),
+            move || {
+                let content = move || {
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .min_h(px(72.))
+                        .px_4()
+                        .py_3()
+                        .child(icon(ICON_SHIELD_CHECK, 20., BLUE))
+                        .child(
+                            text(move || notice.get().unwrap_or_default())
+                                .test_id("chat-permission-notice")
+                                .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(15.))
+                                .line_height(px(20.))
+                                .text_color(INK),
+                        )
+                };
+                when(
+                    move || self.has_controls(),
+                    move || {
+                        chat_button("chat-permission-details")
+                            .rounded_2xl()
+                            .bg(ACCENT_TINT)
+                            .accessibility_hint(tr("Session controls", "会话控制"))
+                            .on_press(move || self.open_controls())
+                            .child(content())
+                    },
+                )
+                .otherwise(move || view().rounded_2xl().bg(ACCENT_TINT).child(content()))
+            },
+        )
+    }
+
+    fn open_controls(self) {
+        dismiss_keyboard();
+        self.sheet_open.set(true);
+    }
+
+    fn writable(self) -> bool {
+        self.current
+            .with(|s| s.as_ref().is_some_and(|s| s.writable))
+    }
+
+    fn running(self) -> bool {
+        self.current.with(|s| {
+            s.as_ref()
+                .is_some_and(|s| matches!(s.status, Status::Running | Status::Approval))
+        })
+    }
+
+    fn waiting_files(self) -> bool {
+        !self.attachments.with(Vec::is_empty) && self.running()
+    }
+
+    fn show_turn_waiting(self) -> bool {
+        self.sending.get()
+            || (self
+                .current
+                .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Running))
+                && !self.messages.with(|messages| {
+                    messages.iter().any(|m| match m {
+                        Message::Assistant { streaming, .. }
+                        | Message::Thinking { streaming, .. } => *streaming,
+                        Message::Tool { status, .. } => *status == ToolStatus::Running,
+                        _ => false,
+                    })
+                }))
+    }
+
+    fn loading_conversation(self) -> bool {
+        self.current.with(|s| {
+            s.as_ref()
+                .is_some_and(|s| s.status == Status::Loading || s.title.is_empty())
+        }) && self.messages.with(Vec::is_empty)
+    }
+
+    fn empty_conversation(self) -> impl IntoElement {
+        when(
+            move || self.loading_conversation(),
+            || {
+                loading::conversation_loading("chat-conversation-loading", || {
+                    tr("Loading conversation…", "正在加载会话…")
+                })
+            },
+        )
+        .otherwise(move || {
+            view()
+                .w_full()
+                .items_center()
+                .px_8()
+                .gap_6()
+                .pt(move || px(((window().height.0 - keyboard_height().0) * 0.2).min(176.)))
+                .child(rows::agent_mark(self, 54.))
+                .child(
+                    text(move || {
+                        if self.writable() {
+                            tr("Start a session", "开始会话")
+                        } else {
+                            i18n::no_messages()
+                        }
+                    })
+                    .role(AccessibilityRole::Header)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_2xl()
+                    .text_color(INK)
+                    .text_center(),
+                )
+                .child(when(
+                    move || self.writable(),
+                    move || {
+                        text(move || {
+                            let workspace = self.workspace.get();
+                            if workspace.is_empty() {
+                                return tr(
+                                    "Send a message to start this session.",
+                                    "发送消息，开始这次会话。",
+                                )
+                                .to_owned();
+                            }
+                            let desktop = self.active_desktop_label();
+                            if i18n::chinese() {
+                                format!("消息将在 {desktop} 的 {workspace} 工作区中执行。")
+                            } else {
+                                format!("Your message will run in {workspace} on {desktop}.")
+                            }
+                        })
+                        .text_base()
+                        .line_height(px(23.))
+                        .text_color(MUTED)
+                        .text_center()
+                    },
+                ))
+                .child(when(
+                    move || self.writable() && self.has_controls(),
+                    move || {
+                        chat_button("chat-empty-controls")
+                            .flex_row()
+                            .justify_center()
+                            .gap_2()
+                            .px_4()
+                            .py_2()
+                            .bg(PANEL)
+                            .border_1()
+                            .border_color(OUTLINE)
+                            .on_press(move || self.open_controls())
+                            .child(icon(ICON_SLIDERS, 20., INK))
+                            .child(
+                                text(|| tr("Session controls", "会话控制"))
+                                    .text_base()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(INK),
+                            )
+                    },
+                ))
+        })
+    }
+
+    fn timeline(self) -> impl IntoElement {
+        list(
+            move || self.timeline_rows.with(Vec::len),
+            move |at| {
+                let row = computed(move || {
+                    self.timeline_rows
+                        .with(|rows| rows.get(at.index()).copied())
+                });
+                rows::timeline_row(self, row)
+            },
+        )
+        .key_at(move |index| {
+            self.timeline_rows
+                .with(|rows| rows.get(index).map(|row| row.id))
+        })
+        .header(
+            view()
+                .w_full()
+                .pt_4()
+                .child(when(
+                    move || self.loading_older.get() && self.pending.get(),
+                    || {
+                        view()
+                            .items_center()
+                            .py_3()
+                            .child(loading::loading_status("chat-history-loading", || {
+                                tr("Loading earlier messages…", "正在加载更早消息…").to_owned()
+                            }))
+                    },
+                ))
+                .child(when(
+                    move || self.current.with(|s| s.as_ref().is_some_and(|s| s.pinned)),
+                    || {
+                        view()
+                            .test_id("chat-pinned")
+                            .flex_row()
+                            .px_5()
+                            .min_h(px(42.))
+                            .gap_2()
+                            .items_center()
+                            .child(icon(controls::PIN, 18., BLUE))
+                            .child(
+                                text(|| tr("Pinned", "已置顶"))
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(BLUE),
+                            )
+                    },
+                )),
+        )
+        .footer(when(
+            move || self.show_turn_waiting(),
+            move || {
+                view().w_full().px_5().py_3().child(loading::loading_status(
+                    "chat-turn-waiting",
+                    move || {
+                        if self.sending.get() {
+                            tr("Sending…", "正在发送…").to_owned()
+                        } else {
+                            tr("Working…", "处理中…").to_owned()
+                        }
+                    },
+                ))
+            },
+        ))
+        .on_load_more_at_start(move || self.load_older())
+        .estimated_item_size(px(104.))
+        .test_id("chat-timeline")
+        .element_ref(&self.timeline)
+        .initial_scroll_at_end()
+        .follow_end(move || (!self.opening_disclosure.get()).then_some(px(96.)))
+        .follow_end_animated(move || self.follow_animated.get() && !reduce_motion())
+        .on_content_size_change(move |_: &Size<Points>| {
+            if !self.follow_animated.get_untracked() && !self.messages.with_untracked(Vec::is_empty)
+            {
+                self.follow_animated.set(true);
+            }
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .empty(self.empty_conversation())
+    }
+
+    fn draft_input(self, picker: skills::Picker) -> impl IntoElement {
+        input()
+            .test_id("chat-input")
+            .label(move || tr("Message", "消息"))
+            .placeholder(move || {
+                if self.voice.active.get() {
+                    tr("Speak now…", "请说话…")
+                } else if self.interaction.with(Option::is_some) {
+                    tr("Review request…", "请审核请求…")
+                } else if self.running() && self.capabilities.with(|c| c.queue) {
+                    tr("Queue a message…", "输入下一条消息…")
+                } else {
+                    tr("Message…", "输入消息…")
+                }
+            })
+            .placeholder_color(|| color(MUTED))
+            .caret_color(|| color(FOCUS))
+            .value(move || self.draft.get())
+            .auto_capitalize(AutoCapitalize::None)
+            .auto_correct(false)
+            .element_ref(&picker.input)
+            .on_focus(move || picker.focused.set(true))
+            .on_blur(move || picker.focused.set(false))
+            .on_change(move |s: &str| {
+                if self.voice.active.get() && s != self.draft.get_untracked() {
+                    let caret = picker
+                        .caret
+                        .get_untracked()
+                        .unwrap_or_else(|| s.encode_utf16().count() as u32);
+                    self.voice.on_manual_edit(s, caret);
+                }
+                picker.changed(s);
+            })
+            .on_selection_change(move |s: &Selection| {
+                let caret = (s.start == s.end).then_some(s.end);
+                picker.caret.set(caret);
+                self.draft_caret.replace(caret);
+            })
+            .on_key_press(move |key: &str| {
+                if key == "Escape" && self.voice.active.get() {
+                    self.cancel_voice();
+                }
+            })
+            .on_composition_change(move |e: &Composition| picker.composing.set(e.composing))
+            .submit_behavior(move || {
+                if picker.has_matches() {
+                    SubmitBehavior::Submit
+                } else {
+                    SubmitBehavior::Newline
+                }
+            })
+            .on_submit(move |_: &str| picker.accept())
+            .on_content_size_change(move |size: &Size<Points>| {
+                self.composer_height
+                    .set((size.height.min(px(140.)) + px(20.)).max(px(44.)));
+            })
+            .multiline(true)
+            .flex_1()
+            .min_w_0()
+            .h(move || self.composer_height.get())
+            .px(move || {
+                if self.voice.active.get() {
+                    px(0.)
+                } else {
+                    px(12.)
+                }
+            })
+            .py(px(10.))
+            .text_color(INK)
+            .text_base()
+            .line_height(px(23.))
+    }
+
+    fn composer_tools(self) -> impl IntoElement {
+        let attach = move || self.capabilities.with(|c| c.attachments);
+        when(
+            move || !self.voice.active.get() && (self.has_controls() || attach()),
+            move || {
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .child(when(
+                        move || self.has_controls(),
+                        move || {
+                            chat_button("chat-controls")
+                                .size(px(48.))
+                                .rounded_full()
+                                .justify_center()
+                                .selected(self.sheet_open)
+                                .selected_style(|s| s.bg(QUIET))
+                                .accessibility_label(tr("Session controls", "会话控制"))
+                                .on_press(move || self.open_controls())
+                                .child(icon(ICON_SLIDERS, 21., MUTED))
+                        },
+                    ))
+                    .child(when(attach, move || {
+                        chat_button("chat-attach")
+                            .size(px(48.))
+                            .rounded_full()
+                            .justify_center()
+                            .selected(self.attach_sheet_open)
+                            .selected_style(|s| s.bg(QUIET))
+                            .disabled(move || {
+                                self.pending.get()
+                                    || self.picking.get()
+                                    || self.attachments.with(Vec::len) >= MAX_ATTACHMENTS
+                            })
+                            .accessibility_label(tr("Attach files and images", "添加文件和图片"))
+                            .on_press(move || {
+                                dismiss_keyboard();
+                                self.attach_sheet_open.set(true);
+                            })
+                            .child(icon(ICON_PLUS, 22., INK))
+                    }))
+                    .child(view().w(px(1.)).h(px(22.)).bg(BORDER))
+            },
+        )
+    }
+
+    fn composer_action(self) -> impl IntoElement {
+        let empty = move || {
             self.draft.with(|s| s.trim().is_empty()) && self.attachments.with(Vec::is_empty)
         };
-        let waiting = move || !self.attachments.with(Vec::is_empty) && running();
-        let show_turn_waiting = move || {
-            self.sending.get()
-                || (self
-                    .current
-                    .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Running))
-                    && !self.messages.with(|messages| {
-                        messages.iter().any(|message| match message {
-                            Message::Assistant { streaming, .. }
-                            | Message::Thinking { streaming, .. } => *streaming,
-                            Message::Tool { status, .. } => *status == ToolStatus::Running,
-                            Message::User { .. } | Message::Notice { .. } => false,
-                        })
-                    }))
+        let stop = move || {
+            self.capabilities.with(|c| c.stop)
+                && self.running()
+                && (empty() || self.waiting_files())
         };
-        let send_enabled = move || {
-            available()
-                && !draft_empty()
-                && !waiting()
+        let enabled = move || {
+            !self.pending.get()
                 && !self.picking.get()
+                && !empty()
+                && !self.waiting_files()
                 && self.phase.get() == Phase::Online
+                && self.writable()
+                && (self
+                    .current
+                    .with(|s| s.as_ref().is_some_and(|s| s.status == Status::Idle))
+                    || (self.running() && self.capabilities.with(|c| c.queue)))
         };
-        let loading = move || {
-            self.current.with(|s| {
-                s.as_ref()
-                    .is_some_and(|s| s.status == Status::Loading || s.title.is_empty())
-            }) && self.messages.with(Vec::is_empty)
+        let action = |id, label: &'static str| {
+            chat_button(id)
+                .accessibility_label(label)
+                .size(px(48.))
+                .flex_none()
+                .rounded_full()
+                .justify_center()
+                .hover(|s| s.opacity(0.9))
+                .active(|s| s.opacity(0.72))
         };
-        let has_controls = move || {
-            self.capabilities.with(|c| c.controls)
-                && self.controls.with(|c| {
-                    !c.models.is_empty()
-                        || c.allow_default_effort
-                        || !c.effort_options.is_empty()
-                        || !c.permission_modes.is_empty()
+        let disc = |primary: bool| {
+            view()
+                .size(px(44.))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(if primary { BLUE_BUTTON } else { QUIET })
+        };
+        when(
+            move || !self.voice.active.get(),
+            move || {
+                when(stop, move || {
+                    action("chat-stop", tr("Stop", "停止"))
+                        .disabled(move || self.pending.get() || self.phase.get() != Phase::Online)
+                        .on_press(move || self.stop())
+                        .child(disc(true).child(icon(ICON_STOP, 22., BUTTON_TEXT)))
                 })
-        };
-        let session = self;
+                .otherwise(move || {
+                    when(empty, move || {
+                        action("chat-voice-start", tr("Voice input", "语音输入"))
+                            .on_press(move || self.start_voice())
+                            .child(disc(false).child(icon(voice::ICON_MIC, 22., INK)))
+                    })
+                    .otherwise(move || {
+                        action("chat-send", tr("Send", "发送"))
+                            .disabled(move || !enabled())
+                            .busy(self.sending)
+                            .disabled_style(|s| s.opacity(1.))
+                            .on_press(move || self.send())
+                            .child(
+                                disc(true)
+                                    .transition_colors()
+                                    .duration(feedback)
+                                    .ease_out()
+                                    .bg(move || {
+                                        if enabled() || self.sending.get() {
+                                            BLUE_BUTTON
+                                        } else {
+                                            QUIET
+                                        }
+                                    })
+                                    .child(
+                                        when(self.sending, || {
+                                            loading::signal_mark(22., BUTTON_TEXT, true)
+                                        })
+                                        .otherwise(
+                                            move || {
+                                                icon(ICON_ARROW_UP, 22., move || {
+                                                    if enabled() { BUTTON_TEXT } else { MUTED }
+                                                })
+                                            },
+                                        ),
+                                    ),
+                            )
+                    })
+                })
+            },
+        )
+    }
+
+    fn composer(self) -> impl IntoElement {
+        let picker = skills::Picker::new(self);
+        self.voice_input_ref.replace(Some(picker.input));
+        self.voice.input_ref.replace(Some(picker.input));
+        let active = self.voice.active;
+        view().w_full().gap_3().child(picker.panel()).child(
+            view()
+                .test_id("chat-composer")
+                .w_full()
+                .bg(PANEL)
+                .rounded(px(24.))
+                .border(px(1.25))
+                .transition_colors()
+                .duration(feedback)
+                .ease_out()
+                .border_color(move || {
+                    if active.get() || picker.focused.get() {
+                        FOCUS
+                    } else {
+                        OUTLINE
+                    }
+                })
+                .focus_within(|s| s.border_color(FOCUS))
+                .pl(move || if active.get() { px(20.) } else { px(2.) })
+                .pr(move || if active.get() { px(16.) } else { px(6.) })
+                .min_h(px(64.))
+                .justify_center()
+                .py(move || if active.get() { px(12.) } else { px(6.) })
+                .child(self.recording_status())
+                // Preserve a single native field and its selection while the toolbar changes around it.
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .child(self.composer_tools())
+                        .child(self.draft_input(picker))
+                        .child(self.composer_action()),
+                )
+                .child(self.recording_actions()),
+        )
+    }
+
+    fn file_status(self) -> impl IntoElement {
+        when(
+            move || {
+                self.upload.get().is_some()
+                    || self.waiting_files()
+                    || self.picking.get()
+                    || self.phase.get() != Phase::Online
+            },
+            move || {
+                text(move || match self.upload.get() {
+                    Some(percent) => i18n::upload_status(percent),
+                    None if self.phase.get() != Phase::Online => {
+                        tr("Reconnecting…", "正在重连…").into()
+                    }
+                    None if self.picking.get() => tr("Preparing files…", "正在准备附件…").into(),
+                    None => tr(
+                        "Send attachments when the reply finishes.",
+                        "回复结束后即可发送附件。",
+                    )
+                    .into(),
+                })
+                .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                .text_sm()
+                .text_color(MUTED)
+            },
+        )
+    }
+
+    fn notices(self) -> impl IntoElement {
+        // An unbounded approval command or queue must not push the editable field off screen.
+        scroll()
+            .test_id("chat-notices")
+            .keyboard_taps(KeyboardTaps::Handled)
+            .w_full()
+            .flex_shrink(1.)
+            .min_h_0()
+            .max_h(move || px(((window().height.0 - keyboard_height().0) * 0.46).max(96.)))
+            .child(
+                view()
+                    .w_full()
+                    .gap_3()
+                    .child(self.queued_panel())
+                    .child(self.approval_panel())
+                    .child(when(
+                        move || !self.error.with(String::is_empty),
+                        move || self.error_view(),
+                    ))
+                    .child(when(
+                        move || {
+                            !self.writable()
+                                && !self.loading_conversation()
+                                && self.error.with(String::is_empty)
+                        },
+                        move || self.read_only_panel(),
+                    ))
+                    .child(when(
+                        move || self.writable(),
+                        move || {
+                            view()
+                                .w_full()
+                                .gap_3()
+                                .child(self.permission_panel())
+                                .child(self.attachment_strip())
+                                .child(self.file_status())
+                                .child(self.voice_notice())
+                        },
+                    )),
+            )
+    }
+
+    pub(super) fn conversation(self) -> impl IntoElement {
         view()
             .w_full()
             .flex_1()
+            .min_h_0()
             .bg(PAPER)
             .child(when(
                 move || self.truncated.get(),
-                move || {
-                    view().w_full().items_center().pt(px(6.)).child(
+                || {
+                    view().w_full().items_center().pt_2().child(
                         text(|| tr("Some message text was clipped.", "部分消息内容已截断。"))
-                            .text_size(px(12.))
+                            .text_sm()
                             .text_color(MUTED),
                     )
                 },
             ))
-            .child(
-                list(
-                    move || self.timeline_rows.with(Vec::len),
-                    move |at| {
-                        let row = computed(move || {
-                            self.timeline_rows
-                                .with(|rows| rows.get(at.index()).copied())
-                        });
-                        rows::timeline_row(self, row)
-                    },
-                )
-                .key_at(move |index| {
-                    self.timeline_rows
-                        .with(|rows| rows.get(index).map(|row| row.id))
-                })
-                .header(when(
-                    move || self.loading_older.get() && self.pending.get(),
-                    move || {
-                        view().w_full().items_center().py(px(10.)).child(
-                            crate::ui::loading::loading_status("chat-history-loading", || {
-                                tr("Loading earlier messages…", "正在加载更早消息…").to_owned()
-                            }),
-                        )
-                    },
-                ))
-                .footer(when(show_turn_waiting, move || {
-                    view()
-                        .test_id("chat-turn-waiting")
-                        .w_full()
-                        .px(px(16.))
-                        .py(px(10.))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            view()
-                                .w(px(14.))
-                                .h(px(14.))
-                                .rounded_full()
-                                .border(px(1.5))
-                                .border_color(BLUE.opacity(0.28))
-                                .border_t_color(BLUE)
-                                .when(!reduce_motion(), |v| {
-                                    v.animation(
-                                        KeyframeAnimation::new(Keyframes::Spin).frame_rate(30.0),
-                                    )
-                                }),
-                        )
-                        .child(
-                            text(move || {
-                                if self.sending.get() {
-                                    tr("Sending…", "正在发送…")
-                                } else {
-                                    tr("Working…", "处理中…")
-                                }
-                            })
-                            .text_size(px(13.))
-                            .text_color(MUTED),
-                        )
-                }))
-                .on_load_more_at_start(move || self.load_older())
-                .estimated_item_size(px(84.))
-                .test_id("chat-timeline")
-                .element_ref(&self.timeline)
-                .initial_scroll_at_end()
-                .follow_end(px(96.))
-                .follow_end_animated(self.follow_animated)
-                .on_content_size_change(move |_: &Size<Points>| {
-                    if !self.follow_animated.get_untracked()
-                        && !self.messages.with_untracked(Vec::is_empty)
-                    {
-                        self.follow_animated.set(true);
-                    }
-                })
-                .flex_1()
-                .w_full()
-                .empty(
-                    when(loading, || {
-                        view().w_full().px(px(24.)).py(px(56.)).child(
-                            crate::ui::loading::conversation_loading(
-                                "chat-conversation-loading",
-                                || tr("Loading conversation…", "正在加载会话…"),
-                            ),
-                        )
-                    })
-                    .otherwise(move || {
-                        view()
-                            .w_full()
-                            .items_center()
-                            .px(px(28.))
-                            .py(px(88.))
-                            .gap(px(8.))
-                            .child(
-                                text(move || {
-                                    if writable() {
-                                        tr("What can I help with?", "有什么可以帮你？")
-                                    } else {
-                                        i18n::no_messages()
-                                    }
-                                })
-                                .font_weight(FontWeight::BOLD)
-                                .text_size(px(24.))
-                                .text_color(INK)
-                                .text_center(),
-                            )
-                            .child(when(writable, || {
-                                text(|| {
-                                    tr(
-                                        "Send a message to start this session.",
-                                        "发送消息，开始这次会话。",
-                                    )
-                                })
-                                .text_size(px(14.))
-                                .text_color(MUTED)
-                                .text_center()
-                            }))
-                    }),
-                ),
-            )
+            .child(self.timeline())
             .child(self.previews.overlay())
-            .child(self.queued_panel())
-            .child(self.approval_panel())
             .child(
                 view()
                     .w_full()
-                    .px(px(12.))
-                    .pt(px(6.))
-                    .gap(px(4.))
-                    .child(when(
-                        move || !self.error.get().is_empty(),
-                        move || view().px(px(8.)).child(self.error_view()),
-                    ))
-                    .child(when(
-                        move || !writable() && !loading() && self.error.get().is_empty(),
-                        move || {
-                            view().w_full().items_center().py(px(8.)).child(
-                                text(|| request_error(Problem::ReadOnly))
-                                    .text_size(px(13.))
-                                    .text_color(MUTED)
-                                    .text_center(),
-                            )
-                        },
-                    ))
-                    .child(when(writable, move || {
-                        let picker = skills::Picker::new(self);
-                        self.voice_input_ref.replace(Some(picker.input));
-                        self.voice.input_ref.replace(Some(picker.input));
-                        let notice = computed(move || {
-                            self.controls.with(|c| {
-                                i18n::permission_notice(
-                                    &c.permission_mode,
-                                    !c.permission_modes.is_empty(),
-                                )
-                            })
-                        });
-                        view()
-                            .gap(px(6.))
-                            .child(when(
-                                move || notice.get().is_some(),
-                                move || {
-                                    text(move || notice.get().unwrap_or_default())
-                                        .test_id("chat-permission-notice")
-                                        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
-                                        .text_xs()
-                                        .text_color(AMBER)
-                                        .text_center()
-                                },
-                            ))
-                            .child(self.attachment_strip())
-                            .child(when(
-                                move || {
-                                    self.upload.get().is_some()
-                                        || waiting()
-                                        || self.picking.get()
-                                        || self.phase.get() != Phase::Online
-                                },
-                                move || {
-                                    text(move || match self.upload.get() {
-                                        Some(percent) => crate::i18n::upload_status(percent),
-                                        None if self.phase.get() != Phase::Online => {
-                                            tr("Reconnecting…", "正在重连…").into()
-                                        }
-                                        None if self.picking.get() => {
-                                            tr("Preparing files…", "正在准备附件…").into()
-                                        }
-                                        None => tr(
-                                            "Send attachments when the reply finishes.",
-                                            "回复结束后即可发送附件。",
-                                        )
-                                        .into(),
-                                    })
-                                    .text_sm()
-                                    .text_color(MUTED)
-                                },
-                            ))
-                            .child(when(
-                                move || self.voice.notice.get().is_some(),
-                                move || {
-                                    view()
-                                        .test_id("chat-voice-notice")
-                                        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
-                                        .w_full()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .rounded(px(12.))
-                                        .bg(if self.voice.permission_denied.get() { BLUE.opacity(0.09) } else { MUTED.opacity(0.07) })
-                                        .px(px(12.))
-                                        .py(px(8.))
-                                        .child(
-                                            text(move || self.voice.notice.get().unwrap_or_default())
-                                                .flex_1()
-                                                .min_w(px(0.))
-                                                .text_xs()
-                                                .line_height(px(17.))
-                                                .text_color(INK),
-                                        )
-                                        .child(when(
-                                            move || self.voice.permission_denied.get(),
-                                            move || {
-                                                button()
-                                                    .test_id("chat-voice-open-settings")
-                                                    .w(px(76.))
-                                                    .h(px(44.))
-                                                    .px(px(12.))
-                                                    .rounded(px(10.))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .bg(BLUE_BUTTON)
-                                                    .active(|s| s.opacity(0.8))
-                                                    .accessibility_label(move || {
-                                                        Some(SharedString::from(tr("Open system settings", "打开系统设置")))
-                                                    })
-                                                    .on_press(move || open_voice_app_settings(self))
-                                                    .child(
-                                                        text(|| tr("Open settings", "去设置"))
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(BUTTON_TEXT),
-                                                    )
-                                            },
-                                        ))
-                                },
-                            ))
-                            .child(when(
-                                move || self.voice.active.get(),
-                                move || {
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .px(px(8.))
-                                        .test_id("chat-voice-status")
-                                        .child(voice_waveform())
-                                        .child(
-                                            text(|| {
-                                                tr(
-                                                    "Listening… edit text freely or tap ✓ to finish",
-                                                    "正在聆听，可直接修改文字或点 ✓ 完成",
-                                                )
-                                            })
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .number_of_lines(1u32)
-                                            .text_size(px(11.))
-                                            .text_color(MUTED),
-                                        )
-                                },
-                            ))
-                            .child(picker.panel())
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_end()
-                                    .gap(px(2.))
-                                    .bg(PANEL)
-                                    .border_1()
-                                    .transition_colors()
-                                    .duration(if reduce_motion() { 0. } else { 180. })
-                                    .ease_out()
-                                    .border_color(move || {
-                                        if self.voice.active.get() {
-                                            BRAND_ORANGE.opacity(0.55)
-                                        } else {
-                                            MUTED.opacity(0.18)
-                                        }
-                                    })
-                                    .rounded(px(26.))
-                                    .px(px(6.))
-                                    .py(px(6.))
-                                    .child(when(
-                                        move || !self.voice.active.get() && has_controls(),
-                                        move || {
-                                        button()
-                                            .test_id("chat-controls")
-                                            .w(px(44.))
-                                            .h(px(44.))
-                                            .rounded_full()
-                                            .items_center()
-                                            .justify_center()
-                                            .bg(MUTED.opacity(0.10))
-                                            .active(|s| s.opacity(0.65))
-                                            .accessibility_label(move || {
-                                                Some(SharedString::from(tr(
-                                                    "Session controls",
-                                                    "会话控制",
-                                                )))
-                                            })
-                                            .on_press(move || {
-                                                dismiss_keyboard();
-                                                self.sheet_open.set(true);
-                                            })
-                                            .child(icon(ICON_SLIDERS, 20.0, MUTED))
-                                    }))
-                                    .child(when(
-                                        move || {
-                                            !self.voice.active.get()
-                                                && self.capabilities.with(|c| c.attachments)
-                                        },
-                                        move || {
-                                            button()
-                                                .test_id("chat-attach")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .items_center()
-                                                .justify_center()
-                                                .disabled(move || {
-                                                    self.pending.get()
-                                                        || self.picking.get()
-                                                        || self.attachments.with(Vec::len)
-                                                            >= MAX_ATTACHMENTS
-                                                })
-                                                .bg(MUTED.opacity(0.10))
-                                                .active(|s| s.opacity(0.65))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr(
-                                                        "Attach files and images",
-                                                        "添加文件和图片",
-                                                    )))
-                                                })
-                                                .disabled_style(|s| s.opacity(0.4))
-                                                .focus_visible(|s| s.bg(BLUE.opacity(0.15)))
-                                                .on_press(move || {
-                                                    dismiss_keyboard();
-                                                    self.attach_sheet_open.set(true);
-                                                })
-                                                .child(icon(ICON_PLUS, 18.0, MUTED))
-                                        },
-                                    ))
-                                    .child(
-                                        input()
-                                        .test_id("chat-input")
-                                        .label(move || tr("Message", "消息"))
-                                        .placeholder(move || {
-                                            if self.voice.active.get() {
-                                                tr("Speak now…", "请说话…")
-                                            } else if running()
-                                                && self.capabilities.with(|c| c.queue)
-                                            {
-                                                tr(
-                                                    "Queue next message…",
-                                                    "输入下一条消息，当前回复结束后发送…",
-                                                )
-                                            } else {
-                                                tr("Message the agent…", "给智能体发消息…")
-                                            }
-                                        })
-                                        .value(move || self.draft.get())
-                                        .auto_capitalize(AutoCapitalize::None)
-                                        .auto_correct(false)
-                                        .element_ref(&picker.input)
-                                        .on_focus(move || picker.focused.set(true))
-                                        .on_blur(move || picker.focused.set(false))
-                                        .on_change(move |s: &str| {
-                                            if self.voice.active.get() && s != self.draft.get_untracked() {
-                                                let caret = picker
-                                                    .caret
-                                                    .get_untracked()
-                                                    .unwrap_or_else(|| s.encode_utf16().count() as u32);
-                                                self.voice.on_manual_edit(s, caret);
-                                            }
-                                            picker.changed(s);
-                                        })
-                                        .on_selection_change(move |s: &Selection| {
-                                            picker
-                                                .caret
-                                                .set((s.start == s.end).then_some(s.end));
-                                            self.draft_caret.replace(
-                                                (s.start == s.end).then_some(s.end),
-                                            );
-                                        })
-                                        .on_key_press(move |key: &str| {
-                                            if key == "Escape" && self.voice.active.get() {
-                                                self.cancel_voice();
-                                            }
-                                        })
-                                        .on_composition_change(move |e: &Composition| {
-                                            picker.composing.set(e.composing);
-                                        })
-                                        .submit_behavior(move || {
-                                            if picker.has_matches() {
-                                                SubmitBehavior::Submit
-                                            } else {
-                                                SubmitBehavior::Newline
-                                            }
-                                        })
-                                        .on_submit(move |_: &str| picker.accept())
-                                        .on_content_size_change(move |size: &Size<Points>| {
-                                            let height = (size.height.min(px(140.)) + px(20.))
-                                                .max(px(44.));
-                                            self.composer_height.set(height);
-                                        })
-                                        .multiline(true)
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .h(move || self.composer_height.get())
-                                        .px(px(4.))
-                                        .py(px(10.))
-                                        .text_color(INK)
-                                        .text_size(px(16.))
-                                        .line_height(px(22.)),
-                                    )
-                                    .child(when(
-                                        move || self.voice.active.get(),
-                                        move || {
-                                            button()
-                                                .test_id("chat-voice-cancel")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .items_center()
-                                                .justify_center()
-                                                .bg(MUTED.opacity(0.10))
-                                                .active(|s| s.opacity(0.65))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr(
-                                                        "Cancel voice input",
-                                                        "取消语音输入",
-                                                    )))
-                                                })
-                                                .on_press(move || self.cancel_voice())
-                                                .child(icon(ICON_CLOSE, 20.0, MUTED))
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || self.voice.active.get(),
-                                        move || {
-                                            button()
-                                                .test_id("chat-voice-finish")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .relative()
-                                                .items_center()
-                                                .justify_center()
-                                                .bg(move || {
-                                                    if self.voice.listening.get() {
-                                                        BRAND_ORANGE
-                                                    } else {
-                                                        BLUE_BUTTON
-                                                    }
-                                                })
-                                                .transition_colors()
-                                                .duration(if reduce_motion() { 0. } else { 180. })
-                                                .ease_out()
-                                                .active(|s| s.scale(if reduce_motion() { 1. } else { 0.95 }))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr(
-                                                        "Finish voice input",
-                                                        "完成语音输入",
-                                                    )))
-                                                })
-                                                .on_press(move || self.voice.finish())
-                                                .child(when(
-                                                    move || self.voice.listening.get(),
-                                                    move || voice_halo(),
-                                                ))
-                                                .child(icon(
-                                                    voice::ICON_CHECK_DONE,
-                                                    20.0,
-                                                    move || {
-                                                        if self.voice.listening.get() {
-                                                            AdaptiveColor::rgb(0xffffff, 0xffffff)
-                                                        } else {
-                                                            BUTTON_TEXT
-                                                        }
-                                                    },
-                                                ))
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !self.voice.active.get()
-                                                && stoppable()
-                                                && (draft_empty() || waiting())
-                                        },
-                                        move || {
-                                            button()
-                                                .test_id("chat-stop")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .items_center()
-                                                .justify_center()
-                                                .bg(INK)
-                                                .active(|s| s.opacity(0.72))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr("Stop", "停止")))
-                                                })
-                                                .on_press(move || self.stop())
-                                                .child(icon(ICON_STOP, 18.0, PAPER))
-                                        },
-                                    ))
-                                    // Mic occupies the send slot only when the draft is empty and
-                                    // not stoppable; once text exists it becomes Send again so
-                                    // the 44pt bar never grows an extra button.
-                                    .child(when(
-                                        move || {
-                                            !self.voice.active.get()
-                                                && !(stoppable() && (draft_empty() || waiting()))
-                                                && draft_empty()
-                                        },
-                                        move || {
-                                            button()
-                                                .test_id("chat-voice-start")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .items_center()
-                                                .justify_center()
-                                                .bg(BRAND_ORANGE.opacity(0.14))
-                                                .active(|s| s.opacity(0.65))
-                                                .focus_visible(|s| s.bg(BLUE.opacity(0.15)))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr(
-                                                        "Voice input",
-                                                        "语音输入",
-                                                    )))
-                                                })
-                                                .on_press(move || self.start_voice())
-                                                .child(icon(voice::ICON_MIC, 21.0, BLUE))
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !self.voice.active.get()
-                                                && !(stoppable() && (draft_empty() || waiting()))
-                                                && !draft_empty()
-                                        },
-                                        move || {
-                                            button()
-                                                .test_id("chat-send")
-                                                .w(px(44.))
-                                                .h(px(44.))
-                                                .rounded_full()
-                                                .items_center()
-                                                .justify_center()
-                                                .disabled(move || !send_enabled())
-                                                .bg(move || {
-                                                    if send_enabled() {
-                                                        BLUE_BUTTON
-                                                    } else {
-                                                        MUTED.opacity(0.18)
-                                                    }
-                                                })
-                                                .active(|s| s.opacity(0.75))
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(tr("Send", "发送")))
-                                                })
-                                                .on_press(move || self.send())
-                                                .child(icon(ICON_ARROW_UP, 20.0, move || {
-                                                    if send_enabled() { BUTTON_TEXT } else { MUTED }
-                                                }))
-                                        },
-                                    )),
-                            )
-                    })),
+                    .px(px(14.))
+                    .gap_3()
+                    .child(self.notices())
+                    .child(when(move || self.writable(), move || self.composer())),
             )
             .child(
                 sheet()
-                    .open(move || Some(session.attach_sheet_open.get()))
+                    .open(move || Some(self.attach_sheet_open.get()))
                     .on_open_change(move |event: &SheetEvent| {
                         if let SheetEvent::OpenChange(open, _) = event {
-                            session.attach_sheet_open.set(*open);
+                            self.attach_sheet_open.set(*open);
                         }
                     })
-                    .on_close(move || session.open_pending_picker())
+                    .on_close(move || self.open_pending_picker())
                     .close_on_swipe(true)
                     .accessibility_label(tr("Add an attachment", "添加附件"))
-                    .backdrop_style(|s| s.bg(INK.opacity(0.32)))
-                    .child(session.attachment_sheet()),
+                    .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
+                    .child(self.attachment_sheet()),
             )
             .child(
                 sheet()
-                    .open(move || Some(session.sheet_open.get()))
+                    .open(move || Some(self.sheet_open.get()))
                     .on_open_change(move |event: &SheetEvent| {
                         if let SheetEvent::OpenChange(open, _) = event {
-                            session.sheet_open.set(*open);
+                            self.sheet_open.set(*open);
                         }
                     })
                     .close_on_swipe(true)
                     .accessibility_label(tr("Session controls", "会话控制"))
-                    .backdrop_style(|s| s.bg(INK.opacity(0.32)))
-                    .child(session.session_sheet()),
+                    .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
+                    .child(self.session_sheet()),
             )
     }
 }
@@ -1148,18 +856,9 @@ mod voice_input_tests {
 
     fn start_with_speech_fake() -> Headless {
         let mut config = EngineConfig::new(nsh_testing::windowed_root::<VoiceFixture>());
-        config.viewport = Size {
-            width: px(390.0),
-            height: px(844.0),
-        };
+        config.viewport = Size::new(px(390.), px(844.));
         config.ui_sets = vec![nsh_extra::registry()];
-        let mut app = Headless::start(config).unwrap();
-        app.set_viewport(Size {
-            width: px(390.0),
-            height: px(844.0),
-        })
-        .ok();
-        app
+        Headless::start(config).unwrap()
     }
 
     #[test]
@@ -1172,24 +871,38 @@ mod voice_input_tests {
             "{:?}",
             app.screen().texts()
         );
-        assert!(!app.shows("id:chat-send"));
-
-        // Mic -> recording bar replaces input, cancel restores draft.
+        assert!(!app.screen().matches("id:chat-send")?);
+        let composer = app.screen().layout("id:chat-composer")?.unwrap().bounds;
+        assert_eq!(composer.origin.x, px(14.));
+        assert_eq!(composer.size.width, px(362.));
+        assert!((composer.size.height.0 - 64.).abs() <= 1., "{composer:?}");
+        let mic = app.screen().layout("id:chat-voice-start")?.unwrap().bounds;
+        assert_eq!(mic.size, Size::new(px(48.), px(48.)));
         app.press("id:chat-voice-start")?;
         app.wait_for("id:chat-voice-cancel")?;
         app.wait_for("id:chat-voice-finish")?;
-        // Input stays mounted and editable; only Cancel/Done appear on the right.
-        assert!(app.screen().matches("id:chat-input")?, "input layout: {:?}", app.screen().layout("id:chat-input")?);
-        assert!(!app.shows("id:chat-voice-start"));
-        assert!(!app.shows("id:chat-attach"));
-
-        // On a compact 320 pt screen the recording bar and all 44 pt targets
-        // stay inside the screen width without horizontal overflow.
-        app.set_viewport(Size {
-            width: px(320.0),
-            height: px(640.0),
-        })?;
-        for selector in ["id:chat-voice-cancel", "id:chat-voice-finish", "id:chat-input"] {
+        assert!(
+            app.screen().matches("id:chat-input")?,
+            "input layout: {:?}",
+            app.screen().layout("id:chat-input")?
+        );
+        assert!(!app.screen().matches("id:chat-voice-start")?);
+        assert!(!app.screen().matches("id:chat-attach")?);
+        app.set_viewport(Size::new(px(320.), px(640.)))?;
+        let input = app.screen().layout("id:chat-input")?.unwrap().bounds;
+        assert!(
+            app.screen()
+                .layout("id:chat-voice-status")?
+                .unwrap()
+                .bounds
+                .bottom()
+                <= input.origin.y
+        );
+        for selector in [
+            "id:chat-voice-cancel",
+            "id:chat-voice-finish",
+            "id:chat-input",
+        ] {
             let rect = app
                 .screen()
                 .layout(selector)?
@@ -1199,11 +912,15 @@ mod voice_input_tests {
                 "{selector} starts left of screen: {rect:?}"
             );
             assert!(
-                rect.bounds.origin.x.0 + rect.bounds.size.width.0 <= 320.5,
+                rect.bounds.right().0 <= 320.5,
                 "{selector} overflows 320 pt screen: {rect:?}"
             );
+            if selector != "id:chat-input" {
+                assert!(
+                    input.bottom() <= rect.bounds.origin.y && rect.bounds.size.height >= px(48.)
+                );
+            }
         }
-
         app.call_fake("nsh-extra/speech", "hear", &["帮我".into()])?;
         app.press("id:chat-voice-cancel")?;
         app.wait_for("id:chat-input")?;
@@ -1223,14 +940,11 @@ mod voice_input_tests {
         app.wait_for("id:chat-input")?;
         app.type_text("id:chat-input", "Prefix")?;
         app.wait_for("id:chat-send")?;
-        assert!(!app.shows("id:chat-voice-start"));
-
-        // Non-empty drafts reach voice input through the attachment sheet.
+        assert!(!app.screen().matches("id:chat-voice-start")?);
         app.press("id:chat-attach")?;
         app.wait_for("id:chat-voice-sheet")?;
         app.press("id:chat-voice-sheet")?;
         app.wait_for("id:chat-voice-finish")?;
-
         app.call_fake("nsh-extra/speech", "hear", &["voice text".into()])?;
         app.press("id:chat-voice-finish")?;
         app.wait_for("id:chat-input")?;
@@ -1252,7 +966,6 @@ mod voice_input_tests {
         app.wait_for("id:chat-voice-sheet")?;
         app.press("id:chat-voice-sheet")?;
         app.wait_for("id:chat-voice-finish")?;
-
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen_cb = seen.clone();
         app.on_dialog(move |req| {
@@ -1264,15 +977,17 @@ mod voice_input_tests {
         app.call_fake("nsh-extra/speech", "end", &["not-allowed".into()])?;
         app.wait_for("id:chat-voice-open-settings")?;
         assert_eq!(app.screen().input_text("id:chat-input")?, Some("Keep me"));
-        {
-            let titles = seen.lock().unwrap_or_else(|e| e.into_inner());
-            assert_eq!(titles.len(), 1, "expected one permission alert, got {titles:?}");
-            assert!(
-                titles[0].contains("denied") || titles[0].contains("权限被拒绝"),
-                "unexpected alert title: {}",
-                titles[0]
-            );
-        }
+        let titles = seen.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(
+            titles.len(),
+            1,
+            "expected one permission alert, got {titles:?}"
+        );
+        assert!(
+            titles[0].contains("denied") || titles[0].contains("权限被拒绝"),
+            "unexpected alert title: {}",
+            titles[0]
+        );
         Ok(())
     }
 
@@ -1284,18 +999,15 @@ mod voice_input_tests {
         app.press("id:chat-voice-start")?;
         app.wait_for("id:chat-voice-finish")?;
         assert!(app.screen().matches("id:chat-voice-status")?);
-
         let long_text = "这是一段比较长的语音输入内容，用来验证输入框会随着文字增多自动换行增高，而不是被限制在两行以内。我们可以继续说下去，直到内容超出最大高度后再滚动查看。";
         app.call_fake("nsh-extra/speech", "hear", &[long_text.into()])?;
         let input_text = app.screen().input_text("id:chat-input")?;
         assert_eq!(input_text.as_deref(), Some(long_text));
-
         let rect = app.screen().layout("id:chat-input")?.unwrap();
         assert!(
             rect.bounds.size.height.0 > 50.0,
             "input should grow beyond one or two lines: {rect:?}"
         );
-
         app.press("id:chat-voice-finish")?;
         app.wait_for("id:chat-send")?;
         Ok(())
@@ -1304,9 +1016,8 @@ mod voice_input_tests {
     #[component]
     fn SpeechSettingsFixture() -> impl IntoElement {
         speech_prefs_test_init();
-        let chat = Chat::new(signal(vec![Route::Home]));
-        chat.voice_lang.set(crate::speech_prefs::load());
-        view().flex_1().child(chat.speech_language_menu())
+        let chat = Chat::new(signal(vec![Route::Devices]));
+        nav_stack().flex_1().w_full().child(chat.devices_page())
     }
 
     fn speech_prefs_test_init() {
@@ -1322,100 +1033,28 @@ mod voice_input_tests {
             crate::speech_prefs::load(),
             peno_chat_presentation::speech::SpeechLanguage::System
         );
-        let mut config =
-            EngineConfig::new(nsh_testing::windowed_root::<SpeechSettingsFixture>());
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<SpeechSettingsFixture>());
         config.ui_sets = vec![nsh_extra::registry()];
         let mut app = Headless::start(config).unwrap();
-
         app.wait_for("id:voice-lang-row")?;
         app.press("id:voice-lang-row")?;
         app.wait_for("id:voice-lang-option-ja-JP")?;
         app.press("id:voice-lang-option-ja-JP")?;
-        app.wait_for_gone("id:voice-lang-option-ja-JP", std::time::Duration::from_secs(2))?;
+        app.wait_for_gone(
+            "id:voice-lang-option-ja-JP",
+            std::time::Duration::from_secs(2),
+        )?;
+        assert_eq!(crate::speech_prefs::load().as_str(), "ja-JP");
         assert_eq!(
-            crate::speech_prefs::load().as_str(),
+            crate::speech_prefs::effective_tag(crate::speech_prefs::load()),
             "ja-JP"
         );
-        assert_eq!(crate::speech_prefs::effective_tag(crate::speech_prefs::load()), "ja-JP");
         assert_eq!(
-            crate::speech_prefs::effective_tag(peno_chat_presentation::speech::SpeechLanguage::System),
+            crate::speech_prefs::effective_tag(
+                peno_chat_presentation::speech::SpeechLanguage::System
+            ),
             crate::speech_prefs::system_language_tag()
         );
         Ok(())
     }
-}
-
-
-fn open_voice_app_settings(chat: Chat) {
-    chat.voice.notice.set(None);
-    chat.voice.permission_denied.set(false);
-    chat.owner.run(|| {
-        spawn(async move {
-            let _ = nsh_core::mobile::open_app_settings().await;
-        });
-    });
-}
-
-fn voice_bar_motion(index: usize) -> MotionSpec {
-    MotionSpec::new(
-        KeyframeTiming::new(920.0)
-            .easing(Easing::EaseInOut)
-            .delay(index as f32 * 115.0)
-            .infinite(),
-    )
-    .values(MotionChannel::ScaleY, [0.38, 1.0, 0.62, 0.38])
-}
-
-fn voice_waveform() -> impl IntoElement {
-    let heights = [5.0, 12.0, 16.0, 10.0, 4.0];
-    view()
-        .h(px(18.))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(2.5))
-        .accessibility_elements_hidden(true)
-        .child(wave_bar(0, heights[0]))
-        .child(wave_bar(1, heights[1]))
-        .child(wave_bar(2, heights[2]))
-        .child(wave_bar(3, heights[3]))
-        .child(wave_bar(4, heights[4]))
-}
-
-fn wave_bar(index: usize, height: f32) -> AnyElement {
-    let bar = motion();
-    if !reduce_motion() {
-        bar.play(voice_bar_motion(index));
-    }
-    view()
-        .w(px(3.))
-        .h(px(height))
-        .rounded_full()
-        .bg(BRAND_ORANGE)
-        .origin_center()
-        .bind_motion(&bar)
-        .into_element()
-}
-
-fn voice_halo() -> AnyElement {
-    let halo = motion();
-    if !reduce_motion() {
-        halo.play(
-            MotionSpec::new(
-                KeyframeTiming::new(1800.0)
-                    .easing(Easing::EaseOut)
-                    .infinite(),
-            )
-            .values(MotionChannel::Scale, [1.0, 1.45])
-            .values(MotionChannel::Opacity, [0.28, 0.0]),
-        );
-    }
-    view()
-        .absolute()
-        .inset_0()
-        .rounded_full()
-        .bg(BRAND_ORANGE)
-        .accessibility_elements_hidden(true)
-        .bind_motion(&halo)
-        .into_element()
 }

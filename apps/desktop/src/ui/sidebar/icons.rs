@@ -49,10 +49,6 @@ pub(crate) fn icon_sized(markup: &str, size: f32) -> impl IntoElement {
         .h(px(size))
 }
 
-pub(super) fn icon(markup: &str) -> impl IntoElement {
-    icon_sized(markup, 14.0)
-}
-
 pub(super) fn icon_tooltip(label: impl Fn() -> String + 'static) -> impl IntoElement {
     view()
         .px(px(9.0))

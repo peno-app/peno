@@ -41,27 +41,36 @@ struct Plan {
 }
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let Some(auth_path) = auth_path() else {
         return ProviderQuota::error(ProviderKind::CommandCode, QuotaError::NotSignedIn);
     };
-    fetch_from_with_proxy(&api_base(), &auth_path, now_ms(), proxy)
+    fetch_from_with_proxy(&api_base(), &auth_path, now_ms(), proxy, configured)
 }
 
 #[cfg(test)]
 pub(crate) fn fetch_from(api_base: &str, auth_path: &Path, now_ms: u64) -> ProviderQuota {
-    fetch_from_with_proxy(api_base, auth_path, now_ms, None)
+    fetch_from_with_proxy(api_base, auth_path, now_ms, None, || {})
 }
 
-pub(crate) fn fetch_from_with_proxy(
+fn fetch_from_with_proxy(
     api_base: &str,
     auth_path: &Path,
     now_ms: u64,
     proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
 ) -> ProviderQuota {
     let (api_key, account) = match read_auth(auth_path) {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::CommandCode, error),
     };
+    configured();
     let base = api_base.trim_end_matches('/');
     let credits_url = format!("{base}/alpha/billing/credits");
     let subscriptions_url = format!("{base}/alpha/billing/subscriptions");

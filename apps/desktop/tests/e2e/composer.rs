@@ -358,8 +358,8 @@ fn token_speed_is_shown_for_completed_turns() {
             .effective_opacity as f64
     };
     assert!(
-        stats_opacity(&app) <= 0.01,
-        "stats stay hidden with the rest of the footer until hover"
+        stats_opacity(&app) >= 0.99,
+        "completed replies expose their usage without hovering"
     );
     app.hover("id:message-2").unwrap();
     app.wait_until(
@@ -522,27 +522,44 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
         "composer input area should span the card width: left {area_left_gap}, right {area_right_gap}"
     );
     assert!(
-        (input.origin.y.0 - area.origin.y.0 - 12.0).abs() <= 1.5,
-        "composer text should start 12pt below the card top: {area:?} {input:?}"
+        (input.origin.y.0 - area.origin.y.0 - 18.0).abs() <= 1.5,
+        "composer text should start 18pt below the input area: {area:?} {input:?}"
     );
     assert!(
-        (input.origin.x.0 - area.origin.x.0 - 16.0).abs() <= 1.5,
-        "composer text should sit 16pt from the side: {area:?} {input:?}"
+        (input.origin.x.0 - card.origin.x.0 - 22.0).abs() <= 1.5,
+        "composer text should sit 22pt from the card edge: {card:?} {input:?}"
     );
     assert!(
-        area.size.height.0 >= input.size.height.0 + 43.0,
+        area.size.height.0 >= input.size.height.0 + 37.0,
         "composer input area should include its vertical padding: {area:?} {input:?}"
     );
 
-    // The combined configuration pill sits immediately left of Send.
+    // Dictation sits between the combined picker and the circular send button.
     assert!(add.origin.x.0 < picker.origin.x.0, "{add:?} {picker:?}");
     assert!(right(&picker) <= send.origin.x.0, "{picker:?} {send:?}");
+    if let Some(voice) = app
+        .screen()
+        .layout("id:composer-voice")
+        .unwrap()
+        .filter(|v| !v.hidden)
+    {
+        let mic = voice.bounds;
+        assert!(
+            right(&picker) <= mic.origin.x.0 && right(&mic) <= send.origin.x.0,
+            "voice should sit between model selection and send: {picker:?} {mic:?} {send:?}"
+        );
+        assert!(
+            send.origin.x.0 - right(&mic) <= 10.0,
+            "voice and send stay grouped"
+        );
+    } else {
+        assert!(
+            send.origin.x.0 - right(&picker) <= 10.0,
+            "no empty microphone slot"
+        );
+    }
     assert!(
-        send.origin.x.0 - right(&picker) <= 10.0,
-        "configuration picker should hug the send button: {picker:?} {send:?}"
-    );
-    assert!(
-        (picker.size.height.0 - 30.0).abs() <= 2.0,
+        (picker.size.height.0 - 32.0).abs() <= 2.0,
         "configuration picker should be a compact pill: {picker:?}"
     );
     assert!(
@@ -550,8 +567,8 @@ fn composer_has_compact_top_padding_icon_send_and_right_aligned_selectors() {
         "send button should sit at the card's right edge: {card:?} {send:?}"
     );
     assert!(
-        (send.size.width.0 - 34.0).abs() <= 1.0 && (send.size.height.0 - 34.0).abs() <= 1.0,
-        "send button should be a compact icon button: {send:?}"
+        (send.size.width.0 - 40.0).abs() <= 1.0 && (send.size.height.0 - 40.0).abs() <= 1.0,
+        "send button should occupy the circular 40pt transport slot: {send:?}"
     );
 
     // The send button is icon-only while keeping its accessible name.

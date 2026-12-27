@@ -339,8 +339,6 @@ impl Store {
                 .collect::<Vec<_>>()
         });
         let agents = detect_agent_statuses(&disabled);
-        let effective_quota_providers =
-            super::quotas::effective_quota_providers(&agents, quota_providers.as_deref());
         let sidebar_width = persisted
             .sidebar_width
             .map(clamp_sidebar_width)
@@ -379,7 +377,8 @@ impl Store {
                 http_proxy_bypass: signal(http_proxy_bypass),
                 quota_providers: signal(quota_providers),
                 sidebar_width: signal(sidebar_width),
-                quotas: signal(crate::quota::initial_cards(&effective_quota_providers)),
+                // Selection only determines which adapters to check, not which accounts exist.
+                quotas: signal(Vec::new()),
                 quota_refresh_pending: signal(Vec::new()),
                 quota_refresh_in_flight: signal(Vec::new()),
                 clock,

@@ -1,12 +1,30 @@
 use super::*;
 use crate::i18n::{process_labels, tool_description};
-use crate::ui::process::{self, Header, Indicator};
-use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+use crate::ui::process::{self, Header, Indicator, Kind};
+use nsh_base::text_view::{
+    Block, CodeBlock, Document, TextViewClasses, TextViewPart, TextViewParts,
+};
+use peno_chat_presentation::{
+    PREVIEW_STEPS, ProcessStats, ProcessStep, ToolAction, effective_open, row_spans, tool_action,
+};
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Disclosures {
-    steps: HashSet<u64>,
+    steps: HashMap<u64, bool>,
     groups: HashMap<u64, bool>,
+}
+
+impl Chat {
+    fn set_disclosure(self, open: bool, update: impl FnOnce(&mut Disclosures)) {
+        // Expanding an existing row is not incoming content. Skip end-following
+        // for this layout commit only, even if the tapped cell is recycled.
+        if open {
+            self.opening_disclosure.set(true);
+            self.owner
+                .run(|| after_answer(move || self.opening_disclosure.set(false)));
+        }
+        self.expanded.update(update);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,31 +48,91 @@ impl MessageKind {
     }
 }
 
-/// Only identity and bounds are structural. Neither streaming text nor a tool
-/// changing status should replace a list cell or its disclosure controls.
+/// A process can precede the first prose or follow the last. Keep those cells
+/// independently keyed, but give the turn one heading and one reply footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct TimelineRow {
     pub id: u64,
     start: usize,
     end: usize,
+    heading: bool,
+    reply: Option<Reply>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Reply {
+    first: usize,
+    last: usize,
+    trailing: bool,
+}
+
+impl Reply {
+    fn prose<'a>(&self, messages: &'a [Message]) -> impl Iterator<Item = &'a str> {
+        messages
+            .get(self.first..=self.last)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|item| match item {
+                Message::Assistant {
+                    text,
+                    streaming: false,
+                    ..
+                } if !text.trim().is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+    }
 }
 
 pub(super) fn project(messages: &[Message]) -> Vec<TimelineRow> {
     let process = messages
         .iter()
         .map(|m| matches!(m, Message::Thinking { .. } | Message::Tool { .. }));
-    row_spans(process)
-        .into_iter()
-        .map(|(start, end)| TimelineRow {
-            id: message_id(&messages[start]),
+    let mut rows = Vec::<TimelineRow>::new();
+    let mut last_response: Option<usize> = None;
+    let mut prose: Option<Reply> = None;
+    for (start, end) in row_spans(process) {
+        let message = &messages[start];
+        let mut heading = false;
+        match message {
+            Message::User { .. } => {
+                if let Some(index) = last_response.take() {
+                    rows[index].reply = prose.take();
+                }
+            }
+            Message::Notice { .. } => {}
+            _ => {
+                heading = last_response.replace(rows.len()).is_none();
+                if matches!(message, Message::Assistant { .. }) {
+                    prose
+                        .get_or_insert(Reply {
+                            first: start,
+                            last: start,
+                            trailing: false,
+                        })
+                        .last = start;
+                }
+            }
+        }
+        rows.push(TimelineRow {
+            id: message_id(message),
             start,
             end,
-        })
-        .collect()
+            heading,
+            reply: None,
+        });
+    }
+    if let (Some(index), Some(reply)) = (last_response, prose) {
+        rows[index].reply = Some(Reply {
+            trailing: true,
+            ..reply
+        });
+    }
+    rows
 }
 
-fn markdown_options() -> MarkdownOptions {
+fn markdown_options(streaming: bool) -> MarkdownOptions {
     MarkdownOptions {
+        streaming,
         math: false,
         html: false,
         ..Default::default()
@@ -63,15 +141,64 @@ fn markdown_options() -> MarkdownOptions {
 
 pub(super) fn timeline_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     let group = computed(move || row.get().is_some_and(|r| r.end - r.start > 1));
-    view().w_full().px_4().child(
-        when(group, move || group_row(chat, row)).otherwise(move || {
-            let item = computed(move || {
-                let index = row.get()?.start;
-                chat.messages.with(|items| items.get(index).cloned())
-            });
-            message_row(item, chat.expanded, chat.previews, chat)
-        }),
-    )
+    let reply = computed(move || row.get().and_then(|r| r.reply));
+    let settled = move || {
+        let Some(reply) = reply.get() else {
+            return false;
+        };
+        if reply.trailing
+            && chat
+                .current
+                .with(|s| s.as_ref().is_some_and(|s| s.status != Status::Idle))
+        {
+            return false;
+        }
+        chat.messages.with(|items| {
+            matches!(
+                items.get(reply.last),
+                Some(Message::Assistant {
+                    streaming: false,
+                    ..
+                })
+            ) && reply.prose(items).next().is_some()
+        })
+    };
+    // Scope transient copy feedback to the reply, not the recycled list cell.
+    let footer = computed(move || row.get().filter(|_| settled()).map(|r| r.id));
+    view()
+        .w_full()
+        .px_5()
+        .child(when(
+            move || row.get().is_some_and(|r| r.heading),
+            move || agent_heading(chat),
+        ))
+        .child(
+            when(group, move || group_row(chat, row)).otherwise(move || {
+                let item = computed(move || {
+                    let index = row.get()?.start;
+                    chat.messages.with(|items| items.get(index).cloned())
+                });
+                message_row(item, chat)
+            }),
+        )
+        .child(dynamic(move || {
+            let id = footer.get()?;
+            Some(
+                view()
+                    .key(id.to_string())
+                    .flex_row()
+                    .pt_3()
+                    .pb_2()
+                    .child(process::copy_button("chat-copy-reply", false, move || {
+                        let Some(reply) = reply.get_untracked() else {
+                            return String::new();
+                        };
+                        chat.messages.with_untracked(|items| {
+                            reply.prose(items).collect::<Vec<_>>().join("\n\n")
+                        })
+                    })),
+            )
+        }))
 }
 
 fn group_stats(messages: &[Message]) -> ProcessStats {
@@ -117,6 +244,7 @@ fn group_header(stats: &ProcessStats) -> Header {
         Indicator::Done
     };
     Header {
+        kind: Kind::Group,
         title,
         detail: (!detail.is_empty()).then_some(detail),
         accessible,
@@ -153,7 +281,7 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
         move || {
             if let Some(row) = row.get_untracked() {
                 let next = !open.get_untracked();
-                chat.expanded.update(|state| {
+                chat.set_disclosure(next, |state| {
                     state.groups.insert(row.id, next);
                 });
             }
@@ -164,8 +292,7 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
 }
 
 fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> impl IntoElement {
-    // Key the nested rows as well: a live group grows in place, and an older
-    // history page can move every member to a different source index.
+    // Inline rows are keyed too: paging backward moves every member's source index.
     let members = computed(move || {
         let Some(row) = row.get() else { return vec![] };
         let start = if preview {
@@ -192,7 +319,7 @@ fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> i
                 chat.messages
                     .with(|messages| messages.get(index).filter(|m| message_id(m) == id).cloned())
             });
-            message_row(item, chat.expanded, chat.previews, chat)
+            message_row(item, chat)
         },
     ))
 }
@@ -216,6 +343,7 @@ fn step_header(item: &Option<Message>) -> Header {
                 ToolStatus::Failed => Indicator::Failed,
             };
             Header {
+                kind: Kind::Tool(tool_action(name)),
                 accessible: tool_description(name, &title, *status),
                 title,
                 detail: None,
@@ -226,16 +354,18 @@ fn step_header(item: &Option<Message>) -> Header {
             }
         }
         _ => {
-            let (streaming, duration) = match item {
+            let (streaming, duration, can_toggle) = match item {
                 Some(Message::Thinking {
                     streaming,
                     duration_ms,
+                    text,
                     ..
-                }) => (*streaming, *duration_ms),
-                _ => (false, None),
+                }) => (*streaming, *duration_ms, !text.trim().is_empty()),
+                _ => (false, None, false),
             };
             let title = labels.thinking(streaming, duration);
             Header {
+                kind: Kind::Thought,
                 accessible: if streaming {
                     labels.thinking_progress().to_owned()
                 } else {
@@ -249,74 +379,82 @@ fn step_header(item: &Option<Message>) -> Header {
                     Indicator::Done
                 },
                 alert: false,
-                can_toggle: true,
+                can_toggle,
             }
         }
     }
 }
 
-fn step_row(
-    row: Memo<Option<Message>>,
-    expanded: Signal<Disclosures>,
-    tool: bool,
-) -> impl IntoElement {
+fn step_row(row: Memo<Option<Message>>, chat: Chat, tool: bool) -> impl IntoElement {
     let header = computed(move || row.with(step_header));
+    let terminal = computed(move || header.with(|h| h.kind == Kind::Tool(ToolAction::Run)));
     let id = computed(move || row.with(|m| m.as_ref().map(message_id)));
     let open = computed(move || {
+        // Live commands show their output until folded; never carry a cell's choice to another step.
         header.with(|h| h.can_toggle)
-            && id
-                .get()
-                .is_some_and(|id| expanded.with(|s| s.steps.contains(&id)))
+            && id.get().is_some_and(|id| {
+                chat.expanded
+                    .with(|s| s.steps.get(&id).copied())
+                    .unwrap_or_else(|| {
+                        terminal.get() && header.with(|h| h.indicator == Indicator::Running)
+                    })
+            })
     });
     let content = if tool {
-        dynamic(move || {
-            let output = computed(move || {
-                row.with(|m| match m {
-                    Some(Message::Tool {
-                        output: Some(text), ..
-                    }) => text.clone(),
-                    _ => String::new(),
-                })
-            });
-            // Unlike the one-line header, the action keeps its original formatting.
-            let action = computed(move || {
-                row.with(|m| match m {
-                    Some(Message::Tool { summary, .. }) => summary.clone(),
-                    _ => String::new(),
-                })
-            });
-            view()
-                .w_full()
-                .gap_2()
-                .child(when(
-                    move || output.with(|s| !s.trim().is_empty()),
-                    move || {
-                        text(move || output.get())
-                            .font_family("monospace")
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .selectable(true)
-                            .text_color(move || {
-                                if header.with(|h| h.indicator == Indicator::Failed) {
-                                    RED
+        let output = computed(move || {
+            row.with(|m| match m {
+                Some(Message::Tool {
+                    output: Some(text), ..
+                }) => text.clone(),
+                _ => String::new(),
+            })
+        });
+        // Unlike the one-line header, the action keeps its original formatting.
+        let action = computed(move || {
+            row.with(|m| match m {
+                Some(Message::Tool { summary, .. }) => summary.clone(),
+                _ => String::new(),
+            })
+        });
+        view()
+            .w_full()
+            .gap_4()
+            .child(when(
+                move || action.with(|s| !s.trim().is_empty()),
+                move || {
+                    text(move || action.get())
+                        .font_family("monospace")
+                        .text_sm()
+                        .line_height(px(21.))
+                        .selectable(true)
+                        .text_color(move || if terminal.get() { IVORY } else { INK })
+                },
+            ))
+            .child(when(
+                move || output.with(|s| !s.trim().is_empty()),
+                move || {
+                    text(move || output.get())
+                        .font_family("monospace")
+                        .text_sm()
+                        .line_height(px(21.))
+                        .selectable(true)
+                        .text_color(move || {
+                            let failed = header.with(|h| h.indicator == Indicator::Failed);
+                            if terminal.get() {
+                                if failed {
+                                    AdaptiveColor::from(RED.dark)
                                 } else {
-                                    INK
+                                    INVERSE_AMBER
                                 }
-                            })
-                    },
-                ))
-                .child(when(
-                    move || action.with(|s| !s.trim().is_empty()),
-                    move || {
-                        text(move || action.get())
-                            .font_family("monospace")
-                            .text_xs()
-                            .line_height(px(18.))
-                            .selectable(true)
-                            .text_color(MUTED)
-                    },
-                ))
-        })
+                            } else if failed {
+                                RED
+                            } else {
+                                INK
+                            }
+                        })
+                },
+            ))
+            .into_element()
     } else {
         text(move || {
             row.with(|m| match m {
@@ -325,8 +463,8 @@ fn step_row(
             })
         })
         .selectable(true)
-        .text_size(px(13.))
-        .line_height(px(19.))
+        .text_sm()
+        .line_height(px(21.))
         .text_color(MUTED)
         .into_element()
     };
@@ -336,30 +474,258 @@ fn step_row(
         open,
         move || {
             if let Some(id) = id.get_untracked() {
-                expanded.update(|s| {
-                    if !s.steps.remove(&id) {
-                        s.steps.insert(id);
-                    }
+                let next = !open.get_untracked();
+                chat.set_disclosure(next, |s| {
+                    s.steps.insert(id, next);
                 });
             }
         },
-        process::details(content),
+        process::details(terminal, content),
         None,
     )
 }
 
-fn message_row(
-    row: Memo<Option<Message>>,
-    expanded: Signal<Disclosures>,
-    previews: Previews,
-    chat: Chat,
-) -> impl IntoElement {
+pub(super) fn agent_mark(chat: Chat, size: f32) -> impl IntoElement {
+    let identity = computed(move || {
+        chat.current.with(|current| {
+            current
+                .as_ref()
+                .map(|s| (s.agent_id.clone(), s.agent.clone()))
+                .unwrap_or_default()
+        })
+    });
+    view()
+        .size(px(size))
+        .flex_none()
+        .accessibility_elements_hidden(true)
+        .child(dynamic(move || {
+            let (id, name) = identity.get();
+            let source = chat.agent_icon_source(id, name);
+            dynamic(move || match source.get() {
+                Some(src) => svg(src).size(px(size)).text_color(INK).into_element(),
+                None => icon(crate::ui::ICON_SPARK, size, BLUE).into_element(),
+            })
+        }))
+}
+
+fn code_body(code: CodeBlock) -> impl IntoElement {
+    nsh_base::text_view()
+        .w_full()
+        .document(Document::new(vec![Block::CodeBlock(code)]))
+        .selectable(true)
+        .options(markdown_options(false))
+        .classes(TextViewClasses {
+            code_block: Some("border-0 rounded-none bg-transparent".into()),
+            ..Default::default()
+        })
+}
+
+fn compact_changes(source: &str) -> bool {
+    !source.is_empty()
+        && source.lines().enumerate().all(|(index, line)| {
+            index < 10
+                && line.starts_with(['+', '-'])
+                && !line.starts_with("+++ ")
+                && !line.starts_with("--- ")
+        })
+}
+
+fn code_panel(code: &CodeBlock) -> impl IntoElement + use<> {
+    // A fenced fragment isn't necessarily a complete patch. Keep the original selectable
+    // code when DiffView cannot produce hunks, e.g. after a truncated history response.
+    let diff = matches!(code.language.as_deref(), Some("diff" | "patch"));
+    let patch = diff && code.code.contains("@@ -");
+    let language = code
+        .language
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| tr("Code", "代码"));
+    let title = code
+        .meta
+        .as_deref()
+        .and_then(|s| s.strip_prefix("title="))
+        .map(|s| s.trim_matches('"'))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            patch
+                .then(|| code.code.lines().find_map(|line| line.strip_prefix("+++ ")))
+                .flatten()
+                .map(|s| s.strip_prefix("b/").unwrap_or(s))
+        })
+        .unwrap_or(language)
+        .to_owned();
+    let source = code.code.clone();
+    let content = if diff && !patch && compact_changes(&code.code) {
+        // A short +/- excerpt is not a unified patch. Preserve the exact source
+        // for copying and leave context, metadata and larger patches to DiffView.
+        view()
+            .test_id("chat-change-excerpt")
+            .w_full()
+            .pb_2()
+            .children(code.code.lines().map(|line| {
+                let added = line.starts_with('+');
+                text(line.to_owned())
+                    .w_full()
+                    .min_h(px(30.))
+                    .px(px(14.))
+                    .py_1()
+                    .font_family("monospace")
+                    .text_size(px(13.))
+                    .line_height(px(22.))
+                    .selectable(true)
+                    .bg(if added { SUCCESS_BG } else { DANGER_BG })
+                    .text_color(if added { GREEN } else { RED })
+            }))
+            .into_element()
+    } else if patch {
+        let fallback = signal(false);
+        let code = code.clone();
+        when(fallback, {
+            let code = code.clone();
+            move || code_body(code.clone())
+        })
+        .otherwise(move || {
+            let lines = code.code.lines().count().clamp(4, 10);
+            nsh_base::diff_view()
+                .test_id("chat-patch")
+                .w_full()
+                .h(px(lines as f32 * 24.))
+                .patch(code.code.clone())
+                .layout(nsh_base::DiffLayout::Unified)
+                .indicators(nsh_base::DiffIndicators::Classic)
+                .line_numbers(false)
+                .soft_wrap(true)
+                .line_height(px(24.))
+                .on_stats_change(move |stats: &nsh_base::DiffStats| fallback.set(stats.hunks == 0))
+        })
+        .into_element()
+    } else {
+        code_body(code.clone()).into_element()
+    };
+    view()
+        .test_id("chat-code-block")
+        .w_full()
+        .rounded(px(14.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(BORDER)
+        .bg(CODE_BG)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .pl_4()
+                .gap_3()
+                .child(icon(ICON_FILE, 17., MUTED))
+                .child(
+                    text(title)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family("monospace")
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(INK),
+                )
+                .child(process::copy_button("chat-copy-code", true, move || {
+                    source.clone()
+                })),
+        )
+        .child(content)
+}
+
+fn agent_heading(chat: Chat) -> impl IntoElement {
+    view()
+        .test_id("chat-assistant-agent")
+        .w_full()
+        .pt_5()
+        .pb_1()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(agent_mark(chat, 26.))
+        .child(
+            text(move || {
+                chat.current.with(|c| {
+                    c.as_ref()
+                        .map(|s| s.agent.clone())
+                        .filter(|a| !a.trim().is_empty())
+                        .unwrap_or_else(|| tr("Assistant", "智能体").to_owned())
+                })
+            })
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_base()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(INK),
+        )
+}
+
+fn assistant(row: Memo<Option<Message>>) -> impl IntoElement {
+    provide_context(
+        TextViewParts::new()
+            .part(TextViewPart::Link, |s| s.text_color(BLUE))
+            .part(TextViewPart::Code, |s| s.bg(QUIET).text_color(INK))
+            .part(TextViewPart::CodeBlock, |s| {
+                s.bg(CODE_BG).border_color(BORDER).rounded(px(14.))
+            })
+            .part(TextViewPart::CodeBlockCode, |s| {
+                s.text_size(px(13.)).line_height(px(20.)).text_color(INK)
+            }),
+    );
+    let document_key = computed(move || {
+        row.with(|message| match message {
+            Some(Message::Assistant { id, streaming, .. }) => (*id, *streaming),
+            _ => (0, false),
+        })
+    });
+    let body = move || {
+        row.with(|item| match item {
+            Some(Message::Assistant { text, .. }) => text.clone(),
+            _ => String::new(),
+        })
+    };
+    view()
+        .test_id("chat-assistant")
+        .w_full()
+        .child(dynamic(move || {
+            let (id, live) = document_key.get();
+            let document = nsh_base::text_view()
+                .key(id.to_string())
+                .w_full()
+                .markdown(move || Some(SharedString::from(body())))
+                .options(markdown_options(live))
+                .selectable(true)
+                .text_color(INK)
+                .text_base()
+                .line_height(px(24.));
+            if live {
+                // Keep incremental Markdown parsing on the streaming path, including code fences.
+                document
+                    .code_block_actions(vec![
+                        TextViewCodeAction::new("copy").with_label(tr("Copy code", "复制代码")),
+                    ])
+                    .streaming_caret(view().w(px(2.)).h_4().bg(FOCUS))
+            } else {
+                document.render_code_block(code_panel)
+            }
+        }))
+}
+
+fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
         .w_full()
-        .py(move || match kind.get() {
-            Some(MessageKind::Thinking | MessageKind::Tool) => px(0.),
-            _ => px(6.),
+        .pt(move || match kind.get() {
+            Some(MessageKind::User | MessageKind::Assistant) => px(20.),
+            Some(MessageKind::Notice) => px(8.),
+            _ => px(0.),
+        })
+        .pb(move || match kind.get() {
+            Some(MessageKind::User) => px(20.),
+            Some(MessageKind::Notice) => px(8.),
+            _ => px(0.),
         })
         .child(dynamic(move || match kind.get() {
             Some(MessageKind::User) => view()
@@ -369,98 +735,38 @@ fn message_row(
                 .child(
                     view()
                         .test_id("chat-user-bubble")
-                        .px(px(15.))
-                        .py(px(11.))
-                        .rounded_t(px(20.))
-                        .rounded_b(px(5.))
+                        .px(px(18.))
+                        .py_4()
+                        .rounded(px(20.))
                         .bg(ACCENT_TINT)
-                        .max_w(Percentage(0.82))
-                        .child(dynamic(move || previews.bubble_styled(row.get(), false))),
+                        .max_w(Percentage(0.88))
+                        .child(dynamic(move || chat.previews.bubble(row.get()))),
                 )
                 .into_element(),
-            Some(MessageKind::Assistant) => view()
-                .w_full()
-                .rounded(px(20.))
-                .bg(PANEL)
-                .border_1()
-                .border_color(MUTED.opacity(0.12))
-                .px(px(15.))
-                .py(px(13.))
-                .gap(px(6.))
-                .child(
-                    view()
-                        .test_id("chat-assistant-agent")
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child({
-                            let src_memo = chat.agent_icon_source(
-                                chat.current.with(|c| c.as_ref().and_then(|s| s.agent_id.clone())),
-                                chat.current.with(|c| c.as_ref().map(|s| s.agent.clone()).unwrap_or_default()),
-                            );
-                            view()
-                                .size(px(26.))
-                                .rounded(px(8.))
-                                .bg(ACCENT_TINT)
-                                .items_center()
-                                .justify_center()
-                                .accessibility_elements_hidden(true)
-                                .child(dynamic(move || match src_memo.get() {
-                                    Some(src) => svg(src).size(px(18.)).into_element(),
-                                    None => icon(crate::ui::ICON_SPARK, 14., BLUE).into_element(),
-                                }))
-                        })
-                        .child(
-                            text(move || {
-                                chat.current.with(|c| {
-                                    c.as_ref()
-                                        .map(|s| s.agent.clone())
-                                        .filter(|a| !a.trim().is_empty())
-                                        .unwrap_or_else(|| tr("Assistant", "智能体").to_owned())
-                                })
-                            })
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(INK),
-                        ),
-                )
-                .child(
-                    nsh_base::text_view()
-                        .w_full()
-                        .markdown(move || match row.get() {
-                            Some(Message::Assistant { text, .. }) => Some(SharedString::from(text)),
-                            _ => None,
-                        })
-                        .options(markdown_options())
-                        .selectable(true)
-                        .text_color(INK)
-                        .text_size(px(15.))
-                        .line_height(px(23.))
-                        .code_block_actions(vec![TextViewCodeAction::new("copy")]),
-                )
-                .into_element(),
-            Some(MessageKind::Thinking) => step_row(row, expanded, false).into_element(),
-            Some(MessageKind::Tool) => step_row(row, expanded, true).into_element(),
-            Some(MessageKind::Notice) => view()
-                .w_full()
-                .child(
-                    text(move || match row.get() {
-                        Some(Message::Notice { text, .. }) => text,
-                        _ => String::new(),
-                    })
-                    .selectable(true)
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(move || match row.get() {
-                        Some(Message::Notice { tone, .. }) => match tone {
-                            NoticeTone::Info => MUTED,
-                            NoticeTone::Warning => AMBER,
-                            NoticeTone::Error => RED,
-                        },
-                        _ => MUTED,
-                    }),
-                )
-                .into_element(),
+            Some(MessageKind::Assistant) => assistant(row).into_element(),
+            Some(MessageKind::Thinking) => step_row(row, chat, false).into_element(),
+            Some(MessageKind::Tool) => step_row(row, chat, true).into_element(),
+            Some(MessageKind::Notice) => text(move || match row.get() {
+                Some(Message::Notice { text, .. }) => text,
+                _ => String::new(),
+            })
+            .selectable(true)
+            .text_sm()
+            .line_height(px(20.))
+            .text_color(move || {
+                row.with(|m| match m {
+                    Some(Message::Notice {
+                        tone: NoticeTone::Warning,
+                        ..
+                    }) => AMBER,
+                    Some(Message::Notice {
+                        tone: NoticeTone::Error,
+                        ..
+                    }) => RED,
+                    _ => MUTED,
+                })
+            })
+            .into_element(),
             None => view().into_element(),
         }))
 }

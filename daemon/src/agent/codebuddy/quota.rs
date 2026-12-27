@@ -46,10 +46,18 @@ struct Auth {
 }
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let auth = match read_auth() {
         Ok(auth) => auth,
         Err(error) => return ProviderQuota::error(ProviderKind::CodeBuddy, error),
     };
+    configured();
     let base = env_string("NSH_PENO_CODEBUDDY_API")
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or_else(|| api_base_for_domain(&auth.domain));

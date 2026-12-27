@@ -16,11 +16,17 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
         },
         move || {
             let live = move || stats.with(|snapshot| snapshot.live_speed_tps.is_some());
-            view()
+            let open = signal(false);
+            let trigger = button()
                 .test_id("composer-token-speed")
-                .accessible(true)
-                .role(AccessibilityRole::Status)
-                .label(move || token_speed_tooltip(&meta.get(), &stats.get()))
+                .expanded(move || Some(open.get()))
+                .on_press(move || open.update(|value| *value = !*value))
+                .accessibility_label(move || Some(token_speed_tooltip(&meta.get(), &stats.get()).into()))
+                .min_h(px(28.0))
+                .rounded_lg()
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .hover(|s| s.bg(move || theme().accent))
+                .active(|s| s.opacity(0.75))
                 .flex_none()
                 .flex_row()
                 .items_center()
@@ -32,17 +38,7 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
                         theme().muted_foreground
                     }
                 })
-                .tooltip(
-                    tooltip()
-                        .placement(Placement::Top)
-                        .align(Align::End)
-                        .offset(Points(8.0))
-                        .margin(Points(8.0))
-                        .delay(180.0)
-                        .starting_class("transition-opacity duration-200 opacity-0")
-                        .ending_class("transition-opacity duration-200 opacity-0")
-                        .child(token_speed_tooltip_view(meta, stats)),
-                )
+                .child(control_icon(super::super::BOLT_ICON, 16.0))
                 .child(
                     text(move || {
                         let snapshot = stats.get();
@@ -54,7 +50,7 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
                             String::new()
                         }
                     })
-                    .text_size(px(11.0))
+                    .text_xs().tabular_nums().font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if live() {
                             crate::ui::theme::accent_ink()
@@ -62,7 +58,8 @@ pub(super) fn speed_chip(session: SessionModel) -> impl IntoElement {
                             theme().muted_foreground
                         }
                     }),
-                )
+                );
+            super::metric_popover(open, trigger, move || token_speed_tooltip_view(meta, stats).into_element())
         },
     )
 }
@@ -201,12 +198,12 @@ fn token_legend_item(color: AdaptiveColor, label: String, value: String) -> impl
         )
         .child(
             text(label)
-                .text_size(px(10.5))
+                .text_size(px(12.0))
                 .text_color(move || theme().muted_foreground),
         )
         .child(
             text(value)
-                .text_size(px(10.5))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )

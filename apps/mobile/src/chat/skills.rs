@@ -216,18 +216,17 @@ impl Picker {
 
     pub fn accept(self) {
         if let Some(token) = self.highlighted.get_untracked() {
-            if token == "/model" {
-                self.dismissed.set(true);
-                self.chat.open_model_picker();
-            } else {
-                self.pick(&token);
-            }
+            self.pick(&token);
         }
+    }
+
+    pub fn visible(self) -> bool {
+        self.active.with(Option::is_some)
     }
 
     pub fn panel(self) -> impl IntoElement {
         when(
-            move || self.active.with(Option::is_some),
+            move || self.visible(),
             move || {
                 let menu = component_ref::<nsh_base::Command>();
                 let dismiss = move || self.dismissed.set(true);
@@ -381,11 +380,19 @@ mod tests {
         let mut app = start();
         app.wait_for(INPUT)?;
         app.type_text(INPUT, "请 / ")?;
-        assert!(!app.shows("id:chat-skills"));
+        assert!(!app.screen().matches("id:chat-skills")?);
         app.type_text(INPUT, "/")?;
         app.wait_for("/help")?;
         app.wait_for("$ship")?;
         assert_eq!(app.screen().count("role:option")?, 6);
+        let bounds = |id| app.screen().layout(id).unwrap().unwrap().bounds;
+        let panel = bounds("id:chat-skills");
+        let composer = bounds("id:chat-composer");
+        assert_eq!(panel.origin.x, composer.origin.x);
+        assert_eq!(panel.right(), composer.right());
+        assert!(panel.bottom() <= composer.origin.y);
+        assert!(bounds("id:chat-skills-close").size.width >= px(48.));
+        assert!(bounds("role:option >> nth=0").size.height >= px(48.));
         app.type_text(INPUT, "DEP")?;
         app.wait_for_gone("/clear", Duration::from_secs(2))?;
         app.press("role:option[$ship — Deploy a release]")?;
@@ -416,7 +423,7 @@ mod tests {
         app.clear(INPUT)?;
         app.type_text(INPUT, "/cl")?;
         app.compose(INPUT, "ni")?;
-        assert!(!app.shows("id:chat-skills"));
+        assert!(!app.screen().matches("id:chat-skills")?);
         app.compose(INPUT, "")?;
         app.wait_for("/clear")?;
         app.press_key("escape")?;
@@ -486,8 +493,10 @@ mod tests {
             view().flex_1().child(chat.conversation())
         }
 
-        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<ReplyFixture>()))
-            .map_err(|e| e.to_string())?;
+        let mut app = Headless::start(EngineConfig::new(
+            nsh_testing::windowed_root::<ReplyFixture>(),
+        ))
+        .map_err(|e| e.to_string())?;
         app.wait_for(INPUT)?;
         app.type_text(INPUT, "hello")?;
         app.clear_commands();

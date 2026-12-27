@@ -1,84 +1,133 @@
-//! Workspace cards with a folder header and grouped session rows.
+//! The desktop switcher and flat workspace disclosures on Home.
 use super::*;
 use nsh_base::collapsible;
-use probe::app::Workspace;
-use sessions::control;
 
 pub(crate) fn desktops(open: impl Fn() + 'static) -> impl IntoElement {
-    control("chat-devices")
-        .w_12()
-        .justify_center()
-        .rounded_full()
+    row_control("chat-devices")
+        .min_w_12()
+        .max_w(relative(1.))
+        .rounded_xl()
         .accessibility_label(i18n::my_desktops())
         .accessibility_hint(i18n::switch_desktop())
         .on_press(open)
-        .child(icon(crate::ui::ICON_MONITOR, 22., BLUE))
+        .child(directory_title())
 }
 
-#[derive(Clone, Copy)]
+pub(crate) fn directory_title() -> impl IntoElement {
+    text(|| tr("Sessions", "会话"))
+        .test_id("sessions-heading")
+        .role(AccessibilityRole::Header)
+        .min_w_0()
+        .flex_shrink(1.)
+        .truncate()
+        .text_size(px(28.))
+        .max_font_size_multiplier(1.3)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(INK)
+}
+
+pub(crate) fn desktop_switcher(
+    name: impl Fn() -> String + Copy + 'static,
+    connection: impl Fn() -> String + Copy + 'static,
+    open: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .test_id("chat-online-status")
+        .w_full()
+        .min_h(px(82.))
+        .ps(px(18.))
+        .pe_5()
+        .py_4()
+        .rounded(px(20.))
+        .bg(HERO_DARK)
+        .flex_row()
+        .items_center()
+        .gap(px(17.))
+        .accessibility_label(move || Some(format!("{} · {}", name(), connection()).into()))
+        .accessibility_hint(i18n::switch_desktop())
+        .transition_opacity()
+        .duration(feedback_ms)
+        .ease_out()
+        .hover(|s| s.opacity(0.95))
+        .active(|s| s.opacity(0.85))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
+        .on_press(open)
+        .child(icon(ICON_MONITOR, 26., IVORY))
+        .child(
+            view()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    text(name)
+                        .truncate()
+                        .style_when(|| font_scale() > 1.3, |s| s.number_of_lines(2))
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(IVORY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(9.))
+                        .child(
+                            view()
+                                .accessibility_elements_hidden(true)
+                                .flex_none()
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(BRAND_ORANGE),
+                        )
+                        .child(
+                            text(connection)
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .text_color(FOG)
+                                .font_weight(FontWeight::MEDIUM),
+                        ),
+                ),
+        )
+        .child(
+            view()
+                .rotate(deg(90.))
+                .child(icon(ICON_CHEVRON_RIGHT, 19., IVORY)),
+        )
+}
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct Group {
-    pub selected: Memo<bool>,
-    pub expanded: Memo<bool>,
-    pub detail: Memo<Option<String>>,
+    pub id: u64,
+    pub name: String,
+    pub count: usize,
+    pub truncated: bool,
 }
 
-/// Full rounded card: folder header on top, session list directly below when expanded.
-/// Uses `Collapsible` without the clipped reveal wrapper so nested parent-viewport
-/// lists compute their outer offset cleanly and keyboard/tab order stays native.
 pub(crate) fn workspace(
-    item: ReadSignal<Workspace>,
-    group: Group,
+    group: ReadSignal<Group>,
+    selected: Memo<bool>,
+    expanded: Memo<bool>,
     toggle: impl Fn() + 'static,
     sessions: impl IntoElement,
 ) -> impl IntoElement {
-    let Group {
-        selected,
-        expanded,
-        detail,
-    } = group;
-    let name = move || item.with(|item| item.name.clone());
-    let trigger = control(&format!("workspace-{}", item.with_untracked(|w| w.id)))
+    let name = move || group.with(|g| g.name.clone());
+    let detail = move || group.with(|g| i18n::session_count(g.count, g.truncated));
+    let stacked = move || font_scale() > 1.3 || group.with(|g| g.truncated);
+    let trigger = row_control(&format!("workspace-{}", group.with_untracked(|g| g.id)))
         .w_full()
-        .px(px(14.))
-        .py(px(11.))
-        .min_h(px(54.))
-        .gap(px(11.))
-        .bg(PANEL)
-        .style_when(
-            move || expanded.get(),
-            |s| s.rounded_t(px(20.)).rounded_b(px(0.)),
-        )
-        .style_when(
-            move || !expanded.get(),
-            |s| s.rounded(px(20.)),
-        )
+        .px_1()
+        .py_3()
+        .min_h(move || px(if expanded.get() { 56. } else { 70. }))
+        .gap_3()
         .selected(selected)
         .expanded(move || Some(expanded.get()))
-        .accessibility_label(move || {
-            Some(i18n::workspace_label(&name(), detail.get().as_deref()).into())
-        })
+        .accessibility_label(move || Some(i18n::workspace_label(&name(), Some(&detail())).into()))
         .accessibility_hint(move || Some(i18n::workspace_disclosure(expanded.get()).into()))
         .on_press(toggle)
         .child(
-            view()
-                .accessibility_elements_hidden(true)
-                .flex_none()
-                .size(px(34.))
-                .rounded(px(10.))
-                .items_center()
-                .justify_center()
-                .bg(move || {
-                    if expanded.get() || selected.get() {
-                        BLUE.opacity(0.11)
-                    } else {
-                        MUTED.opacity(0.10)
-                    }
-                })
-                .child(when(
-                    move || expanded.get() || selected.get(),
-                    || icon(crate::ui::ICON_FOLDER_OPEN, 18., BLUE),
-                )
-                .otherwise(|| icon(ICON_FOLDER, 18., MUTED))),
+            when(expanded, || icon(ICON_FOLDER_OPEN, 20., MUTED))
+                .otherwise(|| icon(ICON_FOLDER, 20., MUTED)),
         )
         .child(
             view()
@@ -86,32 +135,35 @@ pub(crate) fn workspace(
                 .min_w_0()
                 .flex_row()
                 .items_center()
-                .flex_wrap()
-                .gap_x_2()
-                .style_when(
-                    || font_scale() > 1.3,
-                    |s| s.flex_col().items_start().gap_1(),
-                )
+                .gap_2()
+                .style_when(stacked, |s| s.flex_col().items_start().gap_1())
                 .child(
                     text(name)
                         .min_w_0()
-                        .flex_shrink(1.)
                         .truncate()
-                        .style_when(|| font_scale() > 1.3, |s| s.w_full().number_of_lines(2))
-                        .text_size(px(15.))
+                        .style_when(move || !stacked(), |s| s.flex_1())
+                        .style_when(stacked, |s| s.w_full().number_of_lines(2))
+                        .text_size(px(17.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(INK),
                 )
-                .child(when(
-                    move || detail.with(Option::is_some),
-                    move || {
-                        text(move || detail.get().unwrap_or_default())
-                            .flex_none()
-                            .tabular_nums()
-                            .text_xs()
-                            .text_color(MUTED)
-                    },
-                )),
+                .child(
+                    text(move || {
+                        group.with(|g| {
+                            if font_scale() > 1.3 || g.truncated {
+                                i18n::session_count(g.count, g.truncated)
+                            } else {
+                                g.count.to_string()
+                            }
+                        })
+                    })
+                    .test_id("workspace-count")
+                    .flex_none()
+                    .tabular_nums()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(MUTED),
+                ),
         )
         .child(
             view()
@@ -121,31 +173,22 @@ pub(crate) fn workspace(
                 .child(
                     view()
                         .transition_transform()
-                        .duration(move || if reduce_motion() { 0. } else { CHEVRON_MS })
+                        .duration(|| if reduce_motion() { 0. } else { CHEVRON_MS })
                         .ease_out()
                         .rotate(move || deg(if expanded.get() { 90. } else { 0. }))
-                        .child(icon(ICON_CHEVRON_RIGHT, 16., MUTED)),
+                        .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED)),
                 ),
         );
 
-    view()
+    // A height-clipped reveal would hide the nested list from its parent viewport.
+    collapsible()
         .w_full()
-        .rounded(px(20.))
-        .bg(PANEL)
-        .border_1()
-        .border_color(MUTED.opacity(0.12))
-        .overflow_hidden()
-        .child(
-            collapsible()
-                .w_full()
-                .open(expanded)
-                .reveal(false)
-                .child(trigger)
-                .content(
-                    view()
-                        .w_full()
-                        .child(view().h(px(0.5)).bg(MUTED.opacity(0.13)))
-                        .child(sessions),
-                ),
-        )
+        .open(expanded)
+        .reveal(false)
+        .child(trigger)
+        .child(when(
+            move || !expanded.get(),
+            || sessions::hairline().mx_1(),
+        ))
+        .content(sessions)
 }

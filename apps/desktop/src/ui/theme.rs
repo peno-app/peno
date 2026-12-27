@@ -32,80 +32,70 @@ pub fn ensure_installed() {
     }
 }
 
+const CHARCOAL: AdaptiveColor = AdaptiveColor::rgb(0x312F2C, 0x312F2C);
+const IVORY: AdaptiveColor = AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF);
+const FOG: AdaptiveColor = AdaptiveColor::rgb(0xC9C3B9, 0xC9C3B9);
+const ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xFF8001, 0xFF8001);
+pub(crate) const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF);
+pub(crate) const SCRIM: AdaptiveColor = AdaptiveColor::rgb(0x11100F, 0x11100F);
+
 fn apply_brand(t: &mut Tokens) {
-    t.set_color("background", AdaptiveColor::rgb(0xFAF9F6, 0x2A2826));
-    t.set_color("foreground", AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF));
-    t.set_color("card", AdaptiveColor::rgb(0xFFFFFF, 0x34312E));
-    t.set_color("card-foreground", AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF));
-    t.set_color("popover", AdaptiveColor::rgb(0xFFFFFF, 0x34312E));
-    t.set_color("popover-foreground", AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF));
-    // Logo primary action: charcoal fill + ivory text in light appearance,
-    // ivory fill + charcoal text in dark appearance. Pure brand orange is
-    // reserved for small accents (`brand-accent`, e.g. dots, progress rings).
-    t.set_color("primary", AdaptiveColor::rgb(0x312F2C, 0xFFF9EF));
-    t.set_color("primary-foreground", AdaptiveColor::rgb(0xFFF9EF, 0x312F2C));
-    // Soft brand-tinted surface for user bubbles and selected accents; text on
-    // `secondary` uses `secondary_foreground` (warm dark ink in light mode).
-    t.set_color("secondary", AdaptiveColor::rgb(0xFFEBD5, 0x513923));
-    t.set_color(
-        "secondary-foreground",
-        AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF),
-    );
-    t.set_color("muted", AdaptiveColor::rgb(0xF2F0EB, 0x403D39));
-    t.set_color("muted-foreground", AdaptiveColor::rgb(0x6B645C, 0xC4BDB4));
-    t.set_color("accent", AdaptiveColor::rgb(0xEFECE6, 0x403D39));
-    t.set_color("accent-foreground", AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF));
-    t.set_color("destructive", AdaptiveColor::rgb(0xC0433A, 0xF08A80));
-    t.set_color("border", AdaptiveColor::rgb(0xE6E2DB, 0x45413D));
-    t.set_color("input", AdaptiveColor::rgb(0xD8D3CB, 0x5A554D));
-    t.set_color("ring", AdaptiveColor::rgb(0xC56719, 0xFF9639));
-
-    // Dialog navigation (Settings) uses the light/dark `sidebar` roles; the main
-    // charcoal rail reads dedicated `rail-bg` / `rail-*` tokens so its dark surface
-    // never borrows or imposes colors on modal sidebars.
-    t.set_color("sidebar", AdaptiveColor::rgb(0xF3F1EC, 0x262422));
-    t.set_color("sidebar-foreground", AdaptiveColor::rgb(0x2D2A27, 0xF2EDE5));
-    t.set_color("sidebar-primary", AdaptiveColor::rgb(0xFF8101, 0xFF8101));
-    t.set_color(
-        "sidebar-primary-foreground",
-        AdaptiveColor::rgb(0x25221F, 0x25221F),
-    );
-    t.set_color("sidebar-accent", AdaptiveColor::rgb(0xE8E4DC, 0x34312E));
-    t.set_color(
-        "sidebar-accent-foreground",
-        AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF),
-    );
-    t.set_color("sidebar-border", AdaptiveColor::rgb(0xE2DED6, 0x3D3935));
-    t.set_color("sidebar-ring", AdaptiveColor::rgb(0xC56719, 0xFF9639));
-
-    for (name, light, dark) in [
-        ("success", 0x276647, 0x96DEB0),
-        ("success-bg", 0xE6F3E9, 0x243E31),
-        ("warning", 0x95510B, 0xF5B75D),
-        ("warning-bg", 0xFFF0D7, 0x4A361D),
-        ("accent-ink", 0x94470B, 0xFFAD66),
-        ("accent-line", 0xC56719, 0xFF9639),
-        ("surface-subtle", 0xF4F2ED, 0x3A3633),
-        ("code-bg", 0x312F2C, 0x22211F),
-        ("code-foreground", 0xF2EDE5, 0xE4DED5),
-        ("danger-bg", 0xFDEAE6, 0x4A2B28),
-        ("danger-ink", 0xAA3830, 0xFFA89F),
-        // Rail tokens (dark charcoal in both themes).
-        ("brand-accent", 0xFF8001, 0xFF8001),
-        ("nav-selected-bg", 0xFFEBD5, 0x3D3227),
-        ("settings-nav-bg", 0xF4F1EB, 0x23211E),
-        ("rail-bg", 0x312F2C, 0x22211F),
-        ("rail-foreground", 0xF2EDE5, 0xF2EDE5),
-        ("rail-muted", 0xBDB7AF, 0xBEB7AE),
-        ("rail-subtle", 0xA9A39B, 0xA9A39B),
-        ("rail-surface", 0x413E39, 0x2E2C29),
-        ("rail-surface-border", 0x544F49, 0x45413D),
-        ("rail-selected", 0x574232, 0x4A382B),
-        ("rail-selected-hover", 0x624B39, 0x523E30),
-        ("rail-hover", 0x3B3834, 0x2D2B28),
-        ("rail-divider", 0x544F49, 0x3A3733),
+    let ink = AdaptiveColor::rgb(0x312F2C, 0xFFF9EF);
+    let side = AdaptiveColor::rgb(0xF6F4EE, 0x292825);
+    let surface = AdaptiveColor::rgb(0xFFFFFF, 0x302E2B);
+    let tint = AdaptiveColor::rgb(0xFFEBD2, 0x4A3523);
+    let selection = AdaptiveColor::rgb(0xFFE3BF, 0x57391E);
+    let divider = AdaptiveColor::rgb(0xE4E1D9, 0x48453F);
+    let focus = AdaptiveColor::rgb(0xAD5509, 0xFF9F44);
+    let danger = AdaptiveColor::rgb(0xAD3733, 0xFFADA5);
+    for (name, value) in [
+        ("background", AdaptiveColor::rgb(0xFFFEFC, 0x232220)),
+        ("foreground", ink),
+        ("card", surface),
+        ("card-foreground", ink),
+        ("popover", surface),
+        ("popover-foreground", ink),
+        ("primary", ink),
+        ("primary-foreground", AdaptiveColor::rgb(0xFFF9EF, 0x312F2C)),
+        ("secondary", tint),
+        ("secondary-foreground", ink),
+        ("muted", AdaptiveColor::rgb(0xEFEDE7, 0x403D38)),
+        ("muted-foreground", AdaptiveColor::rgb(0x68645D, 0xC3BDB3)),
+        ("accent", tint),
+        ("accent-foreground", ink),
+        ("destructive", danger),
+        ("border", divider),
+        ("input", AdaptiveColor::rgb(0xD5D1C7, 0x615B53)),
+        ("ring", focus),
+        ("sidebar", side),
+        ("sidebar-foreground", ink),
+        ("sidebar-primary", ORANGE),
+        ("sidebar-primary-foreground", CHARCOAL),
+        ("sidebar-accent", selection),
+        ("sidebar-accent-foreground", ink),
+        ("sidebar-border", divider),
+        ("sidebar-ring", focus),
+        ("success", AdaptiveColor::rgb(0x276949, 0x95DAB5)),
+        ("success-bg", AdaptiveColor::rgb(0xE3F3E9, 0x233D32)),
+        ("warning", AdaptiveColor::rgb(0x905000, 0xF2C14E)),
+        ("warning-bg", tint),
+        ("accent-ink", AdaptiveColor::rgb(0x8C4306, 0xFFB369)),
+        ("accent-line", focus),
+        ("surface-subtle", AdaptiveColor::rgb(0xF9F8F4, 0x2C2A27)),
+        ("code-bg", CHARCOAL),
+        ("code-foreground", IVORY),
+        ("danger-bg", AdaptiveColor::rgb(0xFCEBE8, 0x4E2D2B)),
+        ("danger-ink", danger),
+        ("brand-accent", ORANGE),
+        ("nav-selected-bg", selection),
+        ("settings-nav-bg", side),
+        ("rail-bg", CHARCOAL),
+        ("rail-foreground", IVORY),
+        ("rail-muted", FOG),
+        ("rail-surface", AdaptiveColor::rgb(0x47443F, 0x47443F)),
+        ("switch-off", AdaptiveColor::rgb(0xA8A49D, 0x6A655C)),
     ] {
-        t.set_color(name, AdaptiveColor::rgb(light, dark));
+        t.set_color(name, value);
     }
     t.set_number("radius", 10.0);
 }
@@ -117,17 +107,32 @@ pub(crate) fn token_color(name: &str, fallback: AdaptiveColor) -> AdaptiveColor 
 
 /// Primary surface of the main charcoal navigation rail.
 pub(crate) fn rail_bg() -> AdaptiveColor {
-    token_color("rail-bg", AdaptiveColor::rgb(0x312F2C, 0x22211F))
+    token_color("rail-bg", CHARCOAL)
 }
 
-/// Primary foreground drawn on the charcoal rail.
 pub(crate) fn rail_foreground() -> AdaptiveColor {
-    token_color("rail-foreground", AdaptiveColor::rgb(0xF2EDE5, 0xF2EDE5))
+    token_color("rail-foreground", IVORY)
 }
 
-/// Readable secondary text color for content drawn on the charcoal rail.
 pub(crate) fn rail_muted() -> AdaptiveColor {
-    token_color("rail-muted", AdaptiveColor::rgb(0xBDB7AF, 0xBEB7AE))
+    token_color("rail-muted", FOG)
+}
+
+pub(crate) fn surface_subtle() -> AdaptiveColor {
+    token_color("surface-subtle", theme().muted)
+}
+
+pub(crate) fn code_bg() -> AdaptiveColor {
+    token_color("code-bg", CHARCOAL)
+}
+
+pub(crate) fn code_foreground() -> AdaptiveColor {
+    token_color("code-foreground", IVORY)
+}
+
+/// Open ring and orange signal dot from the Peno mark.
+pub(crate) fn signal_icon() -> &'static str {
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>"##
 }
 
 /// Readable secondary text color on light/dark page surfaces.
@@ -137,10 +142,6 @@ pub(crate) fn accent_ink() -> AdaptiveColor {
 
 pub(crate) fn success_color() -> AdaptiveColor {
     token_color("success", theme().primary)
-}
-
-pub(crate) fn success_bg() -> AdaptiveColor {
-    token_color("success-bg", theme().muted)
 }
 
 pub(crate) fn warning_color() -> AdaptiveColor {
@@ -157,7 +158,7 @@ pub(crate) fn accent_line() -> AdaptiveColor {
 
 /// Pure logo orange for non-text accents (dots, rings, progress tracks).
 pub(crate) fn brand_accent() -> AdaptiveColor {
-    token_color("brand-accent", AdaptiveColor::rgb(0xFF8001, 0xFF8001))
+    token_color("brand-accent", ORANGE)
 }
 
 pub(crate) fn nav_selected_bg() -> AdaptiveColor {
@@ -209,31 +210,23 @@ mod tests {
             "muted-foreground",
             tokens.color("muted-foreground").unwrap(),
         );
-        assert_eq!(theme.sidebar, AdaptiveColor::rgb(0xF3F1EC, 0x262422));
-        assert_eq!(
-            theme.sidebar_foreground,
-            AdaptiveColor::rgb(0x2D2A27, 0xF2EDE5)
-        );
+        assert_eq!(theme.sidebar, AdaptiveColor::rgb(0xF6F4EE, 0x292825));
         assert_eq!(
             theme.primary_foreground,
             AdaptiveColor::rgb(0xFFF9EF, 0x312F2C)
         );
         assert_eq!(theme.primary, AdaptiveColor::rgb(0x312F2C, 0xFFF9EF));
-        assert_eq!(
-            theme.secondary_foreground,
-            AdaptiveColor::rgb(0x2D2A27, 0xFFF9EF)
-        );
+        assert_eq!(theme.sidebar_foreground, theme.primary);
+        assert_eq!(theme.secondary_foreground, theme.primary);
         assert_eq!(
             theme.muted_foreground,
-            AdaptiveColor::rgb(0x6B645C, 0xC4BDB4)
+            AdaptiveColor::rgb(0x68645D, 0xC3BDB3)
         );
+        assert_eq!(tokens.color("rail-bg"), Some(CHARCOAL));
+        assert_eq!(tokens.color("rail-foreground"), Some(IVORY));
         assert_eq!(
-            tokens.color("rail-bg"),
-            Some(AdaptiveColor::rgb(0x312F2C, 0x22211F))
-        );
-        assert_eq!(
-            tokens.color("rail-foreground"),
-            Some(AdaptiveColor::rgb(0xF2EDE5, 0xF2EDE5))
+            tokens.color("sidebar-accent"),
+            Some(AdaptiveColor::rgb(0xFFE3BF, 0x57391E))
         );
         assert_ne!(theme.sidebar_foreground.light, theme.sidebar.light);
     }

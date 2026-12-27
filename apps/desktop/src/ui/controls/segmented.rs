@@ -76,6 +76,7 @@ pub(crate) fn segmented_control<T: Copy + PartialEq + 'static>(
                 })
                 .translate_x(move || px(offset()))
                 .transition()
+                .duration(move || if reduce_motion() { 0.0_f32 } else { 180.0 })
                 .pointer_events(PointerEvents::None),
         )
         .child(
@@ -141,7 +142,7 @@ fn segment_radio<T: Copy + PartialEq + 'static>(
         .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|s| s.opacity(0.85))
         .active(|s| s.opacity(0.65))
-        .cursor_pointer();
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring));
     if let Some(markup) = icon_markup {
         radio = radio.child(
             view()

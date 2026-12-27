@@ -32,13 +32,15 @@ use crate::state::workspace_drop::{
     right_side_preview_style, workspace_drop_card_label,
 };
 use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
+use sidebar::{Directory, Navigation};
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
 const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
 /// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
 pub fn shell(store: Store) -> impl IntoElement {
-    menu::install(store);
+    let navigation = Navigation::new(store);
+    menu::install(store, navigation.directory);
     let share = settings::Share::new(store);
     share.auto_resume(store);
     #[cfg(target_os = "macos")]
@@ -69,6 +71,7 @@ pub fn shell(store: Store) -> impl IntoElement {
     });
     effect(move || {
         let blocked = store.image_preview_signal().get().is_some()
+            || store.rename_target().get().is_some()
             || store.workspace_settings_signal().get().is_some()
             || store.bot_settings_signal().get().is_some()
             || store.usage_open_signal().get()
@@ -111,8 +114,8 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .w_full()
                 .flex_row()
                 .overflow_hidden()
-                .child(sidebar::sidebar(store))
-                .child(main_pane(store)),
+                .child(sidebar::sidebar(store, navigation))
+                .child(main_pane(store, navigation)),
         )
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
@@ -130,8 +133,8 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .parent("main")
                 .default_position(WindowPosition::ParentCenter)
                 .default_size(Size {
-                    width: px(1040.0),
-                    height: px(720.0),
+                    width: px(896.0),
+                    height: px(732.0),
                 })
                 .title(move || tr("Settings", "设置"))
                 .attributes({
@@ -176,6 +179,7 @@ pub fn shell(store: Store) -> impl IntoElement {
             };
             untracked(|| bots::bot_settings(store, target)).into_element()
         }))
+        .child(sidebar::rename_dialog(store))
         .child(image_viewer(store))
         .child(folder_drop_notice(store))
 }
@@ -201,16 +205,15 @@ fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> i
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.0))
-        .rounded(px(16.0))
-        .border_1()
+        .gap_5()
+        .rounded(px(22.0))
+        .border_2()
+        .border_dashed()
         .border_color(move || match store.folder_drop_preview_signal().get() {
-            Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
-                crate::ui::theme::brand_accent().opacity(0.55)
-            }
-            _ => theme().muted_foreground.opacity(0.4),
+            Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => theme().ring,
+            _ => theme().muted_foreground,
         })
-        .bg(move || theme().card)
+        .bg(move || theme().background)
         .opacity(move || {
             if store
                 .folder_drop_preview_signal()
@@ -225,39 +228,60 @@ fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> i
         .transition_opacity()
         .transition_colors()
         .duration(move || if reduce_motion() { 0.0_f32 } else { 140.0_f32 })
-        .child(
-            view()
-                .text_color(move || match store.folder_drop_preview_signal().get() {
-                    Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => {
-                        crate::ui::theme::brand_accent()
-                    }
-                    _ => theme().muted_foreground,
-                })
-                .child(controls::control_icon(FOLDER_PLUS_ICON, 36.0)),
-        )
-        .child(
-            text(move || match store.folder_drop_preview_signal().get() {
-                Some(preview) => workspace_drop_card_label(&preview),
-                None => String::new(),
-            })
-            .text_size(px(18.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(move || theme().foreground),
-        )
+        .child(when(
+            move || {
+                store
+                    .folder_drop_preview_signal()
+                    .with(|p| p.as_ref().is_some_and(|p| p.style == style))
+            },
+            chat::welcome::folder_illustration,
+        ))
         .child(
             text(move || match store.folder_drop_preview_signal().get() {
                 Some(FolderDropPreview {
                     kind: FolderDropKind::Workspace(path),
                     ..
-                }) => path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.to_string_lossy().into_owned()),
-                _ => String::new(),
+                }) => {
+                    let name = path
+                        .file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy();
+                    if crate::i18n::chinese() {
+                        format!("打开 {name}")
+                    } else {
+                        format!("Open {name}")
+                    }
+                }
+                Some(preview) => workspace_drop_card_label(&preview),
+                None => String::new(),
             })
-            .text_size(px(13.0))
-            .text_color(move || theme().muted_foreground),
+            .text_size(px(27.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .max_w(relative(0.9))
+            .truncate()
+            .text_color(move || theme().foreground),
         )
+        .child(when(
+            move || {
+                matches!(
+                    store.folder_drop_preview_signal().get(),
+                    Some(FolderDropPreview {
+                        kind: FolderDropKind::Workspace(_),
+                        ..
+                    })
+                )
+            },
+            move || {
+                text(move || {
+                    tr(
+                        "Drop this folder to add it as a workspace.",
+                        "松开鼠标，将此文件夹添加为工作区。",
+                    )
+                })
+                .text_base()
+                .text_color(move || theme().muted_foreground)
+            },
+        ))
 }
 
 fn folder_drop_notice(store: Store) -> impl IntoElement {
@@ -316,23 +340,20 @@ fn folder_drop_notice(store: Store) -> impl IntoElement {
         }))
 }
 
+const MINUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>"#;
+
 /// Full-window image viewer: click an image in a message, tool card or
 /// composer chip to show it large. Wheel or the toolbar zooms (25%-800%),
 /// dragging pans a zoomed image, and backdrop press, Escape, double-click
 /// or the close button dismiss it.
 fn image_viewer(store: Store) -> impl IntoElement {
     let preview = store.image_preview_signal();
-    let zoom = signal(1.0f32);
-    let pan_x = signal(0.0f32);
-    let pan_y = signal(0.0f32);
-    let drag_origin = signal(None::<(Point<Points>, f32, f32)>);
-    effect(move || {
-        let _ = preview.get();
-        zoom.set(1.0);
-        pan_x.set(0.0);
-        pan_y.set(0.0);
-        drag_origin.set(None);
-    });
+    // Zoom, pan and the drag anchor belong to the current image, not the window.
+    use nsh_core::element::linked_signal;
+    let zoom = linked_signal(move || preview.with(|_| 1.0f32));
+    let pan_x = linked_signal(move || preview.with(|_| 0.0f32));
+    let pan_y = linked_signal(move || preview.with(|_| 0.0f32));
+    let drag_origin = linked_signal(move || preview.with(|_| None::<(Point<Points>, f32, f32)>));
     let reset = move || {
         zoom.set(1.0);
         pan_x.set(0.0);
@@ -364,27 +385,21 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     .test_id("image-viewer-backdrop")
                     .absolute()
                     .inset_0()
-                    .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.86))
+                    .bg(theme::SCRIM.opacity(0.92))
                     .on_press(move || store.close_image_preview()),
             )
             .child(
                 view()
                     .relative()
-                    .w(relative(0.86))
-                    .h(relative(0.78))
+                    .w(relative(0.8))
+                    .h(relative(0.72))
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
                     .on_wheel(move |event: &WheelEvent| {
                         let delta = event.delta.points(px(16.0)).y.0;
                         if delta != 0.0 {
-                            let next =
-                                (zoom.get_untracked() * (-delta * 0.01).exp()).clamp(0.25, 8.0);
-                            zoom.set(next);
-                            if next <= 1.0 {
-                                pan_x.set(0.0);
-                                pan_y.set(0.0);
-                            }
+                            set_zoom(zoom.get_untracked() * (-delta * 0.01).exp());
                         }
                     })
                     .on_press_down(move |event: &PressEvent| {
@@ -425,12 +440,14 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     ),
             )
             .child(
-                view().relative().mt(px(10.0)).max_w(relative(0.86)).child(
-                    text(current.alt.clone())
-                        .text_size(px(12.0))
-                        .text_color(AdaptiveColor::rgb(0xe5e5e5, 0xf5f5f5))
-                        .truncate(),
-                ),
+                text(current.alt.clone())
+                    .absolute()
+                    .top(relative(0.055))
+                    .max_w(relative(0.78))
+                    .text_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::rail_foreground)
+                    .truncate(),
             )
             .child(
                 view()
@@ -445,18 +462,18 @@ fn image_viewer(store: Store) -> impl IntoElement {
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(4.0))
-                            .px(px(6.0))
-                            .py(px(4.0))
-                            .rounded(px(10.0))
-                            .bg(AdaptiveColor::rgb(0x1c1c1e, 0x1c1c1e).opacity(0.88))
+                            .gap_3()
+                            .px_4()
+                            .py_2()
+                            .rounded_2xl()
+                            .bg(theme::rail_bg)
                             .border_1()
-                            .border_color(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.14))
+                            .border_color(move || theme::rail_foreground().opacity(0.14))
                             .child(
                                 IconButton::new(
                                     "image-viewer-zoom-out",
                                     move || tr("Zoom out", "缩小").to_owned(),
-                                    text("−").text_size(px(15.0)),
+                                    controls::control_icon(MINUS_ICON, 20.0),
                                 )
                                 .size(ControlSize::Md)
                                 .tone(IconButtonTone::OnMedia)
@@ -476,22 +493,20 @@ fn image_viewer(store: Store) -> impl IntoElement {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(|s| {
-                                        s.bg(AdaptiveColor::rgb(0xffffff, 0xffffff).opacity(0.12))
-                                    })
+                                    .hover(|s| s.bg(move || theme::rail_foreground().opacity(0.12)))
                                     .active(|s| s.opacity(0.65))
                                     .on_press(reset)
                                     .child(
                                         text(move || format!("{:.0}%", zoom.get() * 100.0))
                                             .text_size(px(12.0))
-                                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff)),
+                                            .text_color(theme::rail_foreground),
                                     ),
                             )
                             .child(
                                 IconButton::new(
                                     "image-viewer-zoom-in",
                                     move || tr("Zoom in", "放大").to_owned(),
-                                    text("+").text_size(px(15.0)),
+                                    controls::control_icon(composer::PLUS_ICON, 20.0),
                                 )
                                 .size(ControlSize::Md)
                                 .tone(IconButtonTone::OnMedia)
@@ -507,29 +522,27 @@ fn image_viewer(store: Store) -> impl IntoElement {
                         Some(SharedString::from(tr("Close image", "关闭图片")))
                     })
                     .absolute()
-                    .top(px(12.0))
-                    .right(px(16.0))
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded(px(8.0))
+                    .top_6()
+                    .right_6()
+                    .size(px(48.0))
+                    .rounded_xl()
                     .items_center()
                     .justify_center()
-                    .bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.16))
-                    .hover(|s| s.bg(AdaptiveColor::rgb(0xf5f5f5, 0xf5f5f5).opacity(0.28)))
-                    .cursor_pointer()
+                    .hover(|s| s.bg(move || theme::rail_foreground().opacity(0.12)))
+                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                     .active(|s| s.opacity(0.65))
                     .on_press(move || store.close_image_preview())
                     .child(
                         view()
-                            .text_color(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                            .child(controls::control_icon(DROP_CLOSE_ICON, 14.0)),
+                            .text_color(theme::rail_foreground)
+                            .child(controls::control_icon(DROP_CLOSE_ICON, 23.0)),
                     ),
             )
             .into_element()
     })
 }
 
-fn main_pane(store: Store) -> impl IntoElement {
+fn main_pane(store: Store, navigation: Navigation) -> impl IntoElement {
     view()
         .test_id("main-pane")
         .relative()
@@ -539,242 +552,263 @@ fn main_pane(store: Store) -> impl IntoElement {
         .flex_col()
         .bg(move || theme().background)
         .child(when(
-            move || store.usage_open_signal().get(),
-            move || usage::usage_window(store),
+            move || navigation.directory.get() == Directory::Usage,
+            move || usage::usage_window(store, navigation.provider),
         ))
         .child(when(
-            move || store.automations_open_signal().get() && !store.usage_open_signal().get(),
-            move || automations::automations_window(store),
+            move || navigation.directory.get() == Directory::Schedule,
+            move || automations::automations_window(store, navigation.automation),
         ))
         .child(when(
-            move || !store.automations_open_signal().get() && !store.usage_open_signal().get(),
+            move || {
+                matches!(
+                    navigation.directory.get(),
+                    Directory::Sessions | Directory::Bots
+                )
+            },
             move || chat_pane(store),
         ))
         .child(right_pane_drop_preview_layer(store))
 }
 
 fn chat_pane(store: Store) -> impl IntoElement {
+    let session = computed(move || store.active_session());
     view()
         .flex_1()
         .w_full()
         .h_full()
         .min_w(px(0.0))
         .flex_col()
-        .child(dynamic(move || {
-            let Some(workspace) = store.active_workspace() else {
-                return empty_state(store).into_element();
-            };
-            let _ = workspace;
-            match store.active_session() {
-                Some(session) => session_pane(store, session).into_element(),
-                None => empty_state(store).into_element(),
-            }
+        .child(dynamic(move || match session.get() {
+            // Only a session switch owns a new editor. A snapshot updating the
+            // draft title, availability or timeline must not replace the input.
+            Some(session) => untracked(|| session_pane(store, session)).into_element(),
+            None if store.bots_open() => untracked(|| bots::welcome(store)).into_element(),
+            None => untracked(|| chat::welcome::empty_state(store)).into_element(),
         }))
 }
 
-fn empty_state(store: Store) -> impl IntoElement {
+const CHAT_WIDTH: f32 = 792.0;
+
+pub(crate) fn chat_column() -> View {
     view()
-        .flex_1()
-        .w_full()
-        .h_full()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(16.0))
-        .px(px(32.0))
-        .child(
-            image(asset!("logo.png"))
-                .w(px(72.0))
-                .h(px(72.0))
-                .rounded(px(18.0))
-                .flex_none(),
-        )
-        .child(
-            text(move || tr("Code with Claude Code, natively", "原生体验，与 Claude Code 一起编程"))
-                .role(AccessibilityRole::Header)
-                .accessibility_level(1)
-                .text_size(px(28.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
-        )
-        .child(
-            text(move || {
-                tr(
-                    "Open a local project to get started, or drop a project folder here to use any coding agent with streaming replies and inline approvals.",
-                    "打开本地项目文件夹即可开始，同一个工作区可以使用不同的编程智能体，实时查看回复并处理权限审批。",
-                )
-            })
-                .max_w(px(520.0))
-                .text_size(px(15.0))
-                .line_height(px(23.0))
-                .text_color(move || theme().muted_foreground)
-                .text_center(),
-        )
-        .child(
-            view()
-                .pt(px(8.0))
-                .flex_row()
-                .gap(px(12.0))
-                .child(
-                    Button::new(move || tr("Open Folder", "打开文件夹").to_owned())
-                        .accessibility_label(move || tr("Open Folder to Start", "打开文件夹以开始").to_owned())
-                        .size(ControlSize::Lg)
-                        .tone(ButtonTone::Primary)
-                        .on_press(move || {
-                            store.open_folder_dialog();
-                        })
-                        .into_element(),
-                )
-                .child(when(
-                    move || {
-                        store
-                            .workspaces_signal()
-                            .get()
-                            .iter()
-                            .any(|w| w.bot_owner.is_none())
-                    },
-                    move || {
-                        Button::tr("New Session", "新建会话")
-                            .size(ControlSize::Lg)
-                            .tone(ButtonTone::Outline)
-                            .on_press(move || store.new_session())
-                            .into_element()
-                    },
-                )),
-        )
+        .w(relative(0.92))
+        .max_w(px(CHAT_WIDTH))
+        .min_w(px(0.0))
+        .self_center()
 }
 
 fn session_pane(store: Store, session: SessionModel) -> impl IntoElement {
+    let restoring = computed(move || {
+        session.history_loading.get()
+            && session.items.with(Vec::is_empty)
+            && session.meta.with(|m| m.status == SessionStatus::Idle)
+    });
+    let empty = computed(move || {
+        !restoring.get()
+            && session
+                .meta
+                .with(|m| !m.started && m.status == SessionStatus::Idle && m.bot_id.is_none())
+            && session.items.with(Vec::is_empty)
+    });
+    // A draft can still switch agents. A started session is locked to its
+    // provider; keep the transcript readable when that agent is disabled.
+    let read_only = computed(move || {
+        let (locked, provider) = session
+            .meta
+            .with(|m| (m.started && m.status == SessionStatus::Idle, m.provider));
+        locked
+            && store.agents_signal().with(|agents| {
+                agents
+                    .iter()
+                    .find(|agent| agent.kind == provider)
+                    .is_some_and(|agent| !store.is_status_selectable(agent))
+            })
+    });
     view()
         .key(format!("session-pane-{}", session.id))
         .flex_1()
         .w_full()
         .h_full()
         .min_w(px(0.0))
-        .flex_col()
-        .child(session_header(store, session))
+        .child(session_header(store, session, read_only))
         .child(
             view()
                 .flex_1()
                 .w_full()
                 .min_h(px(0.0))
-                .flex_col()
-                .items_center()
+                .justify_center()
                 .child(
-                    view()
-                        .flex_1()
-                        .w(relative(0.9))
-                        .max_w(px(940.0))
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .child(chat::messages(store, session))
-                        .child(composer::composer(store, session)),
-                ),
+                    when(restoring, chat::welcome::restoring_history).otherwise(move || {
+                        when(empty, move || chat::welcome::draft_intro(store))
+                            .otherwise(move || chat::messages(store, session))
+                    }),
+                )
+                // Keep the same native text input and focus through the first send.
+                .child(
+                    chat_column()
+                        .flex_none()
+                        .child(composer::composer(store, session, read_only)),
+                )
+                .child(when(empty, move || {
+                    text(move || {
+                        tr(
+                            "Type / for commands or @ to include a file.",
+                            "输入 / 查看命令，输入 @ 引用文件。",
+                        )
+                    })
+                    .test_id("new-session-hint")
+                    .text_center()
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
+                    .mt_4()
+                    .mb_12()
+                    .style_when(move || window().height.0 < 600.0, |s| s.hidden())
+                })),
         )
 }
 
-fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
-    let waiting = computed(move || {
-        let mut count = 0usize;
-        for workspace in store.workspaces_signal().get() {
-            for entry in workspace.sessions.get() {
-                if entry.model.attention.get() {
-                    count += 1;
-                }
-            }
-        }
-        count
+fn session_header(store: Store, session: SessionModel, read_only: Memo<bool>) -> impl IntoElement {
+    let bot = computed(move || session.meta.with(|meta| meta.bot_id));
+    let interrupted = computed(move || {
+        session.items.with(|items| {
+            items.last().is_some_and(|slot| {
+                slot.data.with_untracked(|data| {
+                    matches!(data, crate::state::ItemData::TurnResult(result) if result.is_error)
+                        || matches!(
+                            data,
+                            crate::state::ItemData::Notice {
+                                tone: crate::agent::reducer::NoticeTone::Error,
+                                ..
+                            }
+                        )
+                })
+            })
+        })
     });
     let menu_open = signal(false);
+    let status = computed(move || session.meta.with(|m| m.status));
     view()
+        .test_id("session-header")
         .w_full()
-        .h(px(60.0))
+        .min_h(px(66.0))
         .flex_none()
-        .px(px(24.0))
+        .pl_6()
+        .pr(move || px(20.0) + nsh_core::element::desktop::title_bar().right)
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .bg(move || theme().card)
+        .gap_3()
         .border_b_1()
-        .border_b_color(move || theme().border.opacity(0.8))
+        .border_b_color(move || theme().border)
         .window_drag(true)
         .child(
             view()
+                .flex_1()
                 .min_w(px(0.0))
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap_2()
                 .child(
                     view()
                         .flex_none()
                         .text_color(move || theme().muted_foreground)
-                        .child(controls::control_icon(FOLDER_HEADER_ICON, 18.0)),
+                        .child(dynamic(move || {
+                            controls::control_icon(
+                                if bot.get().is_some() {
+                                    BOT_ICON
+                                } else {
+                                    FOLDER_HEADER_ICON
+                                },
+                                18.0,
+                            )
+                        })),
                 )
                 .child(
                     text(move || {
+                        if bot.get().is_some() {
+                            return tr("Bots", "Bot");
+                        }
                         store
                             .active_workspace()
                             .map(|ws| sidebar::workspace_display_name(&ws))
                             .unwrap_or_default()
                     })
+                    .max_w(relative(0.35))
                     .flex_shrink(1.0)
-                    .text_size(px(14.0))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(move || theme().muted_foreground)
                     .truncate(),
                 )
                 .child(
                     view()
                         .flex_none()
-                        .text_color(move || theme().muted_foreground.opacity(0.75))
+                        .text_color(move || theme().muted_foreground)
                         .child(controls::control_icon(CHEVRON_RIGHT_HEADER_ICON, 14.0)),
                 )
                 .child(
-                    text(move || session.meta.with(|meta| meta.title.clone()))
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .text_size(px(15.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground)
-                        .truncate(),
+                    text(move || {
+                        if let Some(id) = bot.get()
+                            && session.meta.with(|m| m.bot_home)
+                            && let Some(name) = store.bots_signal().with(|bots| {
+                                bots.iter().find(|b| b.id == id).map(|b| b.name.clone())
+                            })
+                        {
+                            return name;
+                        }
+                        session.meta.with(|meta| meta.title.clone())
+                    })
+                    .test_id("session-header-title")
+                    .role(AccessibilityRole::Header)
+                    .accessibility_level(1)
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || theme().foreground)
+                    .truncate(),
                 ),
         )
-        .child(view().flex_1().min_w(px(8.0)))
-        .child(when(
-            move || waiting.get() > 0,
-            move || {
-                text(move || {
-                    format!(
-                        "{} {}",
-                        waiting.get(),
-                        tr("waiting for you", "个会话等待你处理")
-                    )
-                })
-                .role(AccessibilityRole::Status)
-                .accessibility_live_region(|| LiveRegion::Polite)
-                .text_size(px(12.0))
-                .text_color(move || theme::accent_ink())
-            },
-        ))
         .child(
             view()
+                .test_id("session-status")
                 .flex_none()
-                .h(px(26.0))
-                .px(px(10.0))
-                .rounded(px(7.0))
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
-                .bg(move || status_badge_bg(&session.meta.get()))
+                .gap_2()
+                .text_color(move || match status.get() {
+                    SessionStatus::Running | SessionStatus::WaitingPermission => {
+                        theme::accent_ink()
+                    }
+                    SessionStatus::Idle if interrupted.get() => theme().destructive,
+                    SessionStatus::Idle => theme().muted_foreground,
+                })
+                .child(dynamic(move || {
+                    controls::control_icon(
+                        match status.get() {
+                            SessionStatus::Running => theme::signal_icon(),
+                            SessionStatus::WaitingPermission => ALERT_ICON,
+                            SessionStatus::Idle if read_only.get() => EYE_ICON,
+                            SessionStatus::Idle if interrupted.get() => ALERT_ICON,
+                            SessionStatus::Idle => composer::CHECK_ICON,
+                        },
+                        16.0,
+                    )
+                }))
                 .child(
-                    text(move || {
-                        let meta = session.meta.get();
-                        status_label(&meta)
+                    text(move || match status.get() {
+                        SessionStatus::Idle if read_only.get() => tr("Read only", "只读"),
+                        SessionStatus::Idle if interrupted.get() => tr("Interrupted", "已中断"),
+                        SessionStatus::Idle if session.meta.with(|m| m.draft) => {
+                            tr("Ready", "就绪")
+                        }
+                        _ => session.meta.with(status_label),
                     })
                     .role(AccessibilityRole::Status)
                     .accessibility_live_region(|| LiveRegion::Polite)
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || status_color(&session.meta.get())),
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || theme().muted_foreground),
                 ),
         )
         .child(
@@ -784,7 +818,11 @@ fn session_header(store: Store, session: SessionModel) -> impl IntoElement {
                 .mx(px(4.0))
                 .bg(move || theme().border),
         )
-        .child(header_session_menu(store, session, menu_open))
+        .child(
+            view()
+                .window_drag(false)
+                .child(header_session_menu(store, session, menu_open)),
+        )
 }
 
 const FOLDER_HEADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"#;
@@ -808,9 +846,9 @@ fn header_session_menu(
         .align(Align::End)
         .offset(Points(6.0))
         .popup_style(|s| {
-            s.w(px(216.0))
-                .p(px(6.0))
-                .rounded(px(14.0))
+            s.w(px(246.0))
+                .p_2()
+                .rounded_2xl()
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
                 .border_color(theme().border.opacity(0.6))
@@ -835,34 +873,48 @@ fn header_session_menu(
             menu_item()
                 .test_id("header-session-rename")
                 .w_full()
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(8.0))
-                .text_size(px(13.0))
+                .px_3()
+                .min_h(px(38.0))
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .rounded_lg()
+                .text_sm()
                 .text_color(move || theme().foreground)
-                .hover(|s| s.bg(theme().accent))
+                .focus_visible(|s| s.bg(move || theme().accent))
+                .hover(|s| s.bg(move || theme().accent))
+                .active(|s| s.opacity(0.75))
                 .on_select(move || {
                     open.set(false);
                     store.request_rename_active_session();
                 })
-                .child(text(move || tr("Rename session", "重命名会话"))),
+                .child(controls::control_icon(PEN_ICON, 17.0))
+                .child(text(move || tr("Rename session…", "重命名会话…"))),
         )
         .child(
             menu_item()
                 .test_id("header-session-copy-id")
                 .w_full()
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(8.0))
-                .text_size(px(13.0))
+                .px_3()
+                .min_h(px(38.0))
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .rounded_lg()
+                .text_sm()
                 .text_color(move || theme().foreground)
-                .hover(|s| s.bg(theme().accent))
+                .focus_visible(|s| s.bg(move || theme().accent))
+                .hover(|s| s.bg(move || theme().accent))
+                .active(|s| s.opacity(0.75))
                 .on_select(move || {
                     open.set(false);
                     if let Some(id) = session.meta.with_untracked(|m| m.session_id.clone()) {
                         drop(set_clipboard_text(id));
                     }
                 })
+                .disabled(move || session.meta.with(|m| m.session_id.is_none()))
+                .disabled_style(|s| s.opacity(0.5))
+                .child(controls::control_icon(composer::COPY_ICON, 17.0))
                 .child(text(move || tr("Copy session ID", "复制会话 ID"))),
         )
 }
@@ -879,20 +931,9 @@ fn status_label(meta: &SessionMeta) -> String {
     }
 }
 
-fn status_color(meta: &SessionMeta) -> AdaptiveColor {
-    match meta.status {
-        SessionStatus::Idle => theme::success_color(),
-        SessionStatus::Running => theme::accent_ink(),
-        SessionStatus::WaitingPermission => theme::warning_color(),
-    }
-}
+const EYE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
+const ALERT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
+const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
+const PEN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
 
-fn status_badge_bg(meta: &SessionMeta) -> AdaptiveColor {
-    match meta.status {
-        SessionStatus::Idle => theme::success_bg(),
-        SessionStatus::Running => crate::ui::theme::brand_accent().opacity(0.16),
-        SessionStatus::WaitingPermission => theme::warning_bg(),
-    }
-}
-
-pub(crate) use controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone};
+use controls::{ControlSize, IconButton, IconButtonTone};

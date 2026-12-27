@@ -56,6 +56,7 @@ impl Chat {
         // Drop link-scoped rows and requests on reconnect, not the phone's disclosure choices.
         self.workspace_target.replace(None);
         self.pending_open.replace(None);
+        self.pending_usage.set(Vec::new());
         self.workspaces.set(Vec::new());
         self.workspace_agent_icons.set(BTreeMap::new());
         self.active_workspace.set(0);
@@ -373,8 +374,12 @@ impl Chat {
         } else {
             None
         };
-        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
-        self.loading_older.set(false);
+        // An unsolicited usage push must not complete an unrelated request.
+        if !self.pending.get_untracked() {
+            crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
+            self.loading_older.set(false);
+            self.pending_usage.set(Vec::new());
+        }
         match view {
             View::Workspaces {
                 active,
@@ -562,8 +567,7 @@ impl Chat {
             } => {
                 self.capabilities.set(capabilities);
                 self.provider_icons.set(provider_icons);
-                self.quotas.set(quotas);
-                self.sync_usage_timeout();
+                self.apply_quotas(quotas);
             }
             View::Skills {
                 session,
@@ -765,12 +769,10 @@ impl Chat {
                     .await;
                 // Never carry a confirmation across a reconnect or session switch.
                 if answer.is_ok_and(|r| r.action.as_deref() == Some("enable"))
+                    && self.same_session(&link, session.id)
                     && self
-                        .commands
-                        .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(&link)))
-                    && self.current.with_untracked(|s| {
-                        s.as_ref().is_some_and(|s| s.id == session.id && s.writable)
-                    })
+                        .current
+                        .with_untracked(|s| s.as_ref().is_some_and(|s| s.writable))
                 {
                     self.request(command);
                 }
@@ -778,8 +780,21 @@ impl Chat {
         });
     }
 
+    // Dialogs outlive the menu that opened them. A response must never apply
+    // to another computer, even if it happens to have the same session id.
+    fn same_session(self, link: &mpsc::Sender<Command>, id: u64) -> bool {
+        self.commands
+            .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(link)))
+            && self
+                .current
+                .with_untracked(|s| s.as_ref().is_some_and(|s| s.id == id))
+    }
+
     pub(super) fn rename(self) {
         let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
             return;
         };
         self.sheet_open.set(false);
@@ -788,6 +803,10 @@ impl Chat {
             spawn(async move {
                 let answer = alert_dialog()
                     .title(tr("Rename session", "重命名会话"))
+                    .description(tr(
+                        "Choose a title you can search for on either device.",
+                        "输入一个方便在手机和电脑上搜索的标题。",
+                    ))
                     .input(
                         AlertDialogInput::new()
                             .default_value(previous.clone())
@@ -808,7 +827,7 @@ impl Chat {
                     return;
                 };
                 let title = title.trim().to_owned();
-                if title.is_empty() || title == previous {
+                if title.is_empty() || title == previous || !self.same_session(&link, session.id) {
                     return;
                 }
                 self.request(Command::Rename {
@@ -824,11 +843,14 @@ impl Chat {
             return;
         };
         self.sheet_open.set(false);
-        let message = delete_session_message(&session.title);
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = delete_session_message(&session.title, &self.active_desktop_label());
         self.owner.run(|| {
             spawn(async move {
                 let answer = alert_dialog()
-                    .title(tr("Delete session?", "删除会话？"))
+                    .title(tr("Delete this session?", "删除此会话？"))
                     .description(message)
                     .cancel("cancel", tr("Cancel", "取消"))
                     .destructive("delete", tr("Delete", "删除"))
@@ -836,6 +858,7 @@ impl Chat {
                 if answer
                     .await
                     .is_ok_and(|result| result.action.as_deref() == Some("delete"))
+                    && self.same_session(&link, session.id)
                 {
                     self.request(Command::Delete {
                         session: session.id,
@@ -861,9 +884,28 @@ impl Chat {
             return;
         };
         self.sheet_open.set(false);
-        self.request(Command::Archive {
-            session: session.id,
-            archived: true,
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = i18n::archive_session_message(&session.title, &self.active_desktop_label());
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Archive this session?", "归档此会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("archive", tr("Archive", "归档"))
+                    .show()
+                    .await;
+                if answer.is_ok_and(|result| result.action.as_deref() == Some("archive"))
+                    && self.same_session(&link, session.id)
+                {
+                    self.request(Command::Archive {
+                        session: session.id,
+                        archived: true,
+                    });
+                }
+            });
         });
     }
 

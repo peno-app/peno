@@ -1,166 +1,164 @@
-//! Inline workspace and session rename editors.
-
+//! A window-owned dialog: filtering or folding the directory must not strand a rename.
 use super::*;
+use crate::ui::controls::{
+    Button, ButtonTone, FIELD_HEIGHT, FIELD_RADIUS, modal_dialog, modal_header,
+};
 
-const CHECK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
-const CLOSE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
-
-use crate::ui::controls::{ControlSize, IconButton, IconButtonTone};
-
-pub(super) fn workspace_inline_rename_editor(
-    store: Store,
-    workspace: WorkspaceModel,
-    index: usize,
-    renaming: Signal<bool>,
-    draft: Signal<String>,
-) -> impl IntoElement {
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .child(
-            input()
-                .test_id("workspace-rename-input")
-                .accessible(true)
-                .role(AccessibilityRole::Textbox)
-                .label(move || tr("Workspace name", "工作区名称"))
-                .value(move || draft.get())
-                .auto_focus(true)
-                .select_text_on_focus(true)
-                .max_length(80u32)
-                .auto_capitalize(AutoCapitalize::None)
-                .auto_correct(false)
-                .text_size(px(13.5))
-                .text_color(move || crate::ui::theme::rail_foreground())
-                .bg(move || crate::ui::theme::token_color("rail-surface", theme().card))
-                .flex_1()
-                .min_w(px(0.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(8.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || crate::ui::theme::accent_line())
-                .on_change(move |text: &str| draft.set(text.to_owned()))
-                .on_submit(move |text: &str| {
-                    store.rename_workspace(workspace.id, Some(text.to_owned()));
-                    renaming.set(false);
-                })
-                .on_key_press(move |key: &str| {
-                    if key == "Escape" {
-                        renaming.set(false);
-                    }
-                }),
-        )
-        .child(session_rename_button(
-            format!("workspace-rename-save-{index}"),
-            "Save",
-            "保存",
-            CHECK_SVG,
-            true,
-            move || {
-                store.rename_workspace(workspace.id, Some(draft.get_untracked()));
-                renaming.set(false);
-            },
-        ))
-        .child(session_rename_button(
-            format!("workspace-rename-cancel-{index}"),
-            "Cancel",
-            "取消",
-            CLOSE_SVG,
-            false,
-            move || renaming.set(false),
-        ))
-}
-
-pub(super) fn session_rename_editor(
-    store: Store,
-    workspace: WorkspaceModel,
-    entry: SessionEntry,
-    renaming: Signal<bool>,
-    draft: Signal<String>,
-) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(3.0))
-        .flex_1()
-        .min_w(px(0.0))
-        .child(
-            input()
-                .test_id(&format!("session-rename-input-{}", entry.id))
-                .accessible(true)
-                .role(AccessibilityRole::Textbox)
-                .label(move || tr("Session name", "会话名称"))
-                .value(move || draft.get())
-                .auto_focus(true)
-                .select_text_on_focus(true)
-                .max_length(80u32)
-                .auto_capitalize(AutoCapitalize::None)
-                .auto_correct(false)
-                .text_size(px(12.0))
-                .text_color(move || crate::ui::theme::rail_foreground())
-                .bg(move || crate::ui::theme::token_color("rail-surface", theme().card))
-                .flex_1()
-                .min_w(px(0.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(move || crate::ui::theme::accent_line())
-                .on_change(move |text: &str| draft.set(text.to_owned()))
-                .on_submit(move |text: &str| {
-                    store.rename_session(workspace, entry.id, text.to_owned());
-                    renaming.set(false);
-                })
-                .on_key_press(move |key: &str| {
-                    if key == "Escape" {
-                        renaming.set(false);
-                    }
-                }),
-        )
-        .child(session_rename_button(
-            format!("session-rename-save-{}", entry.id),
-            "Save session name",
-            "保存会话名称",
-            CHECK_SVG,
-            true,
-            move || {
-                store.rename_session(workspace, entry.id, draft.get_untracked());
-                renaming.set(false);
-            },
-        ))
-        .child(session_rename_button(
-            format!("session-rename-cancel-{}", entry.id),
-            "Cancel renaming",
-            "取消重命名",
-            CLOSE_SVG,
-            false,
-            move || renaming.set(false),
-        ))
-}
-
-fn session_rename_button(
-    test_id: String,
-    label_en: &'static str,
-    label_zh: &'static str,
-    icon_markup: &'static str,
-    primary: bool,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    IconButton::new(
-        test_id,
-        move || tr(label_en, label_zh).to_owned(),
-        super::icons::icon_sized(icon_markup, 13.0),
-    )
-    .size(ControlSize::Xs)
-    .tone(if primary {
-        IconButtonTone::Primary
-    } else {
-        IconButtonTone::Sidebar
+pub(in crate::ui) fn rename_dialog(store: Store) -> impl IntoElement {
+    let target = store.rename_target();
+    // Track existence by identity, not title. A late generated title must not reset the field.
+    let object = computed(move || {
+        let request = target.get()?;
+        let workspace_id = match request {
+            RenameTarget::Workspace(id) | RenameTarget::Session(id, _) => id,
+        };
+        let workspace = store.workspaces_signal().with(|list| {
+            list.iter()
+                .copied()
+                .find(|workspace| workspace.id == workspace_id)
+        })?;
+        let session = match request {
+            RenameTarget::Workspace(_) => None,
+            RenameTarget::Session(_, id) => Some(
+                workspace
+                    .sessions
+                    .with(|entries| entries.iter().copied().find(|entry| entry.id == id))?,
+            ),
+        };
+        Some((workspace, session))
+    });
+    effect(move || {
+        if object.get().is_none() && target.get_untracked().is_some() {
+            target.set(None);
+        }
+    });
+    dynamic(move || {
+        let Some((workspace, session)) = object.get() else {
+            return view().into_element();
+        };
+        untracked(|| form(store, workspace, session)).into_element()
     })
-    .on_press(on_press)
-    .into_element()
+}
+
+fn form(
+    store: Store,
+    workspace: WorkspaceModel,
+    session: Option<SessionEntry>,
+) -> impl IntoElement {
+    let (initial, field_id, save_id, cancel_id) = if let Some(entry) = session {
+        (
+            entry.model.meta.with_untracked(|meta| meta.title.clone()),
+            format!("session-rename-input-{}", entry.id),
+            format!("session-rename-save-{}", entry.id),
+            format!("session-rename-cancel-{}", entry.id),
+        )
+    } else {
+        (
+            workspace_display_name(&workspace),
+            "workspace-rename-input".to_owned(),
+            "workspace-rename-save".to_owned(),
+            "workspace-rename-cancel".to_owned(),
+        )
+    };
+    let title = move || match session {
+        Some(_) => tr("Rename session", "重命名会话"),
+        None => tr("Rename workspace", "重命名工作区"),
+    };
+    let label = move || match session {
+        Some(_) => tr("Session title", "会话标题"),
+        None => tr("Workspace name", "工作区名称"),
+    };
+    let draft = signal(initial);
+    let close = move || store.rename_target().set(None);
+    let invalid = move || session.is_some() && draft.with(|name| name.trim().is_empty());
+    let save = move || {
+        if invalid() {
+            return;
+        }
+        let name = draft.get_untracked();
+        match session {
+            Some(entry) => store.rename_session(workspace, entry.id, name),
+            None => store.rename_workspace(workspace.id, Some(name)),
+        }
+        close();
+    };
+    let card = view()
+        .test_id("rename-card")
+        .w(px(496.0))
+        .max_w(relative(0.92))
+        .min_h(px(236.0))
+        .rounded(px(22.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().card)
+        .text_color(move || theme().foreground)
+        .shadow_lg()
+        .child(modal_header(title, "rename-dismiss", close))
+        .child(
+            view()
+                .px_7()
+                .pt_2()
+                .gap_3()
+                .child(text(label).text_sm().font_weight(FontWeight::MEDIUM))
+                .child(
+                    input()
+                        .test_id(&field_id)
+                        .accessible(true)
+                        .role(AccessibilityRole::Textbox)
+                        .label(label)
+                        .auto_focus(true)
+                        .select_text_on_focus(true)
+                        .max_length(80u32)
+                        .auto_capitalize(AutoCapitalize::None)
+                        .auto_correct(false)
+                        .w_full()
+                        .min_h(px(FIELD_HEIGHT))
+                        .px_3()
+                        .rounded(px(FIELD_RADIUS))
+                        .text_sm()
+                        .text_color(move || theme().foreground)
+                        .bg(move || theme().card)
+                        .border_1()
+                        .border_color(move || theme().input)
+                        .focus(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                        .value(draft)
+                        .on_change(move |value: &str| draft.set(value.to_owned()))
+                        .on_submit(move |_: &str| save()),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .justify_end()
+                .gap_3()
+                .px_7()
+                .pt_8()
+                .pb_6()
+                .child(
+                    Button::tr("Cancel", "取消")
+                        .test_id(cancel_id)
+                        .size(ControlSize::Lg)
+                        .tone(ButtonTone::Outline)
+                        .on_press(close)
+                        .into_element(),
+                )
+                .child(
+                    Button::tr("Rename", "重命名")
+                        .test_id(save_id)
+                        .size(ControlSize::Lg)
+                        .accessibility_label(move || {
+                            if session.is_some() {
+                                tr("Save session name", "保存会话名称")
+                            } else {
+                                tr("Save", "保存")
+                            }
+                        })
+                        .tone(ButtonTone::Primary)
+                        .disabled(invalid)
+                        .on_press(save)
+                        .into_element(),
+                ),
+        );
+    modal_dialog("rename-overlay", title, close, card)
 }

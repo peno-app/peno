@@ -397,13 +397,17 @@ border and subtle fill on hover, and the open state keeps the border with an acc
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 
-Brand theme tokens are centralized in `apps/desktop/src/ui/theme.rs` (charcoal `rail-*` main rail
-roles independent of the light/dark `theme().sidebar` used in modal dialogs, warm paper
-`background`/`card`, charcoal `primary` action fills with ivory text, soft orange `secondary` user
-bubbles, pure orange `brand-accent` for small non-text accents, and `success`/`warning` semantic
-roles), registered via `Registry::tokens_from` and `Root::tokens` (with an idempotent `App` fallback
-for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon_tile`. See
-`apps/desktop/DESIGN.md` and `docs/ui-mockups/desktop/` for the visual spec and motion inventory.
+Brand theme tokens live in `apps/desktop/src/ui/theme.rs`, registered via `Registry::tokens_from`
+and `Root::tokens` (with an idempotent `App` fallback for headless `ui_sets`). The fixed 76 pt
+charcoal navigation rail (`rail-*`) is separate from the resizable directory and Settings
+(`sidebar`); `sidebar_width` continues to store only the resizable region. Hiding it is local to
+the window. Sessions, Schedule, Bots and Usage each have a searchable directory. Schedule and
+Usage rows filter the corresponding pane by automation ID or provider without changing daemon
+settings. Sessions and Bots reuse the conversation pane; bot rows open their single Home chat.
+Remote opens the existing Settings window on Remote connection. Provider marks use
+`controls::provider_icon_view` or `controls::agent_icon_tile`. Both clients use tinted user messages,
+plain agent replies, charcoal/ivory primary actions and small orange signals. See
+`apps/desktop/DESIGN.md` and `apps/mobile/DESIGN.md` for the visual and interaction specifications.
 
 ### Process supervision and lifecycle
 
@@ -453,12 +457,16 @@ change through `set_quota_provider_enabled` freezes an explicit provider list in
 (`quota_providers`), and the effective list is exposed as `quota_enabled_providers` in snapshots.
 Disabled providers are neither fetched nor shown, and in-flight results for a provider disabled
 mid-refresh are discarded.
-Providers without a local sign-in are omitted
-from snapshots.
+The selection is a discovery list, not a list of accounts. The daemon starts with no cards.
+Adapters report a local sign-in from the worker before requesting usage; providers whose CLI
+reports sign-in and usage together appear on receipt of the report. Only known accounts receive
+loading cards. Desktop `quota_refreshing` covers discovery before any cards exist. Both clients
+use `quotas` independently of CLI installation, display names and the new-session picker.
+A signed-out result removes the card; an authenticated request failure does not.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
 inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane
-renders the cards and all user-facing copy is localized through `src/i18n.rs`. The mobile
+groups provider windows in a responsive table and all user-facing copy is localized through `src/i18n.rs`. The mobile
 client reaches the same store through Link v2 application frames when `capabilities.quotas`
 is set: `quotas` fetches the current `View::Usage` snapshot, and while connected the daemon
 also pushes `View::Usage` (`reply: 0`) alongside the 160 ms snapshot tick whenever quota cards

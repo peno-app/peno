@@ -60,6 +60,21 @@ impl PartialEq for TimelineRow {
 }
 
 impl TimelineRow {
+    pub(super) fn first_slot(&self) -> ItemSlot {
+        match self {
+            Self::Item { slot, .. } => *slot,
+            Self::Process(group) => group.members[0],
+        }
+    }
+
+    pub(super) fn is_user(&self) -> bool {
+        self.first_slot().data.with_untracked(|data| matches!(data, ItemData::User { .. }))
+    }
+
+    pub(super) fn is_response(&self) -> bool {
+        self.first_slot().data.with_untracked(|data| matches!(data, ItemData::Assistant { .. } | ItemData::Tool(_) | ItemData::Thinking { .. }))
+    }
+
     pub(super) fn is_process(&self) -> bool {
         match self {
             TimelineRow::Item { slot, .. } => slot_is_process(*slot),
@@ -255,10 +270,10 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                 .filter_map(|slot| slot.finished_at.get())
                 .max()?
         };
-        Some(end.saturating_duration_since(start).as_secs())
+        Some(end.saturating_duration_since(start))
     });
     let title = computed(move || group_title(&stats.get()));
-    let detail = computed(move || group_detail(&stats.get(), elapsed.get()));
+    let detail = computed(move || group_detail(&stats.get(), None));
     let accessible = computed(move || {
         let title = title.get();
         let detail = detail.get();
@@ -288,10 +303,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
             let slots = preview_slots.clone();
             view()
                 .w_full()
-                .pl(px(6.0))
-                .pr(px(6.0))
-                .pb(px(2.0))
-                .pt(px(2.0))
+                .py_1()
                 .child(
                     view().w_full().flex_col().children(
                         slots
@@ -306,12 +318,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         let members = content_members.clone();
         view()
             .w_full()
-            .border_t_1()
-            .border_t_color(move || theme().border.opacity(0.85))
-            .mt(px(4.0))
-            .pt(px(6.0))
-            .pb(px(6.0))
-            .px(px(6.0))
+            .gap_1()
             .flex_col()
             .children(
                 members
@@ -322,17 +329,11 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
     view().w_full().child(
         view()
             .w_full()
-            .rounded(px(14.0))
-            .border_curve(BorderCurve::Continuous)
-            .border_1()
-            .border_color(move || theme().border)
-            .bg(move || theme().card)
-            .p(px(10.0))
             .flex_col()
             .child(
                 collapsible()
                     .open(open)
-                    .reveal(true)
+                    .reveal(move || !reduce_motion())
                     .content(content)
                     .child(
                         view()
@@ -353,8 +354,11 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                     .child(
                                         view()
                                             .flex_none()
-                                            .w(px(20.0))
-                                            .h(px(20.0))
+                                            .ml(px(-4.0))
+                                            .size(px(24.0))
+                                            .mr_6()
+                                            .rounded_full()
+                                            .bg(move || theme().background)
                                             .flex_row()
                                             .items_center()
                                             .justify_center()
@@ -375,7 +379,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                         view()
                                                             .bind_motion(&spin)
                                                             .text_color(crate::ui::theme::brand_accent())
-                                                            .child(stroke_icon(LOADER_ICON, 17.0))
+                                                            .child(stroke_icon(ui_theme::signal_icon(), 20.0))
                                                             .into_element()
                                                     }
                                                 } else if snapshot.failed > 0 {
@@ -392,10 +396,8 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                         .into_element()
                                                 } else {
                                                     view()
-                                                        .text_color(move || {
-                                                            ui_theme::success_color()
-                                                        })
-                                                        .child(stroke_icon(CIRCLE_CHECK_ICON, 17.0))
+                                                        .text_color(move || theme().muted_foreground)
+                                                        .child(stroke_icon(ui_theme::signal_icon(), 20.0))
                                                         .into_element()
                                                 }
                                             })),
@@ -403,8 +405,8 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                     .child(
                                         text(move || title.get())
                                             .flex_none()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || {
                                                 let snapshot = stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
@@ -414,13 +416,12 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                 }
                                             }),
                                     )
-                                    .child(view().flex_1().min_w(px(6.0)))
                                     .child(
                                         text(move || detail.get())
                                             .flex_shrink(1.0)
                                             .min_w(px(0.0))
                                             .truncate()
-                                            .text_size(px(12.0))
+                                            .text_sm()
                                             .text_color(move || {
                                                 let snapshot = stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
@@ -431,6 +432,9 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                             }),
                                     )
                                     .child(disclosure_chevron(open))
+                                    .child(view().flex_1())
+                                    .child(text(move || elapsed.get().map(|d| format!("{:.1} s", d.as_secs_f32())).unwrap_or_default())
+                                        .text_size(px(13.0)).tabular_nums().text_color(move || theme().muted_foreground))
                                     .into_element(),
                             )
                             .child(preview),

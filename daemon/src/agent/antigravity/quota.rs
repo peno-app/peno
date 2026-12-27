@@ -15,28 +15,45 @@ const USAGE_ARGS: &[&str] = &["usage", "--output-format", "json"];
 const USAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
-    if !cli_allowed() {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
+    let has_token = has_local_token();
+    if has_token {
+        configured();
+    } else if env_path("NSH_PENO_HOME").is_some() && env_string("NSH_ANTIGRAVITY_BIN").is_none() {
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::NotSignedIn);
     }
+    // The CLI can also resolve accounts from its own credential store.
     fetch_with_proxy(
         &crate::agent::antigravity::program(),
         crate::quota::now_ms(),
         proxy,
+        has_token,
     )
 }
 
 #[cfg(test)]
 pub(crate) fn fetch_with(program: &str, now_ms: u64) -> ProviderQuota {
-    fetch_with_proxy(program, now_ms, None)
+    fetch_with_proxy(program, now_ms, None, false)
 }
 
-fn fetch_with_proxy(program: &str, now_ms: u64, proxy: Option<&ProxyConfig>) -> ProviderQuota {
+fn fetch_with_proxy(
+    program: &str,
+    now_ms: u64,
+    proxy: Option<&ProxyConfig>,
+    has_token: bool,
+) -> ProviderQuota {
     let env = proxy.map(ProxyConfig::env_pairs).unwrap_or_default();
     let output = run_process_with_env(program, USAGE_ARGS, USAGE_TIMEOUT, &env);
     if output.timed_out {
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::Timeout);
     }
-    if output.not_found {
+    if output.not_found && !has_token {
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::NotSignedIn);
     }
     if output.failed {
@@ -240,20 +257,17 @@ fn is_signed_out(text: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-fn cli_allowed() -> bool {
-    if env_string("NSH_ANTIGRAVITY_BIN").is_some() {
-        return true;
-    }
-    if env_path("NSH_PENO_HOME").is_some() {
-        let Some(home) = home_dir() else {
-            return false;
-        };
+fn has_local_token() -> bool {
+    home_dir().is_some_and(|home| {
         let dir = home.join(".gemini").join("antigravity-cli");
-        return ["antigravity-oauth-token", "antigravity-oauth-token-unified"]
+        ["antigravity-oauth-token", "antigravity-oauth-token-unified"]
             .iter()
-            .any(|name| dir.join(name).exists());
-    }
-    true
+            .any(|name| {
+                dir.join(name)
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 0)
+            })
+    })
 }
 
 #[cfg(test)]
@@ -382,6 +396,8 @@ mod tests {
     fn missing_cli_is_not_signed_in() {
         let quota = fetch_with("/nonexistent/peno-agy-missing", NOW);
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
+        let configured = fetch_with_proxy("/nonexistent/peno-agy-missing", NOW, None, true);
+        assert_eq!(configured.error, Some(QuotaError::Network));
     }
 
     #[cfg(unix)]

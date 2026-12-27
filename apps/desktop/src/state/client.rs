@@ -1,6 +1,6 @@
 //! Desktop daemon client and reactive mirror of daemon-owned state.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -294,16 +294,20 @@ pub(crate) struct StoreInner {
     pub agents: Signal<Vec<AgentStatus>>,
     pub settings_open: Signal<bool>,
     pub settings_tab: Signal<SettingsTab>,
-    pub session_rename_request: Signal<Option<SessionId>>,
+    rename_target: Signal<Option<RenameTarget>>,
     pub sidebar_search_focus_request: Signal<bool>,
     pub workspace_settings: Signal<Option<WorkspaceId>>,
     pub automations: Signal<Vec<Automation>>,
     pub automation_runs: Signal<Vec<AutomationRun>>,
     pub automations_open: Signal<bool>,
     pub quotas: Signal<Vec<ProviderQuota>>,
+    pub quota_refreshing: Signal<bool>,
     pub quota_enabled_providers: Signal<Vec<ProviderKind>>,
     pub usage_open: Signal<bool>,
     pub bots: Signal<Vec<Bot>>,
+    bots_open: Signal<bool>,
+    last_bot: Cell<Option<BotId>>,
+    last_project: Cell<Option<WorkspaceId>>,
     pub bot_settings: Signal<Option<BotSettingsTarget>>,
     pub image_preview: Signal<Option<ImagePreview>>,
     pub default_agent: Signal<Option<ProviderKind>>,
@@ -388,16 +392,20 @@ impl Store {
                 agents: signal(Vec::new()),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
-                session_rename_request: signal(None),
+                rename_target: signal(None),
                 sidebar_search_focus_request: signal(false),
                 workspace_settings: signal(None),
                 automations: signal(Vec::new()),
                 automation_runs: signal(Vec::new()),
                 automations_open: signal(false),
                 quotas: signal(Vec::new()),
+                quota_refreshing: signal(false),
                 quota_enabled_providers: signal(Vec::new()),
                 usage_open: signal(false),
                 bots: signal(Vec::new()),
+                bots_open: signal(false),
+                last_bot: Cell::new(None),
+                last_project: Cell::new(None),
                 bot_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(None),
@@ -477,6 +485,12 @@ impl Store {
             .set_read_timeout(None)
             .map_err(|error| error.to_string())?;
         self.apply_daemon_snapshot(initial);
+        if let Some(bot) = self.daemon_workspace().and_then(|ws| ws.bot_owner) {
+            self.inner.with(|inner| {
+                inner.last_bot.set(Some(bot));
+                inner.bots_open.set(true);
+            });
+        }
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DaemonStateSnapshot>();
         std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
@@ -563,7 +577,7 @@ impl Store {
                 title_pending,
                 active_output,
                 queued,
-                history_loading: _,
+                history_loading,
             } = session;
             let meta = convert_meta(meta);
             let converted_permission = permission.map(|pending| PendingPermission {
@@ -580,6 +594,8 @@ impl Store {
                 let mut meta = meta;
                 let preserve_title = existing.meta.with_untracked(|old| {
                     old.draft
+                        && meta.draft
+                        && meta.title_source == TitleSource::Default
                         && old.title_source == TitleSource::Default
                         && !existing.draft.with_untracked(ComposerDraft::is_empty)
                 });
@@ -601,11 +617,13 @@ impl Store {
                 set_if_changed(existing.effort_by_model, effort_by_model);
                 set_if_changed(existing.title_pending, title_pending);
                 set_if_changed(existing.active_output, active_output);
+                set_if_changed(existing.history_loading, history_loading);
                 set_if_changed(existing.queued, queued);
                 existing
             } else {
                 self.owner.run(|| SessionModel {
                     id,
+                    history_loading: signal(history_loading),
                     meta: signal(meta),
                     items: signal(Vec::new()),
                     permission: signal(converted_permission),
@@ -725,6 +743,7 @@ impl Store {
         let bots: Vec<Bot> = snapshot.bots.into_iter().map(convert_serde).collect();
         set_if_changed(self.inner.with(|inner| inner.bots), bots);
         set_if_changed(self.inner.with(|inner| inner.quotas), snapshot.quotas);
+        set_if_changed(self.quota_refreshing_signal(), snapshot.quota_refreshing);
         let quota_enabled_providers = snapshot
             .quota_enabled_providers
             .iter()
@@ -945,10 +964,17 @@ impl Store {
         self.active_workspace_signal().get()
     }
 
-    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+    fn daemon_workspace(&self) -> Option<WorkspaceModel> {
         let index = self.active_workspace_index()?;
         self.workspaces_signal()
-            .with_untracked(|list| list.get(index).copied())
+            .with(|list| list.get(index).copied())
+    }
+
+    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+        // An empty directory must not expose the other directory's composer or commands.
+        let bots = self.bots_open();
+        self.daemon_workspace()
+            .filter(|ws| ws.bot_owner.is_some() == bots)
     }
 
     pub fn active_session(&self) -> Option<SessionModel> {
@@ -1044,6 +1070,7 @@ impl Store {
 
     pub(crate) fn folder_drop_blocked(&self) -> bool {
         self.image_preview_signal().get_untracked().is_some()
+            || self.rename_target().get_untracked().is_some()
             || self.workspace_settings_signal().get_untracked().is_some()
             || self.bot_settings_signal().get_untracked().is_some()
     }
@@ -1171,8 +1198,7 @@ impl Store {
                         store.apply_daemon_snapshot(snapshot);
                         let opened = value.as_bool().unwrap_or(true);
                         if opened {
-                            store.close_automations();
-                            store.close_usage();
+                            store.show_directory(false);
                         }
                         Ok(opened)
                     }
@@ -1376,15 +1402,60 @@ impl Store {
         found
     }
 
-    pub fn new_session(&self) {
+    fn show_directory(&self, bots: bool) {
         self.close_automations();
         self.close_usage();
+        self.inner.with(|inner| inner.bots_open.set(bots));
+    }
+
+    pub(crate) fn bots_open(&self) -> bool {
+        self.inner.with(|inner| inner.bots_open.get())
+    }
+
+    pub(crate) fn open_sessions(&self) {
+        self.show_directory(false);
+        if self
+            .daemon_workspace()
+            .is_some_and(|ws| ws.bot_owner.is_some())
+        {
+            let last = self.inner.with(|inner| inner.last_project.get());
+            let project = self.workspaces_signal().with_untracked(|list| {
+                list.iter()
+                    .filter(|ws| ws.bot_owner.is_none())
+                    .max_by_key(|ws| Some(ws.id) == last)
+                    .copied()
+            });
+            if let Some(ws) = project {
+                if let Some(id) = ws.active.get_untracked() {
+                    self.select_in_workspace(ws, id);
+                } else {
+                    self.new_session_in_workspace(ws);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_bots(&self) {
+        self.show_directory(true);
+        if let Some(ws) = self.daemon_workspace() {
+            if ws.bot_owner.is_some() {
+                return;
+            }
+            self.inner.with(|inner| inner.last_project.set(Some(ws.id)));
+        }
+        let last = self.inner.with(|inner| inner.last_bot.get());
+        if let Some(id) = last.filter(|&id| self.bot(id).is_some()) {
+            self.open_bot(id);
+        }
+    }
+
+    pub fn new_session(&self) {
+        self.show_directory(false);
         self.call_or_log("new_session", json!({}));
     }
 
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
-        self.close_automations();
-        self.close_usage();
+        self.show_directory(false);
         self.call_or_log(
             "new_session_in_workspace",
             json!({ "workspace": workspace.id }),
@@ -1392,8 +1463,7 @@ impl Store {
     }
 
     pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
-        self.close_automations();
-        self.close_usage();
+        self.show_directory(workspace.bot_owner.is_some());
         self.call_or_log(
             "select_in_workspace",
             json!({ "workspace": workspace.id, "session": session_id }),
@@ -1403,8 +1473,10 @@ impl Store {
     pub fn focus_session(&self, session_id: SessionId) -> bool {
         let focused = self.call_bool("focus_session", json!({ "session": session_id }));
         if focused {
-            self.close_automations();
-            self.close_usage();
+            self.show_directory(
+                self.daemon_workspace()
+                    .is_some_and(|ws| ws.bot_owner.is_some()),
+            );
         }
         focused
     }
@@ -1432,39 +1504,48 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let Some(session) = self.active_session() else {
-            return;
-        };
+        if let Some(session) = self.active_session() {
+            self.confirm_delete_session_in(workspace, session);
+        }
+    }
+
+    pub(crate) fn confirm_delete_session_in(
+        &self,
+        workspace: WorkspaceModel,
+        session: SessionModel,
+    ) {
         let session_id = session.id;
         let title = session.meta.with_untracked(|meta| meta.title.clone());
         let store = *self;
-        spawn(async move {
-            let answer = nsh_core::element::dialog(AlertDialogRequest {
-                id: 0,
-                title: Some(tr("Delete session?", "删除会话？")),
-                message: Some(if crate::i18n::chinese() {
-                    format!("“{title}”将被永久删除，此操作无法撤销。")
-                } else {
-                    format!("“{title}” will be permanently deleted. This cannot be undone.")
-                }),
-                buttons: vec![
-                    DialogButton {
-                        text: tr("Cancel", "取消"),
-                        style: DialogButtonStyle::Cancel,
-                    },
-                    DialogButton {
-                        text: tr("Delete", "删除"),
-                        style: DialogButtonStyle::Destructive,
-                    },
-                ],
-                cancelable: true,
-                sheet: false,
-                input: None,
+        self.owner.run(move || {
+            spawn(async move {
+                let answer = nsh_core::element::dialog(AlertDialogRequest {
+                    id: 0,
+                    title: Some(tr("Delete session?", "删除会话？")),
+                    message: Some(if crate::i18n::chinese() {
+                        format!("“{title}”将被永久删除，此操作无法撤销。")
+                    } else {
+                        format!("“{title}” will be permanently deleted. This cannot be undone.")
+                    }),
+                    buttons: vec![
+                        DialogButton {
+                            text: tr("Cancel", "取消"),
+                            style: DialogButtonStyle::Cancel,
+                        },
+                        DialogButton {
+                            text: tr("Delete", "删除"),
+                            style: DialogButtonStyle::Destructive,
+                        },
+                    ],
+                    cancelable: true,
+                    sheet: false,
+                    input: None,
+                })
+                .await;
+                if answer.index == 1 {
+                    store.delete_session_in(workspace, session_id);
+                }
             })
-            .await;
-            if answer.index == 1 {
-                store.delete_session_in(workspace, session_id);
-            }
         });
     }
 
@@ -2130,18 +2211,15 @@ impl Store {
         }
     }
 
-    pub fn session_rename_request_signal(&self) -> Signal<Option<SessionId>> {
-        self.inner.with(|inner| inner.session_rename_request)
+    pub(crate) fn rename_target(&self) -> Signal<Option<RenameTarget>> {
+        self.inner.with(|inner| inner.rename_target)
     }
 
     pub fn request_rename_active_session(&self) {
-        if let Some(session) = self.active_session() {
-            self.session_rename_request_signal().set(Some(session.id));
+        if let (Some(workspace), Some(session)) = (self.active_workspace(), self.active_session()) {
+            self.rename_target()
+                .set(Some(RenameTarget::Session(workspace.id, session.id)));
         }
-    }
-
-    pub fn clear_session_rename_request(&self) {
-        self.session_rename_request_signal().set(None);
     }
 
     pub fn sidebar_search_focus_request_signal(&self) -> Signal<bool> {
@@ -2182,6 +2260,10 @@ impl Store {
 
     pub fn quotas_signal(&self) -> Signal<Vec<ProviderQuota>> {
         self.inner.with(|inner| inner.quotas)
+    }
+
+    pub fn quota_refreshing_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.quota_refreshing)
     }
 
     pub fn quota_enabled_providers_signal(&self) -> Signal<Vec<ProviderKind>> {
@@ -2328,10 +2410,18 @@ impl Store {
 
     pub fn delete_bot(&self, id: BotId) {
         self.call_or_log("delete_bot", json!({ "id": id }));
+        if self.bot(id).is_none() {
+            self.close_bot_settings();
+        }
     }
 
     pub fn open_bot(&self, bot_id: BotId) -> bool {
-        self.call_bool("open_bot", json!({ "id": bot_id }))
+        let opened = self.call_bool("open_bot", json!({ "id": bot_id }));
+        if opened {
+            self.inner.with(|inner| inner.last_bot.set(Some(bot_id)));
+            self.show_directory(true);
+        }
+        opened
     }
 
     pub fn bot_sessions(&self, bot_id: BotId) -> Vec<BotSessionRef> {
@@ -2453,6 +2543,7 @@ mod tests {
             http_proxy: String::new(),
             http_proxy_bypass: String::new(),
             quotas: Vec::new(),
+            quota_refreshing: false,
             quota_enabled_providers: Vec::new(),
             sidebar_width: 240.0,
         }

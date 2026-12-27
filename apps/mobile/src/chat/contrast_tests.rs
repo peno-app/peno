@@ -28,7 +28,8 @@ fn contrast(fg: u32, bg: u32) -> f64 {
 fn audit(app: &Headless, scheme: ColorScheme, label: &str) {
     let screen = app.screen();
     let nodes = screen.layout_nodes();
-    let base_bg: u32 = if matches!(scheme, ColorScheme::Dark) { 0x23211eff } else { 0xfaf9f6ff };
+    let base_bg = if matches!(scheme, ColorScheme::Dark) { PAPER.dark } else { PAPER.light };
+    let base_bg = u32::from(base_bg.to_rgb());
     let mut problems = Vec::new();
     let mut texts: Vec<String> = screen
         .texts()
@@ -236,6 +237,16 @@ fn run_one(root: nsh_core::element::Root, label: &str, scheme: ColorScheme) {
     let mut app = Headless::start(cfg).unwrap();
     app.wait(Duration::from_millis(60)).unwrap();
     audit(&app, scheme, label);
+}
+
+#[test]
+fn timeline_and_status_tokens_are_legible_in_both_appearances() {
+    for (ink, surface) in [(GREEN, SUCCESS_BG), (RED, DANGER_BG), (SUBTLE, PAPER), (INK, CODE_BG), (INVERSE_AMBER, HERO_DARK)] {
+        for (fg, bg) in [(ink.light, surface.light), (ink.dark, surface.dark)] {
+            let ratio = contrast(nsh_core::Color::from(fg).0, nsh_core::Color::from(bg).0);
+            assert!(ratio >= 4.5, "{fg:?} on {bg:?}: {ratio:.2}:1");
+        }
+    }
 }
 
 #[test]

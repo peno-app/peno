@@ -15,41 +15,33 @@ pub(super) fn context_chip(session: SessionModel) -> impl IntoElement {
         Some(pct) if pct >= 70 => theme().chart_2,
         _ => theme().muted_foreground,
     };
-    view()
+    let open = signal(false);
+    let trigger = button()
         .test_id("composer-context-usage")
-        .accessible(true)
-        .role(AccessibilityRole::Status)
-        .label(move || context_tooltip(&meta()))
+        .expanded(move || Some(open.get()))
+        .on_press(move || open.update(|value| *value = !*value))
+        .accessibility_label(move || Some(context_tooltip(&meta()).into()))
+        .min_h(px(28.0))
+        .rounded_lg()
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .hover(|s| s.bg(move || theme().accent))
+        .active(|s| s.opacity(0.75))
         .flex_none()
         .flex_row()
         .items_center()
         .gap(px(5.0))
         .text_color(color)
-        .tooltip(
-            tooltip()
-                .placement(Placement::Top)
-                .align(Align::End)
-                .offset(Points(8.0))
-                .margin(Points(8.0))
-                .delay(180.0)
-                .starting_class("transition-opacity duration-200 opacity-0")
-                .ending_class("transition-opacity duration-200 opacity-0")
-                .child(context_tooltip_view(meta_signal)),
-        )
-        .child(
-            svg(move || ImageSrc::svg_markup(&context_ring_markup(pct())))
-                .flex_none()
-                .w(px(14.0))
-                .h(px(14.0)),
-        )
+        .child(control_icon(crate::ui::theme::signal_icon(), 17.0))
         .child(
             text(move || match pct() {
                 Some(pct) => format!("{pct}%"),
                 None => "—".to_owned(),
             })
-            .text_size(px(11.0))
+            .text_xs().tabular_nums().font_weight(FontWeight::MEDIUM)
             .text_color(color),
         )
+        .child(when(move || pct().is_some(), move || text(move || tr("used", "已用")).text_xs().text_color(color)));
+    super::metric_popover(open, trigger, move || context_tooltip_view(meta_signal).into_element())
 }
 
 pub(super) fn context_percent(meta: &SessionMeta) -> Option<u8> {
@@ -264,7 +256,7 @@ fn context_tooltip_view(meta: Signal<SessionMeta>) -> impl IntoElement {
                     "暂无上下文数据——发送消息后即可查看",
                 ))
                 .w_full()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(move || theme().muted_foreground);
                 tooltip_card("context-usage-tooltip", header, body.into_element())
             }

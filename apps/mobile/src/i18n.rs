@@ -13,14 +13,25 @@ pub fn pairings_locked() -> &'static str {
 pub fn notifications(permission: nsh_core::notifications::NotificationPermission) -> &'static str {
     use nsh_core::notifications::NotificationPermission::*;
     match permission {
-        Granted => tr("Notifications allowed", "系统已允许通知"),
-        Denied => tr(
-            "Notifications are off in system settings.",
-            "系统设置已关闭通知。",
+        Granted => tr("Allowed", "已允许"),
+        Denied => tr("Off", "已关闭"),
+        Default => tr("Not set", "未设置"),
+        _ => tr("Unavailable", "不可用"),
+    }
+}
+
+pub fn notification_help(
+    permission: nsh_core::notifications::NotificationPermission,
+) -> &'static str {
+    use nsh_core::notifications::NotificationPermission::*;
+    match permission {
+        Granted => tr(
+            "Get alerts when an agent needs a decision.",
+            "智能体需要审批时，你会收到通知。",
         ),
-        Default => tr(
-            "Get notified when your desktop needs approval.",
-            "桌面端需要审批时通知你。",
+        Default | Denied => tr(
+            "Enable notifications to see approval requests.",
+            "开启通知，以便及时处理审批请求。",
         ),
         _ => tr(
             "Notifications are unavailable on this device.",
@@ -161,11 +172,31 @@ pub fn link_error(error: Failure) -> &'static str {
     }
 }
 
-pub fn delete_session_message(title: &str) -> String {
-    if chinese() {
-        format!("“{title}”将被永久删除，此操作无法撤销。")
+pub fn approval_title(tool: &str) -> String {
+    if peno_chat_presentation::tool_action(tool) == peno_chat_presentation::ToolAction::Run {
+        return tr("Allow this command?", "允许执行此命令？").to_owned();
+    }
+    let title = tr("Allow this action?", "允许此操作？");
+    if tool.is_empty() {
+        title.to_owned()
     } else {
-        format!("“{title}” will be permanently deleted. This cannot be undone.")
+        format!("{title} · {tool}")
+    }
+}
+
+pub fn archive_session_message(title: &str, desktop: &str) -> String {
+    if chinese() {
+        format!("“{title}”将从“{desktop}”的活跃会话列表中移除。")
+    } else {
+        format!("“{title}” will leave the active session list on {desktop}.")
+    }
+}
+
+pub fn delete_session_message(title: &str, desktop: &str) -> String {
+    if chinese() {
+        format!("将从“{desktop}”和这部手机上删除“{title}”。此操作无法撤销。")
+    } else {
+        format!("Remove “{title}” from {desktop} and this phone. This can’t be undone.")
     }
 }
 
@@ -316,29 +347,23 @@ pub fn empty_folders_title() -> &'static str {
 }
 
 pub fn invite_valid() -> &'static str {
-    tr("Link valid", "链接有效")
+    tr("Invitation recognized", "已识别邀请")
 }
 
 pub fn connect_desktop() -> &'static str {
-    tr("Connect desktop", "连接桌面")
+    tr("Connect a desktop", "连接电脑")
 }
 
 pub fn pair_trust_note() -> &'static str {
-    tr(
-        "Noise end-to-end encryption · Relay cannot read chats",
-        "Noise 端到端加密 · 中继无法读取聊天内容",
-    )
+    tr("End-to-end encrypted", "端到端加密")
 }
 
 pub fn pair_trust_first_note() -> &'static str {
-    tr(
-        "Noise end-to-end encryption · Confirm code on first pairing",
-        "Noise 端到端加密 · 首次连接需核对验证码",
-    )
+    pair_trust_note()
 }
 
 pub fn pair_scan_primary_label() -> &'static str {
-    tr("Scan to connect", "扫码连接")
+    tr("Scan invitation…", "扫描邀请二维码…")
 }
 
 pub fn pair_or_paste_divider() -> &'static str {
@@ -350,55 +375,116 @@ pub fn pair_paste_short() -> &'static str {
 }
 
 pub fn pair_invite_placeholder() -> &'static str {
-    tr("Paste a link starting with peno://pair?", "粘贴以 peno://pair? 开头的链接")
+    tr("Invitation link", "邀请链接")
 }
 
 pub fn pair_desktop_hint() -> &'static str {
     tr(
-        "On your computer, go to Settings → Mobile test and click \"Create invitation\"",
-        "在电脑「设置 → 手机联测」中点击「生成会话邀请」",
+        "On your computer, open Peno Settings, then choose Remote connection.",
+        "在电脑上打开 Peno 设置，选择「远程连接」。",
+    )
+}
+
+pub fn pair_add_hint() -> &'static str {
+    tr(
+        "Create an invitation in Remote connection on the computer you want to add.",
+        "在要添加的电脑上，打开 Peno「设置」中的「远程连接」，生成会话邀请。",
     )
 }
 
 pub fn pair_valid_help() -> &'static str {
     tr(
-        "Encrypted invitation recognized. Confirm the code on both devices after connecting.",
-        "已识别加密邀请，点击连接后核对两端验证码",
+        "Compare the codes on both devices after connecting.",
+        "连接后请核对两端的验证码。",
     )
 }
 
 pub fn pair_guide_step_1() -> &'static str {
-    tr("Open Peno on your computer and open a project folder.", "1. 在电脑端打开 Peno 并打开任意项目文件夹")
+    tr(
+        "Choose Create invitation on your computer.",
+        "在电脑上选择「生成会话邀请」。",
+    )
 }
 
 pub fn pair_guide_step_2() -> &'static str {
-    tr("Go to Settings → Mobile test and click \"Create invitation\".", "2. 进入「设置 → 手机联测」，点击「生成会话邀请」")
+    tr(
+        "Scan the code or paste the invitation link.",
+        "扫描二维码或粘贴邀请链接。",
+    )
 }
 
 pub fn pair_guide_step_3() -> &'static str {
-    tr("Scan the QR code above, or copy and paste the link here.", "3. 用手机扫码上方二维码，或复制邀请链接粘贴到下方")
+    tr(
+        "Compare both codes before connecting.",
+        "核对两端的验证码，一致后再连接。",
+    )
 }
 
 pub fn pair_guide_help() -> &'static str {
-    tr("How to find the invitation", "查看如何获取邀请")
+    tr("How to pair", "如何配对")
 }
 
 pub fn pair_sas_title() -> &'static str {
-    tr("Verify security code", "核对验证码")
+    tr("Compare codes", "核对验证码")
 }
 
 pub fn pair_sas_compare() -> &'static str {
     tr(
-        "Make sure the 8-digit code on your computer matches this one",
-        "请确认电脑屏幕上显示的 8 位验证码与下方一致",
+        "Only continue if the same code appears on your computer.",
+        "请确认两端显示的验证码完全一致后再继续。",
     )
 }
 
 pub fn pair_sas_only_if_match() -> &'static str {
     tr(
-        "Only confirm if the codes match on both devices",
-        "仅在两端验证码完全一致时确认",
+        "Only confirm if both codes match.",
+        "仅在两端验证码完全一致时确认。",
     )
+}
+
+pub fn pair_waiting_hint() -> &'static str {
+    tr(
+        "Confirm the matching code on your computer to finish pairing.",
+        "请在电脑上确认验证码一致，完成配对。",
+    )
+}
+
+pub fn pair_connecting_hint() -> &'static str {
+    tr(
+        "Setting up an encrypted connection to your computer.",
+        "正在与电脑建立加密连接。",
+    )
+}
+
+pub fn switch_description(next: &str, current: &str) -> String {
+    if chinese() {
+        format!("将连接到“{next}”。“{current}”仍会与这部手机保持配对。")
+    } else {
+        format!("Peno will switch to {next}. {current} will stay paired with this phone.")
+    }
+}
+
+pub fn unpair_title(name: &str) -> String {
+    if chinese() {
+        format!("解除与“{name}”的配对？")
+    } else {
+        format!("Unpair {name}?")
+    }
+}
+
+pub fn unpair_description() -> &'static str {
+    tr(
+        "This removes its drafts from this phone. You’ll need a new invitation to reconnect. Desktop sessions won’t be deleted.",
+        "这部手机上的相关草稿将被移除，重新连接需要新邀请。电脑上的会话不会删除。",
+    )
+}
+
+pub fn open_system_settings() -> &'static str {
+    tr("Open system settings", "打开系统设置")
+}
+
+pub fn voice_language_title() -> &'static str {
+    tr("Voice input language", "语音识别语言")
 }
 
 pub fn pair_sas_confirm() -> &'static str {
@@ -409,15 +495,39 @@ pub fn pair_sas_mismatch() -> &'static str {
     tr("Codes don't match", "验证码不一致")
 }
 
-pub fn saved_desktops_short_hint(count: usize) -> String {
-    if chinese() {
-        format!("已保存 {count} 台")
-    } else {
-        match count {
-            1 => "1 saved".into(),
-            n => format!("{n} saved"),
-        }
+pub fn scan_message(kind: &str) -> &'static str {
+    match kind {
+        "invalid_invite" => tr(
+            "This invitation is incomplete or unsupported. Create a new one in Remote connection.",
+            "邀请不完整或版本不支持。请在「远程连接」中重新生成邀请。",
+        ),
+        "no_qr" => tr(
+            "No QR code found. Choose a clearer screenshot of the invitation.",
+            "未识别到二维码。请选择更清晰的邀请二维码截图。",
+        ),
+        _ => tr(
+            "Scan a new invitation from Remote connection in Peno Settings.",
+            "请扫描电脑端 Peno「设置」中「远程连接」生成的邀请二维码。",
+        ),
     }
+}
+
+pub fn scan_instructions() -> &'static str {
+    tr(
+        "Open Remote connection in Peno Settings and choose Create invitation.",
+        "在电脑端 Peno 设置中打开「远程连接」，选择「生成会话邀请」。",
+    )
+}
+
+pub fn scan_camera_denied() -> &'static str {
+    tr(
+        "Allow camera access in Settings or choose a saved invitation from Photos.",
+        "在系统设置中允许使用相机，或从相册选择已保存的邀请二维码。",
+    )
+}
+
+pub fn scan_photos() -> &'static str {
+    tr("Choose from Photos…", "从相册选择二维码…")
 }
 
 pub fn saved_desktops_hint(count: usize) -> String {
@@ -428,22 +538,6 @@ pub fn saved_desktops_hint(count: usize) -> String {
             1 => "1 saved desktop · Tap to switch".into(),
             n => format!("{n} saved desktops · Tap to switch"),
         }
-    }
-}
-
-pub fn online_label() -> &'static str {
-    tr("Online", "在线")
-}
-
-pub fn switch_action() -> &'static str {
-    tr("Switch", "切换")
-}
-
-pub fn projects_sessions_summary(projects: usize, sessions: usize) -> String {
-    if chinese() {
-        format!("{projects} 个项目 · {sessions} 个会话")
-    } else {
-        format!("{projects} projects · {sessions} sessions")
     }
 }
 
@@ -459,36 +553,14 @@ pub fn connection_route_label(relay_url: &str) -> &'static str {
     }
 }
 
+pub fn new_session_empty_action() -> &'static str {
+    tr("Choose an agent for the new session", "为新会话选择智能体")
+}
+
 pub fn new_session_empty_hint() -> &'static str {
     tr(
         "Start a session to let an agent work in this workspace.",
         "新建会话，让智能体帮你处理当前工作区的任务。",
-    )
-}
-
-pub fn empty_capabilities_title() -> &'static str {
-    tr("After connecting, you can", "连接后你可以")
-}
-
-pub fn empty_capability_agents() -> &'static str {
-    tr("Run 10 agent CLIs", "支持 10 种智能体")
-}
-
-pub fn empty_capability_agents_sub() -> &'static str {
-    tr(
-        "Claude, Codex, Qoder and more on your desktop",
-        "Claude、Codex、Qoder 等智能体随你调用",
-    )
-}
-
-pub fn empty_capability_approval() -> &'static str {
-    tr("Approve permissions remotely", "随时处理权限审批")
-}
-
-pub fn empty_capability_approval_sub() -> &'static str {
-    tr(
-        "Get notified when a tool needs authorization",
-        "工具需要授权时第一时间收到提醒",
     )
 }
 
@@ -756,6 +828,22 @@ pub fn process_labels() -> peno_chat_presentation::ProcessLabels {
     peno_chat_presentation::ProcessLabels { chinese: chinese() }
 }
 
+pub fn process_disclosure(open: bool) -> &'static str {
+    if open {
+        tr("Collapse", "收起")
+    } else {
+        tr("Expand", "展开")
+    }
+}
+
+pub fn copy_result(success: bool) -> &'static str {
+    if success {
+        tr("Copied", "已复制")
+    } else {
+        tr("Copy failed", "复制失败")
+    }
+}
+
 pub fn tool_description(name: &str, label: &str, status: ToolStatus) -> String {
     let tool = tr("Tool", "工具");
     let status = process_labels().tool_status(status);
@@ -829,12 +917,15 @@ pub fn usage_title() -> &'static str {
     tr("Usage", "用量")
 }
 
-pub fn usage_refresh_all() -> &'static str {
-    tr("Refresh all usage", "刷新全部用量")
+pub fn usage_refresh_timeout() -> &'static str {
+    tr(
+        "Refresh timed out. Previous values are shown.",
+        "刷新超时，暂时显示上次的用量。",
+    )
 }
 
-pub fn usage_refresh() -> &'static str {
-    tr("Refresh", "刷新")
+pub fn usage_refresh_all() -> &'static str {
+    tr("Refresh all usage", "刷新全部用量")
 }
 
 pub fn usage_window_label(id: &str, fallback: Option<&str>) -> String {

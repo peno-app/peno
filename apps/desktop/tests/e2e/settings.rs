@@ -150,8 +150,31 @@ fn with_mobile_session(
     let daemon_dir =
         std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&daemon_dir);
-    let previous_direct_port = std::env::var_os("NSH_PENO_DIRECT_PORT");
-    let previous_relay_url = std::env::var_os("NSH_RELAY_URL");
+    // Restore process-wide overrides even if a pairing assertion unwinds. Otherwise
+    // subsequent fixture apps can silently attach to this test's daemon directory.
+    struct RestoreEnv([(&'static str, Option<std::ffi::OsString>); 4]);
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            // SAFETY: the test still holds ENV_LOCK when this guard drops.
+            for (key, old) in &self.0 {
+                unsafe {
+                    match old {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+    let _restore = RestoreEnv(
+        [
+            "NSH_PENO_DIRECT_PORT",
+            "NSH_RELAY_URL",
+            "NSH_PENO_DAEMON_DIR",
+            "NSH_DAEMON_BIN",
+        ]
+        .map(|key| (key, std::env::var_os(key))),
+    );
     if direct {
         unsafe {
             std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
@@ -250,18 +273,9 @@ fn with_mobile_session(
         .wait_for("id:chat-open-1 >> id:chat-agent-icon")
         .unwrap();
     run(&mut desktop, &mut phone);
+    drop(phone);
+    drop(desktop);
     drop(daemon);
-    unsafe {
-        std::env::remove_var("NSH_PENO_DAEMON_DIR");
-        match previous_direct_port {
-            Some(value) => std::env::set_var("NSH_PENO_DIRECT_PORT", value),
-            None => std::env::remove_var("NSH_PENO_DIRECT_PORT"),
-        }
-        match previous_relay_url {
-            Some(value) => std::env::set_var("NSH_RELAY_URL", value),
-            None => std::env::remove_var("NSH_RELAY_URL"),
-        }
-    }
     let _ = std::fs::remove_dir_all(&daemon_dir);
 }
 
@@ -294,6 +308,7 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             phone.press("id:chat-send").unwrap();
             desktop.wait_for("Received: /ship staging").unwrap();
             phone.wait_for("Received: /ship staging").unwrap();
+            desktop.on_dialog(|_| DialogAnswer::Press("Disconnect".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
         },
     );
@@ -326,7 +341,7 @@ fn mobile_sessions_connect_directly_on_lan() {
             .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
             .unwrap();
             phone.back().unwrap();
-            desktop.press("id:settings-open").unwrap();
+            desktop.press("id:settings-close").unwrap();
             desktop
                 .wait_for_gone("id:settings-nav-mobile", std::time::Duration::from_secs(2))
                 .unwrap();
@@ -340,6 +355,7 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop.press("id:settings-open").unwrap();
             desktop.press("id:settings-nav-mobile").unwrap();
             desktop.wait_for("id:share-device-disconnect-1").unwrap();
+            desktop.on_dialog(|_| DialogAnswer::Press("Disconnect".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
         },
     );
@@ -421,8 +437,8 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         "device row background must be opaque over the transparent window"
     );
     assert!(
-        row_style.border_widths[0].0 > 0.0,
-        "device row keeps its hairline border"
+        row_style.border_widths.iter().any(|width| width.0 == 1.0),
+        "paired devices use a hairline separator"
     );
     let disconnect_layout = desktop
         .screen()
@@ -433,7 +449,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         disconnect_layout.bounds.size.height.0 < 34.0,
         "disconnect button uses the compact height inside the device row"
     );
-    desktop.press("id:settings-open").unwrap();
+    desktop.press("id:settings-close").unwrap();
     desktop
         .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))
         .unwrap();
@@ -468,7 +484,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     phone.press("id:chat-send").unwrap();
     desktop.wait_for("Approval required").unwrap();
-    phone.wait_for("Claude Code · Approval required").unwrap();
+    phone.wait_for("Approval required · Claude Code").unwrap();
     phone.wait_for("id:chat-deny").unwrap();
     phone.press("id:chat-deny").unwrap();
     phone.wait_for("Okay, cancelled the write.").unwrap();
@@ -487,12 +503,12 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .type_text("id:chat-input", "from the phone: slow")
         .unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("Claude Code · Working…").unwrap();
+    phone.wait_for("Working… · Claude Code").unwrap();
     phone
         .type_text("id:chat-input", "queued follow-up")
         .unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("Queued for next turn").unwrap();
+    phone.wait_for("Queued: queued follow-up").unwrap();
     phone.wait_for("Received: from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
@@ -503,7 +519,12 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-open-2").unwrap();
     phone.wait_for("from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
-    phone.wait_for("Claude Code · Ready").unwrap();
+    phone
+        .wait_for("id:chat-status >> text:/.* · Claude Code$/")
+        .unwrap();
+    phone
+        .wait_for_gone("id:chat-stop", Duration::from_secs(2))
+        .unwrap();
     phone.press("id:chat-attach").unwrap();
     phone.press("id:chat-pick-files").unwrap();
     phone.wait_for("notes.txt").unwrap();
@@ -520,6 +541,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     desktop.press("id:settings-open").unwrap();
     desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.on_dialog(|_| DialogAnswer::Press("Disconnect".into()));
     desktop.press("id:share-device-disconnect-1").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
@@ -565,17 +587,13 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("codebuddy 3.4.5").unwrap();
     app.wait_for("Antigravity").unwrap();
     app.wait_for("1.6.2").unwrap();
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Default Agent for New Sessions"))
-    );
+    app.wait_for("text:Default agent").unwrap();
+    app.wait_for("id:default-agent-select").unwrap();
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
     app.wait_for("Disabled").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -590,7 +608,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
     open_session_picker(&mut app);
@@ -674,7 +692,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.wait_for("id:agent-launch-effort-option-claude-high")
         .unwrap();
     choose_option(&mut app, "id:agent-launch-effort-option-claude-high");
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
     app.press("id:workspace-new-session-0").unwrap();
@@ -809,7 +827,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.wait_for("Default Agent for New Sessions").unwrap();
         app.press("id:default-agent-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -886,7 +904,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.wait_for("Haiku").unwrap();
         app.press("id:default-model-option-haiku").unwrap();
         app.wait_for("Haiku").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -911,7 +929,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.press("id:default-model-option-fake/fake-pi-two")
             .unwrap();
         app.wait_for("Fake Pi Two").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -999,7 +1017,7 @@ fn switching_agent_applies_configured_default_model() {
     app.press("id:default-model-option-fake/fake-pi-two")
         .unwrap();
     app.wait_for("Fake Pi Two").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -1156,7 +1174,7 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:appearance-dark").unwrap();
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone(
         "id:settings-nav-appearance",
         std::time::Duration::from_secs(2),
@@ -1205,26 +1223,29 @@ fn language_switching_and_auto_persist() {
         app.wait_for("Open Folder").unwrap();
         app.press("id:settings-open").unwrap();
         app.wait_for("Settings").unwrap();
-        app.press("id:language-zh").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
         assert!(app.screen().texts().contains(&"设置"));
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
         app.wait_for("打开文件夹").unwrap();
 
         app.press("id:settings-open").unwrap();
-        app.press("id:language-en").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-en");
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
         app.wait_for("Open Folder").unwrap();
 
         app.press("id:settings-open").unwrap();
-        app.press("id:language-zh").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("新会话默认智能体").unwrap();
     }
@@ -1235,7 +1256,8 @@ fn language_switching_and_auto_persist() {
         let mut app = start();
         app.wait_for("打开文件夹").unwrap();
         app.press("id:settings-open").unwrap();
-        app.press("id:language-auto").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-auto");
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("Default Agent for New Sessions").unwrap();
     }
@@ -1520,7 +1542,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         "{state}"
     );
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone(
         "id:settings-nav-advanced",
         std::time::Duration::from_secs(2),

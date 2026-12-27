@@ -8,8 +8,7 @@ use nsh_core::prelude::*;
 
 use super::button::ControlSize;
 use super::tokens::{
-    BUTTON_DISABLED_OPACITY, RADIUS_LG, RADIUS_SM, SIDEBAR_HOVER_ALPHA, SIDEBAR_SELECTED_ALPHA,
-    SURFACE_HOVER_ALPHA,
+    BUTTON_DISABLED_OPACITY, RADIUS_LG, RADIUS_SM, SURFACE_HOVER_ALPHA, feedback_ms,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,13 +130,23 @@ impl RowButton {
         let dimmed = self.dimmed.unwrap_or_else(|| Rc::new(|| false));
         let on_press = self.on_press.unwrap_or_else(|| Rc::new(|| {}));
 
-        let base_selected = selected.clone();
         let selected_prop = selected.clone();
-        let base_highlighted = highlighted.clone();
-        let hover_selected = selected.clone();
-        let hover_highlighted = highlighted.clone();
         let hover_dimmed = dimmed.clone();
-        let opacity_dimmed = dimmed;
+        let background = move |hover: bool| {
+            if selected() {
+                match tone {
+                    RowTone::Default => theme().accent,
+                    RowTone::Sidebar => theme().sidebar_accent,
+                }
+            } else if highlighted() {
+                theme().secondary
+            } else if hover && !hover_dimmed() {
+                theme().foreground.opacity(SURFACE_HOVER_ALPHA)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        };
+        let hover_background = background.clone();
         let base = button()
             .group()
             .accessibility_label(move || Some(SharedString::from(label())))
@@ -151,79 +160,19 @@ impl RowButton {
             .border_curve(BorderCurve::Continuous);
         let mut element = base.h(px(height));
         element = element
-            .bg(move || {
-                if base_selected() {
-                    match tone {
-                        RowTone::Default => theme().accent,
-                        RowTone::Sidebar => super::super::theme::token_color(
-                            "rail-selected",
-                            super::super::theme::rail_foreground().opacity(SIDEBAR_SELECTED_ALPHA),
-                        ),
-                    }
-                } else if base_highlighted() {
-                    crate::ui::theme::brand_accent().opacity(0.12)
-                } else {
-                    AdaptiveColor::TRANSPARENT
-                }
-            })
-            .hover(move |s| {
-                s.bg(move || {
-                    let selected = hover_selected();
-                    let highlighted = hover_highlighted();
-                    let resting = || {
-                        if selected {
-                            match tone {
-                                RowTone::Default => theme().accent,
-                                RowTone::Sidebar => super::super::theme::token_color(
-                                    "rail-selected",
-                                    super::super::theme::rail_foreground()
-                                        .opacity(SIDEBAR_SELECTED_ALPHA),
-                                ),
-                            }
-                        } else if highlighted {
-                            crate::ui::theme::brand_accent().opacity(0.12)
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    };
-                    if hover_dimmed() || highlighted {
-                        return resting();
-                    }
-                    match tone {
-                        RowTone::Default => {
-                            if selected {
-                                theme().accent
-                            } else {
-                                theme().foreground.opacity(SURFACE_HOVER_ALPHA)
-                            }
-                        }
-                        RowTone::Sidebar => {
-                            if selected {
-                                super::super::theme::token_color(
-                                    "rail-selected-hover",
-                                    theme().sidebar_accent,
-                                )
-                            } else {
-                                super::super::theme::token_color(
-                                    "rail-hover",
-                                    super::super::theme::rail_foreground()
-                                        .opacity(SIDEBAR_HOVER_ALPHA),
-                                )
-                            }
-                        }
-                    }
-                })
-            })
+            .bg(move || background(false))
+            .hover(move |s| s.bg(move || hover_background(true)))
             .opacity(move || {
-                if opacity_dimmed() {
+                if dimmed() {
                     BUTTON_DISABLED_OPACITY
                 } else {
                     1.0
                 }
             })
             .transition_colors()
-            .active(|s| s.opacity(0.65))
-            .cursor_pointer()
+            .duration(feedback_ms)
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+            .active(|s| s.bg(move || theme().foreground.opacity(0.12)))
             .on_press(move || on_press());
         if let Some(test_id) = self.test_id {
             element = element.test_id(&test_id);

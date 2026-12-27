@@ -392,8 +392,11 @@ provider-specific), optional `label`, optional `used_percent` (0–100), `used`,
 is `loading` with the last successful windows and `updated_at_ms` kept; a failed refresh keeps
 stale windows beside `error` rather than inventing zeros. Hosts bound each refresh batch to 20 s
 and settle cards still `loading` after that deadline into `timeout` (the phone also applies a 22 s
-local loading deadline so Home never spins indefinitely). Providers not signed in on the desktop
-are omitted from `quotas`. Desktop and phone localize labels and error copy in their own UI
+local loading deadline so Home never spins indefinitely). The daemon only publishes loading cards
+for known accounts, never the full selection. A signed-out provider is omitted; a configured
+account with a failed usage check remains as `error`. Neither the optional `account` label nor
+the list of launchable agents determines card membership. The desktop-only snapshot flag
+`quota_refreshing` (default false) covers discovery even with no cards. Desktop and phone localize labels and error copy in their own UI
 layers. Upgrade strict app-frame readers before a daemon advertises this flag.
 
 ### Attachment uploads

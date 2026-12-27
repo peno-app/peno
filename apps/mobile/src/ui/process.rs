@@ -1,15 +1,16 @@
-//! The same disclosure geometry for a process group, a thought and a tool call.
+//! Reading-surface disclosures for process summaries and individual steps.
 use super::*;
-use nsh_base::collapsible;
-use nsh_core::platform::Os;
+use nsh_base::{ButtonElement, collapsible};
+use peno_chat_presentation::ToolAction;
 
-const CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;
-const FAILED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>"#;
-const ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>"#;
+pub(crate) const PEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
+const TERMINAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9-1h7"/></svg>"#;
 const STOPPED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>"#;
-const LOADER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>"#;
 const WAVE_MS: f32 = 1100.;
 const STAGGER_MS: f32 = 160.;
+const COPY_FEEDBACK: Duration = Duration::from_millis(1600);
+const STEP_HEIGHT: f32 = 48.;
+const MARK_SIZE: f32 = 28.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Indicator {
@@ -21,8 +22,16 @@ pub(crate) enum Indicator {
     Stopped,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Group,
+    Thought,
+    Tool(ToolAction),
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct Header {
+    pub kind: Kind,
     pub title: String,
     pub detail: Option<String>,
     pub accessible: String,
@@ -31,31 +40,93 @@ pub(crate) struct Header {
     pub can_toggle: bool,
 }
 
-fn indicator_color(state: Indicator) -> AdaptiveColor {
-    match state {
-        Indicator::Done => GREEN,
-        Indicator::Approval | Indicator::Failed => RED,
-        Indicator::Running | Indicator::Thinking => BLUE,
-        Indicator::Stopped => MUTED,
-    }
+/// Compact chat actions share the app's focus, motion and disabled treatments.
+pub(crate) fn chat_button(id: &str) -> ButtonElement {
+    row_control(id).min_w_12().rounded_xl()
+}
+
+pub(crate) fn copy_button(
+    id: &str,
+    code: bool,
+    source: impl Fn() -> String + 'static,
+) -> impl IntoElement {
+    let result = signal(None::<bool>);
+    let pending = stored(None::<Spawned<()>>);
+    let copy = move || {
+        let value = source();
+        if value.is_empty() {
+            return;
+        }
+        if let Some(task) = pending.replace(None) {
+            task.cancel();
+        }
+        let write = set_clipboard_text(value);
+        pending.replace(Some(spawn(async move {
+            // Mobile platforms acknowledge the request without reading the clipboard back.
+            let success = write.await != ClipboardWrite::Failed;
+            result.set(Some(success));
+            announce_for_accessibility(i18n::copy_result(success));
+            timer(COPY_FEEDBACK).await;
+            result.set(None);
+        })));
+    };
+    let glyph = move |state, mark, color| {
+        view()
+            .absolute()
+            .inset_0()
+            .transition_opacity()
+            .duration(feedback_ms)
+            .ease_out()
+            .opacity(move || f32::from(result.get() == state))
+            .child(icon(mark, 17., color))
+    };
+    chat_button(id)
+        .accessibility_label(move || {
+            let action = if code {
+                tr("Copy code", "复制代码")
+            } else {
+                tr("Copy reply", "复制回复")
+            };
+            Some(match result.get() {
+                None => action.into(),
+                Some(ok) => format!("{action} — {}", i18n::copy_result(ok)).into(),
+            })
+        })
+        .justify_center()
+        .gap_2()
+        .on_press(copy)
+        .child(
+            view()
+                .relative()
+                .size(px(17.))
+                .accessibility_elements_hidden(true)
+                .child(glyph(None, ICON_COPY_LOG, MUTED))
+                .child(glyph(Some(true), ICON_CHECK, GREEN))
+                .child(glyph(Some(false), ICON_WARNING, RED)),
+        )
+        .child((!code).then(|| {
+            text(move || {
+                result
+                    .get()
+                    .map(i18n::copy_result)
+                    .unwrap_or_else(|| tr("Copy", "复制"))
+            })
+            .text_sm()
+            .text_color(move || match result.get() {
+                None => MUTED,
+                Some(true) => GREEN,
+                Some(false) => RED,
+            })
+        }))
 }
 
 fn indicator(state: Indicator) -> AnyElement {
     match state {
-        Indicator::Done => icon(CHECK, 15., GREEN).into_element(),
-        Indicator::Approval => icon(ALERT, 16., RED).into_element(),
-        Indicator::Failed => icon(FAILED, 16., RED).into_element(),
-        Indicator::Stopped => icon(STOPPED, 15., MUTED).into_element(),
-        Indicator::Running => {
-            let spin = motion();
-            if !reduce_motion() {
-                spin.play(MotionPreset::Spin);
-            }
-            view()
-                .bind_motion(&spin)
-                .child(icon(LOADER, 15., BLUE))
-                .into_element()
-        }
+        Indicator::Done => icon(ICON_CHECK, 17., GREEN).into_element(),
+        Indicator::Approval => icon(ICON_SHIELD_CHECK, 18., BLUE).into_element(),
+        Indicator::Failed => icon(ICON_WARNING, 18., RED).into_element(),
+        Indicator::Stopped => icon(STOPPED, 17., MUTED).into_element(),
+        Indicator::Running => loading::signal_mark(17., INK, true).into_element(),
         Indicator::Thinking => view()
             .flex_row()
             .gap(px(3.))
@@ -78,27 +149,50 @@ fn indicator(state: Indicator) -> AnyElement {
     }
 }
 
-/// The hairline runs directly below the center of the parent status icon.
-pub(crate) fn branch(content: impl IntoElement) -> impl IntoElement {
-    view().w_full().pl_3().pb_1().child(
-        view()
-            .w_full()
-            .border_l_1()
-            .border_color(MUTED.opacity(0.24))
-            .pl_3()
-            .child(content),
-    )
+fn mark(kind: Kind, state: Indicator) -> AnyElement {
+    match kind {
+        Kind::Group => loading::signal_mark(21., INK, state == Indicator::Running).into_element(),
+        Kind::Tool(action) => icon(
+            match action {
+                ToolAction::Read | ToolAction::Search | ToolAction::Fetch => sessions::ICON_SEARCH,
+                ToolAction::Write | ToolAction::Edit => PEN,
+                ToolAction::Run => TERMINAL,
+                ToolAction::Other | ToolAction::Delegate => ICON_SPARK,
+            },
+            18.,
+            MUTED,
+        )
+        .into_element(),
+        Kind::Thought => icon(ICON_SPARK, 18., MUTED).into_element(),
+    }
 }
 
-pub(crate) fn details(content: impl IntoElement) -> impl IntoElement {
-    branch(
+/// The rail passes behind the paper masks on the leading glyphs, never through their strokes.
+pub(crate) fn branch(content: impl IntoElement) -> impl IntoElement {
+    view()
+        .w_full()
+        .relative()
+        .child(
+            view()
+                .absolute()
+                .left(px(MARK_SIZE / 2. - 0.75))
+                .top(px(STEP_HEIGHT / 2.))
+                .bottom(px(STEP_HEIGHT / 2.))
+                .w(px(1.5))
+                .bg(OUTLINE)
+                .accessibility_elements_hidden(true),
+        )
+        .child(content)
+}
+
+pub(crate) fn details(terminal: Memo<bool>, content: impl IntoElement) -> impl IntoElement {
+    view().w_full().py_3().bg(PAPER).child(
         view()
             .w_full()
-            .rounded_lg()
-            .bg(MUTED.opacity(0.08))
-            .px_3()
-            .py_2()
-            .gap_2()
+            .rounded_2xl()
+            .p_4()
+            .test_id("chat-step-detail")
+            .bg(move || if terminal.get() { HERO_DARK } else { SIDE })
             .child(content),
     )
 }
@@ -112,24 +206,34 @@ pub(crate) fn disclosure(
     preview: Option<AnyElement>,
 ) -> impl IntoElement {
     let state = computed(move || header.with(|h| h.indicator));
+    let kind = computed(move || header.with(|h| h.kind));
     let enabled = computed(move || header.with(|h| h.can_toggle));
-    let trigger = button()
-        .test_id(test_id)
+    let accent = move || {
+        header.with(|h| {
+            if h.indicator == Indicator::Approval {
+                BLUE
+            } else if h.alert {
+                RED
+            } else {
+                INK
+            }
+        })
+    };
+    let trigger = chat_button(test_id)
         .w_full()
-        .min_h(px(if os() == Os::Android { 50. } else { 46. }))
+        .min_h(px(STEP_HEIGHT))
         .flex_row()
-        .items_center()
-        .px(px(10.))
         .gap_2()
-        .rounded(px(12.))
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0. } else { INSTANT_MS })
-        .ease_out()
-        .hover(|s| s.bg(MUTED.opacity(0.05)))
-        .active(|s| s.bg(BLUE.opacity(0.08)))
-        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
+        .pr_2()
         .disabled(move || !enabled.get())
+        // Non-interactive steps (including pending approvals) still convey a live status.
+        .disabled_style(|s| s.opacity(1.))
         .expanded(move || (enabled.get() || open.get()).then(|| open.get()))
+        .accessibility_hint(move || {
+            enabled
+                .get()
+                .then(|| i18n::process_disclosure(open.get()).into())
+        })
         .accessibility_label(move || {
             Some(SharedString::from(header.with(|h| h.accessible.clone())))
         })
@@ -137,38 +241,29 @@ pub(crate) fn disclosure(
         .child(
             view()
                 .flex_none()
-                .size(px(28.))
-                .rounded(px(9.))
+                .size(px(MARK_SIZE))
+                .rounded_full()
+                .bg(PAPER)
                 .items_center()
                 .justify_center()
-                .bg(move || indicator_color(state.get()).opacity(0.10))
-                .child(dynamic(move || indicator(state.get()))),
+                .accessibility_elements_hidden(true)
+                .child(dynamic(move || mark(kind.get(), state.get()))),
         )
         .child(
             view()
-                .flex_shrink(1.)
+                .flex_1()
                 .min_w_0()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .child(
                     text(move || header.with(|h| h.title.clone()))
                         .flex_shrink(1.)
                         .min_w_0()
                         .truncate()
-                        .text_sm()
+                        .text_size(px(15.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            header.with(|h| {
-                                if h.alert {
-                                    RED
-                                } else if h.indicator == Indicator::Running {
-                                    INK
-                                } else {
-                                    INK
-                                }
-                            })
-                        }),
+                        .text_color(accent),
                 )
                 .child(when(
                     move || header.with(|h| h.detail.is_some()),
@@ -177,38 +272,71 @@ pub(crate) fn disclosure(
                             .flex_shrink(1.)
                             .min_w_0()
                             .truncate()
-                            .text_xs()
-                            .text_color(move || header.with(|h| if h.alert { RED } else { MUTED }))
+                            .text_sm()
+                            .text_color(move || {
+                                if header.with(|h| h.alert) {
+                                    accent()
+                                } else {
+                                    MUTED
+                                }
+                            })
                     },
                 )),
         )
-        .child(when(enabled, move || {
-            view()
-                .test_id("chat-disclosure-chevron")
-                .flex_none()
-                .transition_transform()
-                .duration(move || if reduce_motion() { 0. } else { CHEVRON_MS })
-                .ease_out()
-                .rotate(move || deg(if open.get() { 90. } else { 0. }))
-                .child(icon(ICON_CHEVRON_RIGHT, 14., MUTED))
-        }));
-    view()
-        .w_full()
-        .my(px(4.))
-        .rounded(px(16.))
-        .bg(PANEL)
-        .border_1()
-        .border_color(MUTED.opacity(0.13))
-        .px(px(4.))
-        .py(px(4.))
-        .overflow_hidden()
         .child(
-            collapsible()
-                .w_full()
-                .open(open)
-                .reveal(true)
-                .child(trigger)
-                .child(preview)
-                .content(content),
-        )
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .accessibility_elements_hidden(true)
+                .child(when(
+                    move || {
+                        !enabled.get()
+                            || matches!(kind.get(), Kind::Tool(_))
+                            || state.get() == Indicator::Thinking
+                    },
+                    move || dynamic(move || indicator(state.get())),
+                ))
+                .child(when(
+                    move || enabled.get() && kind.get() == Kind::Thought,
+                    move || {
+                        text(move || i18n::process_disclosure(open.get()))
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(BLUE)
+                    },
+                ))
+                .child(when(enabled, move || {
+                    view()
+                        .size(px(20.))
+                        .items_center()
+                        .justify_center()
+                        .app_class(Some("rtl:-scale-x-100".into()))
+                        .child(
+                            view()
+                                .test_id("chat-disclosure-chevron")
+                                .transition_transform()
+                                .duration(|| if reduce_motion() { 0. } else { CHEVRON_MS })
+                                .ease_out()
+                                .rotate(move || deg(if open.get() { 90. } else { 0. }))
+                                .child(icon(ICON_CHEVRON_RIGHT, 17., move || {
+                                    if kind.get() == Kind::Thought {
+                                        BLUE
+                                    } else {
+                                        MUTED
+                                    }
+                                })),
+                        )
+                })),
+        );
+    // A spring-clipped region can span several screens. Let the list lay it
+    // out once; only the disclosure chevron needs to animate.
+    collapsible()
+        .w_full()
+        .open(open)
+        .reveal(false)
+        .child(trigger)
+        .child(preview)
+        .content(content)
 }

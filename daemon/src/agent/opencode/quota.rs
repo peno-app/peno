@@ -15,10 +15,18 @@ use crate::quota::{
 const DEFAULT_API_BASE: &str = "https://opencode.ai";
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let key = match read_key() {
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::OpenCode, error),
     };
+    configured();
     fetch_with(&api_base(), &key, now_ms(), proxy)
 }
 

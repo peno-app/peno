@@ -5,7 +5,7 @@ use crate::agent::events::{EffortOption, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
 use crate::ui::controls::{
     CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
-    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, agent_icon_tile, app_select,
+    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, app_select,
     control_icon, quiet_trigger, select_trigger,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
@@ -13,16 +13,6 @@ use nsh_base::{HoverCardEvent, hover_card};
 use peno_daemon::state::effort_map_key;
 
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
-
-fn picker_heading(label_en: &'static str, label_zh: &'static str) -> impl IntoElement {
-    text(move || tr(label_en, label_zh))
-        .px(px(8.0))
-        .pt(px(6.0))
-        .pb(px(4.0))
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(move || theme().muted_foreground)
-}
 
 fn picker_divider() -> impl IntoElement {
     view()
@@ -60,7 +50,13 @@ pub(super) fn session_config_picker(
     open: Signal<bool>,
 ) -> impl IntoElement {
     let hovered_model = signal(None::<String>);
+    let query = signal(String::new());
     popover()
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .popup_class("transition-opacity duration-150 motion-reduce:duration-0")
+        .popup_starting_class("opacity-0")
+        .popup_ending_class("opacity-0")
         .open(move || Some(open.get()))
         .on_open_change(move |event: &PopoverEvent| {
             if let PopoverEvent::OpenChange(next, _) = event {
@@ -69,6 +65,7 @@ pub(super) fn session_config_picker(
                     store.ensure_models_loaded(session.id);
                 } else {
                     hovered_model.set(None);
+                    query.set(String::new());
                 }
             }
         })
@@ -78,7 +75,7 @@ pub(super) fn session_config_picker(
         .margin(Points(8.0))
         .test_id("session-config-popover")
         .trigger(session_config_trigger(session, open))
-        .child(session_config_panel(store, session, open, hovered_model))
+        .child(session_config_panel(store, session, open, hovered_model, query))
 }
 
 fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl IntoElement {
@@ -92,7 +89,7 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
         .gap(px(8.0))
         .px(px(QUIET_TRIGGER_PADDING_X))
         .rounded(px(QUIET_TRIGGER_RADIUS))
-        .cursor_pointer()
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .accessible(true)
         .label(move || {
             format!(
@@ -107,7 +104,7 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
         })
         .child(dynamic(move || {
             let kind = session.meta.with(|meta| meta.provider);
-            crate::ui::controls::agent_icon_tile(kind, 20.0).into_element()
+            crate::ui::controls::provider_icon_view(kind, 18.0).into_element()
         }))
         .child(
             text(move || session_config_label(session))
@@ -132,159 +129,119 @@ fn session_config_panel(
     session: SessionModel,
     open: Signal<bool>,
     hovered_model: Signal<Option<String>>,
+    query: Signal<String>,
 ) -> impl IntoElement {
+    let filter = computed(move || query.with(|q| q.trim().to_lowercase()));
+    let provider = computed(move || session.meta.with(|m| m.provider));
+    let started = computed(move || session.meta.with(|m| m.started));
+    let matches = computed(move || {
+        let q = filter.get();
+        let kind = provider.get();
+        let mut kinds = store.agents_signal().with(|agents| agents.iter()
+            .filter(|agent| !started.get() && store.is_status_selectable(agent))
+            .map(|agent| agent.kind).collect::<Vec<_>>());
+        // The active catalog comes from this session; other groups reuse the
+        // daemon's cached listings and never spawn probes just for a search.
+        kinds.retain(|&k| k != kind);
+        kinds.insert(0, kind);
+        kinds.into_iter().filter(|&k| {
+            if agent_matches(k, &q) { return true; }
+            let has_match = |models: &[ModelInfo]| models.iter().any(|model| model_matches(model, &q));
+            if k == kind { session.models.with(|models| has_match(models)) }
+            else { store.agent_models_signal().with(|catalogs| catalogs.get(&k).is_some_and(|c| has_match(&c.models))) }
+        }).collect::<Vec<_>>()
+    });
+    let results = element_ref();
     view()
         .test_id("session-config-panel")
-        .w(px(300.0))
-        .p(px(8.0))
-        .rounded(px(14.0))
+        .w(px(322.0))
+        .p_2()
+        .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.45))
-        .bg(move || theme().card)
+        .border_color(move || theme().border)
+        .bg(move || theme().popover)
         .shadow_md()
-        .flex_col()
-        .child(
-            scroll().w_full().max_h(px(420.0)).child(
-                view()
-                    .w_full()
-                    .flex_col()
-                    .child(when(
-                        move || !session.meta.with(|meta| meta.started),
-                        move || {
-                            view()
-                                .w_full()
-                                .flex_col()
-                                .child(
-                                    view()
-                                        .test_id("agent-section")
-                                        .w_full()
-                                        .flex_col()
-                                        .child(picker_heading("Agent", "智能体"))
-                                        .child(
-                                            view()
-                                                .w_full()
-                                                .flex_col()
-                                                .child(when(
-                                                    move || {
-                                                        store
-                                                            .agents_signal()
-                                                            .get()
-                                                            .iter()
-                                                            .any(|status| store.is_status_selectable(status))
-                                                    },
-                                                    move || {
-                                                        each(
-                                                            move || {
-                                                                store
-                                                                    .agents_signal()
-                                                                    .get()
-                                                                    .into_iter()
-                                                                    .filter(|status| store.is_status_selectable(status))
-                                                                    .map(|status| status.kind)
-                                                                    .collect::<Vec<_>>()
-                                                            },
-                                                            |kind: &ProviderKind| *kind,
-                                                            move |kind, _| {
-                                                                agent_option(
-                                                                    store, session, kind, open,
-                                                                )
-                                                            },
-                                                        )
-                                                    },
-                                                ))
-                                                .child(when(
-                                                    move || {
-                                                        !store
-                                                            .agents_signal()
-                                                            .get()
-                                                            .iter()
-                                                            .any(|status| store.is_status_selectable(status))
-                                                    },
-                                                    move || {
-                                                        text(move || {
-                                                            tr(
-                                                                "No agents available. Check Settings.",
-                                                                "没有可用的智能体，请检查设置。",
-                                                            )
-                                                        })
-                                                        .px(px(8.0))
-                                                        .py(px(8.0))
-                                                        .text_size(px(12.0))
-                                                        .text_color(move || theme().muted_foreground)
-                                                    },
-                                                )),
-                                        )
-                                )
-                                .child(picker_divider())
-                        },
-                    ))
-                    .child(picker_heading("Model", "模型"))
-                    .child(
-                        view()
-                            .test_id("model-section")
-                            .w_full()
-                            .flex_col()
-                            .child(
-                                view()
-                                    .w_full()
-                                    .flex_col()
-                                    .child(when(
-                                        move || !session.models.get().is_empty(),
-                                        move || {
-                                            each(
-                                                session.models,
-                                                |model: &ModelInfo| model.key(),
-                                                move |model, _| {
-                                                    model_option(
-                                                        store,
-                                                        session,
-                                                        model,
-                                                        open,
-                                                        hovered_model,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || session.models.get().is_empty(),
-                                        move || {
-                                            text(move || {
-                                                if session.models_loaded.get() {
-                                                    tr("No models available", "暂无可用模型")
-                                                } else {
-                                                    tr("Loading models…", "正在加载模型…")
-                                                }
-                                            })
-                                            .px(px(8.0))
-                                            .py(px(8.0))
-                                            .text_size(px(12.0))
-                                            .text_color(move || theme().muted_foreground)
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !session.models.get().is_empty()
-                                                && store
-                                                    .agent_models_signal()
-                                                    .get()
-                                                    .get(&session.meta.with(|m| m.provider))
-                                                    .is_some_and(|catalog| catalog.loading)
-                                        },
-                                        move || {
-                                            text(move || tr("Refreshing…", "正在刷新…"))
-                                                .test_id("model-refreshing")
-                                                .px(px(8.0))
-                                                .py(px(6.0))
-                                                .text_size(px(11.0))
-                                                .text_color(move || theme().muted_foreground)
-                                        },
-                                    )),
-                            ),
-                    ),
-            ),
-        )
+        .child(view().m_1().min_h(px(38.0)).px_3().flex_row().items_center().gap_2().rounded_lg()
+            .border_1().border_color(move || theme().input).bg(move || theme().background)
+            .focus_within(|s| s.border_color(move || theme().ring))
+            .child(control_icon(SEARCH_ICON, 16.0))
+            .child(input().test_id("session-config-search").auto_focus(true).flex_1().min_w(px(0.0))
+                .h(px(32.0)).text_sm().text_color(move || theme().foreground)
+                .placeholder_color(move || nsh_core::element::color(theme().muted_foreground))
+                .placeholder(move || tr("Find agent or model", "搜索智能体或模型"))
+                .label(move || tr("Find agent or model", "搜索智能体或模型"))
+                .value(query).auto_correct(false).auto_capitalize(AutoCapitalize::None)
+                .on_change(move |value: &str| {
+                    hovered_model.set(None);
+                    query.set(value.to_owned());
+                    results.scroll_to_offset(px(0.0), false);
+                })))
+        .child(scroll().element_ref(&results).w_full().max_h(move || px((window().height.0 * 0.46).clamp(156.0, 360.0))).child(
+            view().test_id("model-section").w_full()
+                .child(when(move || matches.with(Vec::is_empty), move || {
+                    text(move || tr("No matching agents or models", "没有匹配的智能体或模型"))
+                        .p_3().text_sm().text_color(move || theme().muted_foreground)
+                }))
+                .child(each(matches, |kind: &ProviderKind| *kind, move |kind, index| {
+                    let k = kind.get_untracked();
+                    let active = computed(move || provider.get() == k);
+                    let models = computed(move || {
+                        let q = filter.get();
+                        let filtered = |models: &[ModelInfo]| models.iter().filter(|model| agent_matches(k, &q) || model_matches(model, &q)).cloned().collect::<Vec<_>>();
+                        if active.get() { session.models.with(|models| filtered(models)) }
+                        else { store.agent_models_signal().with(|catalogs| catalogs.get(&k).map(|c| filtered(&c.models)).unwrap_or_default()) }
+                    });
+                    let loading = computed(move || store.agent_models_signal().with(|catalogs| catalogs.get(&k).is_some_and(|c| c.loading)));
+                    view().w_full()
+                        .child(when(move || index.get() > 0, picker_divider))
+                        .child(when(move || !started.get(), move || {
+                            let group = view().w_full();
+                            let group = if active.get_untracked() { group.test_id("agent-section") } else { group };
+                            group.child(agent_option(store, session, kind, open))
+                        }).otherwise(move || {
+                            view().min_h(px(38.0)).px_2().flex_row().items_center().gap_2()
+                                .child(crate::ui::controls::provider_icon_view(k, 19.0))
+                                .child(text(k.display_name()).text_sm().font_weight(FontWeight::SEMIBOLD))
+                        }))
+                        .child(each(models, |model: &ModelInfo| model.key(), move |model, _| {
+                            model_option(store, session, k, model, open, hovered_model)
+                        }))
+                        .child(when(move || models.with(Vec::is_empty) && (active.get() || loading.get()), move || {
+                            view().p_2().flex_row().items_center().gap_2()
+                                .child(when(move || loading.get() || !session.models_loaded.get(), move || control_icon(crate::ui::theme::signal_icon(), 18.0)))
+                                .child(text(move || if loading.get() || !session.models_loaded.get() {
+                                    tr("Loading models…", "正在加载模型…")
+                                } else { tr("No models available", "暂无可用模型") }).text_sm().text_color(move || theme().muted_foreground))
+                        }))
+                        .child(when(move || active.get() && !models.with(Vec::is_empty) && loading.get(), move || {
+                            text(move || tr("Refreshing…", "正在刷新…")).test_id("model-refreshing").p_2().text_xs().text_color(move || theme().muted_foreground)
+                        }))
+                }))
+        ))
+        .child(picker_divider())
+        .child(Button::tr("Manage agents…", "管理智能体…").test_id("session-config-manage-agents")
+            .size(ControlSize::Md).tone(ButtonTone::Ghost).on_press(move || {
+                open.set(false);
+                store.open_settings_at(crate::state::SettingsTab::Agents);
+            }).into_element())
+}
+
+fn agent_matches(kind: ProviderKind, query: &str) -> bool {
+    kind.display_name().to_lowercase().contains(query) || kind.as_str().contains(query)
+}
+
+fn model_matches(model: &ModelInfo, query: &str) -> bool {
+    model.name.to_lowercase().contains(query) || model.key().to_lowercase().contains(query)
+}
+
+// Never send a model from another provider to an already-started session.
+// The store applies the daemon's authoritative snapshot before returning.
+fn activate_provider(store: Store, session: SessionModel, kind: ProviderKind) -> bool {
+    if session.meta.with_untracked(|meta| meta.provider == kind) { return true; }
+    if session.meta.with_untracked(|meta| meta.started) || !store.is_agent_available(kind) { return false; }
+    store.set_session_provider(session.id, kind);
+    session.meta.with_untracked(|meta| meta.provider == kind)
 }
 
 fn agent_test_id(kind: ProviderKind) -> &'static str {
@@ -309,14 +266,15 @@ fn agent_option(
     open: Signal<bool>,
 ) -> AnyElement {
     let initial = kind.get_untracked();
-    OptionRow::new(agent_test_id(initial), initial.display_name())
-        .leading(agent_icon_tile(initial, 22.0))
-        .selected(move || session.meta.with(|meta| meta.provider == kind.get()))
+    RowButton::new(move || initial.display_name().to_owned())
+        .test_id(agent_test_id(initial))
+        .size(ControlSize::Lg)
         .on_press(move || {
-            store.set_session_provider(session.id, kind.get_untracked());
-            open.set(false);
+            if activate_provider(store, session, initial) { open.set(false); }
         })
-        .into_element()
+        .child(crate::ui::controls::provider_icon_view(initial, 19.0))
+        .child(text(initial.display_name()).text_sm().font_weight(FontWeight::SEMIBOLD))
+        .into_element().into_element()
 }
 
 pub(super) fn permission_select(
@@ -368,14 +326,9 @@ pub(super) fn permission_select(
             SelectTriggerTone::Quiet,
             false,
             move || open.get(),
-            move || {
-                format!(
-                    "{}: {}",
-                    tr("Permissions", "权限"),
-                    permission_mode_label(session.meta.with(|meta| meta.permission_mode))
-                )
-            },
-            None,
+            move || short_permission_label(session.meta.with(|meta| meta.permission_mode)),
+            Some(view().text_color(move || theme().muted_foreground)
+                .child(control_icon(crate::ui::controls::SHIELD_ICON, 17.0)).into_element()),
             move || match session.meta.with(|meta| meta.permission_mode) {
                 PermissionMode::FullAccess => theme().destructive,
                 PermissionMode::Ask | PermissionMode::AcceptEdits | PermissionMode::Auto => {
@@ -386,11 +339,26 @@ pub(super) fn permission_select(
     )
 }
 
+fn short_permission_label(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Ask => tr("Ask", "询问"),
+        PermissionMode::AcceptEdits => tr("Accept edits", "允许编辑"),
+        PermissionMode::Auto => tr("Auto", "自动"),
+        PermissionMode::FullAccess => permission_mode_label(mode),
+    }
+}
+
 fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement {
     OptionRow::new(
         format!("permission-option-{}", mode.as_str()),
-        permission_mode_label(mode),
+        short_permission_label(mode),
     )
+    .leading(control_icon(match mode {
+        PermissionMode::Ask => crate::ui::controls::SHIELD_ICON,
+        PermissionMode::AcceptEdits => crate::ui::PEN_ICON,
+        PermissionMode::Auto => SKILL_ICON,
+        PermissionMode::FullAccess => BOLT_ICON,
+    }, 18.0))
     .description(permission_mode_description(mode))
     .title_color(move || match mode {
         PermissionMode::FullAccess => theme().destructive,
@@ -437,7 +405,7 @@ fn model_effort_menu_state(
     model: &ModelInfo,
 ) -> EffortMenuState {
     let key = model.key();
-    if option_is_current(session, model) {
+    if option_is_current(session, kind, model) {
         let state = session.effort.get();
         if !state.options.is_empty() {
             return EffortMenuState::Ready {
@@ -540,7 +508,7 @@ fn model_effort_summary(
     kind: ProviderKind,
     model: &ModelInfo,
 ) -> Option<String> {
-    if option_is_current(session, model) {
+    if option_is_current(session, kind, model) {
         let state = session.effort.get();
         if state.options.is_empty() {
             return None;
@@ -604,7 +572,7 @@ fn model_effort_trailing(
     let key = key.to_owned();
     let press_key = key.clone();
     Some(
-        view()
+        button()
             .test_id(&format!("model-effort-trigger-{key}"))
             .flex_none()
             .flex_row()
@@ -613,14 +581,12 @@ fn model_effort_trailing(
             .px(px(4.0))
             .py(px(2.0))
             .rounded(px(4.0))
-            .accessible(true)
-            .role(AccessibilityRole::Button)
-            .label(
-                move || match model_effort_summary(store, session, kind, &model.get()) {
-                    Some(summary) => format!("{}: {summary}", tr("Thinking", "思考程度")),
-                    None => tr("Thinking", "思考程度").to_owned(),
-                },
-            )
+            .accessibility_label(move || Some(match model_effort_summary(store, session, kind, &model.get()) {
+                Some(summary) => format!("{}: {summary}", tr("Thinking", "思考程度")),
+                None => tr("Thinking", "思考程度"),
+            }.into()))
+            .active(|s| s.opacity(0.7))
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
             .focus(|s| s.bg(move || theme().foreground.opacity(0.06)))
             .transition_colors()
@@ -641,7 +607,7 @@ fn model_effort_trailing(
                     text(move || {
                         model_effort_summary(store, session, kind, &model.get()).unwrap_or_default()
                     })
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(move || theme().muted_foreground)
                 },
             ))
@@ -672,7 +638,7 @@ fn model_effort_option(
     OptionRow::new(test_id, initial.label)
         .selected(move || {
             let current = model.get();
-            let selected = if option_is_current(session, &current) {
+            let selected = if option_is_current(session, kind, &current) {
                 session.effort.with(|state| state.selected.clone())
             } else {
                 let key = effort_map_key(kind, &current);
@@ -695,11 +661,10 @@ fn model_effort_option(
             selected == choice.get().value
         })
         .on_press(move || {
-            store.set_session_model_effort(
-                session.id,
-                model.get_untracked(),
-                choice.get_untracked().value,
-            );
+            let chosen = model.get_untracked();
+            let value = choice.get_untracked().value;
+            if !activate_provider(store, session, kind) { return; }
+            store.set_session_model_effort(session.id, chosen, value);
             hovered_model.set(None);
             open.set(false);
         })
@@ -717,7 +682,7 @@ fn model_effort_menu(
 ) -> impl IntoElement {
     view()
         .test_id(&format!("model-effort-menu-{key}"))
-        .w(px(196.0))
+        .w(px(214.0))
         .p(px(8.0))
         .rounded(px(14.0))
         .border_curve(BorderCurve::Continuous)
@@ -736,17 +701,17 @@ fn model_effort_menu(
                 .pt(px(6.0))
                 .pb(px(4.0))
                 .child(
-                    text(move || tr("Thinking", "思考程度"))
+                    text(move || tr("Thinking level", "思考程度"))
                         .flex_none()
-                        .text_size(px(11.0))
+                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().muted_foreground),
+                        .text_color(move || theme().foreground),
                 )
                 .child(
                     text(move || model.get().name)
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(move || theme().muted_foreground)
                         .truncate(),
                 ),
@@ -808,21 +773,28 @@ fn model_effort_menu(
 fn model_option(
     store: Store,
     session: SessionModel,
+    kind: ProviderKind,
     model: ReadSignal<ModelInfo>,
     open: Signal<bool>,
     hovered_model: Signal<Option<String>>,
 ) -> AnyElement {
     let initial = model.get_untracked();
-    let key = initial.key();
-    let kind = session.meta.with_untracked(|meta| meta.provider);
+    // Models from different agents can have the same provider-local id.
+    let key = if session.meta.with_untracked(|m| m.provider == kind) {
+        initial.key()
+    } else {
+        format!("{}:{}", kind.as_str(), initial.key())
+    };
     let trailing_key = key.clone();
     let row = OptionRow::new(format!("model-option-{key}"), initial.name.clone())
-        .selected(move || option_is_current(session, &model.get()))
+        .selected(move || option_is_current(session, kind, &model.get()))
         .trailing(move || {
             model_effort_trailing(store, session, kind, model, &trailing_key, hovered_model)
         })
         .on_press(move || {
-            store.set_session_model(session.id, model.get_untracked());
+            let chosen = model.get_untracked();
+            if !activate_provider(store, session, kind) { return; }
+            store.set_session_model(session.id, chosen);
             hovered_model.set(None);
             open.set(false);
         });
@@ -846,7 +818,7 @@ fn model_option(
             }
         })
         .close_delay(280.0)
-        .placement(Placement::Right)
+        .placement(Placement::Left)
         .align(Align::Start)
         .offset(Points(6.0))
         .margin(Points(8.0))
@@ -881,9 +853,9 @@ fn model_option(
         .into_element()
 }
 
-fn option_is_current(session: SessionModel, option: &ModelInfo) -> bool {
+fn option_is_current(session: SessionModel, kind: ProviderKind, option: &ModelInfo) -> bool {
     session.meta.with(|meta| {
-        meta.model
+        meta.provider == kind && meta.model
             .as_ref()
             .is_some_and(|current| same_model(current, option))
     })

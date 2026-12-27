@@ -14,3 +14,4 @@ __pycache__/
 *.pyc
 /keys/
 docs/ui-mockups/
+docs/ui-mockups_v2/
