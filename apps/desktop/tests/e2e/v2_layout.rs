@@ -76,21 +76,28 @@ fn v2_rail_survives_directory_and_drafts_follow_the_existing_sessions() {
     );
 
     app.press("id:remote-open").unwrap();
-    app.wait_for("id:settings-nav-mobile").unwrap();
-    assert!(
-        app.screen()
-            .accessibility(Some("id:settings-nav-mobile"))
-            .unwrap()
-            .unwrap()
-            .selected
-    );
+    app.wait_for("id:main-pane >> id:remote-page").unwrap();
+    assert!(app.screen().selected("id:remote-open").unwrap());
+    assert!(!app.screen().selected("id:sessions-open").unwrap());
+    assert!(app.screen().layout("id:sidebar").unwrap().is_none());
+    assert_eq!(bounds(&app, "id:main-pane").origin.x, rail.size.width);
+    assert!(!app.screen().matches("id:settings-nav").unwrap());
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-nav-general").unwrap();
+    assert!(!app.screen().matches("id:settings-nav-mobile").unwrap());
     app.press("id:settings-close").unwrap();
-    app.wait_for_gone("id:settings-nav-mobile", std::time::Duration::from_secs(2))
-        .unwrap();
+    app.wait_for("id:remote-page").unwrap();
+    app.press("id:sessions-open").unwrap();
+    app.wait_for("id:composer-input").unwrap();
+    assert!(!app.screen().matches("id:remote-page").unwrap());
     assert_eq!(
         app.screen().input_field_text("id:composer-input").unwrap(),
         Some("keep this V2 draft")
     );
+    app.press("id:remote-open").unwrap();
+    app.press_key("cmd+k").unwrap();
+    app.wait_for("id:sidebar-search").unwrap();
+    assert!(app.screen().selected("id:sessions-open").unwrap());
 }
 
 #[test]

@@ -190,24 +190,23 @@ impl Store {
 
     /// After a re-probe, move unstarted sessions off agents that disappeared.
     fn ensure_unstarted_sessions_available(&self) {
-        let ids: Vec<(SessionId, ProviderKind)> = self.inner.with(|i| {
+        // Resolve availability before borrowing the runtime: both use the same store.
+        let available = self.selectable_agents();
+        let Some(&fallback) = available.first() else {
+            return;
+        };
+        let ids: Vec<SessionId> = self.inner.with(|i| {
             i.runtime
                 .iter()
                 .filter_map(|(id, rt)| {
-                    let meta = rt.model.meta.get_untracked();
-                    (!meta.started && !self.is_agent_available(meta.provider))
-                        .then_some((*id, meta.provider))
+                    rt.model.meta.with_untracked(|meta| {
+                        (!meta.started && !available.contains(&meta.provider)).then_some(*id)
+                    })
                 })
                 .collect()
         });
-        for (id, kind) in ids {
-            let fallback = self
-                .selectable_agents()
-                .into_iter()
-                .find(|available| *available != kind);
-            if let Some(fallback) = fallback {
-                self.set_session_provider(id, fallback);
-            }
+        for id in ids {
+            self.set_session_provider(id, fallback);
         }
     }
 }

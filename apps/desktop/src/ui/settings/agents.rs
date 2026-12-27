@@ -282,6 +282,8 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         }
     });
     let toggle = move || open.update(|expanded| *expanded = !*expanded);
+    let chevron_side = ControlSize::Md.icon_side();
+    let switch_inset = chevron_side + 24.0;
     let label = move || {
         format!(
             "{} {}",
@@ -307,24 +309,28 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                 }))
                 .child(
                     view()
+                        .test_id(&format!("agent-header-{key}"))
+                        .relative()
                         .w_full()
-                        .min_h(px(43.0))
                         .flex_row()
                         .items_center()
+                        .rounded_lg()
+                        .hover(|s| s.bg(move || theme().muted))
+                        .transition_colors()
+                        .duration(feedback_ms)
                         .child(
                             nsh_base::button()
                                 .test_id(&format!("agent-launch-{key}"))
                                 .accessibility_label(move || Some(label().into()))
                                 .expanded(move || Some(open.get()))
                                 .on_press(toggle)
-                                .min_h(px(40.0))
-                                .flex_1()
-                                .min_w_0()
+                                .min_h(px(43.0))
+                                .w_full()
+                                .pr(px(switch_inset + crate::ui::controls::SWITCH_WIDTH))
                                 .flex_row()
                                 .items_center()
                                 .rounded_lg()
                                 .text_color(move || theme().foreground)
-                                .hover(|s| s.bg(move || theme().muted))
                                 .active(|s| s.bg(move || theme().accent))
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
@@ -388,8 +394,22 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                             theme().muted_foreground
                                         }
                                     }),
+                                )
+                                .child(
+                                    view()
+                                        .test_id(&format!("agent-chevron-{key}"))
+                                        .absolute()
+                                        .right_0()
+                                        .size(px(chevron_side))
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(move || theme().muted_foreground)
+                                        .bind_rotate(&angle)
+                                        .child(control_icon(CHEVRON_ICON, 15.0)),
                                 ),
                         )
+                        // The switch sits over its reserved slot, outside the disclosure's
+                        // accessibility tree. Only its own bounds intercept row presses.
                         .child(
                             switch_control(
                                 &format!("agent-toggle-{key}"),
@@ -414,22 +434,10 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                     )
                                 },
                             )
+                            .absolute()
+                            .right(px(switch_inset))
                             .disabled(move || !available())
                             .disabled_style(|s| s.opacity(0.5)),
-                        )
-                        .child(
-                            view().ml(px(24.0)).child(
-                                IconButton::new(
-                                    format!("agent-chevron-{key}"),
-                                    label,
-                                    view()
-                                        .bind_rotate(&angle)
-                                        .child(control_icon(CHEVRON_ICON, 15.0)),
-                                )
-                                .expanded(move || open.get())
-                                .on_press(toggle)
-                                .into_element(),
-                            ),
                         ),
                 ),
         )

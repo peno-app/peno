@@ -3,7 +3,7 @@
 use super::Directory;
 use super::icons::{SETTINGS_ICON, icon_sized, icon_tooltip};
 use crate::i18n::tr;
-use crate::state::{SettingsTab, Store};
+use crate::state::{MainPane, Store};
 use crate::ui::controls::feedback_ms;
 use crate::ui::theme::{brand_accent, rail_bg, rail_foreground, rail_muted, token_color};
 use nsh_base::{button, tooltip};
@@ -13,7 +13,6 @@ use nsh_core::prelude::*;
 pub(super) const WIDTH: f32 = 76.0;
 const SESSIONS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5"/></svg>"#;
 const SCHEDULE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a9 9 0 1 1 0 8M4 3v5h5m3-1v5l3 2"/></svg>"#;
-const REMOTE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg>"#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Destination {
@@ -22,33 +21,32 @@ enum Destination {
     Settings,
 }
 
-fn active_destination(store: Store, directory: Memo<Directory>) -> Destination {
-    if store.settings_open_signal().get() {
-        if store.settings_tab_signal().get() == SettingsTab::MobileTest {
-            Destination::Remote
-        } else {
-            Destination::Settings
-        }
-    } else {
-        Destination::Main(directory.get())
-    }
-}
-
 pub(super) fn navigation(
     store: Store,
     folded: Signal<bool>,
-    directory: Memo<Directory>,
+    directory: Memo<Option<Directory>>,
 ) -> impl IntoElement {
     use Destination::Main;
     use Directory::{Bots, Schedule, Sessions, Usage};
-    let current = computed(move || active_destination(store, directory));
+    let current = computed(move || {
+        if store.settings_open_signal().get() {
+            Destination::Settings
+        } else {
+            directory.get().map_or(Destination::Remote, Main)
+        }
+    });
     let item = move |target: Destination| {
         let (id, en, zh, icon) = match target {
             Main(Sessions) => ("sessions-open", "Sessions", "会话", SESSIONS),
             Main(Schedule) => ("automations-open", "Schedule", "定时任务", SCHEDULE),
             Main(Bots) => ("bots-open", "Bots", "Bot", crate::ui::BOT_ICON),
             Main(Usage) => ("usage-open", "Usage", "用量", super::USAGE_ICON),
-            Destination::Remote => ("remote-open", "Remote", "远程连接", REMOTE),
+            Destination::Remote => (
+                "remote-open",
+                "Remote",
+                "远程连接",
+                crate::ui::remote::PHONE_ICON,
+            ),
             Destination::Settings => ("settings-open", "Settings", "设置", SETTINGS_ICON),
         };
         let label = move || match target {
@@ -96,7 +94,7 @@ pub(super) fn navigation(
                         Usage => store.toggle_usage(),
                     }
                 }
-                Destination::Remote => store.open_settings_at(SettingsTab::MobileTest),
+                Destination::Remote => store.main_pane_signal().set(MainPane::Remote),
                 Destination::Settings => store.toggle_settings(),
             })
             .child(

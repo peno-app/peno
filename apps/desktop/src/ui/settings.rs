@@ -6,10 +6,7 @@ mod advanced;
 mod agents;
 mod appearance;
 mod general;
-mod mobile_test;
-mod qr;
-mod share;
-pub(crate) use share::Share;
+pub(super) use about::app_version;
 
 use nsh_base::{SelectEntry, SelectItem, tab, tabs, theme};
 use nsh_core::element::desktop::title_bar;
@@ -32,17 +29,16 @@ use crate::state::{AgentStatus, SettingsTab, Store, ThemePreference};
 const SIDEBAR_WIDTH: f32 = 216.0;
 const FORM_WIDTH: f32 = 596.0;
 const FORM_GUTTER: f32 = 24.0;
-const CARD_RADIUS: f32 = 16.0;
+pub(super) const CARD_RADIUS: f32 = 16.0;
 
 const SETTINGS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 3 .7-1h3.6l.7 2 2 .9 2-.7 2.2 2.3-.6 2 1 2 1 .4v3.2l-1.8.7-.9 2 .5 2-2.4 2-2-.7-2 .9-.5 1H10l-.7-1.7-2-.9-2 .5-2.1-2.3.6-2-.9-2-1-.5V10l1.9-.8.9-1.9-.5-2 2.4-2 2 .6Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"/></svg>"#;
 const SUN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9 0h7"/></svg>"#;
-const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect width="14" height="20" x="5" y="2" rx="3"/><path d="M11 18h2"/></svg>"#;
 const SLIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 4h7m4 0h7M3 12h5m4 0h9M3 20h9m4 0h5M14 2v4m-6 4v4m8 4v4"/></svg>"#;
 const INFO_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>"#;
 use super::controls::{CHECK_ICON, CLOSE_ICON};
 
-pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
+pub(super) fn settings_panel(store: Store) -> impl IntoElement {
     let active = store.settings_tab_signal();
     let body = element_ref();
     effect(move || {
@@ -128,9 +124,6 @@ pub(super) fn settings_panel(store: Store, share: Share) -> impl IntoElement {
                                             SettingsTab::Agents => {
                                                 agents::agents_tab(store).into_element()
                                             }
-                                            SettingsTab::MobileTest => {
-                                                mobile_test::panel(store, share).into_element()
-                                            }
                                             SettingsTab::Advanced => {
                                                 advanced::advanced_tab(store).into_element()
                                             }
@@ -154,7 +147,6 @@ fn settings_tab_title(tab: SettingsTab) -> String {
         SettingsTab::General => tr("General", "通用"),
         SettingsTab::Appearance => tr("Appearance", "外观"),
         SettingsTab::Agents => tr("Agents", "智能体"),
-        SettingsTab::MobileTest => tr("Remote connection", "远程连接"),
         SettingsTab::Advanced => tr("Advanced", "高级"),
         SettingsTab::About => tr("About", "关于"),
     }
@@ -165,7 +157,6 @@ fn settings_nav(active: Signal<SettingsTab>) -> impl IntoElement {
         (SettingsTab::General, "settings-nav-general", SETTINGS_ICON),
         (SettingsTab::Appearance, "settings-nav-appearance", SUN_ICON),
         (SettingsTab::Agents, "settings-nav-agents", TERMINAL_ICON),
-        (SettingsTab::MobileTest, "settings-nav-mobile", PHONE_ICON),
         (SettingsTab::Advanced, "settings-nav-advanced", SLIDERS_ICON),
         (SettingsTab::About, "settings-nav-about", INFO_ICON),
     ];
@@ -276,7 +267,7 @@ fn nav_item(
         )
 }
 
-fn section_title(en: &'static str, zh: &'static str) -> impl IntoElement {
+pub(super) fn section_title(en: &'static str, zh: &'static str) -> impl IntoElement {
     text(move || tr(en, zh))
         .role(AccessibilityRole::Header)
         .accessibility_level(2)
@@ -286,7 +277,7 @@ fn section_title(en: &'static str, zh: &'static str) -> impl IntoElement {
         .text_color(move || theme().foreground)
 }
 
-fn section_description(en: &'static str, zh: &'static str) -> impl IntoElement {
+pub(super) fn section_description(en: &'static str, zh: &'static str) -> impl IntoElement {
     text(move || tr(en, zh))
         .text_sm()
         .line_height(px(21.0))
@@ -304,7 +295,7 @@ fn settings_card(content: impl IntoElement) -> impl IntoElement {
         .child(content)
 }
 
-fn field_label(en: &'static str, zh: &'static str) -> impl IntoElement {
+pub(super) fn field_label(en: &'static str, zh: &'static str) -> impl IntoElement {
     text(move || tr(en, zh))
         .text_sm()
         .line_height(px(20.0))
@@ -314,7 +305,7 @@ fn field_label(en: &'static str, zh: &'static str) -> impl IntoElement {
 
 // The settings action variant adds an optional leading glyph and a stable lane
 // for labels that change while a request is in progress.
-fn action_button(
+pub(super) fn action_button(
     test_id: &str,
     label: impl Fn() -> String + Copy + 'static,
     icon: &'static str,
@@ -382,7 +373,7 @@ fn action_button(
         )
 }
 
-fn settings_input(test_id: &str, label: impl Fn() -> String + 'static) -> Input {
+pub(super) fn settings_input(test_id: &str, label: impl Fn() -> String + 'static) -> Input {
     input()
         .test_id(test_id)
         .accessible(true)

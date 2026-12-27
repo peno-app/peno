@@ -436,6 +436,31 @@ fn disabled_bot_blocks_turns_until_reenabled() {
 }
 
 #[test]
+fn reopening_a_project_after_a_standalone_bot_selects_the_project() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _data_dir, project, _) = start_bot_app("reopen-project");
+    app.wait_for("id:workspace-welcome")?;
+    open_new_bot(&mut app);
+    app.type_text("id:bot-name", "Solo")?;
+    app.press("id:bot-save")?;
+    app.wait_for("id:bot-row-1")?;
+    app.press("id:sessions-open")?;
+    app.wait_for("id:workspace-welcome")?;
+    app.on_open_dialog(vec![project.clone()])?;
+    app.press("id:welcome-open-folder")?;
+    app.wait_for("id:main-pane >> text:project")?;
+    app.press("id:bots-open")?;
+    app.wait_for("id:bot-row-1")?;
+    app.on_open_dialog(vec![project])?;
+    app.press("id:rail-open-folder")?;
+    app.wait_for("id:sidebar >> text:Sessions")?;
+    app.wait_for("id:main-pane >> text:project")?;
+    app.wait_for(input_selector())?;
+    assert!(!app.screen().matches("id:workspace-toggle-2")?);
+    Ok(())
+}
+
+#[test]
 fn standalone_bot_runs_in_its_home_without_a_workspace() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, _project, log) = start_bot_app("standalone");

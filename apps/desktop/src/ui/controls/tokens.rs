@@ -1,6 +1,7 @@
 //! Shared control metrics and interaction tokens.
 
 pub(crate) const FIELD_HEIGHT: f32 = 38.0;
+pub(crate) const SWITCH_WIDTH: f32 = 34.0;
 pub(crate) const FIELD_RADIUS: f32 = 9.0;
 
 pub(crate) fn feedback_ms() -> f32 {

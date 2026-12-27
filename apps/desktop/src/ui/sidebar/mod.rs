@@ -12,7 +12,7 @@ mod session;
 mod workspace;
 
 use crate::agent::provider::ProviderKind;
-use crate::state::AutomationId;
+use crate::state::{AutomationId, MainPane};
 use empty::{collapse_all_icon, sidebar_hint, sidebar_search_empty};
 use icons::{SEARCH_ICON, icon_tooltip};
 pub(crate) use icons::{builtin_icon_info, icon_sized};
@@ -70,24 +70,19 @@ impl Directory {
 
 #[derive(Clone, Copy)]
 pub(super) struct Navigation {
-    pub directory: Memo<Directory>,
+    pub directory: Memo<Option<Directory>>,
     pub automation: LinkedSignal<Option<AutomationId>>,
     pub provider: LinkedSignal<Option<ProviderKind>>,
 }
 
 impl Navigation {
     pub fn new(store: Store) -> Self {
-        // Settings and Remote are secondary windows, not main-window directories.
-        let directory = computed(move || {
-            if store.usage_open_signal().get() {
-                Directory::Usage
-            } else if store.automations_open_signal().get() {
-                Directory::Schedule
-            } else if store.bots_open() {
-                Directory::Bots
-            } else {
-                Directory::Sessions
-            }
+        let directory = computed(move || match store.main_pane_signal().get() {
+            MainPane::Remote => None,
+            MainPane::Usage => Some(Directory::Usage),
+            MainPane::Schedule => Some(Directory::Schedule),
+            MainPane::Chat if store.bots_open() => Some(Directory::Bots),
+            MainPane::Chat => Some(Directory::Sessions),
         });
         // Reset filters on navigation or membership changes, never on a run or quota refresh.
         let tasks = computed(move || {
@@ -519,12 +514,17 @@ pub(super) fn sidebar(store: Store, navigation: Navigation) -> impl IntoElement 
         .h_full()
         .flex_none()
         .flex_col()
-        .style_when(folded, |s| s.hidden())
+        .style_when(
+            move || folded.get() || navigation.directory.get().is_none(),
+            |s| s.hidden(),
+        )
         .bg(move || theme().sidebar)
         .border_r_1()
         .border_r_color(move || theme().sidebar_border)
         .child(dynamic(move || {
-            let page = navigation.directory.get();
+            let Some(page) = navigation.directory.get() else {
+                return view();
+            };
             untracked(|| {
                 let query = match page {
                     Directory::Sessions => sessions_query,

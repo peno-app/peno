@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::i18n::tr;
 use nsh_core::prelude::untracked;
@@ -123,7 +123,7 @@ pub(crate) fn message_box_drop_label(kind: &FolderDropKind) -> String {
 }
 
 pub(crate) fn right_side_drop_enabled(store: Store) -> bool {
-    !store.usage_open_signal().get_untracked() && !store.automations_open_signal().get_untracked()
+    store.main_pane_signal().get_untracked() == super::MainPane::Chat
 }
 
 pub(crate) fn drop_targets_message_box(store: Store) -> bool {
@@ -172,40 +172,7 @@ pub(crate) fn handle_folder_drop(store: Store, kind: FolderDropKind) {
         return;
     }
     match kind {
-        FolderDropKind::Workspace(path) => {
-            let target = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            let already_open = store.workspaces_signal().with_untracked(|list| {
-                list.iter()
-                    .filter(|workspace| workspace.bot_owner.is_none())
-                    .any(|workspace| {
-                        workspace.path.with_untracked(|value| {
-                            let value_str: &str = value.as_ref();
-                            let stored = Path::new(value_str);
-                            fs::canonicalize(stored)
-                                .map(|resolved| resolved == target)
-                                .unwrap_or(stored == target)
-                        })
-                    })
-            });
-            store.open_dropped_workspace(target, move |result| match result {
-                Ok(true) => {
-                    if already_open {
-                        store.show_workspace_drop_notice(tr(
-                            "Workspace already open. Switched to it.",
-                            "工作区已打开，已切换到该工作区。",
-                        ));
-                    } else {
-                        store.dismiss_workspace_drop_notice();
-                    }
-                }
-                Ok(false) => store
-                    .show_workspace_drop_notice(tr("Could not open folder.", "无法打开文件夹。")),
-                Err(error) => store.show_workspace_drop_notice(format!(
-                    "{} {error}",
-                    tr("Could not open folder.", "无法打开文件夹。")
-                )),
-            });
-        }
+        FolderDropKind::Workspace(path) => store.add_workspace(path),
         FolderDropKind::MultipleDirs => store.show_workspace_drop_notice(tr(
             "Drop one folder at a time.",
             "每次请只拖入一个文件夹。",

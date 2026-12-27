@@ -124,7 +124,7 @@ The desktop spawns `daemon/target/debug/peno-daemon` on startup (or uses `NSH_DA
 daemon owns the agent processes, session state and persistence, persistent Link v2 host identity,
 pairing registry and reconnect loop, while the desktop window connects to it over local loopback
 IPC. Desktop and phone apps default to the official route (**Peno official relay**,
-`wss://relay.peno.app/v2/ws`) in desktop **Settings → Remote connection → Connection route**. Add a custom
+`wss://relay.peno.app/v2/ws`) in desktop **Remote → Connection route**. Add a custom
 route (name and `wss://host/v2/ws` address) to override it, or use `NSH_RELAY_URL`. Routes are
 persisted locally by the desktop. The desktop embeds the selected route in the invitation link / QR
 code, and the phone reads it from the invitation internally (the phone UI does not display or edit
@@ -132,7 +132,7 @@ the relay address). For optional local development, run `go run ./cmd/relayd` fr
 `ws://127.0.0.1:8080/v2/ws` as a route on the Mac before creating the invitation. A physical phone
 needs a reachable `wss://host/v2/ws` address with a valid certificate.
 
-LAN direct is off by default. Turn on **LAN access** in desktop Settings → Remote connection to start
+LAN direct is off by default. Turn on **LAN access** on the desktop **Remote** page to start
 the daemon listener on TCP 6769 (set `NSH_PENO_DIRECT_PORT` to override it; `0` selects an
 ephemeral port for tests) and advertise `_peno._tcp` over mDNS while enabled. Invitations include
 the host's private direct endpoints in addition to the selected connection route while LAN access is

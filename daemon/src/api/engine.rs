@@ -139,6 +139,10 @@ impl EngineHandle {
         self.snapshots.clone()
     }
 
+    pub(crate) async fn closed(&self) {
+        self.tx.closed().await;
+    }
+
     pub async fn latest(&self) -> Option<Arc<StateSnapshot>> {
         let (tx, rx) = oneshot::channel();
         if self.tx.send(EngineCommand::Snapshot { reply: tx }).is_err() {

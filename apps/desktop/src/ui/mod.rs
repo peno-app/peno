@@ -9,6 +9,7 @@ mod controls;
 mod format;
 mod labels;
 mod menu;
+mod remote;
 mod settings;
 mod sidebar;
 pub(crate) mod theme;
@@ -31,7 +32,7 @@ use crate::state::workspace_drop::{
     folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
     right_side_preview_style, workspace_drop_card_label,
 };
-use crate::state::{SessionMeta, SessionModel, SessionStatus, Store};
+use crate::state::{MainPane, SessionMeta, SessionModel, SessionStatus, Store};
 use sidebar::{Directory, Navigation};
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
@@ -41,7 +42,7 @@ const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="
 pub fn shell(store: Store) -> impl IntoElement {
     let navigation = Navigation::new(store);
     menu::install(store, navigation.directory);
-    let share = settings::Share::new(store);
+    let share = remote::Share::new(store);
     share.auto_resume(store);
     #[cfg(target_os = "macos")]
     {
@@ -74,8 +75,7 @@ pub fn shell(store: Store) -> impl IntoElement {
             || store.rename_target().get().is_some()
             || store.workspace_settings_signal().get().is_some()
             || store.bot_settings_signal().get().is_some()
-            || store.usage_open_signal().get()
-            || store.automations_open_signal().get();
+            || store.main_pane_signal().get() != MainPane::Chat;
         if blocked {
             drop(set_timeout(std::time::Duration::ZERO, move || {
                 store.clear_folder_drop_preview();
@@ -115,7 +115,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(sidebar::sidebar(store, navigation))
-                .child(main_pane(store, navigation)),
+                .child(main_pane(store, navigation, share)),
         )
         // Keep a zero-height reactive anchor so daemon snapshot arrivals
         // produce a commit even when only non-visual session state changed.
@@ -162,7 +162,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                         store.close_settings();
                     }
                 })
-                .content(move || settings::settings_panel(store, share)),
+                .content(move || settings::settings_panel(store)),
         )
         .child(dynamic(move || {
             let Some(id) = store.workspace_settings_signal().get() else {
@@ -542,7 +542,8 @@ fn image_viewer(store: Store) -> impl IntoElement {
     })
 }
 
-fn main_pane(store: Store, navigation: Navigation) -> impl IntoElement {
+fn main_pane(store: Store, navigation: Navigation, share: remote::Share) -> impl IntoElement {
+    let pane = store.main_pane_signal();
     view()
         .test_id("main-pane")
         .relative()
@@ -551,23 +552,17 @@ fn main_pane(store: Store, navigation: Navigation) -> impl IntoElement {
         .min_w(px(0.0))
         .flex_col()
         .bg(move || theme().background)
-        .child(when(
-            move || navigation.directory.get() == Directory::Usage,
-            move || usage::usage_window(store, navigation.provider),
-        ))
-        .child(when(
-            move || navigation.directory.get() == Directory::Schedule,
-            move || automations::automations_window(store, navigation.automation),
-        ))
-        .child(when(
-            move || {
-                matches!(
-                    navigation.directory.get(),
-                    Directory::Sessions | Directory::Bots
-                )
-            },
-            move || chat_pane(store),
-        ))
+        .child(dynamic(move || {
+            let active = pane.get();
+            untracked(|| match active {
+                MainPane::Chat => chat_pane(store).into_element(),
+                MainPane::Usage => usage::usage_window(store, navigation.provider).into_element(),
+                MainPane::Schedule => {
+                    automations::automations_window(store, navigation.automation).into_element()
+                }
+                MainPane::Remote => remote::page(store, share).into_element(),
+            })
+        }))
         .child(right_pane_drop_preview_layer(store))
 }
 

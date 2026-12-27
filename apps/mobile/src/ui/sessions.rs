@@ -36,7 +36,11 @@ fn agent_tile(
         .items_center()
         .justify_center()
         .child(dynamic(move || match source() {
-            Some(src) => svg(src).size(px(22.)).text_color(INK).into_element(),
+            Some(src) => svg(src)
+                .test_id("chat-agent-svg")
+                .size(px(22.))
+                .text_color(INK)
+                .into_element(),
             None => text(initial)
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)

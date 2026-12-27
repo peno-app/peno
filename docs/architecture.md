@@ -47,7 +47,7 @@ Design principles:
   same persistent host/phone identities, Noise KKpsk0 session and application frames; the relay
   only splices and forwards opaque ciphertext, so it sees minimal routing metadata.
 - **LAN direct is opt-in and private-only.** The daemon starts its direct listener only when LAN
-  access is enabled in desktop **Settings → Remote connection** (TCP 6769 unless
+  access is enabled in desktop **Remote** (TCP 6769 unless
   `NSH_PENO_DIRECT_PORT` configures another port), accepts private/CGNAT addresses only, and still
   encrypts and mutually authenticates every connection with Noise. mDNS discovery only supplies
   candidates; it never authenticates a host.
@@ -244,11 +244,12 @@ changes, usage, titles). Inline images are normalized too: tool results may carr
 (rendered in tool cards and the shared image viewer), history replay restores user and tool
 images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode/fx send image attachments as native image content blocks.
 
-Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
-Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
-also show a Thinking level field when the provider/model catalog exposes reasoning effort
-options. Commands and arguments are parsed as literal tokens without a shell, environment
-values accept `KEY=VALUE` entries (single-line space-separated or one per line), and everything
+Each agent header in Settings → Agents toggles an inline editor across its full width, except
+for the independent enable switch. The editor has Command, Arguments and Environment fields.
+Detected agents (or agents given an explicit command) also show a Thinking level field when the
+provider/model catalog exposes reasoning effort options. Commands and arguments are parsed as
+literal tokens without a shell, environment values accept `KEY=VALUE` entries (single-line
+space-separated or one per line), and everything
 is persisted per provider under `agent_launch` in `state.json`. Overrides apply to session
 processes and model-catalog probes; an explicit command also makes an undetected agent
 selectable. Explicit environment values replace provider fallback values for the same key, and
@@ -404,7 +405,9 @@ charcoal navigation rail (`rail-*`) is separate from the resizable directory and
 the window. Sessions, Schedule, Bots and Usage each have a searchable directory. Schedule and
 Usage rows filter the corresponding pane by automation ID or provider without changing daemon
 settings. Sessions and Bots reuse the conversation pane; bot rows open their single Home chat.
-Remote opens the existing Settings window on Remote connection. Provider marks use
+Remote opens a full-width main pane without a directory. Its pairing controller lives in the
+window shell so invitations and device connections survive navigation. Only Settings opens a
+secondary window. Provider marks use
 `controls::provider_icon_view` or `controls::agent_icon_tile`. Both clients use tinted user messages,
 plain agent replies, charcoal/ivory primary actions and small orange signals. See
 `apps/desktop/DESIGN.md` and `apps/mobile/DESIGN.md` for the visual and interaction specifications.
@@ -426,7 +429,7 @@ plain agent replies, charcoal/ivory primary actions and small orange signals. Se
 - **Host availability:** remote control works only while the host machine is awake and online.
   An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
   enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop
-  exposes it as **Keep computer awake** in Settings → Remote connection.
+  exposes it as **Keep computer awake** in Remote.
 
 ### State ownership
 
@@ -706,8 +709,8 @@ device socket. Direct-only pairings have no relay rows.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
   suggested default). The official URL (`wss://relay.peno.app/v2/ws`) is built in as the
-  default address for desktop and mobile, including the iOS simulator. Desktop **Settings → Mobile
-  test → Connection route** lists the built-in official route and desktop-persisted custom routes
+  default address for desktop and mobile, including the iOS simulator. Desktop **Remote → Connection
+  route** lists the built-in official route and desktop-persisted custom routes
   (with `NSH_RELAY_URL` still overriding the official URL for development); the selected route is
   embedded in new invitations. When relay registration fails while LAN access is enabled, the
   daemon still creates a direct-only invitation so LAN pairing remains independent of the relay.
@@ -736,9 +739,10 @@ in another workspace switches that workspace first.
 To open a row in another group, the phone uses `select_workspace` and `open`.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.
-The desktop projects each session's provider ID and display name, plus one directory-wide map of the
-same inline SVGs used in desktop Settings. This includes read-only providers independently of
-new-session eligibility. The phone uses the current snapshot, not a bundled provider registry.
+The daemon projects each session's provider ID and display name, plus one directory-wide map of the
+same inline SVGs used in desktop Settings. The map covers every new-session option, even in empty
+workspaces, and every provider in session rows, including read-only providers. The phone uses the
+current snapshot, not a bundled provider registry.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in

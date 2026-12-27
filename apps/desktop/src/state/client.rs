@@ -299,11 +299,10 @@ pub(crate) struct StoreInner {
     pub workspace_settings: Signal<Option<WorkspaceId>>,
     pub automations: Signal<Vec<Automation>>,
     pub automation_runs: Signal<Vec<AutomationRun>>,
-    pub automations_open: Signal<bool>,
+    main_pane: Signal<MainPane>,
     pub quotas: Signal<Vec<ProviderQuota>>,
     pub quota_refreshing: Signal<bool>,
     pub quota_enabled_providers: Signal<Vec<ProviderKind>>,
-    pub usage_open: Signal<bool>,
     pub bots: Signal<Vec<Bot>>,
     bots_open: Signal<bool>,
     last_bot: Cell<Option<BotId>>,
@@ -336,7 +335,7 @@ pub(crate) struct StoreInner {
     pub folder_drop_leave_gen: std::cell::Cell<u64>,
     pub workspace_drop_notice: Signal<Option<String>>,
     pub workspace_drop_notice_gen: std::cell::Cell<u64>,
-    pub folder_drop_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub workspace_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub composer_focus_request: Signal<Option<(u64, u32)>>,
 }
 
@@ -397,11 +396,10 @@ impl Store {
                 workspace_settings: signal(None),
                 automations: signal(Vec::new()),
                 automation_runs: signal(Vec::new()),
-                automations_open: signal(false),
+                main_pane: signal(MainPane::Chat),
                 quotas: signal(Vec::new()),
                 quota_refreshing: signal(false),
                 quota_enabled_providers: signal(Vec::new()),
-                usage_open: signal(false),
                 bots: signal(Vec::new()),
                 bots_open: signal(false),
                 last_bot: Cell::new(None),
@@ -438,7 +436,7 @@ impl Store {
                 folder_drop_leave_gen: std::cell::Cell::new(0),
                 workspace_drop_notice: signal(None),
                 workspace_drop_notice_gen: std::cell::Cell::new(0),
-                folder_drop_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                workspace_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
                 composer_focus_request: signal(None),
             }),
         };
@@ -1041,26 +1039,25 @@ impl Store {
 
     pub fn open_folder_dialog(&self) {
         let store = *self;
-        spawn(async move {
-            if let Ok(Some(path)) = file_dialog()
-                .title(if crate::i18n::chinese() {
-                    "选择项目文件夹"
-                } else {
-                    "Choose Project Folder"
-                })
-                .open_folder()
-                .await
-            {
-                store.add_workspace(path);
-            }
-        });
-    }
-
-    pub fn add_workspace(&self, path: PathBuf) {
-        self.spawn_add_workspace(path, |_, result| {
-            if let Err(error) = result {
-                eprintln!("peno-daemon call add_workspace failed: {error}");
-            }
+        // Present on the initiating window, but keep the answer alive if the
+        // menu or sidebar that launched the picker is rebuilt while it is open.
+        let selection = file_dialog()
+            .title(tr("Choose Project Folder", "选择项目文件夹"))
+            .open_folder();
+        self.owner.run(move || {
+            spawn(async move {
+                match selection.await {
+                    Ok(Some(path)) => store.add_workspace(path),
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!("peno desktop: folder picker failed: {error}");
+                        store.show_workspace_drop_notice(tr(
+                            "Could not open the folder picker. Try dragging a folder into the window.",
+                            "无法打开文件夹选择器，请尝试将文件夹拖入窗口。",
+                        ));
+                    }
+                }
+            });
         });
     }
 
@@ -1165,50 +1162,52 @@ impl Store {
         });
     }
 
-    pub(crate) fn open_dropped_workspace(
-        &self,
-        path: PathBuf,
-        completion: impl FnOnce(Result<bool, String>) + 'static,
-    ) {
-        self.spawn_add_workspace(path, move |_, result| completion(result));
-    }
-
-    fn spawn_add_workspace(
-        &self,
-        path: PathBuf,
-        completion: impl FnOnce(Store, Result<bool, String>) + 'static,
-    ) {
+    /// Folder picks and drops share one ordered queue and the same feedback.
+    pub fn add_workspace(&self, path: PathBuf) {
         let store = *self;
-        let dir = self.inner.with(|inner| inner.daemon_dir.clone());
-        let queue = self
-            .inner
-            .with(|inner| inner.folder_drop_open_queue.clone());
-        let owner = self.owner;
-        owner.run(move || {
+        let dir = self.daemon_dir();
+        let queue = self.inner.with(|inner| inner.workspace_open_queue.clone());
+        self.owner.run(move || {
             spawn(async move {
                 let _guard = queue.lock().await;
+                // The subscription may deliver the new workspace before the call returns.
+                let previous = store.workspaces_signal().get_untracked();
                 let outcome = call_method_async(
                     dir,
                     "add_workspace".to_owned(),
                     json!({ "path": path.to_string_lossy() }),
                 )
                 .await;
-                let result = match outcome {
-                    Ok((Ok(value), snapshot)) => {
+                batch(|| {
+                    let result = outcome.and_then(|(result, snapshot)| {
                         store.apply_daemon_snapshot(snapshot);
-                        let opened = value.as_bool().unwrap_or(true);
-                        if opened {
+                        result
+                    });
+                    match result {
+                        Ok(Value::Bool(true)) => {
                             store.show_directory(false);
+                            if store.active_workspace().is_some_and(|ws| previous.contains(&ws)) {
+                                store.show_workspace_drop_notice(tr(
+                                    "Workspace already open. Switched to it.",
+                                    "工作区已打开，已切换到该工作区。",
+                                ));
+                            } else {
+                                store.dismiss_workspace_drop_notice();
+                            }
                         }
-                        Ok(opened)
+                        Ok(_) => store.show_workspace_drop_notice(tr(
+                            "Could not open folder.",
+                            "无法打开文件夹。",
+                        )),
+                        Err(error) => {
+                            eprintln!("peno-daemon call add_workspace failed: {error}");
+                            store.show_workspace_drop_notice(tr(
+                                "Could not open folder. Check that the Peno service is running and try again.",
+                                "无法打开文件夹。请确认 Peno 后台服务正在运行后重试。",
+                            ));
+                        }
                     }
-                    Ok((Err(error), snapshot)) => {
-                        store.apply_daemon_snapshot(snapshot);
-                        Err(error)
-                    }
-                    Err(error) => Err(error),
-                };
-                completion(store, result);
+                });
             });
         });
     }
@@ -1403,9 +1402,11 @@ impl Store {
     }
 
     fn show_directory(&self, bots: bool) {
-        self.close_automations();
-        self.close_usage();
-        self.inner.with(|inner| inner.bots_open.set(bots));
+        // The directory binding reads the store synchronously when these signals change.
+        batch(|| {
+            self.inner.with(|inner| inner.bots_open).set(bots);
+            self.main_pane_signal().set(MainPane::Chat);
+        });
     }
 
     pub(crate) fn bots_open(&self) -> bool {
@@ -2227,6 +2228,9 @@ impl Store {
     }
 
     pub fn request_sidebar_search_focus(&self) {
+        if self.main_pane_signal().get_untracked() == MainPane::Remote {
+            self.open_sessions();
+        }
         self.sidebar_search_focus_request_signal().set(true);
     }
 
@@ -2254,8 +2258,8 @@ impl Store {
         self.inner.with(|inner| inner.automation_runs)
     }
 
-    pub fn automations_open_signal(&self) -> Signal<bool> {
-        self.inner.with(|inner| inner.automations_open)
+    pub(crate) fn main_pane_signal(&self) -> Signal<MainPane> {
+        self.inner.with(|inner| inner.main_pane)
     }
 
     pub fn quotas_signal(&self) -> Signal<Vec<ProviderQuota>> {
@@ -2270,26 +2274,18 @@ impl Store {
         self.inner.with(|inner| inner.quota_enabled_providers)
     }
 
-    pub fn usage_open_signal(&self) -> Signal<bool> {
-        self.inner.with(|inner| inner.usage_open)
-    }
-
     pub fn open_usage(&self) {
-        self.automations_open_signal().set(false);
-        self.usage_open_signal().set(true);
-    }
-
-    pub fn close_usage(&self) {
-        self.usage_open_signal().set(false);
+        self.main_pane_signal().set(MainPane::Usage);
     }
 
     pub fn toggle_usage(&self) {
-        let open = self.usage_open_signal().with_untracked(|open| *open);
-        if open {
-            self.close_usage();
-        } else {
-            self.open_usage();
-        }
+        self.main_pane_signal().update(|pane| {
+            *pane = if *pane == MainPane::Usage {
+                MainPane::Chat
+            } else {
+                MainPane::Usage
+            };
+        });
     }
 
     pub fn refresh_quotas(&self) {
@@ -2308,21 +2304,7 @@ impl Store {
     }
 
     pub fn open_automations(&self) {
-        self.usage_open_signal().set(false);
-        self.automations_open_signal().set(true);
-    }
-
-    pub fn close_automations(&self) {
-        self.automations_open_signal().set(false);
-    }
-
-    pub fn toggle_automations(&self) {
-        let open = self.automations_open_signal().with_untracked(|open| *open);
-        if open {
-            self.close_automations();
-        } else {
-            self.open_automations();
-        }
+        self.main_pane_signal().set(MainPane::Schedule);
     }
 
     pub fn automation_runs_for(&self, id: u64) -> Vec<AutomationRun> {

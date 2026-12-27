@@ -433,14 +433,20 @@ pub struct WorkspaceModel {
     pub collapsed: Signal<bool>,
 }
 
-/// A message queued until the provider's session is ready.
+/// The main window shows exactly one pane; chat retains the project/bot selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MainPane {
+    Chat,
+    Schedule,
+    Usage,
+    Remote,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
     Appearance,
     Agents,
-    MobileTest,
     Advanced,
     About,
 }

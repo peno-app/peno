@@ -283,13 +283,15 @@ first load the phone expands the active workspace and any others with `collapsed
 snapshots preserve local disclosure choices. The `workspaces` request subscribes to the full
 directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
-per-group row cap. The first frame carries `agent`, `agents` and a shared `agent_icons` map. If
-necessary, split a snapshot across consecutive reliable frames of at most 60 KiB each, with the
-same `reply`, `active` and `capabilities`. Continuations use null `agent`, empty `agents` and
-empty `agent_icons`. Append rows for a group that continues with the same ID across a frame
-boundary. `more: true` means keep collecting; only `more: false` completes the request and
-replaces the visible index. Discard incomplete snapshots on disconnect. Return `unavailable`
-rather than a partial index if more than 512 frames would be required.
+per-group row cap. The first frame carries `agent`, `agents` and a shared `agent_icons` map.
+Include one icon for every selectable agent, even without a session, and every provider referenced
+by a session, even when read-only. If necessary, split a snapshot across consecutive reliable
+frames of at most 60 KiB each, with the same `reply`, `active` and `capabilities`.
+Continuations use null `agent`, empty `agents` and empty `agent_icons`. Append rows for a group
+that continues with the same ID across a frame boundary. `more: true` means keep collecting;
+only `more: false` completes the request and replaces the visible index. Discard incomplete
+snapshots on disconnect. Return `unavailable` rather than a partial index if more than 512
+frames would be required.
 
 `select_workspace` takes a listed numeric workspace ID and returns a bounded `sessions` reply when
 opening a row in another group. It does not narrow the directory subscription. Selection is kept in
@@ -321,9 +323,10 @@ actions whose flag is false. `sessions` carries the selectable `agents`, shows u
 non-archived rows (pinned first, then most recently active), and each row has `pinned`. A
 session's `agent` is the desktop display name. Its optional `agent_id` is the stable provider ID.
 The optional `sessions.agent_icons` object maps those IDs to self-contained monochrome SVG markup
-(`currentColor`), once per distinct agent in the list, including read-only agents. It does not
-grant permission to create sessions. Icons are omitted before dropping rows to fit the frame
-budget and never sent in conversation updates. Replace the map on each snapshot. The phone uses
+(`currentColor`), once per distinct agent in the rows or picker. It does not grant permission to
+create sessions. Bounded replies prioritize rows, then row icons, then picker-only icons and
+finally previews. Never send icons in conversation updates. Replace the map on each complete
+`workspaces` snapshot and merge bounded `sessions` icons into it for the same host. The phone uses
 `agent` for search and accessibility, not the subtitle. A `sessions` row may carry
 `last_message`, a single-line preview of the latest nonblank user or assistant message (first
 attachment name for an attachment-only prompt). The host collapses whitespace and sends up to 80

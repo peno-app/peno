@@ -7,6 +7,58 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless};
 
 #[test]
+fn can_open_another_folder_after_rescanning_agents_with_a_draft() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _) =
+        start_app_direct("rescan-folder", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("id:welcome-open-folder")?;
+    app.press("id:welcome-open-folder")?;
+    app.wait_for(input_selector())?;
+    app.type_text(input_selector(), "keep this draft")?;
+    app.press("id:settings-open")?;
+    app.press("id:settings-nav-agents")?;
+    app.press("id:agents-refresh")?;
+    app.press("id:settings-close")?;
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))?;
+
+    let second = project.join("second project");
+    std::fs::create_dir(&second).unwrap();
+    app.on_open_dialog(vec![second])?;
+    app.press("id:sidebar-open-folder")?;
+    app.wait_for("id:main-pane >> text:second project")?;
+    app.wait_for("id:workspace-toggle-1")?;
+    app.on_open_dialog(vec![project])?;
+    app.press_key("cmd+o")?;
+    app.wait_for("Workspace already open. Switched to it.")?;
+    assert_eq!(
+        app.screen().input_field_text(input_selector())?,
+        Some("keep this draft")
+    );
+    Ok(())
+}
+
+#[test]
+fn folder_picker_handles_cancel_and_rejected_paths_before_retry() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, project, _) = start_app("folder-retry");
+    app.wait_for("id:welcome-open-folder")?;
+    app.on_open_dialog(vec![])?;
+    app.press("id:welcome-open-folder")?;
+    assert!(app.screen().matches("id:workspace-welcome")?);
+    assert!(!app.screen().matches("id:workspace-drop-notice")?);
+
+    app.on_open_dialog(vec![project.join("missing")])?;
+    app.press("id:directory-open-folder")?;
+    app.wait_for("Could not open folder.")?;
+    assert!(app.screen().matches("id:workspace-welcome")?);
+    app.on_open_dialog(vec![project])?;
+    app.press("id:welcome-open-folder")?;
+    app.wait_for(input_selector())?;
+    assert!(!app.screen().matches("id:workspace-drop-notice")?);
+    Ok(())
+}
+
+#[test]
 fn workspace_builtin_icon_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir =

@@ -26,7 +26,7 @@ const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 const PROVIDERS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m8 2v4M6 16v4"/></svg>"#;
 const INFO_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.3"/></svg>"#;
 
-/// Shared shell for the two management panes, including the native title-bar inset.
+/// Shared shell for management panes, including the native title-bar inset.
 pub(super) mod panel {
     use nsh_base::{ButtonElement, button, theme};
     use nsh_core::element::{ImageSrc, color, svg};

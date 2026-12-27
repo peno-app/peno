@@ -1,5 +1,6 @@
 //! Phone session-list projection and session controls.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use super::command::{access, member, new_agent};
@@ -8,7 +9,6 @@ use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
 use crate::agent::icons::provider_icon;
-use crate::agent::provider::ALL_PROVIDERS;
 use peno_link::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
     SlashOption, Update, View, Workspace,
@@ -211,6 +211,21 @@ fn agent_options(store: Store) -> Vec<AgentOption> {
         .collect()
 }
 
+/// Both the session list and the new-session picker use the same SVG map.
+/// Prioritize visible rows (including read-only agents) in bounded replies.
+fn agent_marks<'a>(
+    agents: &'a [AgentOption],
+    sessions: impl Iterator<Item = &'a Session>,
+) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let mut seen = HashSet::new();
+    sessions
+        .filter_map(|row| row.agent_id.as_deref())
+        .chain(agents.iter().map(|agent| agent.id.as_str()))
+        .filter(move |id| seen.insert(*id))
+        .filter_map(ProviderKind::from_name)
+        .map(|kind| (kind.as_str(), provider_icon(kind)))
+}
+
 fn session_rows(store: Store, workspace: WorkspaceModel, limit: usize) -> (Vec<Session>, bool) {
     workspace.sessions.with_untracked(|entries| {
         let mut rows: Vec<(bool, u64, usize)> = entries
@@ -273,6 +288,7 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
         .expect("serialize session list")
         .len();
     let View::Sessions {
+        agents,
         agent_icons,
         sessions,
         truncated,
@@ -291,15 +307,9 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
         *truncated = true;
     }
 
-    // Historical providers need not be eligible for new sessions. A serialized
-    // (id, svg) tuple conservatively covers an escaped map entry and its comma.
+    // A serialized tuple conservatively covers an escaped map entry and its comma.
     let mut remaining = MAX_FRAME_BYTES.saturating_sub(used + r#","agent_icons":{}"#.len());
-    for &kind in ALL_PROVIDERS {
-        let id = kind.as_str();
-        if !sessions.iter().any(|s| s.agent_id.as_deref() == Some(id)) {
-            continue;
-        }
-        let svg = provider_icon(kind);
+    for (id, svg) in agent_marks(agents, sessions.iter()) {
         let cost = serde_json::to_vec(&(id, svg))
             .expect("serialize agent icon")
             .len();
@@ -329,7 +339,6 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
 
 impl SharedWorkspace {
     pub(super) fn directory(&mut self, store: Store) -> View {
-        let mut agent_icons = std::collections::BTreeMap::new();
         let workspaces = store.workspaces_signal().with_untracked(|entries| {
             entries
                 .iter()
@@ -339,12 +348,6 @@ impl SharedWorkspace {
                     let (mut sessions, _) = session_rows(store, workspace, usize::MAX);
                     for row in &mut sessions {
                         row.last_message = last_message(store, row.id);
-                        if let Some(id) = &row.agent_id
-                            && !agent_icons.contains_key(id)
-                            && let Some(kind) = ProviderKind::from_name(id)
-                        {
-                            agent_icons.insert(id.clone(), provider_icon(kind).to_owned());
-                        }
                     }
                     Workspace {
                         id: workspace.id,
@@ -363,11 +366,15 @@ impl SharedWorkspace {
         if !workspaces.is_empty() && !workspaces.iter().any(|w| w.id == self.id) {
             self.id = workspaces[0].id;
         }
+        let agents = agent_options(store);
+        let agent_icons = agent_marks(&agents, workspaces.iter().flat_map(|w| &w.sessions))
+            .map(|(id, svg)| (id.to_owned(), svg.to_owned()))
+            .collect();
         View::Workspaces {
             active: self.id,
             workspaces,
             agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
-            agents: agent_options(store),
+            agents,
             agent_icons,
             capabilities: CAPABILITIES,
             more: false,
@@ -448,7 +455,35 @@ pub(super) fn controls(model: SessionModel) -> SessionControls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::provider::ALL_PROVIDERS;
     use peno_link::app::Status;
+
+    #[test]
+    fn empty_session_list_includes_the_entire_new_session_icon_catalog() {
+        let list = View::Sessions {
+            workspace: "Empty".into(),
+            workspace_count: 1,
+            agent: None,
+            agents: ALL_PROVIDERS
+                .iter()
+                .map(|kind| AgentOption {
+                    id: kind.as_str().into(),
+                    name: kind.display_name().into(),
+                })
+                .collect(),
+            agent_icons: Default::default(),
+            sessions: vec![],
+            truncated: false,
+            capabilities: CAPABILITIES,
+        };
+        let View::Sessions { agent_icons, .. } = with_list_details(list, |_| None) else {
+            panic!("expected sessions");
+        };
+        assert_eq!(agent_icons.len(), ALL_PROVIDERS.len());
+        for &kind in ALL_PROVIDERS {
+            assert_eq!(agent_icons[kind.as_str()], provider_icon(kind));
+        }
+    }
 
     fn snapshot(providers: &[ProviderKind], title: &str) -> View {
         let sessions = providers

@@ -44,6 +44,10 @@ fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
     };
     assert_eq!(workspaces[1].sessions.len(), 2);
     assert!(agent_icons.contains_key("codex"));
+    assert!(
+        agent_icons.contains_key("pi"),
+        "picker-only agent lost its icon"
+    );
     assert_eq!(update.clone().into_frames().unwrap(), [update.clone()]);
     let View::Workspaces { workspaces, .. } = &mut update.view else {
         panic!()

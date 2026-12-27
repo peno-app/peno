@@ -267,7 +267,6 @@ pub(crate) struct IconButton {
     size: ControlSize,
     tone: IconButtonTone,
     selected: Option<BoolFn>,
-    expanded: Option<BoolFn>,
     disabled: Option<BoolFn>,
     on_press: Option<ActionFn>,
 }
@@ -285,7 +284,6 @@ impl IconButton {
             size: ControlSize::Md,
             tone: IconButtonTone::Default,
             selected: None,
-            expanded: None,
             disabled: None,
             on_press: None,
         }
@@ -303,11 +301,6 @@ impl IconButton {
 
     pub(crate) fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
         self.selected = Some(Rc::new(selected));
-        self
-    }
-
-    pub(crate) fn expanded(mut self, expanded: impl Fn() -> bool + 'static) -> Self {
-        self.expanded = Some(Rc::new(expanded));
         self
     }
 
@@ -447,10 +440,6 @@ impl IconButton {
         if let Some(on_press) = self.on_press {
             element = element.on_press(move || on_press());
         }
-        if let Some(expanded) = self.expanded {
-            element.expanded(move || Some(expanded()))
-        } else {
-            element
-        }
+        element
     }
 }

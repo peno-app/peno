@@ -106,6 +106,9 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     loop {
         tokio::select! {
             _ = &mut shutdown => break,
+            // A dead engine cannot serve calls. Release the endpoint and instance
+            // lock so the next desktop connection can start a healthy daemon.
+            _ = shared.engine.closed() => break,
             changed = shutdown_watch.changed() => {
                 if changed.is_err() || *shutdown_watch.borrow() { break; }
             },
@@ -259,7 +262,7 @@ async fn handle_connection(
                 if out_tx.send(ServerMessage::Devices { devices }).is_err() { break; }
             }
             changed = snaps.changed(), if subscribed => {
-                if changed.is_err() { continue; }
+                if changed.is_err() { break; }
                 let snapshot = snaps.borrow_and_update().clone();
                 if let Some(snapshot) = snapshot
                     && out_tx.send(ServerMessage::State { snapshot: (*snapshot).clone() }).is_err()

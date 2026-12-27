@@ -6,8 +6,9 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
 
 ## V2 interaction and motion inventory
 
-- Navigate Sessions, Schedule, Bots and Usage in that order on the rail; Remote and
-  Settings open the existing secondary window. Selected destinations use a distinct
+- Navigate Sessions, Schedule, Bots, Usage and Remote on the rail. Remote replaces the
+  directory and pane in place with a scrollable connection page; keep pairing alive
+  across navigation. Only Settings opens a secondary window. Selected destinations use a distinct
   surface and signal dot. Pointer washes take 120 ms (instant with reduced motion);
   selections update in place. Focus outlines are immediate. Tab reaches the named
   controls, Enter/Space activates and Escape dismisses overlays.
@@ -38,6 +39,9 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
   reduced motion. Replace the placeholder in place, never remount the draft input.
 - Approval actions replace the request immediately. Keep send/stop in a stable slot.
   New sessions center the same editor used below the conversation; do not remount drafts.
+- Agent headers use a single full-row disclosure and a separate enable switch. Hover and
+  press wash the entire header in 120 ms; the chevron rotates 140 ms with the native
+  reveal. Reduced motion makes both instant. Switch presses never change the disclosure.
 - Workspace, bot, automation and route forms use native dialogs. Keep inline errors next
   to inputs and toggle feedback local. Preserve focus return and scroll on refresh.
 - Reduced motion removes spatial movement and loops; do not rely on sound, color or

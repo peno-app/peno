@@ -21,7 +21,7 @@ pub(crate) fn switch_control(
         .transition_opacity()
         .duration(super::feedback_ms)
         .track_style(|s| {
-            s.w(px(34.0))
+            s.w(px(super::SWITCH_WIDTH))
                 .h(px(20.0))
                 .rounded_full()
                 .p(px(2.0))

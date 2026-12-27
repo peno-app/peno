@@ -40,7 +40,7 @@ pub(super) fn about_tab(store: Store) -> impl IntoElement {
         .child(view().w_full().mt(px(62.0)).child(updates_card(store)))
 }
 
-pub(super) fn app_version(store: Store) -> (Option<String>, Option<u64>) {
+pub(in crate::ui) fn app_version(store: Store) -> (Option<String>, Option<u64>) {
     let manifest = serde_json::from_str::<serde_json::Value>(include_str!("../../../nsh.json"))
         .unwrap_or_default();
     let version = store

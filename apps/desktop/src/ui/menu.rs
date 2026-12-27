@@ -56,7 +56,7 @@ pub(crate) struct MenuState {
     pub os: Option<Os>,
     pub has_workspace: bool,
     pub has_workspaces: bool,
-    directory: Directory,
+    directory: Option<Directory>,
     pub has_session: bool,
     pub session_running: bool,
     pub title_pending: bool,
@@ -100,7 +100,7 @@ impl MenuState {
 }
 
 /// Install the native application menu for the lifetime of the app.
-pub(super) fn install(store: Store, directory: Memo<Directory>) {
+pub(super) fn install(store: Store, directory: Memo<Option<Directory>>) {
     effect(move || {
         let state = capture(store, directory.get());
         let entries = model(&state, cfg!(target_os = "macos"));
@@ -108,7 +108,7 @@ pub(super) fn install(store: Store, directory: Memo<Directory>) {
     });
 }
 
-fn capture(store: Store, directory: Directory) -> MenuState {
+fn capture(store: Store, directory: Option<Directory>) -> MenuState {
     let workspaces = store.workspaces_signal().get();
     let workspace = store.active_workspace();
     let session = store.active_session();
@@ -349,10 +349,10 @@ pub(crate) fn model(state: &MenuState, macos: bool) -> Vec<MenuEntry> {
         ),
     ];
     let (search_en, search_zh) = match state.directory {
-        Directory::Sessions => ("Search Workspaces & Sessions…", "搜索工作区与会话…"),
-        Directory::Schedule => ("Search Automations…", "搜索定时任务…"),
-        Directory::Bots => ("Search Bots…", "搜索 Bot…"),
-        Directory::Usage => ("Search Providers…", "搜索智能体…"),
+        Some(Directory::Sessions) | None => ("Search Workspaces & Sessions…", "搜索工作区与会话…"),
+        Some(Directory::Schedule) => ("Search Automations…", "搜索定时任务…"),
+        Some(Directory::Bots) => ("Search Bots…", "搜索 Bot…"),
+        Some(Directory::Usage) => ("Search Providers…", "搜索智能体…"),
     };
     menus.push(MenuEntry::Submenu {
         label: state.label("View", "视图"),
@@ -466,7 +466,7 @@ mod tests {
             os: Some(Os::MacOs),
             has_workspace: false,
             has_workspaces: false,
-            directory: Directory::Sessions,
+            directory: Some(Directory::Sessions),
             has_session: false,
             session_running: false,
             title_pending: false,

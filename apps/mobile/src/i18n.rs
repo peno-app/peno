@@ -380,15 +380,15 @@ pub fn pair_invite_placeholder() -> &'static str {
 
 pub fn pair_desktop_hint() -> &'static str {
     tr(
-        "On your computer, open Peno Settings, then choose Remote connection.",
-        "在电脑上打开 Peno 设置，选择「远程连接」。",
+        "On your computer, choose Remote in Peno’s sidebar.",
+        "在电脑端 Peno 左侧栏选择「远程连接」。",
     )
 }
 
 pub fn pair_add_hint() -> &'static str {
     tr(
-        "Create an invitation in Remote connection on the computer you want to add.",
-        "在要添加的电脑上，打开 Peno「设置」中的「远程连接」，生成会话邀请。",
+        "On the computer you want to add, choose Remote in Peno’s sidebar and create an invitation.",
+        "在要添加的电脑上，从 Peno 左侧栏打开「远程连接」，生成会话邀请。",
     )
 }
 
@@ -506,16 +506,16 @@ pub fn scan_message(kind: &str) -> &'static str {
             "未识别到二维码。请选择更清晰的邀请二维码截图。",
         ),
         _ => tr(
-            "Scan a new invitation from Remote connection in Peno Settings.",
-            "请扫描电脑端 Peno「设置」中「远程连接」生成的邀请二维码。",
+            "Scan a new invitation from Remote in Peno’s sidebar.",
+            "请扫描电脑端 Peno「远程连接」中生成的新邀请二维码。",
         ),
     }
 }
 
 pub fn scan_instructions() -> &'static str {
     tr(
-        "Open Remote connection in Peno Settings and choose Create invitation.",
-        "在电脑端 Peno 设置中打开「远程连接」，选择「生成会话邀请」。",
+        "Choose Remote in Peno’s sidebar, then Create invitation.",
+        "在电脑端 Peno 左侧栏打开「远程连接」，选择「生成会话邀请」。",
     )
 }
 

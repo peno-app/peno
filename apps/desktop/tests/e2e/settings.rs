@@ -47,8 +47,7 @@ fn mobile_test_has_no_self_test_and_reports_an_invalid_address() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:settings-open").unwrap();
-    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:remote-open").unwrap();
     app.wait_for("id:route-official").unwrap();
     app.wait_for("id:mobile-device-name").unwrap();
     assert!(
@@ -78,8 +77,7 @@ fn mobile_settings_edit_device_name_and_manage_routes() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _, _) = start_app("mobile-routes");
     app.wait_for("Open Folder").unwrap();
-    app.press("id:settings-open").unwrap();
-    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:remote-open").unwrap();
     app.wait_for("id:mobile-device-name").unwrap();
     app.wait_for("id:route-official").unwrap();
     app.press("id:mobile-device-name-edit").unwrap();
@@ -152,7 +150,7 @@ fn with_mobile_session(
     let _ = std::fs::remove_dir_all(&daemon_dir);
     // Restore process-wide overrides even if a pairing assertion unwinds. Otherwise
     // subsequent fixture apps can silently attach to this test's daemon directory.
-    struct RestoreEnv([(&'static str, Option<std::ffi::OsString>); 4]);
+    struct RestoreEnv([(&'static str, Option<std::ffi::OsString>); 6]);
     impl Drop for RestoreEnv {
         fn drop(&mut self) {
             // SAFETY: the test still holds ENV_LOCK when this guard drops.
@@ -172,20 +170,25 @@ fn with_mobile_session(
             "NSH_RELAY_URL",
             "NSH_PENO_DAEMON_DIR",
             "NSH_DAEMON_BIN",
+            "NSH_PENO_NO_STATE",
+            "NSH_PENO_HOME",
         ]
         .map(|key| (key, std::env::var_os(key))),
     );
-    if direct {
-        unsafe {
+    configure_fake_agents();
+    // The daemon reads these once at startup, before start_app configures the UI.
+    // Use a private, persistent store even if a previous test disabled persistence.
+    unsafe {
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_PENO_HOME", &daemon_dir);
+        std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
+        std::env::remove_var("NSH_DAEMON_BIN");
+        if direct {
             std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
             std::env::set_var("NSH_RELAY_URL", "ws://127.0.0.1:1/v2/ws");
         }
     }
     let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
-    unsafe {
-        std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
-        std::env::remove_var("NSH_DAEMON_BIN");
-    }
     let (mut desktop, project, _) = start_app(tag);
     setup(&project);
     desktop.wait_for("Open Folder").unwrap();
@@ -196,8 +199,7 @@ fn with_mobile_session(
         .unwrap();
     desktop.submit(input_selector()).unwrap();
     desktop.wait_for("Received: desktop question").unwrap();
-    desktop.press("id:settings-open").unwrap();
-    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:remote-open").unwrap();
     if direct {
         desktop.press("id:setting-lan-access").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -268,9 +270,14 @@ fn with_mobile_session(
     phone
         .wait_for("id:chat-open-1 >> text:Received: desktop question")
         .unwrap();
-    assert!(!phone.shows("id:chat-open-1 >> text:Claude Code"));
+    assert!(
+        !phone
+            .screen()
+            .matches("id:chat-open-1 >> text:Claude Code")
+            .unwrap()
+    );
     phone
-        .wait_for("id:chat-open-1 >> id:chat-agent-icon")
+        .wait_for("id:chat-open-1 >> id:chat-agent-svg")
         .unwrap();
     run(&mut desktop, &mut phone);
     drop(phone);
@@ -335,15 +342,22 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop
                 .wait_for("id:share-device-status-1 >> text:Connected")
                 .unwrap();
+            // Only Claude has a session. The picker must still render every provider's SVG.
+            phone.press("id:chat-new").unwrap();
+            for kind in nsh_app_peno::agent::provider::ALL_PROVIDERS {
+                let svg = format!("id:chat-agent-{} >> id:chat-agent-svg", kind.as_str());
+                phone.wait_for(&svg).unwrap();
+            }
+            phone.press("id:chat-new-close").unwrap();
             phone.press("id:chat-devices").unwrap();
             phone.wait_for("LAN direct · Connected").unwrap();
             phone
             .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
             .unwrap();
             phone.back().unwrap();
-            desktop.press("id:settings-close").unwrap();
+            desktop.press("id:sessions-open").unwrap();
             desktop
-                .wait_for_gone("id:settings-nav-mobile", std::time::Duration::from_secs(2))
+                .wait_for_gone("id:remote-page", std::time::Duration::from_secs(2))
                 .unwrap();
             phone.press("id:chat-open-1").unwrap();
             phone.wait_for("id:chat-input").unwrap();
@@ -352,8 +366,7 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop.wait_for("Received: direct question").unwrap();
             phone.wait_for("Received: direct question").unwrap();
             exercise_mobile_permissions(desktop, phone);
-            desktop.press("id:settings-open").unwrap();
-            desktop.press("id:settings-nav-mobile").unwrap();
+            desktop.press("id:remote-open").unwrap();
             desktop.wait_for("id:share-device-disconnect-1").unwrap();
             desktop.on_dialog(|_| DialogAnswer::Press("Disconnect".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
@@ -449,9 +462,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         disconnect_layout.bounds.size.height.0 < 34.0,
         "disconnect button uses the compact height inside the device row"
     );
-    desktop.press("id:settings-close").unwrap();
+    desktop.press("id:sessions-open").unwrap();
     desktop
-        .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))
+        .wait_for_gone("id:remote-page", Duration::from_secs(2))
         .unwrap();
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
@@ -539,13 +552,74 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone
         .wait_for("label:File details notes.txt >> text:49 KB")
         .unwrap();
-    desktop.press("id:settings-open").unwrap();
-    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:remote-open").unwrap();
     desktop.on_dialog(|_| DialogAnswer::Press("Disconnect".into()));
     desktop.press("id:share-device-disconnect-1").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
     assert!(!phone.screen().texts().contains(&"queued follow-up"));
+}
+
+#[test]
+fn agent_disclosure_covers_the_header_but_not_the_enable_switch() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app_direct("agent-row", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("id:settings-open")?;
+    app.press("id:settings-open")?;
+    app.press("id:settings-nav-agents")?;
+    let header = "id:agent-header-pi";
+    let disclosure = "id:agent-launch-pi";
+    let switch = "id:agent-toggle-pi";
+    let chevron = "id:agent-chevron-pi";
+    app.wait_for(header)?;
+    let screen = app.screen();
+    let bounds = |id| screen.layout(id).unwrap().unwrap().bounds;
+    assert_eq!(bounds(disclosure), bounds(header));
+    assert!(bounds(switch).right() < bounds(chevron).origin.x);
+    for id in [switch, chevron] {
+        assert!((bounds(id).center().y.0 - bounds(header).center().y.0).abs() <= 0.5);
+    }
+    assert_eq!(
+        screen.press_target(chevron)?,
+        screen.press_target(disclosure)?
+    );
+    assert_ne!(
+        screen.press_target(switch)?,
+        screen.press_target(disclosure)?
+    );
+    let rest = screen.view_style(header)?.unwrap().background_color;
+    app.hover(chevron)?;
+    app.wait_until(
+        "whole header hover",
+        std::time::Duration::from_secs(2),
+        |screen| screen.view_style(header).unwrap().unwrap().background_color != rest,
+    )?;
+    app.press(chevron)?;
+    app.wait_for("id:agent-launch-command-pi")?;
+    app.press(switch)?;
+    app.wait_for("id:agent-header-pi >> text:Disabled")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some(disclosure))?
+            .unwrap()
+            .expanded,
+        Some(true)
+    );
+    app.press("id:agent-header-pi >> text:Disabled")?;
+    app.wait_for_gone(
+        "id:agent-launch-command-pi",
+        std::time::Duration::from_secs(2),
+    )?;
+    app.press(switch)?;
+    app.wait_for("id:agent-header-pi >> text:Detected")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some(disclosure))?
+            .unwrap()
+            .expanded,
+        Some(false)
+    );
+    Ok(())
 }
 
 #[test]
@@ -1383,8 +1457,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     {
         let mut app = start();
         app.wait_for("Open Folder").unwrap();
-        app.press("id:settings-open").unwrap();
-        app.press("id:settings-nav-mobile").unwrap();
+        app.press("id:remote-open").unwrap();
         app.wait_for("Keep computer awake").unwrap();
         assert!(
             helper_starts().is_empty(),
@@ -1420,8 +1493,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
             "restored helper {restored_pid} is running"
         );
         assert_args(&args);
-        app.press("id:settings-open").unwrap();
-        app.press("id:settings-nav-mobile").unwrap();
+        app.press("id:remote-open").unwrap();
         app.wait_for("Keep computer awake").unwrap();
         app.press("id:setting-prevent-sleep").unwrap();
         wait_state("\"prevent_sleep\": false");

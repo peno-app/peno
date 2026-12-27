@@ -268,9 +268,12 @@ impl Chat {
                                 .items_center()
                                 .gap_3()
                                 .child(
-                                    image(asset!("logo.png"))
+                                    view()
                                         .size(px(38.))
-                                        .accessibility_elements_hidden(true),
+                                        .rounded_lg()
+                                        .overflow_hidden()
+                                        .accessibility_elements_hidden(true)
+                                        .child(image(asset!("logo.png")).w_full().h_full()),
                                 )
                                 .child(
                                     text("Peno")

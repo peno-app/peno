@@ -85,17 +85,9 @@ pub(super) fn start_app_direct(
     start_app_with_root(tag, os, nsh_core::element::Root::of::<App>())
 }
 
-fn start_app_with_root(
-    tag: &str,
-    os: Option<nsh_core::platform::Os>,
-    root: nsh_core::element::Root,
-) -> (Headless, PathBuf, PathBuf) {
-    let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&log);
-    let home = std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
-    // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
+// Call before spawning the daemon: it discovers agents before the UI attaches.
+pub(super) fn configure_fake_agents() {
+    // SAFETY: callers hold ENV_LOCK for the duration of the test.
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
         std::env::set_var("NSH_PI_BIN", fake_pi());
@@ -107,6 +99,22 @@ fn start_app_with_root(
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::set_var("NSH_FX_BIN", fake_fx());
+    }
+}
+
+fn start_app_with_root(
+    tag: &str,
+    os: Option<nsh_core::platform::Os>,
+    root: nsh_core::element::Root,
+) -> (Headless, PathBuf, PathBuf) {
+    let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let home = std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    configure_fake_agents();
+    // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
+    unsafe {
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_PENO_NO_STATE", "1");
         std::env::set_var("NSH_PENO_HOME", &home);

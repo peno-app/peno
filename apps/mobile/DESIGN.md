@@ -11,7 +11,9 @@ available models and quota windows come from the connected desktop.
   scanner natively, pause the 2400 ms sweep on error and keep verification codes still.
   Replace status, validation and activity in place. Do not echo invitations in status text.
 - Sessions: the dark desktop switcher precedes quota meters and the directory. Update
-  ages and previews in place. Use a 140 ms disclosure chevron and no height animation
+  ages and previews in place. Resolve session and new-session marks from the same
+  daemon catalog; replace initials in place without moving or animating the tile.
+  Use a 140 ms disclosure chevron and no height animation
   that would clip a virtualized list. Keep search folds independent of browsing folds.
 - Conversation: use an orange-tinted user bubble and unboxed agent text. Give tappable
   process rows a 120 ms press wash and a 140 ms rotating chevron. Pair it with an explicit

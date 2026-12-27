@@ -1,12 +1,25 @@
-//! Remote connection preferences. Pairing belongs to `Share` so closing a
-//! settings pane never cancels an invitation or an established connection.
+//! Main-window remote connection page. Share outlives the page so switching
+//! destinations never cancels an invitation or an established connection.
 
-use super::*;
-use crate::state::{
-    DEVICE_NAME_MAX_CHARS, ROUTE_NAME_MAX_CHARS, RelayLine, RelaySelection, RouteInputError,
+mod qr;
+mod share;
+pub(super) use share::Share;
+
+use super::controls::{
+    IconButton, control_icon, feedback_ms, modal_dialog, modal_header, switch_control,
 };
-use crate::ui::controls::{modal_dialog, modal_header};
-use nsh_base::{radio, radio_group};
+use super::settings::{
+    CARD_RADIUS, action_button, app_version, field_label, section_description, section_title,
+    settings_input,
+};
+use super::theme as palette;
+use crate::i18n::tr;
+use crate::state::{
+    DEVICE_NAME_MAX_CHARS, ROUTE_NAME_MAX_CHARS, RelayLine, RelaySelection, RouteInputError, Store,
+};
+use nsh_base::{radio, radio_group, theme};
+use nsh_core::geometry::Axis;
+use nsh_core::prelude::*;
 
 const DEVICE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM12 17v4m-4 0h8"/></svg>"#;
 const PENCIL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
@@ -20,7 +33,28 @@ enum Editor {
     EditRoute(RelayLine),
 }
 
-pub(super) fn panel(store: Store, share: Share) -> impl IntoElement {
+pub(super) const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg>"#;
+
+pub(super) fn page(store: Store, share: Share) -> impl IntoElement {
+    view()
+        .test_id("remote-page")
+        .flex_1()
+        .w_full()
+        .min_w_0()
+        .child(super::usage::panel::header(PHONE_ICON, || {
+            tr("Remote connection", "远程连接")
+        }))
+        .child(
+            scroll()
+                .test_id("remote-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(super::chat_column().pb_8().child(panel(store, share))),
+        )
+}
+
+fn panel(store: Store, share: Share) -> impl IntoElement {
     let editor = signal(None::<Editor>);
     view()
         .w_full()
@@ -67,7 +101,7 @@ pub(super) fn panel(store: Store, share: Share) -> impl IntoElement {
 }
 
 fn device_row(store: Store, share: Share, editor: Signal<Option<Editor>>) -> impl IntoElement {
-    let (version, _) = about::app_version(store);
+    let (version, _) = app_version(store);
     view()
         .w_full()
         .flex_row()

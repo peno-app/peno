@@ -2,13 +2,11 @@
 //! dispatch; this window connects over local IPC for pairing controls and
 //! status updates.
 
-use super::{
-    Button, ButtonTone, CARD_RADIUS, CHECK_ICON, PHONE_ICON, action_button, control_icon, palette,
-    qr, section_title,
-};
+use super::{CARD_RADIUS, PHONE_ICON, action_button, control_icon, palette, qr, section_title};
 use crate::host_info::HostInfo;
 use crate::i18n::tr;
 use crate::state::{MobileSettingsFile, RelayLine, RelaySelection, RouteInputError, Store};
+use crate::ui::controls::{Button, ButtonTone, CHECK_ICON};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use peno_daemon::local::{

@@ -736,7 +736,7 @@ mod tests {
             &[serde_json::json!([{ "rawValue": "https://example.com" }])],
         )?;
         app.wait_for("Not a Peno invitation")?;
-        app.wait_for("Scan a new invitation from Remote connection in Peno Settings.")?;
+        app.wait_for("Scan a new invitation from Remote in Peno’s sidebar.")?;
         assert_eq!(got.lock().unwrap().len(), 1);
         clear_view(&mut app);
         let png = qr_png(&sample_url());
