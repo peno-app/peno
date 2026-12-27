@@ -1,7 +1,9 @@
 use super::*;
 use crate::i18n::{process_labels, tool_description};
 use crate::ui::process::{self, Header, Indicator};
-use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+use peno_chat_presentation::{
+    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, row_spans,
+};
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Disclosures {
@@ -134,16 +136,35 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
         chat.messages
             .with(|messages| group_stats(messages.get(row.start..row.end).unwrap_or_default()))
     });
-    let header = computed(move || stats.with(group_header));
+    let live = computed(move || {
+        let turn_active = chat.current.with(|current| {
+            current
+                .as_ref()
+                .is_some_and(|session| matches!(session.status, Status::Running | Status::Approval))
+        });
+        let trailing = row
+            .get()
+            .is_some_and(|row| row.end == chat.messages.with(Vec::len));
+        group_live(turn_active, trailing)
+    });
+    let header = computed(move || {
+        stats.with(|s| {
+            let mut s = s.clone();
+            if live.get() {
+                s.active = true;
+            }
+            group_header(&s)
+        })
+    });
     let open = computed(move || {
         let fold = row.get().and_then(|row| {
             chat.expanded
                 .with(|state| state.groups.get(&row.id).copied())
         });
-        stats.with(|s| effective_open(fold, s.active, s.awaiting > 0))
+        stats.with(|s| effective_open(fold, s.awaiting > 0))
     });
     let preview = when(
-        move || !open.get() && stats.with(|s| s.active),
+        move || !open.get() && live.get(),
         move || group_members(chat, row, true),
     );
     process::disclosure(

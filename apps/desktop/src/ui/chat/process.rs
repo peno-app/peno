@@ -7,7 +7,9 @@ use super::tools::{tool_row_label, tool_view};
 use super::*;
 use crate::i18n::process_labels;
 use crate::ui::theme as ui_theme;
-use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, row_spans};
+use peno_chat_presentation::{
+    PREVIEW_STEPS, ProcessStats, ProcessStep, effective_open, group_live, row_spans,
+};
 
 /// A run of adjacent thinking/tool steps. The first member owns the reader's
 /// explicit fold choice so it survives virtual-list row recycling and session switches.
@@ -16,6 +18,8 @@ pub(super) struct ProcessGroup {
     /// Stable key of the first member (globally unique across history and live slots).
     pub key: u64,
     pub members: Vec<ItemSlot>,
+    /// Turn-level live tail marker: drives header activity and preview, not body fold.
+    pub live: bool,
 }
 
 /// One rendered timeline row: a plain item or a grouped process run.
@@ -48,6 +52,7 @@ impl PartialEq for TimelineRow {
             ) => a.key == b.key && fa == fb && ra.map(|slot| slot.key) == rb.map(|slot| slot.key),
             (TimelineRow::Process(a), TimelineRow::Process(b)) => {
                 a.key == b.key
+                    && a.live == b.live
                     && a.members.len() == b.members.len()
                     && a.members
                         .iter()
@@ -84,6 +89,7 @@ pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<Ti
                 TimelineRow::Process(ProcessGroup {
                     key: members[0].key,
                     members,
+                    live: false,
                 })
             } else {
                 TimelineRow::Item {
@@ -94,6 +100,9 @@ pub(super) fn project_rows(items: &[ItemSlot], trailing_settled: bool) -> Vec<Ti
             }
         })
         .collect();
+    if let Some(TimelineRow::Process(group)) = rows.last_mut() {
+        group.live = group_live(!trailing_settled, true);
+    }
     mark_final_answers(&mut rows, trailing_settled);
     absorb_turn_results(&mut rows);
     rows
@@ -219,7 +228,7 @@ fn process_member_view(slot: ItemSlot, store: Store) -> impl IntoElement {
 }
 
 pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElement {
-    let ProcessGroup { key, members } = group;
+    let ProcessGroup { key, members, live } = group;
     let fold = members[0].fold;
     let start = members.iter().filter_map(|slot| slot.started_at).min();
     let timed_members = members.clone();
@@ -239,13 +248,20 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         stats
     });
     let awaiting = computed(move || stats.get().awaiting > 0);
-    // Unchosen groups follow their live state: open while running, collapsed once settled.
-    // A pending approval always wins so the reader can see what is waiting.
-    let open = computed(move || effective_open(fold.get(), stats.get().active, awaiting.get()));
+    let display_stats = computed(move || {
+        let mut snapshot = stats.get();
+        if live {
+            snapshot.active = true;
+        }
+        snapshot
+    });
+    // Group body opens only on reader choice or pending approval, never from
+    // momentary item activity, so inter-step gaps never fold it mid-turn.
+    let open = computed(move || effective_open(fold.get(), awaiting.get()));
     let clock = store.clock_signal();
     let elapsed = computed(move || {
         let start = start?;
-        let end = if stats.with(|stats| stats.active) {
+        let end = if display_stats.with(|stats| stats.active) {
             // Subscribes only while live, so settled headers never wake on the clock tick.
             clock.get();
             Instant::now()
@@ -257,8 +273,8 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         };
         Some(end.saturating_duration_since(start).as_secs())
     });
-    let title = computed(move || group_title(&stats.get()));
-    let detail = computed(move || group_detail(&stats.get(), elapsed.get()));
+    let title = computed(move || group_title(&display_stats.get()));
+    let detail = computed(move || group_detail(&display_stats.get(), elapsed.get()));
     let accessible = computed(move || {
         let title = title.get();
         let detail = detail.get();
@@ -270,7 +286,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
     });
     let spin = motion();
     effect(move || {
-        let snapshot = stats.get();
+        let snapshot = display_stats.get();
         if snapshot.active && snapshot.awaiting == 0 && !reduce_motion() {
             spin.play(MotionPreset::Spin);
         } else {
@@ -280,10 +296,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
     let test_id = format!("process-group-{key}");
     let preview_slots = members[members.len().saturating_sub(PREVIEW_STEPS)..].to_vec();
     let preview = when(
-        move || {
-            let snapshot = stats.get();
-            snapshot.active && !open.get()
-        },
+        move || live && !open.get(),
         move || {
             let slots = preview_slots.clone();
             view()
@@ -359,7 +372,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                             .items_center()
                                             .justify_center()
                                             .child(dynamic(move || {
-                                                let snapshot = stats.get();
+                                                let snapshot = display_stats.get();
                                                 if snapshot.active {
                                                     if snapshot.awaiting > 0 {
                                                         view()
@@ -406,7 +419,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                             .text_size(px(13.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(move || {
-                                                let snapshot = stats.get();
+                                                let snapshot = display_stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
                                                     theme().destructive
                                                 } else {
@@ -422,7 +435,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                             .truncate()
                                             .text_size(px(12.0))
                                             .text_color(move || {
-                                                let snapshot = stats.get();
+                                                let snapshot = display_stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
                                                     theme().destructive
                                                 } else {
@@ -489,13 +502,11 @@ mod tests {
     }
 
     #[test]
-    fn open_state_follows_live_then_reader_choice_and_never_hides_approval() {
-        assert!(effective_open(None, true, false));
-        assert!(!effective_open(None, false, false));
-        assert!(effective_open(Some(true), false, false));
-        assert!(!effective_open(Some(false), true, false));
-        assert!(effective_open(Some(false), true, true));
-        assert!(effective_open(Some(false), false, true));
+    fn group_open_follows_reader_choice_and_never_hides_approval() {
+        assert!(!effective_open(None, false));
+        assert!(effective_open(Some(true), false));
+        assert!(!effective_open(Some(false), false));
+        assert!(effective_open(Some(false), true));
     }
 
     #[test]

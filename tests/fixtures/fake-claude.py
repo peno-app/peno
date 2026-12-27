@@ -117,6 +117,102 @@ def text_turn(text, slow=0.0):
     emit({"type": "message_stop"})
 
 
+def thinking_block_turn(message_id, text):
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})
+    emit(
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": text},
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [{"type": "thinking", "thinking": text}],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+
+
+def read_tool_turn(message_id, tool_use_id, file_path):
+    emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
+    emit(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": tool_use_id, "name": "Read", "input": {}},
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": message_id,
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": "Read",
+                        "input": {"file_path": file_path},
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+    emit({"type": "content_block_stop", "index": 0})
+    emit({"type": "message_stop"})
+    send(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": f"Read {file_path}",
+                        "is_error": False,
+                    }
+                ],
+            },
+            "session_id": SESSION_ID,
+        }
+    )
+
+
+def mark_phase(log, phase):
+    if log:
+        with open(log, "a") as file:
+            file.write(json.dumps({"phase": phase}) + "\n")
+
+
+def thinking_gap_turn(gap_delay, log):
+    suffix = str(time.monotonic_ns())[-8:]
+    thinking_block_turn("msg_fake_think_1" + suffix, "Inspecting the first file")
+    read_tool_turn("msg_fake_read_1" + suffix, "toolu_fake_gap_1_" + suffix, "first.txt")
+    mark_phase(log, "gap_after_tool1")
+    time.sleep(gap_delay)
+    thinking_block_turn("msg_fake_think_2" + suffix, "Inspecting the second file")
+    mark_phase(log, "gap_after_think2")
+    time.sleep(gap_delay)
+    read_tool_turn("msg_fake_read_2" + suffix, "toolu_fake_gap_2_" + suffix, "second.txt")
+    mark_phase(log, "gap_after_tool2")
+    time.sleep(gap_delay)
+    reply = "Finished gap check."
+    text_turn(reply)
+    return reply
+
+
 def tool_image_turn(tool_use_id):
     message_id = "msg_fake_image"
     emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
@@ -570,6 +666,10 @@ def main():
         reply = "Done"
         if "ask a question" in text.lower():
             reply = question_turn(log)
+        elif "thinking gap" in text.lower():
+            reply = thinking_gap_turn(
+                float(os.environ.get("NSH_FAKE_CLAUDE_STEP_GAP", "0") or "0"), log
+            )
         elif "write" in text.lower() and "noperm" not in text.lower():
             tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
         elif "screenshot" in text.lower():

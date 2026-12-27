@@ -70,6 +70,87 @@ fn claude_permission_modes_launch_with_selected_mode() {
 }
 
 #[test]
+fn claude_process_group_bridges_step_gaps_without_folding() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("claude-thinking-gaps");
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_STEP_GAP", "1.2");
+    }
+
+    let wait_phase = |phase: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .contains(phase)
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("fixture phase {phase} not reached");
+    };
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    app.type_text(input_selector(), "thinking gap").unwrap();
+    app.submit(input_selector()).unwrap();
+
+    // Mid-gap between tool 1 completion and thinking 2: group stays live with
+    // its preview, while the group body stays collapsed unless opened by hand.
+    wait_phase("gap_after_tool1");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.settle();
+    let texts = app.screen().texts();
+    assert!(
+        app.shows("Working · 2 steps") && !app.shows("Processed 2 steps"),
+        "group must stay live across tool-done to thinking-start gap: {texts:?}"
+    );
+    assert!(
+        app.shows("Read first.txt"),
+        "live preview must not blink out during a step gap: {texts:?}"
+    );
+
+    // Thinking 2 finishes before tool 2 exists (tool JSON generation gap).
+    wait_phase("gap_after_think2");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.settle();
+    assert!(
+        app.shows("Working · 3 steps") && !app.shows("Processed 3 steps"),
+        "group must stay live after thinking completes before tool call: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        !app.shows("Inspecting the first file"),
+        "thinking content itself stays folded unless manually opened"
+    );
+
+    // Final reply starts after the last gap: group settles once to its summary.
+    app.wait_for("Finished gap check.").unwrap();
+    app.wait_for("Processed 4 steps").unwrap();
+    app.wait_for_gone("Working · 4 steps", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.settle();
+    assert!(
+        !app.shows("Read first.txt") && !app.shows("Read second.txt"),
+        "settled group is collapsed with no live preview: {:?}",
+        app.screen().texts()
+    );
+
+    // Manual disclosure still works and remembers the reader's choice.
+    app.press("Processed 4 steps").unwrap();
+    app.wait_for("Read first.txt").unwrap();
+    app.press("Processed 4 steps").unwrap();
+    app.wait_for_gone("Read first.txt", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    unsafe {
+        std::env::remove_var("NSH_FAKE_CLAUDE_STEP_GAP");
+    }
+}
+
+#[test]
 fn claude_effort_selection_launches_with_effort() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, log) = start_app("effort-claude");

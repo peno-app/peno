@@ -48,7 +48,11 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
   untouched).
 - Timeline and composer share a centered content column (`90%` width, max `940 pt`).
   Process groups render as bordered rounded-14 cards (`process-group-{key}` accessible
-  name and `Processed N steps` text preserved).
+  name and `Processed N steps` text preserved). Group bodies open only on reader
+  click or pending approval; while the trailing group belongs to a running turn it
+  keeps its `Working` header/spinner and a last-two-steps preview above the body,
+  bridging gaps between finished thinking/tool items and settling once when the
+  reply prose or turn end arrives.
 - Composer input card: rounded-18, `input` border that turns `accent-line` on focus,
   `composer-add` as a 32×32 muted tile, quiet permission and model/effort triggers, and
   a 34×34 orange arrow-up `composer-send`. A 34×34 microphone button (`composer-voice`)
@@ -63,7 +67,8 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
 |---|---|---|
 | Session row hover / selection | `RowButton` `transition_colors()` | 120 ms color crossfade (`rail-hover` / `rail-selected`) |
 | Sidebar chevron fold/unfold | `folder_chevron` `animated_value().timing()` | 140 ms `EaseOut` rotation; instant with `reduce_motion()` |
-| Process card expand / collapse | `collapsible().reveal(true)` | Built-in NSH reveal animation; `disclosure_chevron` rotates 140 ms `EaseOut` |
+| Process card expand / collapse (manual click or approval) | `collapsible().reveal(true)` | Built-in NSH reveal animation; `disclosure_chevron` rotates 140 ms `EaseOut` |
+| Process live preview / `Working` summary appear & settle | Immediate semantic swap | No height motion on automatic preview/label transitions (avoids mid-turn height jumps); `reduce_motion()` unaffected |
 | Header state pill change | reactive `bg` / `text_color` bindings | Immediate semantic swap (no motion needed for status identity) |
 | Input card focus border | `.focus_within()` border color | Immediate 1 pt `accent-line` border |
 | Voice dictation start / listening / finish / cancel | `composer-voice` swaps from neutral 34×34 icon button to solid `brand-accent` circular stop/confirm button (white check glyph); borderless inline status beside it: 5 brand-orange waveform bars (`ScaleY` 900 ms loops, 120 ms staggered phase offsets) + `Listening… Esc to cancel` muted label; brand input-card border warms to `brand-accent` opacity 0.45 with 180 ms color transition; `composer-voice` press scales 0.95 (`instant`/`fast` ease-out) | All `bind_motion` loops call `reset()` (bars rest at full height, status label steady, orange button and label still convey recording state); press scale disabled |

@@ -89,6 +89,18 @@ fn Fixture() -> impl IntoElement {
     view()
         .flex_1()
         .child(chat.conversation())
+        .child(
+            button()
+                .test_id("turn-live")
+                .child(text("turn-live"))
+                .on_press(move || {
+                    chat.current.update(|current| {
+                        if let Some(session) = current {
+                            session.status = Status::Running;
+                        }
+                    });
+                }),
+        )
         .child(change("run", ToolStatus::Running))
         .child(change("approval", ToolStatus::AwaitingPermission))
         .child(change("done", ToolStatus::Done))
@@ -196,24 +208,34 @@ fn completed_group_and_steps_have_independent_disclosures() -> Result<(), String
 }
 
 #[test]
-fn live_preview_grows_and_approval_overrides_manual_fold() -> Result<(), String> {
+fn live_preview_and_manual_fold_respect_approval_overrides() -> Result<(), String> {
     let mut app = start();
     app.wait_for("Processed 3 steps")?;
-    app.press("id:run")?;
+    app.press("turn-live")?;
     app.wait_for("Working · 3 steps")?;
-    app.wait_for("id:chat-tool")?;
-    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
-    app.press("id:chat-process")?;
-    app.wait_for_gone("id:chat-thinking >> nth=1", Duration::from_secs(2))?;
+    // Live tail defaults to a closed body with a 2-step preview (last two: tool 8, thought 9).
     assert_eq!(app.screen().count("id:chat-thinking")?, 1);
+    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+
+    // Reader opens the group body manually; manual choice survives updates.
+    app.press("id:chat-process")?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
+    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+    app.press("id:run")?;
     app.press("id:stream")?;
     app.wait_for("Working · 4 steps")?;
-    app.wait_for("Thinking")?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 3);
+
+    // Reader closes again: preview shows last two steps (thought 9, thought 10).
+    app.press("id:chat-process")?;
     app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
     app.press("role:button[Thinking…]")?;
     app.wait_for("new thought")?;
     app.press("id:delta")?;
     app.wait_for("new thought updated")?;
+
+    // Approval overrides the manual fold and forces the body open.
     app.press("id:approval")?;
     app.wait_for("Awaiting approval · 4 steps")?;
     app.wait_for("Needs approval to run ls -la")?;
@@ -224,8 +246,11 @@ fn live_preview_grows_and_approval_overrides_manual_fold() -> Result<(), String>
     assert!(approval.disabled);
     assert_eq!(approval.expanded, Some(true));
     assert_eq!(app.screen().count("id:chat-thinking")?, 3);
+
+    // When approval clears, the reader's manual fold (closed) is restored.
     app.press("id:done")?;
     app.wait_for_gone("id:chat-tool", Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("id:chat-thinking")?, 2);
     Ok(())
 }
 
@@ -240,16 +265,102 @@ fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), Strin
     let mut app = Headless::start(config).unwrap();
     app.wait_for("已处理 3 步")?;
     app.wait_for("运行 1")?;
+    app.press("turn-live")?;
     app.press("id:run")?;
     app.wait_for("正在处理 · 3 步")?;
     app.wait_for("思考过程")?;
     app.press("id:fail")?;
     app.wait_for("1 项失败：运行失败：ls -la · 运行 1")?;
-    app.wait_for_gone("思考过程", Duration::from_secs(2))?;
-    app.press("已处理 3 步")?;
+    // Live tail keeps its preview even after a tool fails, until the turn ends.
+    assert!(app.shows("思考过程"));
+    app.press("id:chat-process")?;
     app.wait_for("运行失败：ls -la")?;
     app.press("id:done")?;
     app.wait_for("已运行 ls -la")?;
+    Ok(())
+}
+
+#[component]
+fn LiveGapFixture() -> impl IntoElement {
+    let chat = Chat::new(signal(vec![Route::Home]));
+    chat.phase.set(Phase::Online);
+    chat.current.set(Some(Session {
+        id: 5,
+        title: "Gap".into(),
+        agent: "Fake".into(),
+        agent_id: None,
+        last_message: None,
+        status: Status::Running,
+        writable: true,
+        pinned: false,
+        updated_at_ms: None,
+    }));
+    chat.messages
+        .set(vec![thought(1, "first"), tool(2, ToolStatus::Done)]);
+    view()
+        .flex_1()
+        .child(chat.conversation())
+        .child(
+            button()
+                .test_id("append-thinking")
+                .child(text("append-thinking"))
+                .on_press(move || {
+                    chat.messages.update(|items| {
+                        items.push(Message::Thinking {
+                            id: 3,
+                            text: "second".into(),
+                            streaming: true,
+                            duration_ms: None,
+                        })
+                    });
+                }),
+        )
+        .child(
+            button()
+                .test_id("finish-turn")
+                .child(text("finish-turn"))
+                .on_press(move || {
+                    chat.messages.update(|items| {
+                        for item in items.iter_mut() {
+                            match item {
+                                Message::Thinking { streaming, .. } => *streaming = false,
+                                Message::Tool { status, .. } => *status = ToolStatus::Done,
+                                _ => {}
+                            }
+                        }
+                    });
+                    chat.current.update(|current| {
+                        if let Some(session) = current {
+                            session.status = Status::Idle;
+                        }
+                    });
+                }),
+        )
+}
+
+#[test]
+fn live_group_stays_live_across_item_idle_gaps_and_settles_at_turn_end() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+        LiveGapFixture,
+    >()))
+    .map_err(|e| e.to_string())?;
+    // Turn is Running, all items are Done: group header and preview follow the
+    // turn, while the group body itself stays collapsed.
+    app.wait_for("Working · 2 steps")?;
+    app.wait_for("Ran ls -la")?;
+    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+
+    // Appending another thinking step keeps the group trailing and live.
+    app.press("append-thinking")?;
+    app.wait_for("Working · 3 steps")?;
+    assert_eq!(app.screen().count("id:chat-tool")?, 1);
+
+    // Turn finishes: group settles once and the preview disappears because the
+    // reader never opened the body.
+    app.press("finish-turn")?;
+    app.wait_for("Processed 3 steps")?;
+    app.wait_for_gone("Ran ls -la", Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("id:chat-tool")?, 0);
     Ok(())
 }
 

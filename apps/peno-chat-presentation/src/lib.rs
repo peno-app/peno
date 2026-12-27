@@ -31,8 +31,17 @@ pub fn row_spans(process: impl IntoIterator<Item = bool>) -> Vec<(usize, usize)>
     spans
 }
 
-pub fn effective_open(fold: Option<bool>, active: bool, awaiting: bool) -> bool {
-    awaiting || fold.unwrap_or(active)
+/// Process group bodies only open by reader choice or pending approval.
+/// Item-level activity never auto-opens or auto-closes the group body.
+pub fn effective_open(fold: Option<bool>, awaiting: bool) -> bool {
+    awaiting || fold.unwrap_or(false)
+}
+
+/// Whether a process group is the live tail of a running turn. Bridges gaps
+/// between finished thinking/tool items and the next step, and never marks
+/// earlier turns' groups live.
+pub fn group_live(turn_active: bool, trailing: bool) -> bool {
+    turn_active && trailing
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,5 +174,49 @@ impl ProcessStats {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_body_never_auto_opens_from_live_activity() {
+        assert!(!effective_open(None, false));
+        assert!(effective_open(Some(true), false));
+        assert!(!effective_open(Some(false), false));
+        assert!(effective_open(Some(false), true));
+        assert!(effective_open(Some(true), true));
+    }
+
+    #[test]
+    fn group_live_requires_both_running_turn_and_trailing_position() {
+        assert!(group_live(true, true));
+        assert!(!group_live(true, false));
+        assert!(!group_live(false, true));
+        assert!(!group_live(false, false));
+    }
+
+    #[test]
+    fn live_gap_detail_keeps_action_counts_when_no_current_action() {
+        let labels = ProcessLabels { chinese: false };
+        let mut stats = ProcessStats {
+            steps: 2,
+            read: 1,
+            run: 1,
+            active: true,
+            current_action: None,
+            ..Default::default()
+        };
+        let detail = labels.group_detail(&stats, Some(2));
+        assert!(detail.contains("1 read"), "{detail}");
+        assert!(detail.contains("1 run"), "{detail}");
+        assert!(detail.contains("2s"), "{detail}");
+
+        stats.current_action = Some("Thinking…".to_owned());
+        let detail = labels.group_detail(&stats, Some(2));
+        assert!(detail.contains("Thinking…"), "{detail}");
+        assert!(!detail.contains("1 read"), "{detail}");
     }
 }

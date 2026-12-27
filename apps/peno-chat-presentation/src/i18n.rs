@@ -179,7 +179,7 @@ impl ProcessLabels {
                 (false, _) => format!("{seconds}s"),
             });
         }
-        if !stats.active {
+        if !stats.active || stats.current_action.is_none() {
             for (count, one, many, zh) in [
                 (stats.read, "read", "reads", "读取"),
                 (stats.write, "write", "writes", "写入"),
