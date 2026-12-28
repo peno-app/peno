@@ -92,6 +92,24 @@ pub(crate) fn icon_control(id: &str) -> nsh_base::ButtonElement {
         .rounded_full()
 }
 
+/// A navigation bar icon uses opacity feedback, not a second background under the system chrome.
+pub(crate) fn header_icon_control(id: &str) -> nsh_base::ButtonElement {
+    button()
+        .test_id(id)
+        .size(px(48.))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .transition_opacity()
+        .duration(feedback_ms)
+        .ease_out()
+        .hover(|s| s.opacity(0.85))
+        .active(|s| s.opacity(0.55))
+        .selected_style(|s| s.opacity(0.82))
+        .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ActionStyle {
     Primary,

@@ -184,6 +184,18 @@ pub fn approval_title(tool: &str) -> String {
     }
 }
 
+pub fn rename() -> &'static str {
+    tr("Rename", "重命名")
+}
+
+pub fn archive() -> &'static str {
+    tr("Archive", "归档")
+}
+
+pub fn delete() -> &'static str {
+    tr("Delete", "删除")
+}
+
 pub fn archive_session_message(title: &str, desktop: &str) -> String {
     if chinese() {
         format!("“{title}”将从“{desktop}”的活跃会话列表中移除。")

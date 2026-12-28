@@ -678,6 +678,7 @@ impl Chat {
                             ),
                     ),
             )
+            .header_right_symbol("ellipsis")
             .header_right(when(
                 move || self.capabilities.with(|c| c.manage),
                 move || self.more_menu(),

@@ -398,9 +398,8 @@ impl Chat {
 
     pub(super) fn more_menu(self) -> impl IntoElement {
         let open = signal(false);
-        let trigger = icon_control("chat-more")
+        let trigger = ui::header_icon_control("chat-more")
             .selected(open)
-            .selected_style(|s| s.bg(QUIET))
             .accessibility_label(tr("More", "更多"))
             .child(icon(ICON_MORE, 21., INK));
         sheet_menu(
@@ -413,7 +412,7 @@ impl Chat {
                 .child(self.menu_action(
                     "chat-rename",
                     crate::ui::process::PEN,
-                    || tr("Rename…", "重命名…"),
+                    i18n::rename,
                     false,
                     move || self.rename(),
                 ))
@@ -430,21 +429,17 @@ impl Chat {
                     false,
                     move || self.pin_session(),
                 ))
-                .child(self.menu_action(
-                    "chat-archive",
-                    ARCHIVE,
-                    || tr("Archive…", "归档…"),
-                    false,
-                    move || self.archive_session(),
-                ))
+                .child(
+                    self.menu_action("chat-archive", ARCHIVE, i18n::archive, false, move || {
+                        self.archive_session()
+                    }),
+                )
                 .child(menu_separator().h(px(1.)).mx_4().bg(BORDER))
-                .child(self.menu_action(
-                    "chat-delete",
-                    TRASH,
-                    || tr("Delete…", "删除…"),
-                    true,
-                    move || self.delete_session(),
-                )),
+                .child(
+                    self.menu_action("chat-delete", TRASH, i18n::delete, true, move || {
+                        self.delete_session()
+                    }),
+                ),
         )
     }
 
@@ -556,7 +551,7 @@ fn permission_description(mode: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nsh_engine::EngineConfig;
+    use nsh_engine::{ColorScheme, EngineConfig};
     use nsh_testing::Headless;
 
     #[component]
@@ -639,6 +634,50 @@ mod tests {
         });
         chat.sheet_open.set(true);
         view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn more_menu_keeps_the_icon_clear_and_uses_plain_action_labels() -> Result<(), String> {
+        #[component]
+        fn MoreMenu() -> impl IntoElement {
+            let chat = Chat::new(signal(vec![Route::Home, Route::Conversation(7)]));
+            chat.capabilities.update(|c| c.manage = true);
+            nav_stack().flex_1().child(chat.conversation_page())
+        }
+        for (os, locale, scheme, more, labels) in [
+            (
+                Os::Ios,
+                "zh-CN",
+                ColorScheme::Light,
+                "更多",
+                ["重命名", "置顶会话", "归档", "删除"],
+            ),
+            (
+                Os::Android,
+                "en-US",
+                ColorScheme::Dark,
+                "More",
+                ["Rename", "Pin session", "Archive", "Delete"],
+            ),
+        ] {
+            let mut config = EngineConfig::new(nsh_testing::windowed_root::<MoreMenu>());
+            config.environment.os = os;
+            config.environment.locale = nsh_core::platform::Locale::parse(locale).unwrap();
+            config.environment.locale_settings.languages =
+                nsh_core::platform::Languages::one(config.environment.locale);
+            config.environment.color_scheme = scheme;
+            config.environment.reduce_motion = true;
+            let mut app = Headless::start(config).unwrap();
+            app.wait_for("id:chat-more")?;
+            app.press(&format!("role:button[{more}]"))?;
+            app.wait_for("id:chat-rename")?;
+            let trigger = app.screen().view_style("id:chat-more")?.unwrap();
+            assert_eq!(trigger.background_color, None);
+            assert_eq!(app.screen().match_texts("role:menuitem")?, labels);
+            app.press("id:chat-actions-menu-close")?;
+            app.wait_for_gone("id:chat-rename", Duration::from_secs(2))?;
+        }
+        Ok(())
     }
 
     #[test]

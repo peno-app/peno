@@ -21,6 +21,8 @@ available models and quota windows come from the connected desktop.
   keeping the tapped row in place instead of following the new end. Do not animate
   deltas, history pages or recycled rows. Keep the native two-line title stable: active
   or unavailable states take precedence over the idle workspace and provider subtitle.
+  Use the system ellipsis on iOS. The fallback More icon uses 120 ms opacity feedback
+  without a background, instant with reduced motion. Omit ellipses from action labels.
 - Copy: confirm in the original action slot for 1.6 s, with a check or warning and a
   spoken result. Replace the reply label in place; keep the code action icon-only.
   Cross-fade glyphs over 120 ms. Reduced motion makes both feedback and chevrons instant.

@@ -815,7 +815,7 @@ impl Chat {
                             .required(true),
                     )
                     .cancel("cancel", tr("Cancel", "取消"))
-                    .action("rename", tr("Rename", "重命名"))
+                    .action("rename", i18n::rename())
                     .show();
                 let Ok(result) = answer.await else {
                     return;
@@ -853,7 +853,7 @@ impl Chat {
                     .title(tr("Delete this session?", "删除此会话？"))
                     .description(message)
                     .cancel("cancel", tr("Cancel", "取消"))
-                    .destructive("delete", tr("Delete", "删除"))
+                    .destructive("delete", i18n::delete())
                     .show();
                 if answer
                     .await
@@ -894,7 +894,7 @@ impl Chat {
                     .title(tr("Archive this session?", "归档此会话？"))
                     .description(message)
                     .cancel("cancel", tr("Cancel", "取消"))
-                    .action("archive", tr("Archive", "归档"))
+                    .action("archive", i18n::archive())
                     .show()
                     .await;
                 if answer.is_ok_and(|result| result.action.as_deref() == Some("archive"))
