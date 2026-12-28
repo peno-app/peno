@@ -60,6 +60,10 @@ pub enum EngineCommand {
     MobileClear {
         link: u64,
     },
+    BlockingDone {
+        result: crate::api::BlockingResult,
+        reply: oneshot::Sender<CallReply>,
+    },
 }
 
 #[derive(Clone)]
@@ -71,6 +75,7 @@ pub struct EngineHandle {
 impl EngineHandle {
     pub fn spawn(dir: PathBuf) -> Result<Self, String> {
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine_tx = tx.clone();
         let (snap_tx, snap_rx) = watch::channel(None);
         std::thread::Builder::new()
             .name("peno-engine".to_owned())
@@ -120,7 +125,7 @@ impl EngineHandle {
                             biased;
                             command = rx.recv() => {
                                 let Some(command) = command else { break };
-                                handle_command(&store, &mut mobile, &mut keep_awake, &mut quota, command, &snap_tx);
+                                handle_command(&store, &mut mobile, &mut keep_awake, &mut quota, command, &snap_tx, &engine_tx);
                             }
                             Some((generation, update)) = quota_rx.recv() => {
                                 quota.receive(&store, generation, update);
@@ -400,6 +405,20 @@ impl QuotaRuntime {
     }
 }
 
+fn finish_call(
+    store: &Store,
+    quota: &mut QuotaRuntime,
+    keep_awake: &mut crate::power::KeepAwake,
+    snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
+    result: Result<Value, String>,
+    reply: oneshot::Sender<CallReply>,
+) {
+    quota.pump(store);
+    keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
+    let snapshot = publish_if_dirty(store, snap_tx);
+    let _ = reply.send(CallReply { result, snapshot });
+}
+
 fn handle_command(
     store: &Store,
     mobile: &mut HashMap<u64, SharedWorkspace>,
@@ -407,18 +426,36 @@ fn handle_command(
     quota: &mut QuotaRuntime,
     command: EngineCommand,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
+    engine_tx: &mpsc::UnboundedSender<EngineCommand>,
 ) {
     match command {
         EngineCommand::Call {
             method,
             args,
             reply,
-        } => {
-            let result = api::dispatch(store, &method, args);
-            quota.pump(store);
-            keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
-            let snapshot = publish_if_dirty(store, snap_tx);
-            let _ = reply.send(CallReply { result, snapshot });
+        } => match api::prepare_blocking(store, &method, &args) {
+            Some(api::BlockingPlan::Immediate(result)) => {
+                finish_call(store, quota, keep_awake, snap_tx, result, reply);
+            }
+            Some(api::BlockingPlan::Spawn(work)) => {
+                let engine_tx = engine_tx.clone();
+                tokio::task::spawn_local(async move {
+                    let result = tokio::task::spawn_blocking(move || api::run_blocking(work))
+                        .await
+                        .unwrap_or_else(|error| {
+                            api::BlockingResult::Failed(format!("blocking task failed: {error}"))
+                        });
+                    let _ = engine_tx.send(EngineCommand::BlockingDone { result, reply });
+                });
+            }
+            None => {
+                let result = api::dispatch(store, &method, args);
+                finish_call(store, quota, keep_awake, snap_tx, result, reply);
+            }
+        },
+        EngineCommand::BlockingDone { result, reply } => {
+            let result = api::finish_blocking(store, result);
+            finish_call(store, quota, keep_awake, snap_tx, result, reply);
         }
         EngineCommand::Snapshot { reply } => {
             let _ = reply.send(publish_if_dirty(store, snap_tx));
@@ -572,6 +609,7 @@ mod tests {
                 let mut quota = QuotaRuntime::new(done);
                 quota.next_refresh = Instant::now() + Duration::from_secs(3600);
                 let mut mobile = HashMap::new();
+                let (engine_tx, _engine_rx) = mpsc::unbounded_channel();
 
                 // One mutating RPC: publishes one new snapshot, clears dirty flag,
                 // and CallReply shares that exact Arc.
@@ -587,6 +625,7 @@ mod tests {
                         reply: reply_tx,
                     },
                     &snap_tx,
+                    &engine_tx,
                 );
                 assert!(!crate::compat::take_dirty(), "dirty flag consumed by RPC");
                 let first = reply_rx.try_recv().expect("reply ready").snapshot;
@@ -610,6 +649,7 @@ mod tests {
                         reply: reply_tx2,
                     },
                     &snap_tx,
+                    &engine_tx,
                 );
                 assert!(!crate::compat::take_dirty());
                 let second = reply_rx2.try_recv().expect("reply ready").snapshot;
@@ -659,5 +699,120 @@ mod tests {
                 assert_eq!(fresh.sidebar_width, 321.0);
             })
             .await;
+    }
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocking_git_rpc_runs_off_the_engine_thread() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+
+        let _guard = crate::env_overrides::test_lock().await;
+        let base = std::env::temp_dir().join(format!(
+            "peno-daemon-blocking-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let git = base.join("slow-git.sh");
+        std::fs::write(
+            &git,
+            "#!/bin/sh\nsleep 0.25\ncase \"$1\" in\n  for-each-ref) printf 'main\\n';;\n  status) printf '';;\n  *) exit 1;;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::env_overrides::replace(HashMap::from([(
+            "NSH_GIT_BIN".to_owned(),
+            git.to_string_lossy().into_owned(),
+        )]));
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Store::new();
+                assert!(store.add_workspace(project.clone()));
+                let workspace = store.workspaces_signal().get_untracked()[0];
+                let (snap_tx, _snap_rx) = watch::channel(Some(Arc::new(store.snapshot())));
+                let mut keep_awake = crate::power::KeepAwake::new();
+                let (done, _done_rx) = mpsc::unbounded_channel();
+                let mut quota = QuotaRuntime::new(done);
+                quota.next_refresh = Instant::now() + Duration::from_secs(3600);
+                let mut mobile = HashMap::new();
+                let (engine_tx, mut engine_rx) = mpsc::unbounded_channel();
+
+                // Slow git RPC returns control to the engine immediately.
+                let (slow_tx, mut slow_rx) = oneshot::channel();
+                let started = Instant::now();
+                handle_command(
+                    &store,
+                    &mut mobile,
+                    &mut keep_awake,
+                    &mut quota,
+                    EngineCommand::Call {
+                        method: "load_branch_environment".to_owned(),
+                        args: serde_json::json!({ "workspace": workspace.id }),
+                        reply: slow_tx,
+                    },
+                    &snap_tx,
+                    &engine_tx,
+                );
+                assert!(started.elapsed() < Duration::from_millis(150));
+
+                // A second RPC still replies while the git command is running.
+                let (fast_tx, mut fast_rx) = oneshot::channel();
+                handle_command(
+                    &store,
+                    &mut mobile,
+                    &mut keep_awake,
+                    &mut quota,
+                    EngineCommand::Call {
+                        method: "set_sidebar_width".to_owned(),
+                        args: serde_json::json!({ "width": 300.0 }),
+                        reply: fast_tx,
+                    },
+                    &snap_tx,
+                    &engine_tx,
+                );
+                assert!(fast_rx.try_recv().is_ok());
+
+                let done = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        match engine_rx.recv().await.expect("engine channel") {
+                            command @ EngineCommand::BlockingDone { .. } => break command,
+                            other => handle_command(
+                                &store,
+                                &mut mobile,
+                                &mut keep_awake,
+                                &mut quota,
+                                other,
+                                &snap_tx,
+                                &engine_tx,
+                            ),
+                        }
+                    }
+                })
+                .await
+                .expect("blocking RPC finishes");
+                handle_command(
+                    &store,
+                    &mut mobile,
+                    &mut keep_awake,
+                    &mut quota,
+                    done,
+                    &snap_tx,
+                    &engine_tx,
+                );
+                let reply = slow_rx.try_recv().expect("slow reply ready");
+                let value = reply.result.expect("branch environment");
+                assert_eq!(value["branches"][0], "main");
+                assert_eq!(value["status"]["dirty_files"], 0);
+                assert!(started.elapsed() >= Duration::from_millis(450));
+            })
+            .await;
+
+        crate::env_overrides::replace(HashMap::new());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
