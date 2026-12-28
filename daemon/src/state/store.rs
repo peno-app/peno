@@ -188,6 +188,9 @@ pub(crate) struct StoreInner {
     /// One-second wall clock for live elapsed labels.
     pub clock: Signal<Instant>,
     pub data_dir: Option<PathBuf>,
+    pub(super) persist: Option<super::persist::PersistWriter>,
+    pub(super) save_pending: bool,
+    pub(super) save_deadline: Option<Instant>,
     /// Per-session provider runtimes.
     pub(super) runtime: HashMap<SessionId, SessionRuntime>,
     pub(super) next_session_id: SessionId,
@@ -410,6 +413,9 @@ impl Store {
             .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
         let owner = Owner::current();
         let clock = signal(Instant::now());
+        let persist = dir
+            .as_ref()
+            .map(|dir| persist::PersistWriter::start(dir.clone()));
         let store = Store {
             owner,
             inner: stored(StoreInner {
@@ -450,6 +456,9 @@ impl Store {
                 quota_refresh_in_flight: signal(Vec::new()),
                 clock,
                 data_dir: dir,
+                persist,
+                save_pending: false,
+                save_deadline: None,
                 runtime: HashMap::new(),
                 next_session_id: 1,
                 next_workspace_id: 1,

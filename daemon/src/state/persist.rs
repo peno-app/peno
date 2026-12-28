@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -556,13 +559,238 @@ pub fn save_to(dir: &Path, state: &PersistedState) -> std::io::Result<()> {
     crate::private_file::write(&state_file(dir), &bytes)
 }
 
+/// Coalesce bursts of state mutations before writing.
+pub(crate) const SAVE_DEBOUNCE: Duration = Duration::from_millis(80);
+
+struct WriterState {
+    pending: Option<PersistedState>,
+    writing: bool,
+    stop: bool,
+    last_error: Option<String>,
+    writes: u64,
+}
+
+/// Background writer that owns only the latest pending state. Bursts replace
+/// older queued states instead of serializing or writing every intermediate one.
+pub(crate) struct PersistWriter {
+    dir: PathBuf,
+    shared: Arc<(Mutex<WriterState>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PersistWriter {
+    pub(crate) fn start(dir: PathBuf) -> Self {
+        let shared = Arc::new((
+            Mutex::new(WriterState {
+                pending: None,
+                writing: false,
+                stop: false,
+                last_error: None,
+                writes: 0,
+            }),
+            Condvar::new(),
+        ));
+        let background = shared.clone();
+        let thread_dir = dir.clone();
+        let thread = std::thread::Builder::new()
+            .name("peno-persist".to_owned())
+            .spawn(move || writer_loop(&thread_dir, &background))
+            .ok();
+        Self {
+            dir,
+            shared,
+            thread,
+        }
+    }
+
+    pub(crate) fn submit(&self, state: PersistedState) {
+        if self.thread.is_none() {
+            let result = save_to(&self.dir, &state);
+            self.record_result(result);
+            return;
+        }
+        let (lock, condvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.pending = Some(state);
+            condvar.notify_one();
+        }
+    }
+
+    pub(crate) fn last_error(&self) -> Option<String> {
+        let (lock, _) = &*self.shared;
+        lock.lock().ok().and_then(|guard| guard.last_error.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes(&self) -> u64 {
+        let (lock, _) = &*self.shared;
+        lock.lock().map(|guard| guard.writes).unwrap_or(0)
+    }
+
+    /// Wait until everything submitted so far has been written. Used on daemon
+    /// shutdown and by deterministic tests.
+    pub(crate) fn flush(&self) {
+        let (lock, condvar) = &*self.shared;
+        let Ok(mut guard) = lock.lock() else {
+            return;
+        };
+        while guard.pending.is_some() || guard.writing {
+            guard = match condvar.wait(guard) {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+        }
+    }
+
+    fn record_result(&self, result: std::io::Result<()>) {
+        let (lock, condvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            match result {
+                Ok(()) => {
+                    guard.writes += 1;
+                    guard.last_error = None;
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    log::warn!("Failed to save state.json: {message}");
+                    guard.last_error = Some(message);
+                }
+            }
+            condvar.notify_all();
+        }
+    }
+}
+
+fn writer_loop(dir: &Path, shared: &Arc<(Mutex<WriterState>, Condvar)>) {
+    let (lock, condvar) = &**shared;
+    loop {
+        let state = {
+            let Ok(mut guard) = lock.lock() else {
+                return;
+            };
+            while guard.pending.is_none() && !guard.stop {
+                guard = match condvar.wait(guard) {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+            }
+            if guard.stop && guard.pending.is_none() {
+                return;
+            }
+            guard.writing = true;
+            match guard.pending.take() {
+                Some(state) => state,
+                None => {
+                    guard.writing = false;
+                    continue;
+                }
+            }
+        };
+        let result = save_to(dir, &state);
+        if let Ok(mut guard) = lock.lock() {
+            guard.writing = false;
+            match result {
+                Ok(()) => {
+                    guard.writes += 1;
+                    guard.last_error = None;
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    log::warn!("Failed to save state.json: {message}");
+                    guard.last_error = Some(message);
+                }
+            }
+            condvar.notify_all();
+        }
+    }
+}
+
+impl Drop for PersistWriter {
+    fn drop(&mut self) {
+        let (lock, condvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.stop = true;
+            condvar.notify_all();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 use super::{Store, TitleSource};
 
 impl Store {
+    /// Mark state as dirty. The engine tick flushes after [`SAVE_DEBOUNCE`],
+    /// so bursts collapse into one state build and one background write.
     pub(super) fn save_state(&self) {
+        self.inner.with(|i| {
+            if i.data_dir.is_none() {
+                return;
+            }
+            i.save_pending = true;
+            i.save_deadline = Some(Instant::now() + SAVE_DEBOUNCE);
+        });
+    }
+
+    pub(crate) fn flush_pending_save_if_due(&self) {
+        let due = self.inner.with(|i| {
+            i.save_pending
+                && i.save_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+        });
+        if due {
+            self.flush_pending_save();
+        }
+    }
+
+    pub(crate) fn flush_pending_save(&self) {
+        let pending = self.inner.with(|i| {
+            let pending = i.save_pending;
+            i.save_pending = false;
+            i.save_deadline = None;
+            pending
+        });
+        if !pending {
+            return;
+        }
+        let Some(state) = self.persisted_state() else {
+            return;
+        };
+        self.inner.with(|i| {
+            if let Some(writer) = i.persist.as_ref() {
+                writer.submit(state);
+            }
+        });
+    }
+
+    /// Final synchronous-equivalent flush for daemon shutdown: builds once,
+    /// submits to the writer and waits for it to hit disk.
+    pub(crate) fn flush_pending_save_on_shutdown(&self) {
+        let pending = self.inner.with(|i| {
+            let pending = i.save_pending;
+            i.save_pending = false;
+            i.save_deadline = None;
+            pending
+        });
+        if !pending {
+            return;
+        }
+        let Some(state) = self.persisted_state() else {
+            return;
+        };
+        self.inner.with(|i| {
+            if let Some(writer) = i.persist.as_ref() {
+                writer.submit(state);
+                writer.flush();
+            }
+        });
+    }
+
+    fn persisted_state(&self) -> Option<PersistedState> {
         let dir = self.inner.with(|i| i.data_dir.clone());
-        let Some(dir) = dir else { return };
-        let state = self.inner.with(|i| {
+        dir.as_ref()?;
+        Some(self.inner.with(|i| {
             let workspaces = i.workspaces.with_untracked(|list| {
                 list.iter()
                     .map(|workspace| {
@@ -737,16 +965,40 @@ impl Store {
                 quota_providers,
                 sidebar_width,
             }
-        });
-        if let Err(error) = save_to(&dir, &state) {
-            log::warn!("Failed to save state.json: {error}");
-        }
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_writer_coalesces_bursts_and_surfaces_write_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = PersistWriter::start(dir.path().to_path_buf());
+        let mut last = PersistedState::default();
+        for width in [1.0_f32, 2.0, 3.0] {
+            last.sidebar_width = Some(width);
+            writer.submit(last.clone());
+        }
+        writer.flush();
+        assert_eq!(load_from(dir.path()).sidebar_width, Some(3.0));
+        assert!((1..=3).contains(&writer.writes()));
+        assert_eq!(writer.last_error(), None);
+
+        // A broken destination must not stay silent: the error is recorded for snapshots.
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(state_file(broken.path())).unwrap();
+        let broken_writer = PersistWriter::start(broken.path().to_path_buf());
+        broken_writer.submit(PersistedState::default());
+        broken_writer.flush();
+        assert!(
+            broken_writer
+                .last_error()
+                .is_some_and(|error| !error.is_empty())
+        );
+    }
 
     #[test]
     fn round_trips_state() {
