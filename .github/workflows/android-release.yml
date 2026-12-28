@@ -182,14 +182,18 @@ jobs:
             exit 1
           fi
           (cd apps/mobile && nsh package "${args[@]}")
-          shopt -s nullglob
-          apks=("$out"/*.apk)
-          if [[ ${#apks[@]} -ne 1 ]]; then
-            echo "::error::Expected one packaged APK in $out, found ${#apks[@]}"
-            ls -la "$out"
-            exit 1
+          # nsh also writes per-ABI update archives beside the universal APK.
+          apk="$out/Peno.apk"
+          if [[ ! -f "$apk" ]]; then
+            shopt -s nullglob
+            apks=("$out"/*.apk)
+            if [[ ${#apks[@]} -ne 1 ]]; then
+              echo "::error::Expected $out/Peno.apk (or one APK) in $out"
+              ls -la "$out"
+              exit 1
+            fi
+            apk="${apks[0]}"
           fi
-          apk="${apks[0]}"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apksigner.txt"
           cat "$RUNNER_TEMP/apksigner.txt"
           apk_sha256=$(awk '/certificate SHA-256 digest: / { sub(/^.*digest: /, ""); print; exit }' "$RUNNER_TEMP/apksigner.txt" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
