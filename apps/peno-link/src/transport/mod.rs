@@ -27,13 +27,12 @@ pub fn encode_payload(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Decode a nonempty, canonical unpadded base64url payload.
+/// Decode a nonempty, canonical unpadded base64url payload. `URL_SAFE_NO_PAD`
+/// already enforces the alphabet, rejects padding and rejects non-zero trailing
+/// bits, so no re-encode is needed on the hot frame path.
 pub fn decode_payload(text: &str) -> Option<Vec<u8>> {
     let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
-    if bytes.is_empty() || URL_SAFE_NO_PAD.encode(&bytes) != text {
-        return None;
-    }
-    Some(bytes)
+    (!bytes.is_empty()).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -48,5 +47,10 @@ mod tests {
         assert_eq!(decode_payload(""), None);
         assert_eq!(decode_payload("dGVzdC1oYW5kc2hha2U="), None);
         assert_eq!(decode_payload("not base64"), None);
+        // Non-canonical trailing bits and padding must stay rejected without a re-encode.
+        assert_eq!(decode_payload("AB"), None);
+        assert_eq!(decode_payload("AA"), Some(vec![0]));
+        assert_eq!(decode_payload("A"), None);
+        assert_eq!(decode_payload("+/"), None);
     }
 }
