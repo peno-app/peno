@@ -57,6 +57,9 @@ pub struct StateSnapshot {
     /// Providers selected for usage checks, including those without an account.
     #[serde(default)]
     pub quota_enabled_providers: Vec<String>,
+    /// Last background state.json write error, when persistence is failing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist_error: Option<String>,
     pub sidebar_width: f32,
     #[serde(default)]
     pub follow_up_behavior: FollowUpBehavior,
@@ -310,6 +313,9 @@ impl Store {
             .collect();
         let sidebar_width = self.sidebar_width_signal().get_untracked();
         let follow_up_behavior = self.follow_up_behavior_signal().get_untracked();
+        let persist_error = self
+            .inner
+            .with(|i| i.persist.as_ref().and_then(|writer| writer.last_error()));
         let active_workspace = self.active_workspace_index();
         StateSnapshot {
             workspaces,
@@ -339,6 +345,7 @@ impl Store {
                     .quota_refresh_pending_signal()
                     .with_untracked(Vec::is_empty),
             quota_enabled_providers,
+            persist_error,
             sidebar_width,
             follow_up_behavior,
         }

@@ -213,6 +213,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     let _ = tokio::time::timeout(Duration::from_secs(2), lan_task).await;
     link_task.abort();
     let _ = std::fs::remove_file(endpoint_path(&dir));
+    let _ = tokio::time::timeout(Duration::from_secs(2), shared.engine.flush_save()).await;
     Ok(())
 }
 

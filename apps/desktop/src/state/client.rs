@@ -3490,6 +3490,7 @@ mod tests {
             quotas: Vec::new(),
             quota_refreshing: false,
             quota_enabled_providers: Vec::new(),
+            persist_error: None,
             sidebar_width: 240.0,
             follow_up_behavior: FollowUpBehavior::Queue,
         }

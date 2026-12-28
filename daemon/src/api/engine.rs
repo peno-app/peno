@@ -60,6 +60,9 @@ pub enum EngineCommand {
     MobileClear {
         link: u64,
     },
+    FlushSave {
+        reply: oneshot::Sender<()>,
+    },
 }
 
 struct BlockingDone {
@@ -139,10 +142,12 @@ impl EngineHandle {
                             _ = quota_tick.tick() => quota.tick(&store),
                             _ = catalog_tick.tick() => store.revalidate_agent_catalogs(),
                             _ = ticker.tick() => {
+                                store.flush_pending_save_if_due();
                                 publish_dirty_if_subscribed(&store, &snap_tx);
                             }
                         }
                     }
+                    store.flush_pending_save_on_shutdown();
                 });
             })
             .map_err(|error| format!("cannot start engine thread: {error}"))?;
@@ -238,6 +243,14 @@ impl EngineHandle {
 
     pub fn clear_mobile(&self, link: u64) {
         let _ = self.tx.send(EngineCommand::MobileClear { link });
+    }
+
+    /// Flush pending debounced persistence before the daemon process exits.
+    pub async fn flush_save(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(EngineCommand::FlushSave { reply: tx }).is_ok() {
+            let _ = rx.await;
+        }
     }
 }
 
@@ -417,6 +430,7 @@ fn finish_call(
     result: Result<Value, String>,
     reply: oneshot::Sender<CallReply>,
 ) {
+    store.flush_pending_save_if_due();
     quota.pump(store);
     keep_awake.set_enabled(store.prevent_sleep_signal().get_untracked());
     let snapshot = publish_if_dirty(store, snap_tx);
@@ -518,6 +532,10 @@ fn handle_command(
         }
         EngineCommand::MobileClear { link } => {
             mobile.remove(&link);
+        }
+        EngineCommand::FlushSave { reply } => {
+            store.flush_pending_save_on_shutdown();
+            let _ = reply.send(());
         }
     }
 }

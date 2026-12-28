@@ -1235,3 +1235,39 @@ async fn codex_steer_ack_and_unsupported_fallback() {
     drop(engine);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn engine_flushes_pending_state_when_handle_drops() {
+    let dir = temp_dir("shutdown-flush");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    {
+        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        engine
+            .call(
+                "add_workspace".into(),
+                json!({ "path": project.to_string_lossy() }),
+            )
+            .await
+            .unwrap();
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("state.json")) {
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert!(
+                value["workspaces"][0]["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("project"))
+            );
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("dropping the engine handle did not flush debounced state");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
