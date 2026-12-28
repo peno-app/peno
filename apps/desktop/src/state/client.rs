@@ -172,9 +172,28 @@ impl DraftSyncGate {
     }
 }
 
-enum SubscriptionEvent {
-    Snapshot(Box<DaemonStateSnapshot>),
-    Disconnected(String),
+/// Latest-wins snapshot slot for the daemon subscription. A slow UI keeps only
+/// the newest state tree instead of queueing every intermediate full snapshot.
+struct SnapshotChannel {
+    snapshots: tokio::sync::watch::Sender<Option<Arc<DaemonStateSnapshot>>>,
+}
+
+impl SnapshotChannel {
+    fn new() -> (
+        Self,
+        tokio::sync::watch::Receiver<Option<Arc<DaemonStateSnapshot>>>,
+    ) {
+        let (snapshots, receiver) = tokio::sync::watch::channel(None);
+        (Self { snapshots }, receiver)
+    }
+
+    fn publish(&self, snapshot: Box<DaemonStateSnapshot>) -> bool {
+        self.snapshots.send(Some(Arc::from(snapshot))).is_ok()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.snapshots.receiver_count() == 0
+    }
 }
 
 struct SubscriptionControl {
@@ -218,18 +237,15 @@ fn open_subscribed_reader(
 
 fn read_subscription_frames(
     reader: &mut BufReader<TcpStream>,
-    tx: &tokio::sync::mpsc::UnboundedSender<SubscriptionEvent>,
+    snapshots: &SnapshotChannel,
 ) -> Option<String> {
     loop {
-        if tx.is_closed() {
+        if snapshots.is_closed() {
             return None;
         }
         match read_frame(reader) {
             Ok(Some(ServerMessage::State { snapshot })) => {
-                if tx
-                    .send(SubscriptionEvent::Snapshot(Box::new(snapshot)))
-                    .is_err()
-                {
+                if !snapshots.publish(Box::new(snapshot)) {
                     return None;
                 }
             }
@@ -250,7 +266,8 @@ fn read_subscription_frames(
 
 fn run_subscription_loop(
     dir: PathBuf,
-    tx: tokio::sync::mpsc::UnboundedSender<SubscriptionEvent>,
+    snapshots: SnapshotChannel,
+    errors: tokio::sync::mpsc::UnboundedSender<String>,
     control: Arc<SubscriptionControl>,
     wake_rx: std::sync::mpsc::Receiver<()>,
 ) {
@@ -263,14 +280,11 @@ fn run_subscription_loop(
                 {
                     *slot = Some(stream);
                 }
-                if tx
-                    .send(SubscriptionEvent::Snapshot(Box::new(initial)))
-                    .is_err()
-                {
+                if !snapshots.publish(Box::new(initial)) {
                     break;
                 }
                 backoff.reset();
-                let reason = read_subscription_frames(&mut reader, &tx);
+                let reason = read_subscription_frames(&mut reader, &snapshots);
                 if let Ok(mut slot) = control.active_stream.lock() {
                     slot.take();
                 }
@@ -278,10 +292,10 @@ fn run_subscription_loop(
                 let Some(reason) = reason else {
                     break;
                 };
-                if control.stop.load(Ordering::Relaxed) || tx.is_closed() {
+                if control.stop.load(Ordering::Relaxed) || snapshots.is_closed() {
                     break;
                 }
-                if tx.send(SubscriptionEvent::Disconnected(reason)).is_err() {
+                if errors.send(reason).is_err() {
                     break;
                 }
             }
@@ -289,7 +303,7 @@ fn run_subscription_loop(
                 if control.stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if tx.send(SubscriptionEvent::Disconnected(error)).is_err() {
+                if errors.send(error).is_err() {
                     break;
                 }
             }
@@ -1042,11 +1056,12 @@ impl Store {
             wake: wake_tx,
             active_stream: Mutex::new(None),
         });
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<SubscriptionEvent>();
+        let (snapshots, mut snap_rx) = SnapshotChannel::new();
+        let (error_tx, mut error_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let thread_control = control.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
-            .spawn(move || run_subscription_loop(dir, tx, thread_control, wake_rx))
+            .spawn(move || run_subscription_loop(dir, snapshots, error_tx, thread_control, wake_rx))
         {
             let err_sig = self.daemon_error_signal();
             set_if_changed(
@@ -1058,19 +1073,25 @@ impl Store {
         let store = *self;
         self.owner.run(move || {
             drop(spawn(async move {
-                let mut rx = rx;
-                while let Some(event) = rx.recv().await {
-                    match event {
-                        SubscriptionEvent::Snapshot(snapshot) => {
-                            store.inner.with(|inner| {
-                                inner
-                                    .subscription_applies
-                                    .set(inner.subscription_applies.get() + 1)
-                            });
-                            store.apply_daemon_snapshot(*snapshot);
-                            store.set_daemon_error(None);
+                loop {
+                    tokio::select! {
+                        changed = snap_rx.changed() => {
+                            if changed.is_err() { break; }
+                            let snapshot = snap_rx.borrow_and_update().clone();
+                            if let Some(snapshot) = snapshot {
+                                store.inner.with(|inner| {
+                                    inner
+                                        .subscription_applies
+                                        .set(inner.subscription_applies.get() + 1)
+                                });
+                                store.apply_daemon_snapshot(
+                                    Arc::try_unwrap(snapshot).unwrap_or_else(|arc| (*arc).clone()),
+                                );
+                                store.set_daemon_error(None);
+                            }
                         }
-                        SubscriptionEvent::Disconnected(message) => {
+                        error = error_rx.recv() => {
+                            let Some(message) = error else { break; };
                             store.set_daemon_error(Some(message));
                         }
                     }
@@ -4361,5 +4382,25 @@ mod tests {
                 "Sent",
             ]
         );
+    }
+    #[tokio::test]
+    async fn subscription_channel_coalesces_pending_snapshots_to_latest() {
+        let (channel, mut rx) = SnapshotChannel::new();
+        for width in [1.0_f32, 2.0, 3.0] {
+            let mut snapshot = empty_snapshot();
+            snapshot.sidebar_width = width;
+            assert!(channel.publish(Box::new(snapshot)));
+        }
+        assert!(rx.has_changed().unwrap());
+        let latest = rx.borrow_and_update().clone().unwrap();
+        assert_eq!(latest.sidebar_width, 3.0);
+        assert!(
+            !rx.has_changed().unwrap(),
+            "no intermediate snapshot is queued"
+        );
+
+        drop(rx);
+        assert!(channel.is_closed());
+        assert!(!channel.publish(Box::new(empty_snapshot())));
     }
 }
