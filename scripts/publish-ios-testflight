@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# Upload a signed iOS IPA to TestFlight, wait for processing, and write the
+# build's "What to Test" note. External Beta App Review is only submitted when
+# --submit-review is passed.
+#
+# Requires App Store Connect credentials for both nsh (NSH_APP_STORE_*) and asc
+# (its keychain/profile or environment). Signing material is not needed here;
+# package the IPA first with scripts/package-ios-release.
+#
+# Usage: scripts/publish-ios-testflight <ipa> [options]
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat >&2 <<'EOF'
+usage: scripts/publish-ios-testflight <ipa> [options]
+
+Options:
+  --entry <dir>             App directory with nsh.json (default: apps/mobile)
+  --app-id <id>             App Store Connect app id (default: store.ios.appId)
+  --group <name>            Add the build to a TestFlight group; repeatable
+  --locale <locale>         Test notes locale (default: en-US)
+  --test-notes <text>       What to Test text
+  --test-notes-file <file>  Read What to Test text from a file
+  --timeout <minutes>       Wait for processing (nsh publish --timeout)
+  --submit-review           Submit the build for Beta App Review after notes
+  --dry-run                 Verify the IPA and print planned commands only
+  -h, --help                Show this help
+EOF
+    exit 2
+}
+
+ipa=
+entry=
+app_id=
+locale=en-US
+test_notes=
+test_notes_file=
+timeout_minutes=
+submit_review=0
+dry_run=0
+groups=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --entry)
+            [[ $# -ge 2 ]] || usage
+            entry=$2
+            shift 2
+            ;;
+        --app-id)
+            [[ $# -ge 2 ]] || usage
+            app_id=$2
+            shift 2
+            ;;
+        --group)
+            [[ $# -ge 2 ]] || usage
+            groups+=("$2")
+            shift 2
+            ;;
+        --locale)
+            [[ $# -ge 2 ]] || usage
+            locale=$2
+            shift 2
+            ;;
+        --test-notes)
+            [[ $# -ge 2 ]] || usage
+            test_notes=$2
+            shift 2
+            ;;
+        --test-notes-file)
+            [[ $# -ge 2 ]] || usage
+            test_notes_file=$2
+            shift 2
+            ;;
+        --timeout)
+            [[ $# -ge 2 ]] || usage
+            timeout_minutes=$2
+            shift 2
+            ;;
+        --submit-review)
+            submit_review=1
+            shift
+            ;;
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            [[ -z "$ipa" ]] || fail "unexpected argument: $1"
+            ipa=$1
+            shift
+            ;;
+    esac
+done
+
+[[ -n "$ipa" ]] || usage
+[[ -f "$ipa" ]] || fail "IPA not found: $ipa"
+if [[ -n "$test_notes" && -n "$test_notes_file" ]]; then
+    fail "--test-notes and --test-notes-file are mutually exclusive"
+fi
+if [[ -n "$timeout_minutes" && ! "$timeout_minutes" =~ ^[0-9]+$ ]]; then
+    fail "--timeout must be a whole number of minutes"
+fi
+
+for tool in nsh asc python3 unzip; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+if [[ -z "$entry" ]]; then
+    entry="$root/apps/mobile"
+fi
+entry=$(unset CDPATH; cd -- "$entry" && pwd)
+manifest="$entry/nsh.json"
+[[ -f "$manifest" ]] || fail "nsh.json not found: $manifest"
+
+if [[ -n "$test_notes_file" ]]; then
+    [[ -f "$test_notes_file" ]] || fail "test notes file not found: $test_notes_file"
+    test_notes=$(cat "$test_notes_file")
+fi
+if [[ -z "$test_notes" ]]; then
+    test_notes="Pair with Peno on your Mac using the QR code, then open a session to verify live replies, prompting, attachments, approvals, and switching between desktops. Background push notifications are not enabled in this build, so keep the app open for live updates."
+fi
+
+# Read the metadata that App Store Connect will see from the IPA itself.
+read -r bundle_id version build <<<"$(python3 - "$ipa" <<'PY'
+import plistlib
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    names = [n for n in archive.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+    if len(names) != 1:
+        raise SystemExit(f"IPA must contain exactly one Payload/*.app/Info.plist (found {len(names)})")
+    info = plistlib.loads(archive.read(names[0]))
+print(info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"])
+PY
+)" || fail "cannot read bundle metadata from $ipa"
+
+if [[ -z "$app_id" ]]; then
+    app_id=$(python3 - "$manifest" <<'PY'
+import json
+import sys
+data = json.load(open(sys.argv[1]))
+app_id = str((data.get("store") or {}).get("ios", {}).get("appId", ""))
+if not app_id:
+    raise SystemExit("nsh.json has no store.ios.appId")
+print(app_id)
+PY
+) || fail "set --app-id or store.ios.appId in nsh.json"
+fi
+
+"$root/scripts/verify-ios-release" "$ipa" \
+    --version "$version" --build "$build" --app-id "$bundle_id" --entry "$entry"
+
+if [[ "$dry_run" -eq 1 ]]; then
+    echo "dry-run: app=$app_id bundle=$bundle_id version=$version build=$build"
+    echo "dry-run: would run (cd $entry && nsh publish ios $ipa --testflight-only ...)"
+    if [[ ${#groups[@]} -gt 0 ]]; then
+        printf 'dry-run:   --beta-group %q\n' "${groups[@]}"
+    fi
+    if [[ -n "$timeout_minutes" ]]; then
+        echo "dry-run:   --timeout $timeout_minutes"
+    fi
+    echo "dry-run: would write TestFlight test notes for locale=$locale"
+    if [[ "$submit_review" -eq 1 ]]; then
+        echo "dry-run: would submit the build for Beta App Review"
+    fi
+    exit 0
+fi
+
+echo "Checking App Store Connect configuration..."
+(
+    cd "$entry"
+    nsh publish doctor ios
+)
+
+publish_args=(publish ios "$ipa" --testflight-only)
+for group in "${groups[@]}"; do
+    publish_args+=(--beta-group "$group")
+done
+if [[ -n "$timeout_minutes" ]]; then
+    publish_args+=(--timeout "$timeout_minutes")
+fi
+
+echo "Uploading $bundle_id $version ($build)..."
+(
+    cd "$entry"
+    nsh "${publish_args[@]}"
+)
+
+build_id=$(asc builds info --app "$app_id" \
+    --version "$version" --build-number "$build" --platform IOS \
+    --output json 2>/dev/null | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+start = raw.find("{")
+if start < 0:
+    raise SystemExit("no JSON from asc builds info")
+data = json.loads(raw[start:])
+builds = data.get("data") or []
+if not builds:
+    raise SystemExit("build not found in App Store Connect")
+print(builds[0]["id"])
+') || fail "upload finished but build $version ($build) was not found on App Store Connect"
+echo "App Store Connect build id: $build_id"
+
+notes_existing=$(asc builds test-notes list --build-id "$build_id" --output json 2>/dev/null | python3 - "$locale" <<'PY'
+import json
+import sys
+raw = sys.stdin.read()
+locale = sys.argv[1]
+start = raw.find("{")
+if start < 0:
+    print("missing")
+    raise SystemExit(0)
+data = json.loads(raw[start:])
+for item in data.get("data") or []:
+    if (item.get("attributes") or {}).get("locale") == locale:
+        print("existing")
+        break
+else:
+    print("missing")
+PY
+) || fail "cannot read TestFlight test notes for build $build_id"
+
+if [[ "$notes_existing" == "existing" ]]; then
+    asc builds test-notes update --build-id "$build_id" --locale "$locale" \
+        --whats-new "$test_notes" --output json >/dev/null
+else
+    asc builds test-notes create --build-id "$build_id" --locale "$locale" \
+        --whats-new "$test_notes" --output json >/dev/null
+fi
+echo "Updated TestFlight test notes ($locale)."
+
+if [[ "$submit_review" -eq 1 ]]; then
+    review_log=$(mktemp "${TMPDIR:-/tmp}/peno-beta-review.XXXXXX")
+    trap 'rm -f "$review_log"' EXIT
+    if ! asc testflight review submit --build-id "$build_id" --confirm --output json >"$review_log" 2>&1; then
+        cat "$review_log" >&2
+        if grep -qi "Another build" "$review_log"; then
+            cat >&2 <<EOF
+
+error: another build of version $version is already in Beta App Review.
+Wait for it to finish, expire the obsolete build, or upload with a new version.
+This script does not expire builds automatically; see docs/ios-release.md.
+EOF
+        fi
+        exit 1
+    fi
+    cat "$review_log"
+    echo
+    echo "Submitted $version ($build) for Beta App Review."
+else
+    echo "Not submitted for Beta App Review (pass --submit-review when ready)."
+fi
+
+echo "TestFlight: https://appstoreconnect.apple.com/apps/$app_id/testflight/ios"

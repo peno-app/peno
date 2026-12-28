@@ -113,13 +113,37 @@ cd apps/mobile
 nsh publish doctor ios
 ```
 
-Upload the signed IPA and wait for Apple to process it:
+Upload the signed IPA, wait for processing, and write its "What to Test" note
+with the release script:
 
 ```sh
-nsh publish ios .nsh/out/Peno.ipa --testflight-only
+scripts/publish-ios-testflight /tmp/peno-ios-out/Peno.ipa \
+  --group "External Testers"
 ```
 
-To attach the build to an external TestFlight group at upload time:
+The script verifies the IPA first, runs `nsh publish doctor ios`, uploads with
+`nsh publish ios --testflight-only`, resolves the build ID, and creates or
+updates the build's test notes. It does **not** submit the build for external
+Beta App Review unless `--submit-review` is passed. Other options:
+
+- `--test-notes <text>` / `--test-notes-file <path>`: custom What to Test text
+- `--locale <locale>`: test notes locale (default `en-US`)
+- `--group <name>`: repeatable TestFlight group attachment
+- `--timeout <minutes>`: processing wait timeout
+- `--dry-run`: verify the IPA and print the planned actions without uploading
+
+Without `--submit-review`, submit later after checking the processed build:
+
+```sh
+asc testflight review submit --build-id <build-id> --confirm
+asc status --app 6852986116
+```
+
+Internal testers are App Store Connect team users with access to the app and do
+not need Beta App Review. External testing needs Test Information and the first
+submitted build of a version needs Beta App Review.
+
+The manual upload equivalent is:
 
 ```sh
 nsh publish ios .nsh/out/Peno.ipa \
@@ -127,19 +151,12 @@ nsh publish ios .nsh/out/Peno.ipa \
   --beta-group "External Testers"
 ```
 
-Internal testers are App Store Connect team users with access to the app and do
-not need Beta App Review. External testing needs Test Information and the first
-submitted build of a version needs Beta App Review.
-
-Add or update "What to Test" for each build, then submit for review:
+Update test notes manually if needed:
 
 ```sh
 asc builds test-notes create \
   --app 6852986116 --version 0.1.0 --build-number 3 --platform IOS \
   --locale en-US --whats-new "<test instructions>"
-
-asc testflight review submit --build-id <build-id> --confirm
-asc status --app 6852986116
 ```
 
 Test Information is configured in App Store Connect (or `asc`) and includes a
@@ -265,5 +282,6 @@ APNs is intentionally disabled in the current release:
 
 - `scripts/package-ios-release`: signed IPA packaging wrapper
 - `scripts/verify-ios-release`: local IPA verification
+- `scripts/publish-ios-testflight`: upload, processing wait, test notes, and optional Beta App Review submission
 - `.agents/skills/ios-testflight-release/SKILL.md`: agent workflow and pitfalls
 - [development.md](development.md): simulator and desktop development setup

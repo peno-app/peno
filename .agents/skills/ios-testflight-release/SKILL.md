@@ -79,22 +79,25 @@ codesign -d --entitlements :- /tmp/peno-ipa/Payload/Peno.app
 
 ## Upload and TestFlight review
 
+Use the publish script by default; it verifies the IPA, uploads, waits for
+processing, and writes the build's test notes, but does **not** submit external
+Beta App Review unless `--submit-review` is passed:
+
 ```sh
-cd apps/mobile
-nsh publish ios /tmp/peno-ios-out/Peno.ipa --testflight-only \
-  --beta-group "External Testers"
+scripts/publish-ios-testflight /tmp/peno-ios-out/Peno.ipa \
+  --group "External Testers"
 ```
+
+Options: `--test-notes <text>` / `--test-notes-file <path>`, `--locale <locale>`
+(default `en-US`), repeatable `--group`, `--timeout <minutes>`, and `--dry-run`
+to verify and print planned commands without uploading. Pass `--submit-review`
+only after the build is verified.
 
 - Internal testers are App Store Connect team users with app access; no Beta
   App Review is needed. External testers need Test Information (including a
   public privacy policy URL) and Beta App Review.
-- Write build test notes for the new build; old build notes do not carry over:
-  ```sh
-  asc builds test-notes create --app 6852986116 \
-    --version <version> --build-number <build> --platform IOS \
-    --locale en-US --whats-new "<what to test>"
-  ```
-- Submit the external review and check status:
+- Old build test notes do not carry over; the script creates or updates them.
+- Submit the external review later (or via `--submit-review`) and check status:
   ```sh
   asc testflight review submit --build-id <build-id> --confirm
   asc status --app 6852986116
