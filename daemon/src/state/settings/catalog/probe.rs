@@ -255,7 +255,7 @@ async fn probe_model_efforts(
     kind: ProviderKind,
     prov: &'static dyn Provider,
     handle: crate::agent::runtime::ChildHandle,
-    mut events: tokio::sync::mpsc::UnboundedReceiver<RuntimeEvent>,
+    mut events: tokio::sync::mpsc::Receiver<RuntimeEvent>,
     cwd: PathBuf,
     model: ModelInfo,
 ) -> Option<Vec<EffortOption>> {
@@ -319,7 +319,7 @@ async fn probe_catalog(
     kind: ProviderKind,
     prov: &'static dyn Provider,
     handle: crate::agent::runtime::ChildHandle,
-    mut events: tokio::sync::mpsc::UnboundedReceiver<RuntimeEvent>,
+    mut events: tokio::sync::mpsc::Receiver<RuntimeEvent>,
     cwd: PathBuf,
 ) -> (Vec<ModelInfo>, Option<LiveEfforts>) {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);

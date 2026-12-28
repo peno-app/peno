@@ -70,17 +70,19 @@ struct BlockingDone {
     reply: oneshot::Sender<CallReply>,
 }
 
+pub const ENGINE_COMMAND_CAPACITY: usize = 1024;
+
 #[derive(Clone)]
 pub struct EngineHandle {
-    tx: mpsc::UnboundedSender<EngineCommand>,
+    tx: mpsc::Sender<EngineCommand>,
     snapshots: watch::Receiver<Option<Arc<StateSnapshot>>>,
     changes: watch::Receiver<u64>,
 }
 
 impl EngineHandle {
     pub fn spawn(dir: PathBuf) -> Result<Self, String> {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let (blocking_tx, mut blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
+        let (tx, mut rx) = mpsc::channel::<EngineCommand>(ENGINE_COMMAND_CAPACITY);
+        let (blocking_tx, mut blocking_rx) = mpsc::channel::<BlockingDone>(ENGINE_COMMAND_CAPACITY);
         let (snap_tx, snap_rx) = watch::channel(None);
         let (change_tx, change_rx) = watch::channel(0_u64);
         std::thread::Builder::new()
@@ -184,7 +186,12 @@ impl EngineHandle {
 
     pub async fn latest(&self) -> Option<Arc<StateSnapshot>> {
         let (tx, rx) = oneshot::channel();
-        if self.tx.send(EngineCommand::Snapshot { reply: tx }).is_err() {
+        if self
+            .tx
+            .send(EngineCommand::Snapshot { reply: tx })
+            .await
+            .is_err()
+        {
             return None;
         }
         rx.await.ok()
@@ -199,6 +206,7 @@ impl EngineHandle {
                 args,
                 reply: tx,
             })
+            .await
             .is_err()
         {
             return None;
@@ -206,66 +214,74 @@ impl EngineHandle {
         rx.await.ok()
     }
 
-    pub fn mobile_command(
-        &self,
-        link: u64,
-        command: PhoneCommand,
-    ) -> oneshot::Receiver<MobileReply> {
+    pub async fn mobile_command(&self, link: u64, command: PhoneCommand) -> Option<MobileReply> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(EngineCommand::MobileCommand {
-            link,
-            command,
-            reply: tx,
-        });
-        rx
+        self.tx
+            .send(EngineCommand::MobileCommand {
+                link,
+                command,
+                reply: tx,
+            })
+            .await
+            .ok()?;
+        rx.await.ok()
     }
 
-    pub fn mobile_frame(
-        &self,
-        link: u64,
-        frame: PhoneFrame,
-    ) -> oneshot::Receiver<Result<(), String>> {
+    pub async fn mobile_frame(&self, link: u64, frame: PhoneFrame) -> Option<Result<(), String>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(EngineCommand::MobileFrame {
-            link,
-            frame,
-            reply: tx,
-        });
-        rx
+        self.tx
+            .send(EngineCommand::MobileFrame {
+                link,
+                frame,
+                reply: tx,
+            })
+            .await
+            .ok()?;
+        rx.await.ok()
     }
 
-    pub fn mobile_subscribe(&self, link: u64) -> oneshot::Receiver<Option<View>> {
+    pub async fn mobile_subscribe(&self, link: u64) -> Option<View> {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .tx
-            .send(EngineCommand::MobileSubscribe { link, reply: tx });
-        rx
+        self.tx
+            .send(EngineCommand::MobileSubscribe { link, reply: tx })
+            .await
+            .ok()?;
+        rx.await.ok().flatten()
     }
 
-    pub fn mobile_snapshot(&self, link: u64) -> oneshot::Receiver<Option<View>> {
+    pub async fn mobile_snapshot(&self, link: u64) -> Option<View> {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .tx
-            .send(EngineCommand::MobileSnapshot { link, reply: tx });
-        rx
+        self.tx
+            .send(EngineCommand::MobileSnapshot { link, reply: tx })
+            .await
+            .ok()?;
+        rx.await.ok().flatten()
     }
 
-    pub fn mobile_usage_view(&self) -> oneshot::Receiver<View> {
+    pub async fn mobile_usage_view(&self) -> Result<View, String> {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .tx
-            .send(EngineCommand::MobileUsageSnapshot { reply: tx });
-        rx
+        self.tx
+            .send(EngineCommand::MobileUsageSnapshot { reply: tx })
+            .await
+            .map_err(|_| "engine closed".to_owned())?;
+        rx.await.map_err(|_| "engine closed".to_owned())
     }
 
+    /// Best-effort cleanup when a link is removed; dropping it under extreme
+    /// queue pressure only leaves a stale mobile workspace cache until restart.
     pub fn clear_mobile(&self, link: u64) {
-        let _ = self.tx.send(EngineCommand::MobileClear { link });
+        let _ = self.tx.try_send(EngineCommand::MobileClear { link });
     }
 
     /// Flush pending debounced persistence before the daemon process exits.
     pub async fn flush_save(&self) {
         let (tx, rx) = oneshot::channel();
-        if self.tx.send(EngineCommand::FlushSave { reply: tx }).is_ok() {
+        if self
+            .tx
+            .send(EngineCommand::FlushSave { reply: tx })
+            .await
+            .is_ok()
+        {
             let _ = rx.await;
         }
     }
@@ -472,7 +488,7 @@ fn handle_command(
     quota: &mut QuotaRuntime,
     command: EngineCommand,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
-    blocking_tx: &mpsc::UnboundedSender<BlockingDone>,
+    blocking_tx: &mpsc::Sender<BlockingDone>,
 ) {
     match command {
         EngineCommand::Call {
@@ -491,7 +507,7 @@ fn handle_command(
                         .unwrap_or_else(|error| {
                             api::BlockingResult::Failed(format!("blocking task failed: {error}"))
                         });
-                    let _ = blocking_tx.send(BlockingDone { result, reply });
+                    let _ = blocking_tx.send(BlockingDone { result, reply }).await;
                 });
             }
             None => {
@@ -655,7 +671,8 @@ mod tests {
                 let mut quota = QuotaRuntime::new(done);
                 quota.next_refresh = Instant::now() + Duration::from_secs(3600);
                 let mut mobile = HashMap::new();
-                let (blocking_tx, _blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
+                let (blocking_tx, _blocking_rx) =
+                    mpsc::channel::<BlockingDone>(ENGINE_COMMAND_CAPACITY);
 
                 // One mutating RPC: publishes one new snapshot, clears dirty flag,
                 // and CallReply shares that exact Arc.
@@ -786,7 +803,8 @@ mod tests {
                 let mut quota = QuotaRuntime::new(done);
                 quota.next_refresh = Instant::now() + Duration::from_secs(3600);
                 let mut mobile = HashMap::new();
-                let (blocking_tx, mut blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
+                let (blocking_tx, mut blocking_rx) =
+                    mpsc::channel::<BlockingDone>(ENGINE_COMMAND_CAPACITY);
 
                 // Slow git RPC returns control to the engine immediately.
                 let (slow_tx, mut slow_rx) = oneshot::channel();

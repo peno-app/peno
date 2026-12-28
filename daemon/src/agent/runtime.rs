@@ -9,7 +9,7 @@ use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 use super::detect;
 use super::events::AgentEvent;
@@ -29,10 +29,15 @@ pub enum RuntimeEvent {
 }
 
 /// Write-side handle to the child process: send lines and interrupt. `Clone`.
+/// Bound chatty agent output and pending stdin so a stalled consumer applies
+/// backpressure instead of growing memory without limit.
+const EVENT_CHANNEL_CAPACITY: usize = 1024;
+const LINE_CHANNEL_CAPACITY: usize = 256;
+
 #[derive(Clone)]
 pub struct ChildHandle {
     /// Lines for the child's stdin (without the trailing newline).
-    to_child: UnboundedSender<String>,
+    to_child: Sender<String>,
     // Independent of the writer, which can be stuck in a full stdin pipe.
     _lifetime: tokio::sync::watch::Sender<()>,
 }
@@ -40,7 +45,9 @@ pub struct ChildHandle {
 impl ChildHandle {
     /// Send one wire line (no trailing newline).
     pub fn send_line(&self, line: String) {
-        let _ = self.to_child.send(line);
+        if let Err(error) = self.to_child.try_send(line) {
+            log::warn!("agent stdin queue rejected a line: {error}");
+        }
     }
 }
 
@@ -61,9 +68,9 @@ pub fn spawn_process(
     env_unset: Vec<String>,
     cwd: PathBuf,
     adapter: Box<dyn SessionAdapter>,
-) -> (ChildHandle, UnboundedReceiver<RuntimeEvent>) {
-    let (events_tx, events_rx) = unbounded_channel::<RuntimeEvent>();
-    let (lines_tx, lines_rx) = unbounded_channel::<String>();
+) -> (ChildHandle, Receiver<RuntimeEvent>) {
+    let (events_tx, events_rx) = channel::<RuntimeEvent>(EVENT_CHANNEL_CAPACITY);
+    let (lines_tx, lines_rx) = channel::<String>(LINE_CHANNEL_CAPACITY);
 
     let (lifetime, disposed) = tokio::sync::watch::channel(());
     tokio::spawn(supervise(
@@ -92,8 +99,8 @@ pub fn spawn_process(
 async fn supervise(
     spec: ProcessSpec,
     mut adapter: Box<dyn SessionAdapter>,
-    events_tx: UnboundedSender<RuntimeEvent>,
-    mut lines_rx: UnboundedReceiver<String>,
+    events_tx: Sender<RuntimeEvent>,
+    mut lines_rx: Receiver<String>,
     mut disposed: tokio::sync::watch::Receiver<()>,
 ) {
     let ProcessSpec {
@@ -149,14 +156,18 @@ async fn supervise(
     let (mut child, tree) = match crate::process_tree::spawn_async(&mut command) {
         Ok(pair) => pair,
         Err(error) => {
-            let _ = events_tx.send(RuntimeEvent::SpawnFailed(format!(
-                "Failed to start {program}: {error}"
-            )));
+            let _ = events_tx
+                .send(RuntimeEvent::SpawnFailed(format!(
+                    "Failed to start {program}: {error}"
+                )))
+                .await;
             return;
         }
     };
     let Some(mut stdin) = child.stdin.take() else {
-        let _ = events_tx.send(RuntimeEvent::SpawnFailed("Failed to open stdin".to_owned()));
+        let _ = events_tx
+            .send(RuntimeEvent::SpawnFailed("Failed to open stdin".to_owned()))
+            .await;
         return;
     };
     let stdout = child.stdout.take();
@@ -170,9 +181,11 @@ async fn supervise(
                 || stdin.write_all(b"\n").await.is_err()
                 || stdin.flush().await.is_err()
             {
-                let _ = writer_events.send(RuntimeEvent::Stderr(
-                    "Failed to write to the agent process (it may have exited)".to_owned(),
-                ));
+                let _ = writer_events
+                    .send(RuntimeEvent::Stderr(
+                        "Failed to write to the agent process (it may have exited)".to_owned(),
+                    ))
+                    .await;
                 break;
             }
         }
@@ -197,16 +210,22 @@ async fn supervise(
                         log::debug!("unhandled agent stdout line: {}", truncate(line, 200));
                     }
                     for event in decoded {
-                        if stdout_events.send(RuntimeEvent::Agent(event)).is_err() {
+                        if stdout_events
+                            .send(RuntimeEvent::Agent(event))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    let _ = stdout_events.send(RuntimeEvent::Stderr(format!(
-                        "Failed to read agent output: {error}"
-                    )));
+                    let _ = stdout_events
+                        .send(RuntimeEvent::Stderr(format!(
+                            "Failed to read agent output: {error}"
+                        )))
+                        .await;
                     break;
                 }
             }
@@ -221,7 +240,13 @@ async fn supervise(
         };
         let mut reader = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = reader.next_line().await {
-            let _ = stderr_events.send(RuntimeEvent::Stderr(line));
+            if stderr_events
+                .send(RuntimeEvent::Stderr(line))
+                .await
+                .is_err()
+            {
+                break;
+            }
         }
     });
 
@@ -253,7 +278,7 @@ async fn supervise(
         Ok(status) => status.code(),
         Err(_) => None,
     };
-    let _ = events_tx.send(RuntimeEvent::Exited(code));
+    let _ = events_tx.send(RuntimeEvent::Exited(code)).await;
 }
 
 fn child_path_env(env: &[(String, String)], env_unset: &[String]) -> Option<std::ffi::OsString> {
@@ -418,5 +443,30 @@ mod tests {
         assert_eq!(first, "from-override");
         assert_eq!(second, "launch-wins");
         assert_eq!(third, "[]");
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bounded_event_queue_applies_backpressure_without_dropping_lines() {
+        let (handle, mut events) = spawn_process(
+            "/bin/sh".to_owned(),
+            vec![
+                "-c".to_owned(),
+                "i=0; while [ $i -lt 1500 ]; do echo line$i >&2; i=$((i+1)); done".to_owned(),
+            ],
+            vec![],
+            vec![],
+            std::env::temp_dir(),
+            Box::new(SilentAdapter),
+        );
+        let mut lines = 0;
+        while let Some(event) = events.recv().await {
+            match event {
+                RuntimeEvent::Stderr(line) if line.starts_with("line") => lines += 1,
+                RuntimeEvent::Exited(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(lines, 1500);
+        drop(handle);
     }
 }
