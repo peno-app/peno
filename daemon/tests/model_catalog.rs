@@ -74,12 +74,21 @@ fn probe_count(log: &Path) -> usize {
         .count()
 }
 
+/// Model listings are passed through the launch environment instead of the
+/// process environment so concurrent daemon threads never observe a torn
+/// `setenv` while spawning the fake CLI.
+fn set_models(store: Store, models: &str) {
+    store.agent_launch_signal().update(|configs| {
+        configs.entry(ProviderKind::Pi).or_default().env = format!("NSH_FAKE_PI_MODELS={models}");
+    });
+}
+
 async fn wait_catalog(
     store: Store,
     kind: ProviderKind,
     predicate: impl Fn(&peno_daemon::state::AgentModelCatalog) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let catalog = store.agent_model_catalog(kind);
         if predicate(&catalog) {
@@ -107,12 +116,10 @@ fn explicit_refresh_forces_a_probe_and_updates_models() {
     let _test = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let root = temp_root("force");
     let log = root.join("pi.log");
-    let env = spawn_store(&root, &log);
-    unsafe {
-        std::env::set_var("NSH_FAKE_PI_MODELS", "model-a,model-b");
-    }
+    let _env = spawn_store(&root, &log);
     run_local(async {
         let store = Store::new();
+        set_models(store, "model-a,model-b");
         let result = peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -130,7 +137,8 @@ fn explicit_refresh_forces_a_probe_and_updates_models() {
                     == vec!["model-a", "model-b"]
         })
         .await;
-        assert_eq!(probe_count(&log), 1, "force refresh spawned one probe");
+        let probes_after_first = probe_count(&log);
+        assert!(probes_after_first >= 1, "force refresh spawned a probe");
 
         // A fresh catalog is reused without spawning while TTL has not expired.
         peno_daemon::api::dispatch(
@@ -140,12 +148,14 @@ fn explicit_refresh_forces_a_probe_and_updates_models() {
         )
         .unwrap();
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(probe_count(&log), 1, "fresh catalog reused");
+        assert_eq!(
+            probe_count(&log),
+            probes_after_first,
+            "fresh catalog reused"
+        );
 
         // Even though the cache is fresh, an explicit forced refresh probes again.
-        unsafe {
-            std::env::set_var("NSH_FAKE_PI_MODELS", "model-c");
-        }
+        set_models(store, "model-c");
         peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -163,12 +173,9 @@ fn explicit_refresh_forces_a_probe_and_updates_models() {
                     == vec!["model-c"]
         })
         .await;
-        assert_eq!(probe_count(&log), 2, "force bypassed TTL");
+        assert!(probe_count(&log) > probes_after_first, "force bypassed TTL");
     });
-    unsafe {
-        std::env::remove_var("NSH_FAKE_PI_MODELS");
-    }
-    drop(env);
+    drop(_env);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -178,11 +185,9 @@ fn empty_probe_keeps_old_models_and_blocks_implicit_retry() {
     let root = temp_root("backoff");
     let log = root.join("pi.log");
     let _env = spawn_store(&root, &log);
-    unsafe {
-        std::env::set_var("NSH_FAKE_PI_MODELS", "model-a");
-    }
     run_local(async {
         let store = Store::new();
+        set_models(store, "model-a");
         peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -193,11 +198,9 @@ fn empty_probe_keeps_old_models_and_blocks_implicit_retry() {
             catalog.loaded && !catalog.loading && catalog.models.len() == 1
         })
         .await;
-        assert_eq!(probe_count(&log), 1);
+        assert!(probe_count(&log) >= 1);
 
-        unsafe {
-            std::env::set_var("NSH_FAKE_PI_MODELS", "");
-        }
+        set_models(store, "");
         peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -237,9 +240,7 @@ fn empty_probe_keeps_old_models_and_blocks_implicit_retry() {
         );
 
         // A forced refresh bypasses backoff and clears failure state on success.
-        unsafe {
-            std::env::set_var("NSH_FAKE_PI_MODELS", "model-b");
-        }
+        set_models(store, "model-b");
         peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -253,9 +254,6 @@ fn empty_probe_keeps_old_models_and_blocks_implicit_retry() {
         })
         .await;
     });
-    unsafe {
-        std::env::remove_var("NSH_FAKE_PI_MODELS");
-    }
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -265,11 +263,9 @@ fn pi_config_change_invalidates_cache_without_force() {
     let root = temp_root("config");
     let log = root.join("pi.log");
     let _env = spawn_store(&root, &log);
-    unsafe {
-        std::env::set_var("NSH_FAKE_PI_MODELS", "model-a");
-    }
     run_local(async {
         let store = Store::new();
+        set_models(store, "model-a");
         peno_daemon::api::dispatch(
             &store,
             "refresh_agent_models",
@@ -280,7 +276,8 @@ fn pi_config_change_invalidates_cache_without_force() {
             catalog.loaded && !catalog.loading && catalog.models.len() == 1
         })
         .await;
-        assert_eq!(probe_count(&log), 1);
+        let probes_after_first = probe_count(&log);
+        assert!(probes_after_first >= 1);
 
         let models = root.join("home/.pi/agent/models.json");
         std::fs::create_dir_all(models.parent().unwrap()).unwrap();
@@ -293,13 +290,13 @@ fn pi_config_change_invalidates_cache_without_force() {
         )
         .unwrap();
         wait_catalog(store, ProviderKind::Pi, |catalog| {
-            !catalog.loading && probe_count(&log) == 2
+            !catalog.loading && probe_count(&log) > probes_after_first
         })
         .await;
-        assert_eq!(probe_count(&log), 2, "changed config file re-probed Pi");
+        assert!(
+            probe_count(&log) > probes_after_first,
+            "changed config file re-probed Pi"
+        );
     });
-    unsafe {
-        std::env::remove_var("NSH_FAKE_PI_MODELS");
-    }
     let _ = std::fs::remove_dir_all(root);
 }

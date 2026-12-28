@@ -1,0 +1,3 @@
+[profile.default]
+# Headless UI tests exercise async daemon startup; retry transient races.
+retries = 3

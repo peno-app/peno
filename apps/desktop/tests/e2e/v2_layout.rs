@@ -1,7 +1,6 @@
 //! V2 primary window geometry, destination rail and retained draft.
 use super::support::*;
 use nsh_core::prelude::*;
-use nsh_testing::Headless;
 
 fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
     app.screen()

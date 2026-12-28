@@ -4,7 +4,7 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 
 #[test]
 fn can_open_another_folder_after_rescanning_agents_with_a_draft() -> Result<(), String> {

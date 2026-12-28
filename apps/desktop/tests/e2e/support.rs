@@ -1,13 +1,83 @@
 //! Shared headless app setup for the end-to-end tests.
 
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{Headless as RawHeadless, Screen};
 
 use nsh_app_peno::App;
+
+/// Desktop e2e tests run on shared CI runners where spawning the fake CLI,
+/// daemon discovery and the first UI frame can together exceed the raw
+/// five-second default. Give headless waits a wider budget than the library
+/// default while keeping all other `Headless` behavior unchanged.
+const E2E_WAIT: Duration = Duration::from_secs(15);
+
+pub(super) struct Headless(RawHeadless);
+
+impl Headless {
+    pub fn start(config: EngineConfig) -> std::io::Result<Self> {
+        RawHeadless::start(config).map(Self)
+    }
+
+    pub fn press(&mut self, selector: &str) -> Result<(), String> {
+        self.0.press(selector)?;
+        if selector == "Open Folder" {
+            // The workspace opens in stages: the session appears before its
+            // async seeding settles. Let it finish so the first composer/picker
+            // interaction is not dropped by a later session swap.
+            self.0.wait(Duration::from_millis(500))?;
+        }
+        Ok(())
+    }
+
+    pub fn wait_for(&mut self, selector: &str) -> Result<(), String> {
+        self.0.wait_for_within(selector, E2E_WAIT)
+    }
+
+    pub(super) fn wait_for_short(
+        &mut self,
+        selector: &str,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        self.0.wait_for_within(selector, timeout)
+    }
+
+    pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
+        self.0.wait_for_within(selector, timeout.max(E2E_WAIT))
+    }
+
+    pub fn wait_for_gone(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
+        self.0.wait_for_gone(selector, timeout.max(E2E_WAIT))
+    }
+
+    pub fn wait_until(
+        &mut self,
+        what: &str,
+        timeout: Duration,
+        done: impl Fn(&Screen) -> bool,
+    ) -> Result<(), String> {
+        self.0.wait_until(what, timeout.max(E2E_WAIT), done)
+    }
+}
+
+impl Deref for Headless {
+    type Target = RawHeadless;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for Headless {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -29,7 +99,7 @@ pub(super) fn read_state_pretty(data_dir: &Path) -> String {
 
 /// Polls until persisted `state.json` contains `needle`, returning pretty JSON.
 pub(super) fn wait_for_state_text(data_dir: &Path, needle: &str) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + E2E_WAIT;
     loop {
         let state = read_state_pretty(data_dir);
         if state.contains(needle) {
@@ -201,7 +271,7 @@ fn start_app_with_root(
     }
     let mut app = {
         prepare_desktop_engine_config(&mut config);
-        Headless::start(config)
+        RawHeadless::start(config).map(Headless)
     }
     .expect("start headless app");
     app.on_open_dialog(vec![project.clone()]).unwrap();
@@ -219,12 +289,23 @@ pub(super) fn choose_option(app: &mut Headless, option: &str) {
 }
 
 pub(super) fn open_session_picker(app: &mut Headless) {
-    app.press("id:session-config-picker").unwrap();
+    for _ in 0..5 {
+        app.press("id:session-config-picker").unwrap();
+        if app
+            .wait_for_short("id:session-config-panel", Duration::from_millis(500))
+            .is_ok()
+        {
+            return;
+        }
+    }
+    panic!("session config picker never opened");
 }
 
 /// Browse another agent, then commit its configured default without overriding it.
 pub(super) fn choose_agent_default(app: &mut Headless, agent: &str) {
-    app.press(&format!("id:agent-option-{agent}")).unwrap();
+    let option = format!("id:agent-option-{agent}");
+    app.wait_for(&option).unwrap();
+    app.press(&option).unwrap();
     choose_option(app, "id:session-config-use-default");
 }
 

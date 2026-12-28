@@ -36,7 +36,6 @@ fn catalog_config_paths(
     cwd: Option<&Path>,
 ) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    let home = home;
     let env_path = |name: &str| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
@@ -140,28 +139,28 @@ fn hash_path_into(hasher: &mut Sha256, path: &Path) {
             hasher.update(name.to_string_lossy().as_bytes());
             if let Ok(meta) = entry.metadata() {
                 hasher.update(meta.len().to_le_bytes());
-                if let Ok(modified) = meta.modified() {
-                    if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-                        hasher.update(duration.as_millis().to_le_bytes());
-                    }
+                if let Ok(modified) = meta.modified()
+                    && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hasher.update(duration.as_millis().to_le_bytes());
                 }
             }
         }
         return;
     }
     const MAX_HASHED_CONFIG_BYTES: u64 = 1024 * 1024;
-    if meta.len() <= MAX_HASHED_CONFIG_BYTES {
-        if let Ok(bytes) = std::fs::read(path) {
-            hasher.update((bytes.len() as u64).to_le_bytes());
-            hasher.update(&bytes);
-            return;
-        }
+    if meta.len() <= MAX_HASHED_CONFIG_BYTES
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+        return;
     }
     hasher.update(meta.len().to_le_bytes());
-    if let Ok(modified) = meta.modified() {
-        if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-            hasher.update(duration.as_millis().to_le_bytes());
-        }
+    if let Ok(modified) = meta.modified()
+        && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+    {
+        hasher.update(duration.as_millis().to_le_bytes());
     }
 }
 

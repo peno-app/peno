@@ -4,7 +4,6 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
 
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
