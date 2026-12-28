@@ -23,9 +23,36 @@ pub const FX_HELP_MARKER: &str = "Fast, native coding agent for the terminal.";
 /// and verify the binary identity for providers that share a generic command
 /// name.
 pub fn detected_path(kind: ProviderKind) -> Option<PathBuf> {
+    resolve_agent(kind, &search_paths()).and_then(|path| verify_program(kind, path))
+}
+
+/// Keep explicit overrides authoritative. Windows npm shims refer to their prefix
+/// via %~dp0, so look up just the approved command, not the whole prefix on PATH.
+pub fn resolve_agent(kind: ProviderKind, paths: &[PathBuf]) -> Option<PathBuf> {
     let program = provider(kind).program();
-    let path = resolve_program(&program, &search_paths())?;
-    verify_program(kind, path)
+    let found = resolve_program(&program, paths);
+    #[cfg(windows)]
+    if found.is_none() && program == kind.command() && kind.npm_package().is_some() {
+        let shim = install_home()?.join(kind.install_relative_path());
+        return is_executable(&shim).then_some(shim);
+    }
+    found
+}
+
+pub fn install_home() -> Option<PathBuf> {
+    crate::env_overrides::var_os("NSH_PENO_HOME")
+        .or_else(user_home)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+fn user_home() -> Option<std::ffi::OsString> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    }
+    #[cfg(not(windows))]
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
 }
 
 /// Verify that a resolved executable really belongs to `kind`.
@@ -41,7 +68,7 @@ pub fn is_fx_binary(path: &Path) -> bool {
     probe_help(path).is_some_and(|help| help.contains(FX_HELP_MARKER))
 }
 
-fn wait_with_deadline(
+pub(super) fn wait_with_deadline(
     child: &mut std::process::Child,
     timeout: Duration,
 ) -> Option<std::process::ExitStatus> {
@@ -73,19 +100,22 @@ fn read_to_string(mut reader: impl Read) -> String {
 }
 
 fn probe_help(path: &Path) -> Option<String> {
-    let mut child = Command::new(path)
-        .envs(crate::env_overrides::snapshot())
-        .arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+    let (mut child, tree) = crate::process_tree::spawn(
+        Command::new(path)
+            .envs(crate::env_overrides::snapshot())
+            .env("PATH", child_path())
+            .arg("--help")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .ok()?;
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let stdout = std::thread::spawn(move || read_to_string(stdout));
     let stderr = std::thread::spawn(move || read_to_string(stderr));
     let status = wait_with_deadline(&mut child, Duration::from_secs(2))?;
+    tree.finish();
     if !status.success() {
         return None;
     }
@@ -101,7 +131,7 @@ pub fn resolve_program(program: &str, paths: &[PathBuf]) -> Option<PathBuf> {
     let expanded = expand_tilde(program);
     if contains_separator(&expanded) {
         let candidate = PathBuf::from(&expanded);
-        return is_executable(&candidate).then_some(candidate);
+        return executable_path(candidate);
     }
     find_in_paths(&expanded, paths)
 }
@@ -117,8 +147,24 @@ pub fn find_in_paths(program: &str, paths: &[PathBuf]) -> Option<PathBuf> {
         } else {
             dir.join(program)
         };
-        is_executable(&candidate).then_some(candidate)
+        executable_path(candidate)
     })
+}
+
+#[cfg(windows)]
+const WINDOWS_EXTENSIONS: [&str; 4] = ["exe", "com", "cmd", "bat"];
+
+fn executable_path(candidate: PathBuf) -> Option<PathBuf> {
+    // npm also produces extensionless POSIX scripts and PowerShell shims.
+    // Neither is directly launchable with std::process::Command on Windows.
+    #[cfg(windows)]
+    if candidate.extension().is_none() {
+        return WINDOWS_EXTENSIONS
+            .into_iter()
+            .map(|ext| candidate.with_extension(ext))
+            .find(|path| is_executable(path));
+    }
+    is_executable(&candidate).then_some(candidate)
 }
 
 /// Whether `path` is an executable regular file.
@@ -134,7 +180,15 @@ pub fn is_executable(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         metadata.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        path.extension().is_some_and(|ext| {
+            WINDOWS_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(std::ffi::OsStr::new(allowed)))
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         true
     }
@@ -144,16 +198,24 @@ pub fn is_executable(path: &Path) -> bool {
 /// Returns the first non-empty output line, or `None` when the command fails,
 /// times out, or prints nothing usable.
 pub fn probe_version(path: &Path) -> Option<String> {
-    let mut child = Command::new(path)
-        .envs(crate::env_overrides::snapshot())
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    wait_with_deadline(&mut child, Duration::from_secs(2))?;
-    let output = read_to_string(child.stdout.take()?);
+    let (mut child, tree) = crate::process_tree::spawn(
+        Command::new(path)
+            .envs(crate::env_overrides::snapshot())
+            .env("PATH", child_path())
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    let stdout = child.stdout.take()?;
+    let output = std::thread::spawn(move || read_to_string(stdout));
+    let status = wait_with_deadline(&mut child, Duration::from_secs(2))?;
+    tree.finish();
+    if !status.success() {
+        return None;
+    }
+    let output = output.join().ok()?;
     parse_version_output(&output)
 }
 
@@ -200,6 +262,10 @@ pub fn search_paths() -> Vec<PathBuf> {
 pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push = |dir: PathBuf| {
+        // Do not resolve Windows executables relative to a workspace.
+        if cfg!(windows) && !dir.is_absolute() {
+            return;
+        }
         if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -209,10 +275,10 @@ pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
         push(dir.clone());
     }
 
-    // GUI apps on macOS/Linux often launch with a minimal PATH; check the
+    // GUI apps often launch with a minimal PATH; check the
     // common user/tool install locations explicitly, matching what an
     // interactive shell's PATH would make visible.
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+    if let Some(home) = user_home() {
         let home = PathBuf::from(home);
         for relative in [
             ".local/bin",
@@ -226,11 +292,19 @@ pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
         ] {
             push(home.join(relative));
         }
-        #[cfg(windows)]
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            push(PathBuf::from(appdata).join("npm"));
+    }
+    #[cfg(windows)]
+    for (key, subdir) in [
+        ("APPDATA", "npm"),
+        ("ProgramFiles", "nodejs"),
+        ("ProgramFiles(x86)", "nodejs"),
+        ("LOCALAPPDATA", "Programs/nodejs"),
+    ] {
+        if let Some(base) = std::env::var_os(key) {
+            push(PathBuf::from(base).join(subdir));
         }
     }
+    #[cfg(unix)]
     for absolute in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         push(PathBuf::from(absolute));
     }
@@ -255,15 +329,14 @@ pub fn child_path_with(base: &[PathBuf]) -> std::ffi::OsString {
 
 fn expand_tilde(program: &str) -> String {
     if program == "~" {
-        return std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
+        return user_home()
             .map(|home| PathBuf::from(home).to_string_lossy().into_owned())
             .unwrap_or_else(|| program.to_owned());
     }
     if let Some(rest) = program
         .strip_prefix("~/")
         .or_else(|| program.strip_prefix("~\\"))
-        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        && let Some(home) = user_home()
     {
         return PathBuf::from(home)
             .join(rest)
@@ -297,25 +370,76 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_managed_shim_is_a_fallback_and_never_overrides_explicit_paths() {
+        let _guard = crate::env_overrides::test_lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let kind = ProviderKind::Codex;
+        let shim = dir.path().join(kind.install_relative_path());
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "fixture").unwrap();
+        let mut vars = std::collections::HashMap::from([
+            ("NSH_PENO_HOME".to_owned(), dir.path().display().to_string()),
+            ("NSH_CODEX_BIN".to_owned(), kind.command().to_owned()),
+        ]);
+        crate::env_overrides::replace(vars.clone());
+        assert_eq!(resolve_agent(kind, &[]), Some(shim));
+        let exe = dir.path().join("codex.exe");
+        std::fs::write(&exe, "fixture").unwrap();
+        assert_eq!(resolve_agent(kind, &[dir.path().to_owned()]), Some(exe));
+        vars.insert(
+            "NSH_CODEX_BIN".to_owned(),
+            dir.path().join("absent.exe").display().to_string(),
+        );
+        crate::env_overrides::replace(vars);
+        assert_eq!(resolve_agent(kind, &[]), None);
+        crate::env_overrides::clear();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prefers_runnable_files_in_path_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let paths = [dir.path().to_owned(), other.path().to_owned()];
+        for name in ["npm", "npm.ps1", "npm.cmd"] {
+            std::fs::write(dir.path().join(name), "fixture").unwrap();
+        }
+        std::fs::write(other.path().join("npm.exe"), "fixture").unwrap();
+        assert_eq!(
+            find_in_paths("npm", &paths),
+            Some(dir.path().join("npm.cmd"))
+        );
+        assert_eq!(find_in_paths("npm.ps1", &paths), None);
+        assert_eq!(
+            resolve_program(&dir.path().join("npm").to_string_lossy(), &[]),
+            Some(dir.path().join("npm.cmd"))
+        );
+        std::fs::write(dir.path().join("npm.exe"), "fixture").unwrap();
+        assert_eq!(
+            find_in_paths("npm", &paths),
+            Some(dir.path().join("npm.exe"))
+        );
+    }
+
     #[test]
     fn finds_executable_on_path_and_ignores_non_executable() {
         let dir = temp_dir("path");
+        let name = format!("fake-agent{}", std::env::consts::EXE_SUFFIX);
         #[cfg(unix)]
         {
-            write_executable(&dir.join("fake-agent"), true);
+            write_executable(&dir.join(&name), true);
             write_executable(&dir.join("not-runnable"), false);
         }
         #[cfg(not(unix))]
         {
-            std::fs::write(dir.join("fake-agent"), "ok").unwrap();
+            std::fs::write(dir.join(&name), "ok").unwrap();
             std::fs::write(dir.join("not-runnable"), "ok").unwrap();
         }
 
         let paths = vec![dir.clone(), temp_dir("other")];
-        assert_eq!(
-            find_in_paths("fake-agent", &paths),
-            Some(dir.join("fake-agent"))
-        );
+        assert_eq!(find_in_paths("fake-agent", &paths), Some(dir.join(&name)));
         assert_eq!(find_in_paths("missing", &paths), None);
         #[cfg(unix)]
         assert_eq!(find_in_paths("not-runnable", &paths), None);
@@ -326,7 +450,7 @@ mod tests {
     #[test]
     fn resolves_explicit_program_path() {
         let dir = temp_dir("explicit");
-        let exe = dir.join("custom-claude");
+        let exe = dir.join(format!("custom-claude{}", std::env::consts::EXE_SUFFIX));
         #[cfg(unix)]
         write_executable(&exe, true);
         #[cfg(not(unix))]
@@ -375,7 +499,11 @@ mod tests {
             "dsh",
             "fx",
         ] {
-            std::fs::write(dir.join(name), "ok").unwrap();
+            std::fs::write(
+                dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+                "ok",
+            )
+            .unwrap();
         }
         let paths = vec![dir.clone()];
         for kind in super::super::provider::ALL_PROVIDERS {

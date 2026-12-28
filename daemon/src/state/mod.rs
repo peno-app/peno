@@ -12,8 +12,9 @@
 
 pub use crate::link_state::{
     ENDPOINT_FILE, HostIdentityState, IDENTITY_FILE, LINKS_FILE, LinkRecord, has_saved_link,
-    identity_path, links_path, load_identity, load_links, save_identity, save_links, set_private,
+    identity_path, links_path, load_identity, load_links, save_identity, save_links,
 };
+pub use crate::private_file::set_private;
 
 pub mod automations;
 pub mod bots;

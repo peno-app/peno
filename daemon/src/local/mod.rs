@@ -302,15 +302,9 @@ pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
 }
 
 pub fn write_endpoint(dir: &Path, endpoint: &Endpoint) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string(endpoint)
+    let bytes = serde_json::to_vec(endpoint)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let target = endpoint_path(dir);
-    let temp = dir.join("endpoint.json.tmp");
-    std::fs::write(&temp, text)?;
-    crate::state::set_private(&temp)?;
-    std::fs::rename(&temp, &target)?;
-    Ok(())
+    crate::private_file::write(&endpoint_path(dir), &bytes)
 }
 
 pub fn random_token() -> Result<String, String> {
@@ -482,6 +476,12 @@ fn spawn_daemon_process(dir: &Path) -> Result<std::process::Child, String> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(windows)]
+    {
+        // The daemon outlives the desktop; never put it in an installer job.
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     command
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}", binary.display()))
@@ -549,7 +549,9 @@ fn daemon_binary() -> Option<PathBuf> {
                 .is_some_and(|name| name == "deps")
         });
         if !under_test_runner {
-            let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/peno-daemon");
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/debug")
+                .join(format!("peno-daemon{}", std::env::consts::EXE_SUFFIX));
             if dev.is_file() {
                 return Some(dev);
             }
@@ -606,6 +608,26 @@ pub fn spawn_background(dir: PathBuf) -> Result<Background, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_rotation_ignores_stale_predictable_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale = dir.path().join("endpoint.json.tmp");
+        std::fs::write(&stale, b"unrelated").unwrap();
+        for token in ["first", "second"] {
+            write_endpoint(
+                dir.path(),
+                &Endpoint {
+                    port: 10001,
+                    token: token.into(),
+                    pid: 42,
+                },
+            )
+            .unwrap();
+            assert_eq!(read_endpoint(dir.path()).unwrap().token, token);
+        }
+        assert_eq!(std::fs::read(stale).unwrap(), b"unrelated");
+    }
 
     #[test]
     fn classify_escalates_with_attempts_and_staleness() {

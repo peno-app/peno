@@ -115,10 +115,9 @@ fn migrate_legacy_state_files(legacy_dir: &Path, canonical_dir: &Path) -> std::i
         if !source.is_file() || target.exists() {
             continue;
         }
-        let temp = canonical_dir.join(format!(".{name}.migrate-{}.tmp", std::process::id()));
-        std::fs::copy(&source, &temp)?;
-        if let Err(error) = std::fs::rename(&temp, &target) {
-            let _ = std::fs::remove_file(&temp);
+        if let Err(error) = peno_daemon::private_file::write_new(&target, &std::fs::read(source)?)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
             return Err(error);
         }
     }

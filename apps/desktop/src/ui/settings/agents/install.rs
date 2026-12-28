@@ -4,6 +4,22 @@ use super::*;
 
 const DOWNLOAD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>"#;
 
+pub(super) fn command_path(kind: ProviderKind) -> String {
+    let path = kind.install_relative_path();
+    if cfg!(windows) {
+        format!(r"$HOME\{path}")
+    } else {
+        format!("~/{path}")
+    }
+}
+
+fn sign_in_command(kind: ProviderKind) -> String {
+    let path = command_path(kind);
+    #[cfg(windows)]
+    let path = format!(r#"& "{path}""#);
+    format!("{path}{}", kind.sign_in_args())
+}
+
 pub(super) fn install_spinner() -> impl IntoElement {
     let spin = motion();
     effect(move || {
@@ -172,7 +188,7 @@ pub(super) fn install_feedback(
             move || available() && !custom() && phase.get() == InstallPhase::Installed,
             move || {
                 let copied = signal(false);
-                let command = format!("~/.local/bin/{}{}", kind.command(), kind.sign_in_args());
+                let command = sign_in_command(kind);
                 let copy = command.clone();
                 view()
                     .w_full()
@@ -182,18 +198,13 @@ pub(super) fn install_feedback(
                     .items_center()
                     .gap_2()
                     .child(
-                        text(move || {
-                            format!(
-                                "{} {command}",
-                                tr("To sign in, run in Terminal:", "如需登录，请在终端运行：")
-                            )
-                        })
-                        .test_id(&format!("agent-login-{key}"))
-                        .flex_1()
-                        .min_w_0()
-                        .select_text()
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                        text(move || format!("{} {command}", crate::i18n::sign_in_instructions()))
+                            .test_id(&format!("agent-login-{key}"))
+                            .flex_1()
+                            .min_w_0()
+                            .select_text()
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
                     )
                     .child(
                         Button::new(move || {

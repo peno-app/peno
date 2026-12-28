@@ -10,12 +10,12 @@ use serde_json::json;
 
 use super::{ProviderKind, Store};
 
+#[cfg(any(unix, windows))]
+mod attempt;
 #[cfg(unix)]
 mod native;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod npm;
-#[cfg(unix)]
-mod unix;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InstallError {
@@ -61,9 +61,8 @@ impl InstallJob {
 }
 
 pub(crate) fn can_install(kind: ProviderKind) -> bool {
-    cfg!(unix)
-        && (kind.npm_package().is_some()
-            || kind.native_release().and_then(|r| r.platform()).is_some())
+    (cfg!(any(unix, windows)) && kind.npm_package().is_some())
+        || (cfg!(unix) && kind.native_release().and_then(|r| r.platform()).is_some())
 }
 
 impl Store {
@@ -113,11 +112,11 @@ impl Store {
                 let outcome = if retry_scan {
                     Ok(())
                 } else {
-                    #[cfg(unix)]
-                    let result = blocking(move || unix::install(kind, proxy, rx))
+                    #[cfg(any(unix, windows))]
+                    let result = blocking(move || attempt::install(kind, proxy, rx))
                         .await
                         .unwrap_or(Err(InstallError::Failed));
-                    #[cfg(not(unix))]
+                    #[cfg(not(any(unix, windows)))]
                     let result = {
                         let _ = (proxy, rx);
                         Err(InstallError::Failed)

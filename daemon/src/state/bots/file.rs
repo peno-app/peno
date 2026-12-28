@@ -43,7 +43,7 @@ pub fn load_from(dir: &Path) -> BotsFile {
         Err(error) => {
             log::warn!("Failed to parse {}: {error}", path.display());
             let backup = dir.join(format!("{BOTS_FILE}.corrupt"));
-            if let Err(backup_error) = std::fs::write(&backup, &text) {
+            if let Err(backup_error) = crate::private_file::write(&backup, text.as_bytes()) {
                 log::warn!("Failed to back up {}: {backup_error}", path.display());
             }
             BotsFile::default()
@@ -59,10 +59,7 @@ pub fn save_to(dir: &Path, bots: &[Bot]) -> std::io::Result<()> {
     };
     let text = serde_json::to_string_pretty(&file)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let temp = dir.join("bots.json.tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, bots_file(dir))?;
-    Ok(())
+    crate::private_file::write(&bots_file(dir), text.as_bytes())
 }
 
 pub fn home_dir(data_dir: &Path, id: BotId) -> PathBuf {
@@ -76,37 +73,30 @@ pub fn read_doc(data_dir: &Path, id: BotId, name: &str) -> String {
 pub fn write_docs(data_dir: &Path, id: BotId, docs: &[(&str, &str)]) -> std::io::Result<()> {
     let dir = home_dir(data_dir, id);
     std::fs::create_dir_all(&dir)?;
-    let mut staged: Vec<(&str, PathBuf, PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut staged = Vec::new();
     for (name, content) in docs {
-        let temp = dir.join(format!(".{name}.tmp"));
-        if let Err(error) = std::fs::write(&temp, content) {
-            for (_, temp, _, _) in &staged {
-                let _ = std::fs::remove_file(temp);
-            }
-            let _ = std::fs::remove_file(&temp);
-            return Err(error);
-        }
         let target = dir.join(name);
-        let old = std::fs::read(&target).ok();
-        staged.push((*name, temp, target, old));
+        let temp = crate::private_file::stage(&target, content.as_bytes())?;
+        let old = match std::fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        staged.push((temp, target, old));
     }
-    for (index, (_, temp, target, _)) in staged.iter().enumerate() {
-        if let Err(error) = std::fs::rename(temp, target) {
-            for (_, _, done_target, old) in staged.iter().take(index).rev() {
-                match old {
-                    Some(bytes) => {
-                        let _ = std::fs::write(done_target, bytes);
-                    }
-                    None => {
-                        let _ = std::fs::remove_file(done_target);
-                    }
+    let mut committed: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    for (temp, target, old) in staged {
+        if let Err(error) = temp.persist(&target) {
+            for (done_target, previous) in committed.into_iter().rev() {
+                if let Some(bytes) = previous {
+                    let _ = crate::private_file::write(&done_target, &bytes);
+                } else {
+                    let _ = std::fs::remove_file(done_target);
                 }
             }
-            for (_, temp, _, _) in staged.iter().skip(index) {
-                let _ = std::fs::remove_file(temp);
-            }
-            return Err(error);
+            return Err(error.error);
         }
+        committed.push((target, old));
     }
     Ok(())
 }

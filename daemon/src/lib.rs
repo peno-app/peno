@@ -14,10 +14,14 @@ pub mod link;
 mod link_state;
 pub mod local;
 mod power;
+pub mod private_file;
+pub mod process_tree;
 pub mod proxy;
 pub mod quota;
 pub mod server;
 pub mod session;
 pub mod settings;
 pub mod state;
+#[cfg(windows)]
+pub mod windows;
 pub mod workspace;

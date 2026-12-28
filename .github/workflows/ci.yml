@@ -112,6 +112,33 @@ jobs:
           done
           cargo test --manifest-path daemon/Cargo.toml --locked --test local -- --ignored --test-threads=1 --skip direct_candidate_wins_over_relay_and_cancels_offer
 
+  windows:
+    name: Windows platform contracts
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon -> target
+            apps/desktop -> target
+      - name: Test native process jobs, sleep requests, detection and private files
+        working-directory: daemon
+        run: >-
+          cargo test --locked --lib -- windows_ private_file:: agent::runtime::
+          tests::endpoint_rotation --test-threads=1
+      - name: Test offline npm installation and cancellation
+        working-directory: apps/desktop
+        run: cargo test --locked --lib windows_npm
+
   desktop-check:
     name: Desktop type check (Linux)
     # nsh check type-checks TSX and Rust; it runs separately from the test job
@@ -352,7 +379,7 @@ jobs:
 
   check:
     name: CI gate
-    needs: [changes, rust, desktop-check, mobile-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
+    needs: [changes, rust, windows, desktop-check, mobile-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -362,6 +389,7 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           RUST: ${{ needs.rust.result }}
+          WINDOWS: ${{ needs.windows.result }}
           DESKTOP_CHECK: ${{ needs.desktop-check.result }}
           MOBILE_CHECK: ${{ needs.mobile-check.result }}
           DESKTOP: ${{ needs.desktop.result }}
@@ -378,6 +406,7 @@ jobs:
             echo "| --- | --- |"
             echo "| \`changes\` | \`$CHANGES\` |"
             echo "| \`rust\` | \`$RUST\` |"
+            echo "| \`windows\` | \`$WINDOWS\` |"
             echo "| \`desktop-check\` | \`$DESKTOP_CHECK\` |"
             echo "| \`mobile-check\` | \`$MOBILE_CHECK\` |"
             echo "| \`desktop\` | \`$DESKTOP\` |"
@@ -386,7 +415,7 @@ jobs:
             echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
             echo "| \`ci-meta\` | \`$META\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$DESKTOP_CHECK" != "success" || "$MOBILE_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
+          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$WINDOWS" != "success" || "$DESKTOP_CHECK" != "success" || "$MOBILE_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
             echo "::error::One or more CI jobs did not pass."
             exit 1
           fi

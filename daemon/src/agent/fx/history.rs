@@ -20,15 +20,18 @@ fn run_json(program: &str, args: &[&str], cwd: &Path, timeout: Duration) -> Opti
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
 
-    let mut child = Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .envs(crate::env_overrides::snapshot())
-        .spawn()
-        .ok()?;
+    let program =
+        crate::agent::detect::resolve_program(program, &crate::agent::detect::search_paths())?;
+    let (mut child, tree) = crate::process_tree::spawn(
+        Command::new(program)
+            .args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .envs(crate::env_overrides::snapshot()),
+    )
+    .ok()?;
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -36,15 +39,9 @@ fn run_json(program: &str, args: &[&str], cwd: &Path, timeout: Duration) -> Opti
         let _ = stdout.read_to_end(&mut bytes);
         let _ = tx.send(bytes);
     });
-    let bytes = match rx.recv_timeout(timeout) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-    };
-    let status = child.wait().ok()?;
+    let status = crate::agent::detect::wait_with_deadline(&mut child, timeout)?;
+    tree.finish();
+    let bytes = rx.recv_timeout(timeout).ok()?;
     if !status.success() {
         return None;
     }

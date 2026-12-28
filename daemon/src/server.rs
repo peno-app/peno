@@ -43,6 +43,8 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
     let Some(_instance_lock) = acquire_instance_lock(&dir).await? else {
         return Ok(());
     };
+    #[cfg(windows)]
+    crate::private_file::protect_existing_state(&dir)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     let token = random_token().map_err(std::io::Error::other)?;
@@ -388,12 +390,31 @@ fn sync_environment_path(vars: &mut std::collections::HashMap<String, String>) {
         }
     }
     let path = crate::agent::detect::child_path_with(&base);
+    // Windows often spells the environment key `Path`. Store the same key
+    // that provider detection queries in the case-sensitive override map.
+    #[cfg(windows)]
+    let key = {
+        vars.remove(&key);
+        "PATH".to_owned()
+    };
     vars.insert(key, path.to_string_lossy().into_owned());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_environment_sync_normalizes_path_key_and_skips_relative_entries() {
+        let mut vars =
+            std::collections::HashMap::from([("Path".to_owned(), r"C:\Tools;.;bin".to_owned())]);
+        sync_environment_path(&mut vars);
+        assert!(!vars.contains_key("Path"));
+        let entries: Vec<_> = std::env::split_paths(&vars["PATH"]).collect();
+        assert_eq!(entries.first(), Some(&PathBuf::from(r"C:\Tools")));
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+    }
 
     #[cfg(unix)]
     #[test]

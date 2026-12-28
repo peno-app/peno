@@ -243,7 +243,7 @@ pub(in crate::state) fn detect_agent_statuses(disabled: &HashSet<String>) -> Vec
         .iter()
         .copied()
         .map(|kind| {
-            let path = detect::resolve_program(&provider::provider(kind).program(), &paths)
+            let path = detect::resolve_agent(kind, &paths)
                 .and_then(|path| detect::verify_program(kind, path));
             AgentStatus {
                 kind,

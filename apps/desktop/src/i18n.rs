@@ -60,6 +60,17 @@ pub fn tr(en: &'static str, zh: &'static str) -> String {
     }
 }
 
+pub(crate) fn sign_in_instructions() -> String {
+    if cfg!(windows) {
+        tr(
+            "To sign in, run in PowerShell:",
+            "如需登录，请在 PowerShell 中运行：",
+        )
+    } else {
+        tr("To sign in, run in Terminal:", "如需登录，请在终端运行：")
+    }
+}
+
 /// Count + noun in the active language ("1 connected" / "1 台已连接").
 pub(crate) fn tr_count(en: &'static str, zh: &'static str, count: usize) -> String {
     if chinese() {

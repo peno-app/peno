@@ -1944,8 +1944,9 @@ mod tests {
             alias: None,
         };
         state::save_links(dir.path(), std::slice::from_ref(&record)).unwrap();
-        // Block the atomic temp file so save_links must fail twice.
-        let temp_blocker = dir.path().join("links.json.tmp");
+        // Block atomic replacement. The mirror must remain available for recovery.
+        let temp_blocker = state::links_path(dir.path());
+        std::fs::remove_file(&temp_blocker).unwrap();
         std::fs::create_dir(&temp_blocker).unwrap();
 
         let result = persist_link_removal(dir.path(), std::slice::from_ref(&record), 3);

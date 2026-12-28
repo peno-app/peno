@@ -35,14 +35,9 @@ pub fn load_from(dir: &Path) -> AutomationFile {
 
 /// Atomic replace (temp file + rename).
 pub fn save_to(dir: &Path, file: &AutomationFile) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(file)
+    let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let target = automations_file(dir);
-    let temp = dir.join("automations.json.tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, &target)?;
-    Ok(())
+    crate::private_file::write(&automations_file(dir), &bytes)
 }
 
 /// Keep active runs and the newest `MAX_RUNS_PER_AUTOMATION` finished runs per automation.

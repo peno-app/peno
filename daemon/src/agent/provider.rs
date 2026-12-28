@@ -98,7 +98,7 @@ fn tokenize_command(input: &str) -> Option<Vec<String>> {
         if let Some(active) = quote {
             if ch == active {
                 quote = None;
-            } else if ch == '\\' && active == '"' {
+            } else if !cfg!(windows) && ch == '\\' && active == '"' {
                 escaped = true;
             } else if FORBIDDEN.contains(&ch) && active == '"' && matches!(ch, '$' | '`') {
                 return None;
@@ -108,7 +108,7 @@ fn tokenize_command(input: &str) -> Option<Vec<String>> {
             continue;
         }
         match ch {
-            '\\' => escaped = true,
+            '\\' if !cfg!(windows) => escaped = true,
             '\'' | '"' => {
                 quote = Some(ch);
                 has_token = true;
@@ -1147,6 +1147,15 @@ mod tests {
         assert!(parse_launch_command("wrapper `id`").is_none());
         assert!(parse_launch_command("wrapper | cat").is_none());
         assert!(parse_launch_command("wrapper 'unterminated").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_command_preserves_windows_paths() {
+        let parsed =
+            parse_launch_command(r#""C:\Program Files\agent.cmd" C:\data\profile"#).unwrap();
+        assert_eq!(parsed.program, r"C:\Program Files\agent.cmd");
+        assert_eq!(parsed.prefix_args, [r"C:\data\profile"]);
     }
 
     #[test]

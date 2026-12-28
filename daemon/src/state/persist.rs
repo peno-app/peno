@@ -549,29 +549,11 @@ pub fn load_from(dir: &Path) -> PersistedState {
     }
 }
 
-/// Save state (atomic replace: private temp file written 0600, then rename).
+/// Save compact state using a private, atomic replacement.
 pub fn save_to(dir: &Path, state: &PersistedState) -> std::io::Result<()> {
-    use std::io::Write as _;
-
-    std::fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec(state)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let target = state_file(dir);
-    let temp = dir.join("state.json.tmp");
-    {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
-        crate::link_state::set_private(&temp)?;
-        file.write_all(&bytes)?;
-    }
-    std::fs::rename(&temp, &target)?;
-    Ok(())
+    crate::private_file::write(&state_file(dir), &bytes)
 }
 
 use super::{Store, TitleSource};

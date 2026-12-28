@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const HELPER_ENV: &str = "NSH_KEEP_AWAKE_BIN"; // test override for the helper binary
 const INITIAL_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
@@ -15,8 +19,11 @@ pub const TICK_INTERVAL: Duration = Duration::from_secs(1);
 pub struct KeepAwake {
     enabled: bool,
     child: Option<Child>,
+    #[cfg(windows)]
+    request: Option<windows::SystemRequest>,
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    #[cfg(not(windows))]
     unsupported_logged: bool,
 }
 
@@ -25,8 +32,11 @@ impl KeepAwake {
         Self {
             enabled: false,
             child: None,
+            #[cfg(windows)]
+            request: None,
             retry_at: None,
             retry_delay: INITIAL_RETRY,
+            #[cfg(not(windows))]
             unsupported_logged: false,
         }
     }
@@ -50,6 +60,10 @@ impl KeepAwake {
         if !self.enabled {
             return;
         }
+        #[cfg(windows)]
+        if self.request.is_some() {
+            return;
+        }
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -68,19 +82,30 @@ impl KeepAwake {
         if self.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
-        let Some((program, args)) = helper_command() else {
-            self.log_unsupported();
-            return;
-        };
-        self.spawn_helper(&program, &args);
+        self.start();
     }
 
     fn start(&mut self) {
-        let Some((program, args)) = helper_command() else {
-            self.log_unsupported();
+        if let Some((program, args)) = helper_command() {
+            self.spawn_helper(&program, &args);
             return;
-        };
-        self.spawn_helper(&program, &args);
+        }
+        #[cfg(windows)]
+        if self.request.is_none() {
+            match windows::SystemRequest::new() {
+                Ok(request) => {
+                    self.request = Some(request);
+                    self.retry_at = None;
+                    self.retry_delay = INITIAL_RETRY;
+                }
+                Err(error) => {
+                    log::warn!("peno-daemon: cannot inhibit idle sleep: {error}");
+                    self.schedule_retry();
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        self.log_unsupported();
     }
 
     fn spawn_helper(&mut self, program: &Path, args: &[String]) {
@@ -119,6 +144,10 @@ impl KeepAwake {
 
     fn stop(&mut self) {
         self.retry_at = None;
+        #[cfg(windows)]
+        {
+            self.request = None;
+        }
         if let Some(mut child) = self.child.take() {
             let id = child.id();
             let _ = child.kill();
@@ -127,6 +156,7 @@ impl KeepAwake {
         }
     }
 
+    #[cfg(not(windows))]
     fn log_unsupported(&mut self) {
         if !self.unsupported_logged {
             self.unsupported_logged = true;
@@ -142,7 +172,7 @@ impl Drop for KeepAwake {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn helper_override() -> Option<PathBuf> {
     std::env::var_os(HELPER_ENV)
         .filter(|value| !value.is_empty())
@@ -181,7 +211,12 @@ fn helper_command() -> Option<(PathBuf, Vec<String>)> {
     Some((program, linux_args()))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn helper_command() -> Option<(PathBuf, Vec<String>)> {
+    helper_override().map(|program| (program, Vec::new()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn helper_command() -> Option<(PathBuf, Vec<String>)> {
     None
 }
@@ -189,6 +224,19 @@ fn helper_command() -> Option<(PathBuf, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_request_tracks_enabled_state() {
+        let mut guard = KeepAwake::new();
+        assert!(guard.request.is_none());
+        guard.set_enabled(true);
+        assert!(guard.request.is_some());
+        guard.tick();
+        guard.set_enabled(false);
+        assert!(guard.request.is_none());
+        assert!(guard.retry_at.is_none());
+    }
 
     #[test]
     fn macos_arguments_prevent_idle_sleep_only() {

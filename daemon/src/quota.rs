@@ -362,19 +362,19 @@ pub(crate) fn run_process_with_env(
     use std::io::Read;
     use std::process::{Command, Stdio};
 
-    let mut child = match Command::new(program)
-        .args(args)
-        .envs(crate::env_overrides::snapshot())
-        .envs(
-            env.iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
+    let (mut child, tree) = match crate::process_tree::spawn(
+        Command::new(program)
+            .args(args)
+            .envs(crate::env_overrides::snapshot())
+            .envs(
+                env.iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    ) {
+        Ok(pair) => pair,
         Err(error) => {
             return ProcessOutput {
                 #[cfg(target_os = "macos")]
@@ -425,6 +425,7 @@ pub(crate) fn run_process_with_env(
             }
         }
     }
+    tree.finish();
     let stdout = stdout
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();

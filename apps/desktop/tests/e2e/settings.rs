@@ -748,6 +748,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     wait_for_picker(&mut app, "Agent: Pi");
 }
 
+#[cfg(unix)]
 #[test]
 fn agent_launch_overrides_persist_and_apply_to_sessions() {
     use std::os::unix::fs::PermissionsExt;
@@ -1702,6 +1703,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     let _ = std::fs::remove_file(&log);
 }
 
+#[cfg(unix)]
 #[test]
 fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     use std::os::unix::fs::PermissionsExt;

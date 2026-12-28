@@ -16,6 +16,7 @@ __pycache__/
 docs/ui-mockups/
 /tmp/
 docs/ui-mockups_v2/
+/docs/videos/
 
 # iOS signing and App Store Connect local credentials
 .asc/

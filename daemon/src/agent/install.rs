@@ -67,6 +67,17 @@ impl ProviderKind {
         }
     }
 
+    /// Relative to the user profile. Windows keeps the original npm shim beside
+    /// node_modules, without requiring symlinks, Developer Mode or a PATH edit.
+    pub fn install_relative_path(self) -> String {
+        let command = self.command();
+        if cfg!(windows) {
+            format!(r".local\share\peno\agents\{command}\{command}.cmd")
+        } else {
+            format!(".local/bin/{command}")
+        }
+    }
+
     pub fn install_guide(self) -> &'static str {
         match self {
             Self::Claude => "https://code.claude.com/docs/en/setup",

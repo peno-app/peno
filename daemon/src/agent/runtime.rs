@@ -33,6 +33,8 @@ pub enum RuntimeEvent {
 pub struct ChildHandle {
     /// Lines for the child's stdin (without the trailing newline).
     to_child: UnboundedSender<String>,
+    // Independent of the writer, which can be stuck in a full stdin pipe.
+    _lifetime: tokio::sync::watch::Sender<()>,
 }
 
 impl ChildHandle {
@@ -63,6 +65,7 @@ pub fn spawn_process(
     let (events_tx, events_rx) = unbounded_channel::<RuntimeEvent>();
     let (lines_tx, lines_rx) = unbounded_channel::<String>();
 
+    let (lifetime, disposed) = tokio::sync::watch::channel(());
     tokio::spawn(supervise(
         ProcessSpec {
             program,
@@ -74,9 +77,16 @@ pub fn spawn_process(
         adapter,
         events_tx,
         lines_rx,
+        disposed,
     ));
 
-    (ChildHandle { to_child: lines_tx }, events_rx)
+    (
+        ChildHandle {
+            to_child: lines_tx,
+            _lifetime: lifetime,
+        },
+        events_rx,
+    )
 }
 
 async fn supervise(
@@ -84,6 +94,7 @@ async fn supervise(
     mut adapter: Box<dyn SessionAdapter>,
     events_tx: UnboundedSender<RuntimeEvent>,
     mut lines_rx: UnboundedReceiver<String>,
+    mut disposed: tokio::sync::watch::Receiver<()>,
 ) {
     let ProcessSpec {
         program,
@@ -105,23 +116,38 @@ async fn supervise(
     }
     let child_path = child_path_env(&merged_env, &env_unset);
     log::info!("spawning {program} {args:?} in {}", cwd.display());
-    let mut command = Command::new(&program);
+    #[cfg(windows)]
+    let executable = {
+        let paths = merged_env
+            .iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+            .map(|(_, path)| {
+                std::env::split_paths(path)
+                    .filter(|p| p.is_absolute())
+                    .collect()
+            })
+            .unwrap_or_else(detect::search_paths);
+        detect::resolve_program(&program, &paths).unwrap_or_else(|| PathBuf::from(&program))
+    };
+    #[cfg(not(windows))]
+    let executable = &program;
+    let mut command = Command::new(executable);
     command
         .args(&args)
         .envs(merged_env)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
     for key in &env_unset {
         command.env_remove(key);
     }
     if let Some(path) = child_path {
         command.env("PATH", path);
     }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    let (mut child, tree) = match crate::process_tree::spawn_async(&mut command) {
+        Ok(pair) => pair,
         Err(error) => {
             let _ = events_tx.send(RuntimeEvent::SpawnFailed(format!(
                 "Failed to start {program}: {error}"
@@ -138,7 +164,7 @@ async fn supervise(
 
     // Write stdin: one line per message. Dropping stdin on channel close lets the CLI exit.
     let writer_events = events_tx.clone();
-    tokio::spawn(async move {
+    let writer_task = tokio::spawn(async move {
         while let Some(line) = lines_rx.recv().await {
             if stdin.write_all(line.as_bytes()).await.is_err()
                 || stdin.write_all(b"\n").await.is_err()
@@ -199,7 +225,28 @@ async fn supervise(
         }
     });
 
-    let status = child.wait().await;
+    // A protocol interrupt keeps the session alive. Only disposal (last
+    // handle dropped or event consumer gone) starts the shutdown grace period.
+    let status = tokio::select! {
+        status = child.wait() => Some(status),
+        _ = disposed.changed() => None,
+        _ = events_tx.closed() => {
+            writer_task.abort();
+            None
+        }
+    };
+    let status = match status {
+        Some(status) => status,
+        None => match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+            Ok(status) => status,
+            Err(_) => {
+                let _ = child.start_kill();
+                child.wait().await
+            }
+        },
+    };
+    tree.finish();
+    writer_task.abort();
     let _ = stdout_task.await;
     let _ = stderr_task.await;
     let code = match status {
@@ -240,6 +287,57 @@ mod tests {
         fn parse_line(&mut self, _line: &str) -> Vec<AgentEvent> {
             Vec::new()
         }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn disposal_waits_for_last_handle_then_stops_an_unresponsive_child() {
+        #[cfg(unix)]
+        let (program, args) = (
+            "/bin/sh",
+            vec![
+                "-c",
+                "echo ready >&2; while :; do read line || break; done; exec /bin/sleep 30",
+            ],
+        );
+        #[cfg(windows)]
+        let (program, args) = (
+            "cmd.exe",
+            vec![
+                "/d",
+                "/c",
+                "echo ready 1>&2 & ping.exe -n 31 127.0.0.1 >nul",
+            ],
+        );
+        let (handle, mut events) = spawn_process(
+            program.to_owned(),
+            args.into_iter().map(str::to_owned).collect(),
+            vec![],
+            vec![],
+            std::env::temp_dir(),
+            Box::new(SilentAdapter),
+        );
+        let last = handle.clone();
+        drop(handle);
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .unwrap();
+        assert!(
+            matches!(first, Some(RuntimeEvent::Stderr(ref line)) if line.trim() == "ready"),
+            "{first:?}"
+        );
+        assert!(events.try_recv().is_err());
+        drop(last);
+        tokio::time::timeout(std::time::Duration::from_secs(6), async {
+            while let Some(event) = events.recv().await {
+                if matches!(event, RuntimeEvent::Exited(_)) {
+                    return;
+                }
+            }
+            panic!("missing child exit");
+        })
+        .await
+        .expect("process or inherited pipes survived disposal");
     }
 
     #[cfg(unix)]

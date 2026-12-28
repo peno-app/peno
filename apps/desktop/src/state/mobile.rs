@@ -54,12 +54,9 @@ pub fn load_mobile_settings(dir: &Path) -> MobileSettingsFile {
 }
 
 pub fn save_mobile_settings(dir: &Path, file: &MobileSettingsFile) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(file)
+    let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let temp = dir.join("mobile-settings.json.tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(temp, mobile_settings_path(dir))
+    peno_daemon::private_file::write(&mobile_settings_path(dir), &bytes)
 }
 
 impl MobileSettingsFile {

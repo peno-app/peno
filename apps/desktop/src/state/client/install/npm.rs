@@ -1,13 +1,12 @@
 //! npm installs into a private, per-attempt prefix. Only the expected command
-//! is published, via an exclusive symlink in the daemon's existing search path.
+//! is published: a Unix symlink or a Windows npm shim in its original prefix.
 
 use std::fs;
 use std::io::{Read, Seek};
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::unix::{Attempt, io_error};
+use super::attempt::{Attempt, io_error};
 use super::{InstallError, ProviderKind};
 use crate::agent::detect;
 
@@ -40,11 +39,23 @@ fn npm_error(mut stderr: fs::File) -> InstallError {
 }
 
 pub(super) fn install(kind: ProviderKind, attempt: &Attempt) -> Result<(), InstallError> {
+    install_with(
+        kind,
+        attempt,
+        std::env::var_os("NSH_NPM_BIN").map(PathBuf::from),
+    )
+}
+
+pub(super) fn install_with(
+    kind: ProviderKind,
+    attempt: &Attempt,
+    npm_override: Option<PathBuf>,
+) -> Result<(), InstallError> {
     let package = kind.npm_package().ok_or(InstallError::Failed)?;
     let paths = &attempt.paths;
     let home = &attempt.home;
-    let npm = match std::env::var_os("NSH_NPM_BIN") {
-        Some(path) => PathBuf::from(path),
+    let npm = match npm_override {
+        Some(path) => path,
         None => {
             if detect::find_in_paths("node", paths).is_none() {
                 return Err(InstallError::NodeMissing);
@@ -55,7 +66,6 @@ pub(super) fn install(kind: ProviderKind, attempt: &Attempt) -> Result<(), Insta
     if !npm.is_absolute() || !detect::is_executable(&npm) {
         return Err(InstallError::NodeMissing);
     }
-    let bin = home.join(".local/bin");
     let root = home.join(".local/share/peno/agents");
     fs::create_dir_all(&root).map_err(io_error)?;
     let prefix = tempfile::Builder::new()
@@ -71,12 +81,38 @@ pub(super) fn install(kind: ProviderKind, attempt: &Attempt) -> Result<(), Insta
             "PATH",
             std::env::join_paths(paths).map_err(|_| InstallError::NodeMissing)?,
         )
-        .env("CI", "1")
+        .env("CI", "1");
+    #[cfg(windows)]
+    {
+        // Preserve OS and Node runtime essentials, not arbitrary npm settings,
+        // workspace environment, credentials or NODE_OPTIONS.
+        for key in [
+            "SystemRoot",
+            "WINDIR",
+            "ComSpec",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        command.env("USERPROFILE", home);
+    }
+    command
         .args(["install", "--global", "--prefix"])
         .arg(prefix.path())
         .args([
             "--registry=https://registry.npmjs.org/",
+            #[cfg(unix)]
             "--userconfig=/dev/null",
+            #[cfg(windows)]
+            "--userconfig=NUL",
             "--engine-strict",
             "--no-audit",
             "--no-fund",
@@ -88,15 +124,31 @@ pub(super) fn install(kind: ProviderKind, attempt: &Attempt) -> Result<(), Insta
     }
     command.arg(package);
     attempt.run(&mut command, npm_error)?;
+    #[cfg(unix)]
     let executable = prefix.path().join("bin").join(kind.command());
+    #[cfg(windows)]
+    let executable = prefix.path().join(format!("{}.cmd", kind.command()));
     if !detect::is_executable(&executable) || !inside_prefix(&executable, prefix.path()) {
         return Err(InstallError::Failed);
     }
     attempt.check()?;
-    fs::create_dir_all(&bin).map_err(io_error)?;
-    symlink(executable, &attempt.target).map_err(io_error)?;
-    // All error and cancellation paths above remove the uncommitted prefix.
-    let _ = prefix.keep();
+    let parent = attempt.target.parent().ok_or(InstallError::Failed)?;
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(parent).map_err(io_error)?;
+        std::os::unix::fs::symlink(executable, &attempt.target).map_err(io_error)?;
+        let _ = prefix.keep();
+    }
+    #[cfg(windows)]
+    {
+        // Move the complete directory on the same volume: Windows cannot
+        // replace an existing directory by rename. Never copy a relative shim.
+        if executable.is_symlink() || parent.symlink_metadata().is_ok() {
+            return Err(InstallError::Conflict);
+        }
+        fs::rename(prefix.path(), parent).map_err(io_error)?;
+        let _ = prefix.keep();
+    }
     Ok(())
 }
 

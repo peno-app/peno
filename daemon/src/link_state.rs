@@ -80,7 +80,7 @@ pub fn load_identity(dir: &Path) -> io::Result<HostIdentityState> {
 }
 
 pub fn save_identity(dir: &Path, state: &HostIdentityState) -> io::Result<()> {
-    write_private(dir, identity_path(dir), "identity.json.tmp", state)
+    write_private(identity_path(dir), state)
 }
 
 fn links_backup_path(dir: &Path) -> PathBuf {
@@ -130,8 +130,8 @@ pub fn save_links(dir: &Path, links: &[LinkRecord]) -> io::Result<()> {
     let file = LinksFile {
         links: links.to_vec(),
     };
-    write_private(dir, links_path(dir), "links.json.tmp", &file)?;
-    if let Err(error) = write_private(dir, links_backup_path(dir), "links.json.bak.tmp", &file) {
+    write_private(links_path(dir), &file)?;
+    if let Err(error) = write_private(links_backup_path(dir), &file) {
         log::warn!("peno-daemon: cannot update links.json.bak: {error}");
     }
     Ok(())
@@ -141,60 +141,18 @@ pub(crate) fn backup_corrupt_file(path: &Path) -> io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".corrupt");
     let backup = path.with_file_name(name);
-    match fs::rename(path, &backup) {
-        Ok(()) => {
-            let _ = set_private(&backup);
-            Ok(())
-        }
-        Err(_) => {
-            fs::copy(path, &backup)?;
-            let _ = set_private(&backup);
-            let _ = fs::remove_file(path);
-            Ok(())
-        }
-    }
+    crate::private_file::write(&backup, &fs::read(path)?)?;
+    fs::remove_file(path)
 }
 
 pub fn has_saved_link(dir: &Path) -> bool {
     !load_links(dir).is_empty()
 }
 
-fn write_private<T: Serialize>(
-    dir: &Path,
-    target: PathBuf,
-    temp_name: &str,
-    value: &T,
-) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(value)
+fn write_private<T: Serialize>(target: PathBuf, value: &T) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let temp = dir.join(temp_name);
-    {
-        use std::io::Write as _;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
-        set_private(&temp)?;
-        file.write_all(text.as_bytes())?;
-    }
-    fs::rename(&temp, &target)?;
-    Ok(())
-}
-
-pub fn set_private(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
+    crate::private_file::write(&target, &bytes)
 }
 
 #[cfg(test)]

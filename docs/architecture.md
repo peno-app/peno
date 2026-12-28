@@ -303,9 +303,12 @@ from the queue panel. Local composer commands still run immediately.
 ### Local agent installation and launch settings
 
 Each agent header in Settings → Agents toggles an inline editor across its full width, except
-for the independent enable switch or install action. On Unix, the desktop can install allowlisted
-npm packages into isolated user prefixes under `~/.local/share/peno/agents`, publishing only the
-expected executable in `~/.local/bin` without overwriting existing files. For Antigravity and
+for the independent enable switch or install action. On Unix and Windows, the desktop can install
+allowlisted npm packages into isolated user prefixes under `~/.local/share/peno/agents` without
+administrator privileges or overwriting existing files. Unix publishes the expected executable
+in `~/.local/bin`. Windows moves the verified prefix into `<command>/` and discovers only its
+`<command>.cmd` shim after explicit overrides and existing commands, preserving the shim's relative
+`node_modules` layout without symlinks or editing PATH. For Antigravity and
 Vercel fx on supported Macs and Linux hosts, the desktop fetches the same official archives as
 the vendor installers, checks SHA-512 or SHA-256 respectively, and publishes only the named
 executable without running a remote shell script or editing shell profiles. Other platforms
@@ -535,7 +538,11 @@ plain agent replies, charcoal/ivory primary actions and small orange signals. Se
 ### Process supervision and lifecycle
 
 - The daemon spawns and owns every harness subprocess: stdin writes, line reading, stderr capture,
-  exit/reap, stop/kill, and process-group cleanup.
+  exit/reap, stop/kill, and process-group cleanup. Dropping the last session handle closes stdin
+  and gives the child two seconds to exit. A turn interrupt still uses the provider protocol.
+  Windows starts each owned CLI or installer suspended, attaches it to a private kill-on-close
+  Job Object, then resumes it. Closing the job before draining inherited pipes cleans up descendants.
+  The desktop-launched daemon is deliberately outside these jobs.
 - Pi's one-process-per-session topology requires a supervisor that tracks many children without
   leaking zombies; Codex shares one process across threads.
 - **Daemon crash or restart:** in-flight turns are interrupted and marked as such; sessions remain
@@ -551,7 +558,8 @@ plain agent replies, charcoal/ivory primary actions and small orange signals. Se
 - **Host availability:** remote control works only while the host machine is awake and online.
   An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
   enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop
-  exposes it as **Keep computer awake** in Remote.
+  exposes it as **Keep computer awake** in Remote. Windows uses a `PowerRequestSystemRequired`
+  handle, released on disable or daemon exit; no display or away-mode request is made.
 
 ### State ownership
 
@@ -613,8 +621,11 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
 - Daemon persistence is the authority for session metadata and settings. Provider native history
   files remain the source for past turns and are loaded lazily via `spawn_blocking` (never on the
   single-thread engine runtime); timelines are served from the daemon's in-memory normalized
-  store and resync snapshots. The store is compact, atomically renamed `state.json` (mode 0600
-  before writing secrets) plus `automations.json`/`bots.json` in the canonical daemon directory
+  store and resync snapshots. Daemon JSON, backups, desktop migration and bot documents use exclusive
+  same-directory temporary files with private access before writing (Unix `0600`; Windows protected
+  current-user DACL on a volume with persistent ACLs). Replacement never deletes the destination first;
+  migration uses no-clobber publication. Windows startup also restricts legacy JSON and backups.
+  The store is compact `state.json` plus `automations.json`/`bots.json` in the canonical daemon directory
   (`NSH_PENO_DAEMON_DIR` or the platform `peno/daemon` dir). Desktop and standalone daemon resolve
   the same canonical directory; on first run desktop one-time copies a legacy `data_dir()/state.json`
   when the canonical one does not exist. Corrupt `state.json`/`identity.json` are moved aside to
@@ -640,8 +651,8 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
 
 - Local API listens on `127.0.0.1` with an OS-assigned ephemeral TCP port and newline-delimited
   JSON frames (16 MiB maximum line length; oversized lines close the connection). The endpoint
-  address and a fresh 32-byte bearer token are written atomically to `endpoint.json` with 0600
-  permissions (`local/mod.rs`); `Hello` must present that token before any RPC or subscription.
+  address and a fresh 32-byte bearer token are written atomically to `endpoint.json` with private
+  access (`local/mod.rs`, `private_file.rs`); `Hello` must present that token before any RPC or subscription.
   Desktop reuses one request-id counter per RPC, sends environment overrides only when changed
   (stored in `env_overrides` for child process spawns, never mutating daemon process `std::env`),
   reconnects dropped subscriptions with bounded backoff and surfaces `daemon_error` while
@@ -650,7 +661,7 @@ inherited proxy behavior; loopback always bypasses the explicit proxy.
   snapshots); `CallResult` still carries the current snapshot for compatibility. Moving to UDS +
   peer credentials later is an optional hardening step.
 - The daemon stores its persistent Link v2 host identity and per-relay bearer tokens in
-  `identity.json` and the pairing registry in `links.json` (mode 0600) in its private state
+  `identity.json` and the pairing registry in `links.json` with the same private access in its state
   directory. A relay bearer token is saved to `identity.json` immediately after relay
   registration, before pairing completes; a stale token retries registration on a fresh
   socket, and a `device_conflict` during registration rotates the local host identity so a

@@ -1,18 +1,20 @@
 //! User-local installation and cancellable subprocesses shared by npm and
-//! native downloads. No shell, administrator prompt or workspace configuration.
+//! native downloads. No shell command strings, elevation or workspace configuration.
 
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 
-use super::{InstallError, ProviderKind, ProxyConfig, native, npm};
-use crate::agent::{detect, provider::provider};
+use super::{InstallError, ProviderKind, ProxyConfig, npm};
+use crate::agent::detect;
 
 pub(super) fn io_error(error: io::Error) -> InstallError {
     match error.kind() {
@@ -36,27 +38,31 @@ pub(super) fn install(
     proxy: Option<ProxyConfig>,
     cancel: Receiver<()>,
 ) -> Result<(), InstallError> {
-    if geteuid().is_root() {
+    #[cfg(unix)]
+    let elevated = geteuid().is_root();
+    #[cfg(windows)]
+    let elevated = peno_daemon::windows::is_elevated().map_err(io_error)?;
+    if elevated {
         return Err(InstallError::Permission);
     }
-    let home = std::env::var_os("NSH_PENO_HOME")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or(InstallError::Permission)?;
+    let home = detect::install_home().ok_or(InstallError::Permission)?;
     let paths: Vec<_> = detect::search_paths()
         .into_iter()
         .filter(|p| p.is_absolute())
         .collect();
     // A different tool named fx must not be mistaken for Vercel fx. Never
     // overwrite it or silently install behind it on PATH.
-    if let Some(path) = detect::resolve_program(&provider(kind).program(), &paths) {
+    if let Some(path) = detect::resolve_agent(kind, &paths) {
         return detect::verify_program(kind, path)
             .map(|_| ())
             .ok_or(InstallError::Conflict);
     }
-    let target = home.join(".local/bin").join(kind.command());
-    if target.symlink_metadata().is_ok() {
+    let target = home.join(kind.install_relative_path());
+    #[cfg(windows)]
+    let destination = target.parent().ok_or(InstallError::Failed)?;
+    #[cfg(unix)]
+    let destination = &target;
+    if destination.symlink_metadata().is_ok() {
         return Err(InstallError::Conflict);
     }
     let attempt = Attempt {
@@ -67,10 +73,11 @@ pub(super) fn install(
         cancel,
         deadline: Instant::now() + Duration::from_secs(300),
     };
-    match kind.native_release() {
-        Some(release) => native::install(release, &attempt),
-        None => npm::install(kind, &attempt),
+    #[cfg(unix)]
+    if let Some(release) = kind.native_release() {
+        return super::native::install(release, &attempt);
     }
+    npm::install(kind, &attempt)
 }
 
 impl Attempt {
@@ -108,13 +115,13 @@ impl Attempt {
         }
         // An anonymous file avoids backpressure on inherited pipes.
         let stderr = tempfile::tempfile().map_err(io_error)?;
-        let mut child = command
-            .process_group(0)
+        #[cfg(unix)]
+        command.process_group(0);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(stderr.try_clone().map_err(io_error)?)
-            .spawn()
-            .map_err(io_error)?;
+            .stderr(stderr.try_clone().map_err(io_error)?);
+        let (mut child, tree) = peno_daemon::process_tree::spawn(command).map_err(io_error)?;
         let error = loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -137,10 +144,70 @@ impl Attempt {
                 break InstallError::Failed;
             }
         };
+        tree.finish();
         // The child is our private group leader and hasn't been reaped yet.
+        #[cfg(unix)]
         let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
         let _ = child.kill();
         let _ = child.wait();
         Err(error)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn windows_npm_publishes_only_a_complete_prefix_and_cleans_up_on_cancel() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("profile with spaces");
+        let kind = ProviderKind::Codex;
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-npm.cmd");
+        let (tx, cancel) = mpsc::channel();
+        let attempt = Attempt {
+            target: home.join(kind.install_relative_path()),
+            home: home.clone(),
+            paths: detect::search_paths(),
+            proxy: None,
+            cancel,
+            deadline: Instant::now() + Duration::from_secs(15),
+        };
+        let run = |attempt: &Attempt| npm::install_with(kind, attempt, Some(fixture.clone()));
+        assert!(super::super::can_install(kind));
+        assert!(!super::super::can_install(ProviderKind::Antigravity));
+        assert!(!super::super::can_install(ProviderKind::Fx));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("no-bin"), []).unwrap();
+        assert_eq!(run(&attempt), Err(InstallError::Failed));
+        assert!(!attempt.target.exists());
+        fs::remove_file(home.join("no-bin")).unwrap();
+        run(&attempt).unwrap();
+        assert_eq!(
+            detect::probe_version(&attempt.target).as_deref(),
+            Some("fixture-version")
+        );
+        assert_eq!(run(&attempt), Err(InstallError::Conflict));
+        fs::remove_dir_all(attempt.target.parent().unwrap()).unwrap();
+        fs::write(home.join("hold"), []).unwrap();
+        let marker = home.join("started");
+        let cancel = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !marker.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(marker.exists());
+            drop(tx);
+        });
+        assert_eq!(run(&attempt), Err(InstallError::Failed));
+        cancel.join().unwrap();
+        assert_eq!(
+            fs::read_dir(home.join(".local/share/peno/agents"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 }

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256, Sha512};
 
 use super::InstallError::{self, Failed, Network, Verification};
-use super::unix::{Attempt, io_error};
+use super::attempt::{Attempt, io_error};
 use crate::agent::install::NativeRelease;
 
 const GOOGLE_MANIFEST: &str =

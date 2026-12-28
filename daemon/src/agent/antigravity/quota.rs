@@ -29,8 +29,10 @@ pub(crate) fn fetch_reporting(
         return ProviderQuota::error(ProviderKind::Antigravity, QuotaError::NotSignedIn);
     }
     // The CLI can also resolve accounts from its own credential store.
+    let program = crate::agent::detect::detected_path(ProviderKind::Antigravity)
+        .unwrap_or_else(|| crate::agent::antigravity::program().into());
     fetch_with_proxy(
-        &crate::agent::antigravity::program(),
+        &program.to_string_lossy(),
         crate::quota::now_ms(),
         proxy,
         has_token,

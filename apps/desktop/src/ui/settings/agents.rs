@@ -854,7 +854,7 @@ fn launch_panel(
                                                 kind.npm_package().unwrap_or_default()
                                             ),
                                         };
-                                        format!("{source} → ~/.local/bin/{}", kind.command())
+                                        format!("{source} → {}", install::command_path(kind))
                                     })
                                     .flex_1()
                                     .min_w_0()

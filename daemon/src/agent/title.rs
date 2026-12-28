@@ -450,7 +450,8 @@ pub async fn generate_title_once(
     } else {
         std::env::temp_dir()
     };
-    let mut command = Command::new(provider.program());
+    let program = super::detect::detected_path(kind).unwrap_or_else(|| provider.program().into());
+    let mut command = Command::new(program);
     command
         .args(&invocation.args)
         .current_dir(&working_dir)
@@ -460,31 +461,27 @@ pub async fn generate_title_once(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    command.envs(crate::env_overrides::snapshot());
+        .stderr(Stdio::piped());
+    command
+        .envs(crate::env_overrides::snapshot())
+        .env("PATH", super::detect::child_path());
     if let Some(proxy) = proxy {
         command.envs(proxy.env_pairs());
     }
-    let mut child = command.spawn().map_err(|error| {
+    let (mut child, _tree) = crate::process_tree::spawn_async(&mut command).map_err(|error| {
         let _ = std::fs::remove_file(&output_path);
         format!("failed to start {}: {error}", kind.display_name())
     })?;
-    if let Some(input) = invocation.stdin.as_deref() {
-        let write_result = async {
-            let Some(mut stdin) = child.stdin.take() else {
-                return Ok(());
-            };
+    let waited = tokio::time::timeout(TIMEOUT, async {
+        if let Some(input) = invocation.stdin.as_deref()
+            && let Some(mut stdin) = child.stdin.take()
+        {
             stdin.write_all(input.as_bytes()).await?;
-            stdin.shutdown().await
+            stdin.shutdown().await?;
         }
-        .await;
-        if let Err(error) = write_result {
-            let _ = std::fs::remove_file(&output_path);
-            return Err(format!("failed to write prompt: {error}"));
-        }
-    }
-    let waited = tokio::time::timeout(TIMEOUT, child.wait_with_output()).await;
+        child.wait_with_output().await
+    })
+    .await;
     let output = match waited {
         Err(_) => {
             let _ = std::fs::remove_file(&output_path);
