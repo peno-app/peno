@@ -1066,39 +1066,32 @@ fn about_rows() -> impl IntoElement {
                 ),
         )
         .child(when(cfg!(target_os = "android"), move || {
-            view()
-                .w_full()
-                .child(divider())
-                .child(
-                    row_control("update-check")
-                        .w_full()
-                        .min_h(px(60.))
-                        .px_4()
-                        .py_3()
-                        .gap_4()
-                        .on_press(move || {
-                            spawn(nsh_core::runtime::prompt_for_update(
-                                nsh_core::runtime::UpdatePromptOptions::default(),
-                            ));
-                        })
-                        .child(icon(ICON_UPDATE, 20., BLUE))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    text(i18n::check_updates)
-                                        .text_base()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(BLUE),
-                                )
-                                .child(
-                                    text(i18n::check_updates_hint)
-                                        .text_sm()
-                                        .text_color(MUTED),
-                                ),
-                        ),
-                )
+            view().w_full().child(divider()).child(
+                row_control("update-check")
+                    .w_full()
+                    .min_h(px(60.))
+                    .px_4()
+                    .py_3()
+                    .gap_4()
+                    .on_press(move || {
+                        spawn(nsh_core::runtime::prompt_for_update(
+                            nsh_core::runtime::UpdatePromptOptions::default(),
+                        ));
+                    })
+                    .child(icon(ICON_UPDATE, 20., BLUE))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                text(i18n::check_updates)
+                                    .text_base()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(BLUE),
+                            )
+                            .child(text(i18n::check_updates_hint).text_sm().text_color(MUTED)),
+                    ),
+            )
         }))
 }
 
